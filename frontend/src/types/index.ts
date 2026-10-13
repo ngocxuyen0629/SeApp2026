@@ -1,0 +1,176 @@
+// Domain types mirror docs §4/§6 of the SEApp spec.
+
+export type Provenance = 'user' | 'paper' | 'ai'
+export type FieldStatus = 'missing' | 'inferred' | 'tentative' | 'confirmed'
+
+export type StageId =
+  | 'idea' | 'clarify' | 'literature' | 'understand' | 'gaps' | 'validate' | 'direction'
+export type StageStatus = 'not_started' | 'in_progress' | 'needs_review' | 'completed'
+
+export interface StageState { id: StageId; status: StageStatus; note?: string }
+
+export interface ProjectSummary {
+  id: string
+  title: string
+  originalIdea: string
+  domain: string
+  currentStage: StageId
+  updatedAt: string
+  paperCount: number
+  gapCount: number
+  stages: StageState[]
+}
+
+export interface ProfileField {
+  key: string
+  label: string
+  hint: string
+  value: string
+  status: FieldStatus
+  source: Provenance
+}
+
+export interface ChatMessage {
+  id: string
+  role: 'agent' | 'user'
+  text: string
+  /** Quick-reply suggestions, always including an explicit "I don't know yet". */
+  options?: string[]
+  explain?: string
+}
+
+export type ExtractionLevel = 'full_text' | 'abstract_only' | 'metadata_only'
+
+export interface Paper {
+  id: string
+  title: string
+  authors: string[]
+  year: number
+  venue: string
+  doi: string | null
+  url: string
+  citations: number
+  relevance: number // 0–100, used to sort, never to hide
+  abstract: string
+  level: ExtractionLevel
+  selection: 'candidate' | 'selected' | 'excluded'
+  duplicateOf?: string
+  readStatus: 'unread' | 'reading' | 'read'
+  tags: string[]
+}
+
+export type MatrixFieldKey =
+  | 'problem' | 'objective' | 'context' | 'sample' | 'methodology' | 'dataset'
+  | 'metrics' | 'findings' | 'limitations' | 'futureWork'
+
+export interface MatrixCell {
+  /** null ⇒ not reported in the source. We never infer a value. */
+  value: string | null
+  origin: 'extracted' | 'user_edited'
+  evidenceId?: string
+}
+
+export interface Evidence {
+  id: string
+  paperId: string
+  quote: string
+  /** Only set when the source gave us a real location. */
+  location?: string
+  kind: 'limitation' | 'finding' | 'method' | 'future_work' | 'context'
+  verification: 'verified' | 'unchecked' | 'unverifiable'
+}
+
+export interface PaperAnalysis {
+  paperId: string
+  cells: Record<MatrixFieldKey, MatrixCell>
+  extractedAt: string
+}
+
+export type GapType =
+  | 'Population' | 'Context' | 'Methodological' | 'Evaluation / Outcome'
+  | 'Dataset' | 'Replication' | 'Extension'
+export type GapStatus = 'candidate' | 'needs_verification' | 'evidence_supported' | 'refuted'
+
+export interface GapEvidenceLink {
+  evidenceId: string
+  relation: 'supporting' | 'contradicting' | 'contextual'
+  explanation: string
+  /** Explicit author statement vs. a conclusion the system drew. */
+  claimKind: 'explicit_limitation' | 'system_inference'
+}
+
+export interface VerificationCheck {
+  id: string
+  label: string
+  result: 'pass' | 'warn' | 'fail' | 'pending'
+  detail: string
+}
+
+export interface CounterSearch {
+  query: string
+  source: string
+  resultsReviewed: number
+  relevantFound: number
+  paperIds: string[]
+}
+
+export interface Gap {
+  id: string
+  title: string
+  description: string
+  type: GapType
+  status: GapStatus
+  reasoning: string
+  links: GapEvidenceLink[]
+  relatedPaperIds: string[]
+  checks: VerificationCheck[]
+  counterSearches: CounterSearch[]
+  knownLimitations: string[]
+  questions: string[]
+  iterations: { used: number; max: number }
+  stopReason?: string
+  updatedAt: string
+}
+
+export interface ScoreItem { value: number; rationale: string } // 1–5
+export interface Direction {
+  id: string
+  gapId: string
+  rank: number
+  title: string
+  problemStatement: string
+  researchQuestion: string
+  rationale: string
+  method: string
+  resources: string[]
+  contribution: string
+  counterEvidence: string[]
+  uncertainties: string[]
+  novelty: ScoreItem
+  feasibility: ScoreItem
+  impact: ScoreItem
+  feasibilityFactors: { label: string; level: 'good' | 'ok' | 'risk'; note: string }[]
+  selection: 'proposed' | 'selected' | 'dismissed'
+}
+
+export interface HistoryEvent {
+  id: string
+  at: string
+  actor: 'user' | 'system' | 'ai'
+  title: string
+  detail?: string
+  stage: StageId
+}
+
+export interface ProjectBundle {
+  project: ProjectSummary
+  profile: ProfileField[]
+  messages: ChatMessage[]
+  papers: Paper[]
+  analyses: PaperAnalysis[]
+  evidence: Evidence[]
+  gaps: Gap[]
+  directions: Direction[]
+  history: HistoryEvent[]
+  searchScope: { sources: string[]; queries: string[]; ranAt: string; totalRetrieved: number }
+}

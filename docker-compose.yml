@@ -1,0 +1,50 @@
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-seapp}
+      POSTGRES_USER: ${POSTGRES_USER:-seapp}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-seapp}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-seapp}"]
+      interval: 5s
+      retries: 10
+
+  ai:
+    build: ./ai
+    env_file: .env
+    ports:
+      - "${AI_PORT:-8000}:8000"
+
+  backend:
+    build: ./backend
+    env_file: .env
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-seapp}
+      SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER:-seapp}
+      SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:-seapp}
+      AI_SERVICE_URL: http://ai:8000
+    depends_on:
+      postgres:
+        condition: service_healthy
+      ai:
+        condition: service_started
+    ports:
+      - "${BACKEND_PORT:-8080}:8080"
+
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        VITE_API_BASE_URL: ${VITE_API_BASE_URL:-http://localhost:8080/api}
+    depends_on:
+      - backend
+    ports:
+      - "${FRONTEND_PORT:-5173}:80"
+
+volumes:
+  pgdata:

@@ -1,0 +1,81 @@
+@import "tailwindcss";
+
+/* ───────── SEApp design tokens ─────────
+   Direction: Minimalism / Swiss — institutional navy, serif headings, dense but calm.
+   Tokens are the only place raw colors live; components use the semantic names. */
+@theme {
+  --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif;
+  --font-serif: "Crimson Text", Georgia, serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+
+  /* surfaces & text */
+  --color-canvas: #f6f8fb;
+  --color-surface: #ffffff;
+  --color-sunken: #eef2f7;
+  --color-line: #d5dce6;
+  --color-line-strong: #b4bfce;
+  --color-ink: #0f172a;
+  --color-ink-soft: #475569;      /* 7.5:1 on canvas */
+  --color-ink-faint: #64748b;     /* 4.8:1 on surface — meta text only */
+
+  /* brand */
+  --color-brand: #1e3a5f;
+  --color-brand-hover: #162c48;
+  --color-brand-soft: #e6edf6;
+  --color-link: #1d4ed8;
+  --color-focus: #2563eb;
+
+  /* semantic status (fg on bg pairs all ≥ 4.5:1) */
+  --color-ok: #166534;       --color-ok-bg: #dcfce7;
+  --color-warn: #8a4b08;     --color-warn-bg: #fef3c7;
+  --color-bad: #b91c1c;      --color-bad-bg: #fee2e2;
+  --color-info: #1e40af;     --color-info-bg: #dbeafe;
+  --color-neutral: #334155;  --color-neutral-bg: #e2e8f0;
+
+  /* provenance: who said it */
+  --color-src-user: #1e40af;       --color-src-user-bg: #dbeafe;
+  --color-src-paper: #0f5132;      --color-src-paper-bg: #d1fae5;
+  --color-src-ai: #5b21b6;         --color-src-ai-bg: #ede9fe;
+
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+  --shadow-pop: 0 8px 24px -6px rgb(15 23 42 / 0.18), 0 2px 6px rgb(15 23 42 / 0.08);
+  --ease-out: cubic-bezier(0.2, 0, 0, 1);
+}
+
+@layer base {
+  html { font-size: 16px; -webkit-text-size-adjust: 100%; }
+  body {
+    background: var(--color-canvas);
+    color: var(--color-ink);
+    font-family: var(--font-sans);
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+  }
+  h1, h2, h3 { font-family: var(--font-serif); font-weight: 700; letter-spacing: -0.005em; line-height: 1.25; }
+  h1 { font-size: 1.625rem; }
+  h2 { font-size: 1.25rem; }
+  h3 { font-size: 1.0625rem; }
+  a { color: var(--color-link); }
+  :focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; border-radius: 2px; }
+  button, [role="button"], summary, select, label[for] { cursor: pointer; }
+  button:disabled { cursor: not-allowed; }
+  ::selection { background: #bfdbfe; }
+}
+
+@layer utilities {
+  .eyebrow { font-size: 0.75rem; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--color-ink-faint); }
+  .tabular { font-variant-numeric: tabular-nums; }
+}
+
+@keyframes seapp-fade { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+@keyframes seapp-shimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }
+.anim-in { animation: seapp-fade 0.22s var(--ease-out) both; }
+.skeleton {
+  background: linear-gradient(90deg, var(--color-sunken) 25%, #f8fafc 50%, var(--color-sunken) 75%);
+  background-size: 200% 100%; animation: seapp-shimmer 1.6s linear infinite; border-radius: var(--radius-sm);
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.001ms !important; animation-iteration-count: 1 !important; transition-duration: 0.001ms !important; scroll-behavior: auto !important; }
+}

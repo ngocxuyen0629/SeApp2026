@@ -1,0 +1,26 @@
+spring:
+  datasource:
+    url: jdbc:h2:mem:seapp;MODE=PostgreSQL;DB_CLOSE_DELAY=-1
+    driver-class-name: org.h2.Driver
+    username: sa
+    password:
+  jpa:
+    hibernate:
+      ddl-auto: create-drop
+  flyway:
+    enabled: false
+seapp:
+  security:
+    jwt-secret: test-secret-test-secret-test-secret-test-secret
+    jwt-expiration-minutes: 5
+    allowed-origins: http://localhost:5173
+  ai:
+    base-url: http://localhost:0
+    timeout-seconds: 1
+  openalex:
+    base-url: http://localhost:0
+    mailto: ""
+    per-page: 5
+  workflow:
+    max-iterations: 2
+    max-searches-per-gap: 2
