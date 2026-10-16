@@ -1,0 +1,10 @@
+package com.seapp.enums;
+
+public enum JourneyStage {
+    IDEA_CLARIFICATION,
+    LITERATURE_DISCOVERY,
+    PAPER_ANALYSIS,
+    GAP_DISCOVERY,
+    GAP_VERIFICATION,
+    DIRECTION_SELECTION
+}
