@@ -11,9 +11,9 @@ spring:
   jpa:
     open-in-view: false
     hibernate:
-      ddl-auto: validate          # schema is owned by Flyway migrations
+      ddl-auto: validate # schema is owned by Flyway migrations
     properties:
-      hibernate.jdbc.time_zone: UTC
+      "[hibernate.jdbc.time_zone]": UTC
   flyway:
     enabled: true
     locations: classpath:db/migration
@@ -42,4 +42,4 @@ management:
 
 logging:
   level:
-    com.seapp: INFO
+    "[com.seapp]": INFO

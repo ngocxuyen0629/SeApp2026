@@ -1,0 +1,13 @@
+package com.seapp.enums;
+
+public enum GraphRelationshipType {
+    INVESTIGATES_PROBLEM,
+    USES_METHOD,
+    EVALUATES_DATASET,
+    SUPPORTS_GAP,
+    CONTRADICTS_FINDING,
+    SUGGESTS_QUESTION,
+    LEADS_TO_DIRECTION,
+    CITES_PAPER,
+    RELATED_TO
+}
