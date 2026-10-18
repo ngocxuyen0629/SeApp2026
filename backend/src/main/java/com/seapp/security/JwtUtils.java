@@ -15,11 +15,15 @@ import java.util.Date;
 @Component
 public class JwtUtils {
 
-    @Value("${jwt.secret}")
+    @Value("${seapp.security.jwt-secret}")
     private String jwtSecret;
 
-    @Value("${jwt.expiration}")
-    private long jwtExpirationMs;
+    @Value("${seapp.security.jwt-expiration-minutes}")
+    private long jwtExpirationMinutes;
+
+    private long jwtExpirationMs() {
+        return jwtExpirationMinutes * 60_000L;
+    }
 
     private SecretKey getSigningKey() {
         byte[] keyBytes = Decoders.BASE64.decode(jwtSecret);
@@ -29,7 +33,7 @@ public class JwtUtils {
     // 1. Tạo JWT Token từ User
     public String generateToken(User user) {
         Date now = new Date();
-        Date expiryDate = new Date(now.getTime() + jwtExpirationMs);
+        Date expiryDate = new Date(now.getTime() + jwtExpirationMs());
 
         return Jwts.builder()
                 .subject(user.getEmail())
