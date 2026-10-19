@@ -3,6 +3,7 @@ package com.seapp.service;
 import com.seapp.client.AiScholarClient;
 import com.seapp.dto.LiteratureSearchRequest;
 import com.seapp.dto.LiteratureSearchResponse;
+import com.seapp.dto.LiteratureSearchSummary;
 import com.seapp.dto.PaperMetadata;
 import com.seapp.dto.SearchResultItem;
 import com.seapp.entity.LiteratureSearch;
@@ -126,8 +127,26 @@ public class LiteratureSearchService {
     }
 
     @Transactional(readOnly = true)
-    public List<LiteratureSearch> listByProject(UUID projectId) {
-        return searchRepository.findByProjectIdOrderByCreatedAtDesc(projectId);
+    public List<LiteratureSearchSummary> listByProject(UUID projectId) {
+        return searchRepository.findByProjectIdOrderByCreatedAtDesc(projectId).stream()
+                .map(this::toSummary)
+                .toList();
+    }
+
+    private LiteratureSearchSummary toSummary(LiteratureSearch search) {
+        return new LiteratureSearchSummary(
+                search.getId(),
+                search.getProject().getId(),
+                search.getProblemProfile() == null ? null : search.getProblemProfile().getId(),
+                search.getProvider(),
+                search.getQueryText(),
+                search.getStatus(),
+                search.getResultCount(),
+                search.getErrorMessage(),
+                search.getStartedAt(),
+                search.getCompletedAt(),
+                search.getCreatedAt()
+        );
     }
 
     @Transactional(readOnly = true)

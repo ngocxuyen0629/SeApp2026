@@ -3,6 +3,7 @@ package com.seapp.controller;
 import com.seapp.dto.ApiResponse;
 import com.seapp.dto.LiteratureSearchRequest;
 import com.seapp.dto.LiteratureSearchResponse;
+import com.seapp.dto.LiteratureSearchSummary;
 import com.seapp.service.LiteratureSearchService;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -35,7 +36,7 @@ public class LiteratureSearchController {
     }
 
     @GetMapping
-    public ResponseEntity<ApiResponse<List<com.seapp.entity.LiteratureSearch>>> list(@PathVariable UUID projectId) {
+    public ResponseEntity<ApiResponse<List<LiteratureSearchSummary>>> list(@PathVariable UUID projectId) {
         return ApiResponse.success(service.listByProject(projectId));
     }
 }
