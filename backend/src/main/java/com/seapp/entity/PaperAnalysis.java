@@ -4,6 +4,8 @@ import com.seapp.enums.AnalysisScope;
 import com.seapp.enums.ExtractionStatus;
 import com.seapp.enums.ReviewStatus;
 import jakarta.persistence.*;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 import lombok.*;
 import org.hibernate.annotations.UuidGenerator;
 
@@ -51,6 +53,7 @@ public class PaperAnalysis {
     @Column(name = "dataset_or_sample", columnDefinition = "TEXT")
     private String datasetOrSample;
 
+    @JdbcTypeCode(SqlTypes.JSON)
     @Column(name = "evaluation_metrics", columnDefinition = "jsonb")
     private String evaluationMetrics;
 
@@ -63,6 +66,7 @@ public class PaperAnalysis {
     @Column(name = "future_work", columnDefinition = "TEXT")
     private String futureWork;
 
+    @JdbcTypeCode(SqlTypes.JSON)
     @Column(name = "matrix_data", columnDefinition = "jsonb")
     private String matrixData;
 

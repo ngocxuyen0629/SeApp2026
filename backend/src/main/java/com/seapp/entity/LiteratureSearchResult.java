@@ -2,6 +2,8 @@ package com.seapp.entity;
 
 import jakarta.persistence.*;
 import lombok.*;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 
 import java.io.Serializable;
 import java.math.BigDecimal;
@@ -36,6 +38,7 @@ public class LiteratureSearchResult {
     @Column(name = "rank_position")
     private Integer rankPosition;
 
+    @JdbcTypeCode(SqlTypes.JSON)
     @Column(name = "raw_result", columnDefinition = "jsonb")
     private String rawResult;
 

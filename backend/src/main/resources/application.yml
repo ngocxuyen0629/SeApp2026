@@ -26,10 +26,6 @@ seapp:
   ai:
     base-url: ${AI_SERVICE_URL:http://localhost:8000}
     timeout-seconds: ${AI_SERVICE_TIMEOUT_SECONDS:120}
-  openalex:
-    base-url: ${OPENALEX_BASE_URL:https://api.openalex.org}
-    mailto: ${OPENALEX_MAILTO:}
-    per-page: 25
   workflow:
     max-iterations: ${WORKFLOW_MAX_ITERATIONS:3}
     max-searches-per-gap: ${WORKFLOW_MAX_SEARCHES_PER_GAP:5}

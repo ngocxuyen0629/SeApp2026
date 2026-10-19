@@ -4,6 +4,8 @@ import com.seapp.enums.GapOrigin;
 import com.seapp.enums.GapType;
 import com.seapp.enums.GapVerificationStatus;
 import jakarta.persistence.*;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 import lombok.*;
 import org.hibernate.annotations.UuidGenerator;
 
@@ -48,12 +50,15 @@ public class ResearchGap {
     @Column(name = "reasoning_summary", columnDefinition = "TEXT")
     private String reasoningSummary;
 
+    @JdbcTypeCode(SqlTypes.JSON)
     @Column(name = "novelty_assessment", columnDefinition = "jsonb")
     private String noveltyAssessment;
 
+    @JdbcTypeCode(SqlTypes.JSON)
     @Column(name = "feasibility_assessment", columnDefinition = "jsonb")
     private String feasibilityAssessment;
 
+    @JdbcTypeCode(SqlTypes.JSON)
     @Column(name = "impact_assessment", columnDefinition = "jsonb")
     private String impactAssessment;
 

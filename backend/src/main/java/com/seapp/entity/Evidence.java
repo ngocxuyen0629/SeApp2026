@@ -4,6 +4,8 @@ import com.seapp.enums.EvidenceOrigin;
 import com.seapp.enums.EvidenceType;
 import com.seapp.enums.EvidenceVerificationStatus;
 import jakarta.persistence.*;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 import lombok.*;
 import org.hibernate.annotations.UuidGenerator;
 
@@ -44,6 +46,7 @@ public class Evidence {
     @Column(name = "evidence_text", nullable = false, columnDefinition = "TEXT")
     private String evidenceText;
 
+    @JdbcTypeCode(SqlTypes.JSON)
     @Column(name = "source_location", columnDefinition = "jsonb")
     private String sourceLocation;
 

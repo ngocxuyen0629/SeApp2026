@@ -2,6 +2,8 @@ package com.seapp.entity;
 
 import com.seapp.enums.DirectionStatus;
 import jakarta.persistence.*;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 import lombok.*;
 import org.hibernate.annotations.UuidGenerator;
 
@@ -45,6 +47,7 @@ public class ResearchDirection {
     @Column(name = "proposed_method", columnDefinition = "TEXT")
     private String proposedMethod;
 
+    @JdbcTypeCode(SqlTypes.JSON)
     @Column(name = "required_data_resources", columnDefinition = "jsonb")
     private String requiredDataResources;
 
@@ -72,6 +75,7 @@ public class ResearchDirection {
     @Column(name = "total_score", precision = 5, scale = 2)
     private BigDecimal totalScore;
 
+    @JdbcTypeCode(SqlTypes.JSON)
     @Column(name = "score_method", columnDefinition = "jsonb")
     private String scoreMethod;
 

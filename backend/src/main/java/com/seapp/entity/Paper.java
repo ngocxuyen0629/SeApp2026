@@ -2,7 +2,9 @@ package com.seapp.entity;
 
 import jakarta.persistence.*;
 import lombok.*;
+import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.annotations.UuidGenerator;
+import org.hibernate.type.SqlTypes;
 
 import java.time.Instant;
 import java.util.UUID;
@@ -48,10 +50,12 @@ public class Paper {
     private String externalId;
 
     // Stored as JSONB - list of author objects
+    @JdbcTypeCode(SqlTypes.JSON)
     @Column(name = "authors", columnDefinition = "jsonb")
     private String authors;
 
     // Flexible metadata map as JSONB
+    @JdbcTypeCode(SqlTypes.JSON)
     @Column(name = "metadata", columnDefinition = "jsonb")
     private String metadata;
 

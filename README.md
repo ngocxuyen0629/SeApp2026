@@ -10,7 +10,7 @@ Nền tảng hỗ trợ khám phá nghiên cứu: từ một vấn đề nghiên
 |---|---|---|---|
 | Frontend | React 19, TypeScript, Vite, Tailwind CSS 4 | `frontend/` | Hiện mới có khung và dữ liệu mock |
 | Backend | Java 21, Spring Boot 3.3, JPA, Spring Security (JWT), Flyway | `backend/` | REST API, cổng 8080 |
-| AI service | FastAPI (Python) | `ai/` | Được tham chiếu trong `docker-compose.yml` nhưng **chưa có trong repo** |
+| AI service | FastAPI (Python) | `ai/` | Tích hợp nguồn học thuật (OpenAlex, Semantic Scholar) + xử lý LLM ở các module sau |
 | CSDL | PostgreSQL 16 + pgvector | — | Chạy qua Docker Compose |
 
 Nguồn dữ liệu học thuật: [OpenAlex](https://openalex.org) (tuỳ chọn Semantic Scholar).
@@ -38,7 +38,7 @@ Sau khi chạy:
 - Backend: http://localhost:8080 (health: `/actuator/health`)
 - AI service: http://localhost:8000
 
-> `docker compose` sẽ lỗi ở service `ai` cho tới khi thư mục `ai/` được thêm vào. Có thể chạy riêng `postgres`, `backend`, `frontend` trong lúc đó.
+> Backend gọi AI service qua `AI_SERVICE_URL` (mặc định `http://localhost:8000`). AI service sở hữu việc gọi OpenAlex/Semantic Scholar; backend vẫn chịu trách nhiệm persist, auth và orchestration.
 
 ## Chạy trong môi trường phát triển
 
@@ -46,7 +46,12 @@ Sau khi chạy:
 # CSDL
 docker compose up -d postgres
 
-# Backend
+# AI service (port 8000)
+cd ai
+pip install -r requirements.txt
+python -m uvicorn app.main:app --reload
+
+# Backend (port 8080)
 cd backend
 mvn spring-boot:run
 
