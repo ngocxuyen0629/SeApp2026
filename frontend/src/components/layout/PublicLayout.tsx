@@ -1,6 +1,6 @@
+import { Logo } from '../Logo'
 import { Link, Outlet, useLocation } from 'react-router-dom'
 import clsx from 'clsx'
-import { FlaskConical } from 'lucide-react'
 import { useAuth } from '@/store/auth'
 import { HERO_BG } from '@/components/hero/constants'
 
@@ -25,7 +25,7 @@ export function PublicLayout() {
         style={landing ? { background: HERO_BG } : undefined}>
         <div className="mx-auto flex h-14 max-w-6xl items-center gap-3 px-4">
           <Link to="/" className={clsx('flex items-center gap-2 rounded-md font-semibold no-underline', landing ? 'text-white' : 'text-ink')}>
-            <span className="flex size-8 items-center justify-center rounded-md bg-brand text-white"><FlaskConical aria-hidden size={17} /></span>
+            <Logo />
             <span className="font-serif text-lg">SEApp</span>
           </Link>
           {landing && (

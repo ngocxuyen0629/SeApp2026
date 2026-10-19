@@ -26,6 +26,12 @@ public class GlobalExceptionHandler {
         return ApiResponse.error(HttpStatus.NOT_FOUND, ex.getMessage(), "NOT_FOUND");
     }
 
+    // 1a. Email đã tồn tại (409 Conflict)
+    @ExceptionHandler(DuplicateEmailException.class)
+    public ResponseEntity<ApiResponse<Object>> handleDuplicateEmail(DuplicateEmailException ex) {
+        return ApiResponse.error(HttpStatus.CONFLICT, ex.getMessage(), "EMAIL_TAKEN");
+    }
+
     // 1b. AI service không phản hồi / trả lỗi (502 Bad Gateway)
     @ExceptionHandler(AiServiceException.class)
     public ResponseEntity<ApiResponse<Object>> handleAiService(AiServiceException ex) {
