@@ -1,66 +1,80 @@
 /**
- * DEMO AUTH — no server involved. The backend has JWT config but no login endpoint yet,
- * so a session is just a name + email in localStorage. Replace `signIn` / `signOut` with
- * real API calls (and keep the `useAuth` shape) when the endpoint exists.
+ * Auth against the backend (`/api/auth/*`). The session is the JWT plus the user's name and
+ * email, kept in localStorage. `signIn` / `register` resolve to an error message (or null on
+ * success) so forms can show it; they never throw.
  */
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { authRequest, ApiError } from '@/api/http'
 
 export interface User { name: string; email: string }
 
-const KEY = 'seapp.demo-session'
-const LATENCY_MS = 600
+interface Session extends User { token: string }
 
-function read(): User | null {
+interface AuthPayload { accessToken: string; user: { email: string; displayName: string | null } }
+
+const KEY = 'seapp.session'
+
+function read(): Session | null {
   try {
     const raw = localStorage.getItem(KEY)
     const v = raw && JSON.parse(raw)
-    return v && typeof v.email === 'string' && typeof v.name === 'string' ? { name: v.name, email: v.email } : null
+    return v && typeof v.token === 'string' && typeof v.email === 'string' && typeof v.name === 'string'
+      ? { token: v.token, email: v.email, name: v.name } : null
   } catch { return null }
 }
 
-function write(user: User | null) {
+function write(session: Session | null) {
   try {
-    if (user) localStorage.setItem(KEY, JSON.stringify(user))
+    if (session) localStorage.setItem(KEY, JSON.stringify(session))
     else localStorage.removeItem(KEY)
   } catch { /* storage blocked: the session then lasts until the page reloads */ }
 }
 
+/** Current JWT for API calls, or null when signed out. */
+export const getToken = (): string | null => read()?.token ?? null
+
 export const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/
 export const MIN_PASSWORD = 6
 
-export function nameFromEmail(email: string): string {
-  const local = email.split('@')[0].replace(/[._-]+/g, ' ').trim()
-  return local ? local.replace(/\b\w/g, (c) => c.toUpperCase()) : 'Researcher'
-}
-
 interface AuthApi {
   user: User | null
-  signIn: (email: string, password: string) => Promise<void>
+  signIn: (email: string, password: string) => Promise<string | null>
+  register: (name: string, email: string, password: string) => Promise<string | null>
   signOut: () => void
 }
 
 const Ctx = createContext<AuthApi | null>(null)
 
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const [user, setUser] = useState<User | null>(read)
+  const [session, setSession] = useState<Session | null>(read)
 
   // Signing out in one tab signs out the others.
   useEffect(() => {
-    const onStorage = (e: StorageEvent) => { if (e.key === KEY || e.key === null) setUser(read()) }
+    const onStorage = (e: StorageEvent) => { if (e.key === KEY || e.key === null) setSession(read()) }
     window.addEventListener('storage', onStorage)
     return () => window.removeEventListener('storage', onStorage)
   }, [])
 
-  const signIn = useCallback<AuthApi['signIn']>(async (email) => {
-    await new Promise((r) => setTimeout(r, LATENCY_MS))
-    const next = { email: email.trim(), name: nameFromEmail(email) }
-    write(next)
-    setUser(next)
+  const start = useCallback(async (path: string, body: object): Promise<string | null> => {
+    try {
+      const res = await authRequest<AuthPayload>(path, body)
+      const next = { token: res.accessToken, email: res.user.email, name: res.user.displayName ?? res.user.email }
+      write(next)
+      setSession(next)
+      return null
+    } catch (e) {
+      return e instanceof ApiError ? e.message : 'Something went wrong. Please try again.'
+    }
   }, [])
 
-  const signOut = useCallback(() => { write(null); setUser(null) }, [])
+  const signIn = useCallback<AuthApi['signIn']>(
+    (email, password) => start('/auth/login', { email: email.trim(), password }), [start])
+  const register = useCallback<AuthApi['register']>(
+    (name, email, password) => start('/auth/register', { displayName: name.trim(), email: email.trim(), password }), [start])
+  const signOut = useCallback(() => { write(null); setSession(null) }, [])
 
-  const api = useMemo(() => ({ user, signIn, signOut }), [user, signIn, signOut])
+  const user = useMemo<User | null>(() => session && { name: session.name, email: session.email }, [session])
+  const api = useMemo(() => ({ user, signIn, register, signOut }), [user, signIn, register, signOut])
   return <Ctx.Provider value={api}>{children}</Ctx.Provider>
 }
 

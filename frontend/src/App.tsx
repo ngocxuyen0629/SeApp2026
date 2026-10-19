@@ -10,6 +10,7 @@ import { ProjectLayout } from '@/components/layout/ProjectLayout'
 import { ScrollToTop } from '@/components/layout/ScrollToTop'
 import { LandingPage } from '@/features/landing/LandingPage'
 import { LoginPage } from '@/features/auth/LoginPage'
+import { RegisterPage } from '@/features/auth/RegisterPage'
 import { ProjectsPage } from '@/features/projects/ProjectsPage'
 import { OverviewPage } from '@/features/projects/OverviewPage'
 import { ClarifyPage } from '@/features/clarification/ClarifyPage'
@@ -28,6 +29,7 @@ export default function App() {
           <Routes>
             {/* Public: landing page and sign-in */}
             <Route path="login" element={<LoginPage />} />
+            <Route path="register" element={<RegisterPage />} />
             <Route element={<PublicLayout />}>
               <Route index element={<LandingPage />} />
               <Route path="*" element={<NotFound />} />
