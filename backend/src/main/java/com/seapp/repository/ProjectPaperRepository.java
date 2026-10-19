@@ -1,0 +1,18 @@
+package com.seapp.repository;
+
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
+
+import com.seapp.entity.ProjectPaper;
+
+public interface ProjectPaperRepository extends JpaRepository<ProjectPaper, UUID> {
+    Optional<ProjectPaper> findByProjectIdAndPaperId(UUID projectId, UUID paperId);
+
+    @Query("select pp from ProjectPaper pp join fetch pp.paper where pp.project.id = :projectId order by pp.addedAt desc")
+    List<ProjectPaper> findAllByProject(@Param("projectId") UUID projectId);
+}

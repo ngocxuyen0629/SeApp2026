@@ -1,0 +1,83 @@
+package com.seapp.entity;
+
+import com.seapp.enums.GapOrigin;
+import com.seapp.enums.GapType;
+import com.seapp.enums.GapVerificationStatus;
+import jakarta.persistence.*;
+import lombok.*;
+import org.hibernate.annotations.UuidGenerator;
+
+import java.time.Instant;
+import java.util.UUID;
+
+@Entity
+@Table(name = "research_gaps")
+@Getter @Setter @NoArgsConstructor @AllArgsConstructor @Builder
+public class ResearchGap {
+
+    @Id
+    @UuidGenerator
+    @Column(name = "id", updatable = false, nullable = false)
+    private UUID id;
+
+    @ManyToOne(fetch = FetchType.LAZY, optional = false)
+    @JoinColumn(name = "project_id", nullable = false)
+    private ResearchProject project;
+
+    @Column(name = "title", nullable = false, length = 500)
+    private String title;
+
+    @Column(name = "description", nullable = false, columnDefinition = "TEXT")
+    private String description;
+
+    @Builder.Default
+    @Enumerated(EnumType.STRING)
+    @Column(name = "gap_type", nullable = false, length = 25)
+    private GapType gapType = GapType.OTHER;
+
+    @Builder.Default
+    @Enumerated(EnumType.STRING)
+    @Column(name = "claim_origin", nullable = false, length = 25)
+    private GapOrigin claimOrigin = GapOrigin.POTENTIAL_GAP;
+
+    @Builder.Default
+    @Enumerated(EnumType.STRING)
+    @Column(name = "verification_status", nullable = false, length = 25)
+    private GapVerificationStatus verificationStatus = GapVerificationStatus.PROPOSED;
+
+    @Column(name = "reasoning_summary", columnDefinition = "TEXT")
+    private String reasoningSummary;
+
+    @Column(name = "novelty_assessment", columnDefinition = "jsonb")
+    private String noveltyAssessment;
+
+    @Column(name = "feasibility_assessment", columnDefinition = "jsonb")
+    private String feasibilityAssessment;
+
+    @Column(name = "impact_assessment", columnDefinition = "jsonb")
+    private String impactAssessment;
+
+    @Column(name = "known_limitations", columnDefinition = "TEXT")
+    private String knownLimitations;
+
+    @Column(name = "reviewed_at")
+    private Instant reviewedAt;
+
+    @Column(name = "created_at", nullable = false, updatable = false)
+    private Instant createdAt;
+
+    @Column(name = "updated_at")
+    private Instant updatedAt;
+
+    @PrePersist
+    protected void onCreate() {
+        if (this.createdAt == null) {
+            this.createdAt = Instant.now();
+        }
+    }
+
+    @PreUpdate
+    protected void onUpdate() {
+        this.updatedAt = Instant.now();
+    }
+}
