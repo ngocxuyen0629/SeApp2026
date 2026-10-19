@@ -6,6 +6,8 @@ import com.seapp.enums.ReviewStatus;
 import jakarta.persistence.*;
 import lombok.*;
 import org.hibernate.annotations.UuidGenerator;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -51,6 +53,7 @@ public class PaperAnalysis {
     @Column(name = "dataset_or_sample", columnDefinition = "TEXT")
     private String datasetOrSample;
 
+    @JdbcTypeCode(SqlTypes.JSON)
     @Column(name = "evaluation_metrics", columnDefinition = "jsonb")
     private String evaluationMetrics;
 
@@ -63,20 +66,24 @@ public class PaperAnalysis {
     @Column(name = "future_work", columnDefinition = "TEXT")
     private String futureWork;
 
+    @JdbcTypeCode(SqlTypes.JSON)
     @Column(name = "matrix_data", columnDefinition = "jsonb")
     private String matrixData;
 
     @Builder.Default
+    @JdbcTypeCode(SqlTypes.NAMED_ENUM)
     @Enumerated(EnumType.STRING)
     @Column(name = "extraction_status", nullable = false, length = 20)
     private ExtractionStatus extractionStatus = ExtractionStatus.PENDING;
 
     @Builder.Default
+    @JdbcTypeCode(SqlTypes.NAMED_ENUM)
     @Enumerated(EnumType.STRING)
     @Column(name = "review_status", nullable = false, length = 20)
     private ReviewStatus reviewStatus = ReviewStatus.PENDING;
 
     @Builder.Default
+    @JdbcTypeCode(SqlTypes.NAMED_ENUM)
     @Enumerated(EnumType.STRING)
     @Column(name = "analysis_scope", nullable = false, length = 20)
     private AnalysisScope analysisScope = AnalysisScope.ABSTRACT;

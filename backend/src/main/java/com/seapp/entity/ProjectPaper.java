@@ -5,6 +5,8 @@ import com.seapp.enums.RelevanceStatus;
 import jakarta.persistence.*;
 import lombok.*;
 import org.hibernate.annotations.UuidGenerator;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -32,11 +34,13 @@ public class ProjectPaper {
     private Paper paper;
 
     @Builder.Default
+    @JdbcTypeCode(SqlTypes.NAMED_ENUM)
     @Enumerated(EnumType.STRING)
     @Column(name = "relevance_status", nullable = false, length = 20)
     private RelevanceStatus relevanceStatus = RelevanceStatus.UNREVIEWED;
 
     @Builder.Default
+    @JdbcTypeCode(SqlTypes.NAMED_ENUM)
     @Enumerated(EnumType.STRING)
     @Column(name = "reading_status", nullable = false, length = 20)
     private ReadingStatus readingStatus = ReadingStatus.UNREAD;

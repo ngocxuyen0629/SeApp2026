@@ -4,26 +4,102 @@ Nền tảng hỗ trợ khám phá nghiên cứu: từ một vấn đề nghiên
 
 > Trạng thái: **giai đoạn khởi tạo** (v0.1.0). Đã có khung dự án, schema CSDL và cấu hình bảo mật; các tính năng chính chưa được cài đặt.
 
+## Mục lục
+
+- [Kiến trúc](#kiến-trúc)
+- [Tech stack và phiên bản](#tech-stack-và-phiên-bản)
+- [Mô hình dữ liệu](#mô-hình-dữ-liệu)
+- [Yêu cầu](#yêu-cầu)
+- [Bắt đầu nhanh](#bắt-đầu-nhanh)
+- [Chạy trong môi trường phát triển](#chạy-trong-môi-trường-phát-triển)
+- [Cấu hình](#cấu-hình)
+- [Cấu trúc thư mục](#cấu-trúc-thư-mục)
+- [Quy ước Git và commit](#quy-ước-git-và-commit)
+- [Lộ trình](#lộ-trình)
+
 ## Kiến trúc
 
-| Thành phần | Công nghệ | Thư mục | Ghi chú |
+```
+┌──────────────┐  REST/JSON   ┌──────────────┐   HTTP    ┌──────────────┐
+│  Frontend    │ ───────────▶ │   Backend    │ ────────▶ │  AI service  │
+│  React + Vite│   (JWT)      │  Spring Boot │           │   FastAPI    │
+└──────────────┘              └──────┬───────┘           └──────┬───────┘
+                                     │ JPA / Flyway             │ LLM API
+                              ┌──────▼───────┐           ┌──────▼───────┐
+                              │ PostgreSQL 16│           │  Anthropic   │
+                              │  + pgvector  │           └──────────────┘
+                              └──────────────┘
+```
+
+| Thành phần | Thư mục | Cổng | Ghi chú |
 |---|---|---|---|
-| Frontend | React 19, TypeScript, Vite, Tailwind CSS 4 | `frontend/` | Hiện mới có khung và dữ liệu mock |
-| Backend | Java 21, Spring Boot 3.3, JPA, Spring Security (JWT), Flyway | `backend/` | REST API, cổng 8080 |
-| AI service | FastAPI (Python) | `ai/` | Được tham chiếu trong `docker-compose.yml` nhưng **chưa có trong repo** |
-| CSDL | PostgreSQL 16 + pgvector | — | Chạy qua Docker Compose |
+| Frontend | `frontend/` | 5173 | Hiện mới có khung và dữ liệu mock |
+| Backend | `backend/` | 8080 | REST API, xác thực JWT, health tại `/actuator/health` |
+| AI service | `ai/` | 8000 | Được tham chiếu trong `docker-compose.yml` nhưng **chưa có nội dung** (thư mục rỗng) |
+| CSDL | — | 5432 | Chạy qua Docker Compose |
 
 Nguồn dữ liệu học thuật: [OpenAlex](https://openalex.org) (tuỳ chọn Semantic Scholar).
 
+## Tech stack và phiên bản
+
+### Frontend (`frontend/package.json`)
+
+| Công nghệ | Phiên bản | Vai trò |
+|---|---|---|
+| React / React DOM | ^19.3.0 | UI |
+| TypeScript | ^7.0.2 | Ngôn ngữ, kiểm tra kiểu |
+| Vite | ^8.3.4 | Dev server và bundler |
+| @vitejs/plugin-react | ^6.1.2 | Plugin React cho Vite |
+| Tailwind CSS + @tailwindcss/vite | ^4.3.3 | Styling |
+| React Router DOM | ^7.18.4 | Định tuyến |
+| lucide-react | ^1.56.0 | Bộ icon |
+| clsx | ^2.1.1 | Ghép class có điều kiện |
+| Node.js | 22 LTS trở lên (phát triển trên 24.11) | Runtime cho build |
+
+Phiên bản chính xác được khoá trong `frontend/package-lock.json`.
+
+### Backend (`backend/pom.xml`)
+
+| Công nghệ | Phiên bản | Vai trò |
+|---|---|---|
+| Java (Temurin) | 21 | Runtime / ngôn ngữ |
+| Spring Boot | 3.3.5 | Framework (web, data-jpa, security, validation, actuator) |
+| Hibernate / Spring Security | theo BOM của Spring Boot 3.3.5 | ORM / bảo mật |
+| Flyway (`flyway-core`, `flyway-database-postgresql`) | theo BOM | Migration CSDL |
+| PostgreSQL JDBC driver | theo BOM | Kết nối CSDL |
+| jjwt (`api`, `impl`, `jackson`) | 0.12.6 | Phát hành và xác thực JWT |
+| springdoc-openapi-starter-webmvc-ui | 2.6.0 | Swagger UI / OpenAPI |
+| Lombok | theo BOM | Giảm boilerplate |
+| H2 (test) | theo BOM | CSDL cho kiểm thử |
+| Maven | 3.9 | Build (image `maven:3.9-eclipse-temurin-21`) |
+
+### Hạ tầng và AI
+
+| Công nghệ | Phiên bản | Ghi chú |
+|---|---|---|
+| PostgreSQL + pgvector | 16 (`pgvector/pgvector:pg16`) | Lưu dữ liệu và vector embedding |
+| Docker Compose | v2 | Điều phối các service |
+| AI service | FastAPI (Python) | Chưa triển khai, phiên bản sẽ ghi khi thêm `ai/requirements.txt` |
+| LLM | Cấu hình bằng `LLM_PROVIDER`, `LLM_MODEL` | Mặc định dùng Anthropic API |
+
 ## Mô hình dữ liệu
 
-Schema được quản lý bằng Flyway (`backend/src/main/resources/db/migration/V1__init_schema.sql`), gồm các bảng chính:
-`users`, `research_project`, `problem_profile`, `paper`, `project_paper`, `paper_analysis`, `evidence`, `research_gap`, `gap_evidence`, `research_direction`, `agent_run`, `agent_step_log`.
+Schema được quản lý bằng Flyway (`backend/src/main/resources/db/migration/V1__init_schema.sql`), gồm các bảng:
+
+| Nhóm | Bảng |
+|---|---|
+| Người dùng và dự án | `users`, `research_project`, `problem_profile` |
+| Bài báo | `paper`, `project_paper`, `paper_analysis` |
+| Bằng chứng và khoảng trống | `evidence`, `research_gap`, `gap_evidence` |
+| Hướng nghiên cứu | `research_direction` |
+| Theo dõi agent | `agent_run`, `agent_step_log` |
+
+Không sửa file migration đã áp dụng; mọi thay đổi schema thêm bằng file mới (`V2__...sql`, `V3__...sql`).
 
 ## Yêu cầu
 
-- Docker và Docker Compose
-- Để chạy riêng lẻ: JDK 21, Maven, Node.js (kèm npm)
+- Chạy bằng Docker: Docker và Docker Compose v2
+- Chạy riêng lẻ: JDK 21, Maven 3.9+, Node.js 22+ (kèm npm)
 
 ## Bắt đầu nhanh
 
@@ -38,7 +114,7 @@ Sau khi chạy:
 - Backend: http://localhost:8080 (health: `/actuator/health`)
 - AI service: http://localhost:8000
 
-> `docker compose` sẽ lỗi ở service `ai` cho tới khi thư mục `ai/` được thêm vào. Có thể chạy riêng `postgres`, `backend`, `frontend` trong lúc đó.
+> Hiện tại `docker compose up` sẽ lỗi ở service `ai` (chưa có Dockerfile) và `frontend` (chưa có `frontend/Dockerfile`). Trong lúc đó hãy chạy `postgres` và `backend` bằng Docker, còn frontend chạy bằng `npm run dev`.
 
 ## Chạy trong môi trường phát triển
 
@@ -56,8 +132,14 @@ npm install
 npm run dev
 ```
 
-Các lệnh khác của frontend: `npm run build`, `npm run typecheck`, `npm run preview`.
-Kiểm thử backend: `mvn test` (trong `backend/`).
+| Lệnh | Thư mục | Mục đích |
+|---|---|---|
+| `npm run dev` | `frontend/` | Dev server |
+| `npm run build` | `frontend/` | Kiểm tra kiểu và build production |
+| `npm run typecheck` | `frontend/` | Chỉ kiểm tra kiểu |
+| `npm run preview` | `frontend/` | Xem bản build |
+| `mvn test` | `backend/` | Chạy kiểm thử (dùng H2) |
+| `mvn -DskipTests package` | `backend/` | Đóng gói JAR |
 
 ## Cấu hình
 
@@ -76,8 +158,106 @@ Khoá API của LLM chỉ nằm phía server (AI service), không đưa vào fro
 
 ```
 SEApp/
-├── backend/            # Spring Boot (com.seapp: common, config, security, ...)
-├── frontend/           # React + Vite (features/, components/, api/, types/)
+├── backend/                     # Spring Boot (package com.seapp)
+│   ├── src/main/java/com/seapp/
+│   │   ├── common/              # ApiException, Enums, GlobalExceptionHandler
+│   │   ├── config/              # SecurityConfig, SeAppProperties
+│   │   └── security/            # JwtService, JwtAuthFilter, CurrentUser
+│   ├── src/main/resources/
+│   │   ├── application.yml
+│   │   └── db/migration/        # Flyway migrations
+│   ├── src/test/
+│   └── Dockerfile
+├── frontend/                    # React + Vite
+│   └── src/
+│       ├── api/                 # Gọi API, dữ liệu mock
+│       ├── components/          # common, layout, evidence, gaps, journey, matrix
+│       ├── features/            # auth, clarification, directions, gaps, map, matrix, papers, projects
+│       ├── styles/
+│       └── types/
+├── ai/                          # AI service (FastAPI) — chưa có nội dung
+├── docs/                        # Tài liệu
 ├── docker-compose.yml
 └── .env.example
 ```
+
+## Quy ước Git và commit
+
+### Nhánh
+
+| Nhánh | Mục đích |
+|---|---|
+| `main` | Ổn định, mỗi lần merge là một mốc phát hành |
+| `develop` | Nhánh tích hợp, nhận code từ các nhánh tính năng |
+| `feature/<scope>-<mô-tả>` | Tính năng mới, tách từ `develop` |
+| `fix/<scope>-<mô-tả>` | Sửa lỗi |
+| `hotfix/<mô-tả>` | Sửa khẩn trên `main`, sau đó merge ngược về `develop` |
+
+Ví dụ: `feature/backend-auth-api`, `fix/frontend-matrix-scroll`.
+
+### Định dạng commit
+
+Dự án dùng [Conventional Commits](https://www.conventionalcommits.org/):
+
+```
+<type>(<scope>): <mô tả ngắn, thể mệnh lệnh, không chấm cuối>
+
+[body: giải thích vì sao và thay đổi gì, tuỳ chọn]
+
+[footer: BREAKING CHANGE, Closes #<issue>, tuỳ chọn]
+```
+
+**type**
+
+| Type | Dùng khi |
+|---|---|
+| `feat` | Thêm tính năng |
+| `fix` | Sửa lỗi |
+| `docs` | Chỉ đổi tài liệu |
+| `style` | Định dạng, không đổi logic |
+| `refactor` | Tái cấu trúc, không đổi hành vi |
+| `perf` | Cải thiện hiệu năng |
+| `test` | Thêm hoặc sửa test |
+| `build` | Build, dependency, Dockerfile |
+| `ci` | Cấu hình CI |
+| `chore` | Việc vặt khác (không đụng code chạy) |
+| `revert` | Hoàn tác commit trước |
+
+**scope** (tuỳ chọn): `backend`, `frontend`, `ai`, `db`, `docker`, `docs`, hoặc tên module như `auth`, `papers`, `gaps`, `matrix`.
+
+**Ví dụ**
+
+```
+feat(auth): add login and register endpoints
+fix(matrix): correct column order when sorting by year
+feat(db): add V2 migration for paper embeddings
+build(frontend): bump vite to 8.3.4
+docs: add commit convention to README
+refactor(security)!: move JWT parsing out of filter
+
+BREAKING CHANGE: JwtService.parse now throws ApiException
+```
+
+**Quy tắc**
+
+- Mỗi commit làm một việc, build và test vẫn qua.
+- Dòng tiêu đề tối đa khoảng 72 ký tự.
+- Không commit `.env`, khoá API, `node_modules/`, `target/`, `dist/`.
+- Thay đổi schema luôn đi kèm file migration Flyway mới.
+
+### Pull request
+
+1. Tách nhánh từ `develop`, commit theo quy ước trên.
+2. Chạy `mvn test` (nếu đổi backend) và `npm run build` (nếu đổi frontend) trước khi mở PR.
+3. Mở PR vào `develop`, mô tả rõ thay đổi và cách kiểm tra.
+4. Cần ít nhất một người review; ưu tiên squash merge để lịch sử gọn.
+
+## Lộ trình
+
+- [x] Khung dự án, schema CSDL, cấu hình bảo mật JWT
+- [ ] API xác thực và quản lý dự án nghiên cứu
+- [ ] AI service (FastAPI) và tích hợp LLM
+- [ ] Tìm kiếm bài báo qua OpenAlex, trích xuất bằng chứng
+- [ ] Ma trận so sánh, phát hiện research gap, đề xuất hướng nghiên cứu
+- [ ] Frontend kết nối API thật (thay dữ liệu mock)
+- [ ] Dockerfile cho frontend và ai

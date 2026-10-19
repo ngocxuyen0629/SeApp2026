@@ -6,6 +6,8 @@ import com.seapp.enums.EvidenceVerificationStatus;
 import jakarta.persistence.*;
 import lombok.*;
 import org.hibernate.annotations.UuidGenerator;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -44,20 +46,24 @@ public class Evidence {
     @Column(name = "evidence_text", nullable = false, columnDefinition = "TEXT")
     private String evidenceText;
 
+    @JdbcTypeCode(SqlTypes.JSON)
     @Column(name = "source_location", columnDefinition = "jsonb")
     private String sourceLocation;
 
     @Builder.Default
+    @JdbcTypeCode(SqlTypes.NAMED_ENUM)
     @Enumerated(EnumType.STRING)
     @Column(name = "evidence_type", nullable = false, length = 30)
     private EvidenceType evidenceType = EvidenceType.OTHER;
 
     @Builder.Default
+    @JdbcTypeCode(SqlTypes.NAMED_ENUM)
     @Enumerated(EnumType.STRING)
     @Column(name = "origin_type", nullable = false, length = 20)
     private EvidenceOrigin originType = EvidenceOrigin.PAPER;
 
     @Builder.Default
+    @JdbcTypeCode(SqlTypes.NAMED_ENUM)
     @Enumerated(EnumType.STRING)
     @Column(name = "verification_status", nullable = false, length = 20)
     private EvidenceVerificationStatus verificationStatus = EvidenceVerificationStatus.UNVERIFIED;

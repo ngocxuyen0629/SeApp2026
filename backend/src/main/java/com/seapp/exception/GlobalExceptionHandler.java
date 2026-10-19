@@ -2,12 +2,15 @@ package com.seapp.exception;
 
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.validation.FieldError;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 import com.seapp.dto.ApiResponse;
 
@@ -23,6 +26,18 @@ public class GlobalExceptionHandler {
         return ApiResponse.error(HttpStatus.NOT_FOUND, ex.getMessage(), "NOT_FOUND");
     }
 
+    // 1b. AI service không phản hồi / trả lỗi (502 Bad Gateway)
+    @ExceptionHandler(AiServiceException.class)
+    public ResponseEntity<ApiResponse<Object>> handleAiService(AiServiceException ex) {
+        return ApiResponse.error(HttpStatus.BAD_GATEWAY, ex.getMessage(), "AI_SERVICE_ERROR");
+    }
+
+    // 1c. Đường dẫn không tồn tại (404 Not Found)
+    @ExceptionHandler(NoResourceFoundException.class)
+    public ResponseEntity<ApiResponse<Object>> handleNoResource(NoResourceFoundException ex) {
+        return ApiResponse.error(HttpStatus.NOT_FOUND, "Không tìm thấy đường dẫn: /" + ex.getResourcePath(), "NOT_FOUND");
+    }
+
     // 2. Bắt lỗi Validate dữ liệu đầu vào @Valid (400 Bad Request)
     @ExceptionHandler(MethodArgumentNotValidException.class)
     public ResponseEntity<ApiResponse<Map<String, String>>> handleValidationException(
@@ -32,6 +47,17 @@ public class GlobalExceptionHandler {
             errors.put(error.getField(), error.getDefaultMessage());
         }
         return ApiResponse.error(HttpStatus.BAD_REQUEST, "Dữ liệu không hợp lệ", errors, "VALIDATION_FAILED");
+    }
+
+    // 2b. Tham số sai kiểu (vd. UUID không hợp lệ) hoặc body JSON sai định dạng (400 Bad Request)
+    @ExceptionHandler(MethodArgumentTypeMismatchException.class)
+    public ResponseEntity<ApiResponse<Object>> handleTypeMismatch(MethodArgumentTypeMismatchException ex) {
+        return ApiResponse.error(HttpStatus.BAD_REQUEST, "Tham số '" + ex.getName() + "' không hợp lệ", "BAD_REQUEST");
+    }
+
+    @ExceptionHandler(HttpMessageNotReadableException.class)
+    public ResponseEntity<ApiResponse<Object>> handleUnreadableBody(HttpMessageNotReadableException ex) {
+        return ApiResponse.error(HttpStatus.BAD_REQUEST, "Nội dung request không hợp lệ", "BAD_REQUEST");
     }
 
     // 3. Bắt lỗi sai thông tin đăng nhập (401 Unauthorized)
