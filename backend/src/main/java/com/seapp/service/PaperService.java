@@ -41,6 +41,7 @@ public class PaperService {
         p.setAbstractText(meta.abstractText());
         p.setPublicationYear(meta.publicationYear());
         p.setPublicationVenue(meta.venue());
+        p.setCitationCount(meta.citationCount());
         p.setSourceUrl(meta.sourceUrl());
         p.setSourceProvider(meta.sourceProvider());
         p.setExternalId(meta.externalId());
@@ -58,7 +59,10 @@ public class PaperService {
     public PaperResponse toResponse(Paper p) {
         List<String> authors = parseAuthors(p.getAuthors());
         String level = (p.getAbstractText() != null && !p.getAbstractText().isBlank()) ? "abstract_only" : "metadata_only";
-        Integer citations = extractCitations(p.getMetadata());
+        // Prefer the normalized column; fall back to the raw metadata for legacy rows.
+        Integer citations = p.getCitationCount() != null
+                ? p.getCitationCount()
+                : extractCitations(p.getMetadata());
         return new PaperResponse(
                 p.getId(),
                 p.getTitle(),
@@ -89,6 +93,7 @@ public class PaperService {
         try {
             tools.jackson.databind.JsonNode node = objectMapper.readTree(metadataJson);
             if (node.hasNonNull("cited_by_count")) return node.get("cited_by_count").asInt();
+            if (node.hasNonNull("citationCount")) return node.get("citationCount").asInt();
         } catch (Exception ignored) {
         }
         return null;

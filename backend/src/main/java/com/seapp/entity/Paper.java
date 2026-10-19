@@ -40,6 +40,9 @@ public class Paper {
     @Column(name = "publication_venue", length = 500)
     private String publicationVenue;
 
+    @Column(name = "citation_count")
+    private Integer citationCount;
+
     @Column(name = "source_url", columnDefinition = "TEXT")
     private String sourceUrl;
 
