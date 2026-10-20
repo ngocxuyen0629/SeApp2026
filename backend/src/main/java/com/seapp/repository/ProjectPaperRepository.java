@@ -19,4 +19,6 @@ public interface ProjectPaperRepository extends JpaRepository<ProjectPaper, UUID
     List<ProjectPaper> findByProjectId(UUID projectId);
 
     boolean existsByProjectIdAndPaperId(UUID projectId, UUID paperId);
+
+    int countByProjectId(UUID projectId);
 }
