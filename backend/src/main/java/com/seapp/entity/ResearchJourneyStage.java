@@ -4,7 +4,9 @@ import com.seapp.enums.JourneyStage;
 import com.seapp.enums.JourneyStatus;
 import jakarta.persistence.*;
 import lombok.*;
+import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.annotations.UuidGenerator;
+import org.hibernate.type.SqlTypes;
 
 import java.time.Instant;
 import java.util.UUID;
@@ -26,11 +28,13 @@ public class ResearchJourneyStage {
     @JoinColumn(name = "project_id", nullable = false)
     private ResearchProject project;
 
+    @JdbcTypeCode(SqlTypes.NAMED_ENUM)
     @Enumerated(EnumType.STRING)
     @Column(name = "stage", nullable = false, length = 30)
     private JourneyStage stage;
 
     @Builder.Default
+    @JdbcTypeCode(SqlTypes.NAMED_ENUM)
     @Enumerated(EnumType.STRING)
     @Column(name = "status", nullable = false, length = 20)
     private JourneyStatus status = JourneyStatus.NOT_STARTED;
