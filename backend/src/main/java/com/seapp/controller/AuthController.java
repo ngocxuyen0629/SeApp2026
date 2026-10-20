@@ -12,6 +12,8 @@ import org.springframework.web.bind.annotation.RestController;
 import com.seapp.dto.ApiResponse;
 import com.seapp.dto.auth.AuthResponse;
 import com.seapp.dto.auth.LoginRequest;
+import com.seapp.dto.auth.LogoutRequest;
+import com.seapp.dto.auth.RefreshTokenRequest;
 import com.seapp.dto.auth.RegisterRequest;
 import com.seapp.dto.auth.UserDto;
 import com.seapp.security.CustomUserDetails;
@@ -35,6 +37,17 @@ public class AuthController {
     @PostMapping("/login")
     public ResponseEntity<ApiResponse<AuthResponse>> login(@Valid @RequestBody LoginRequest request) {
         return ApiResponse.success(authService.login(request));
+    }
+
+    @PostMapping("/refresh")
+    public ResponseEntity<ApiResponse<AuthResponse>> refresh(@Valid @RequestBody RefreshTokenRequest request) {
+        return ApiResponse.success(authService.refreshToken(request));
+    }
+
+    @PostMapping("/logout")
+    public ResponseEntity<ApiResponse<Void>> logout(@RequestBody(required = false) LogoutRequest request) {
+        authService.logout(request);
+        return ApiResponse.success(null, "Đăng xuất thành công");
     }
 
     // /api/auth/** is public in SecurityConfig, so check the principal explicitly.
