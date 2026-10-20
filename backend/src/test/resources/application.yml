@@ -13,6 +13,7 @@ seapp:
   security:
     jwt-secret: test-secret-test-secret-test-secret-test-secret
     jwt-expiration-minutes: 5
+    refresh-token-expiration-days: 7
     allowed-origins: http://localhost:5173
   ai:
     base-url: http://localhost:0

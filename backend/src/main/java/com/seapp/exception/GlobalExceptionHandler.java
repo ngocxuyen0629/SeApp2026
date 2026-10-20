@@ -72,6 +72,11 @@ public class GlobalExceptionHandler {
         return ApiResponse.error(HttpStatus.UNAUTHORIZED, "Tài khoản hoặc mật khẩu không chính xác", "UNAUTHORIZED");
     }
 
+    @ExceptionHandler(InvalidTokenException.class)
+    public ResponseEntity<ApiResponse<Object>> handleInvalidToken(InvalidTokenException ex) {
+        return ApiResponse.error(HttpStatus.UNAUTHORIZED, ex.getMessage(), ex.getErrorCode());
+    }
+
     // 4. Bắt lỗi không có quyền truy cập API (403 Forbidden)
     @ExceptionHandler(AccessDeniedException.class)
     public ResponseEntity<ApiResponse<Object>> handleAccessDenied(AccessDeniedException ex) {
