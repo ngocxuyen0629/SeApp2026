@@ -1,0 +1,102 @@
+"""OpenAlex adapter: fetch + normalize works into PaperMetadata."""
+import json
+import os
+
+import httpx
+
+from .models import PaperMetadata
+
+DEFAULT_BASE_URL = "https://api.openalex.org"
+
+
+class OpenAlexClient:
+    def __init__(
+        self,
+        base_url: str | None = None,
+        mailto: str | None = None,
+        per_page: int = 100,
+        timeout: float = 30.0,
+    ) -> None:
+        self.base_url = (
+            base_url or os.getenv("OPENALEX_BASE_URL", DEFAULT_BASE_URL)
+        ).rstrip("/")
+        self.mailto = mailto if mailto is not None else os.getenv("OPENALEX_MAILTO", "")
+        self.per_page = per_page
+        self.timeout = timeout
+
+    async def search(self, query: str, per_page: int = 0, page: int = 1) -> list[PaperMetadata]:
+        params: dict[str, object] = {
+            "search": query,
+            "per-page": per_page or self.per_page,
+            "page": page or 1,
+        }
+        if self.mailto:
+            params["mailto"] = self.mailto
+        async with httpx.AsyncClient(timeout=self.timeout) as client:
+            r = await client.get(f"{self.base_url}/works", params=params)
+            r.raise_for_status()
+            data = r.json()
+        return [self._to_metadata(w) for w in data.get("results", []) or []]
+
+    async def get(self, external_id: str) -> PaperMetadata | None:
+        params: dict[str, object] = {}
+        if self.mailto:
+            params["mailto"] = self.mailto
+        async with httpx.AsyncClient(timeout=self.timeout) as client:
+            r = await client.get(f"{self.base_url}/works/{external_id}", params=params)
+            r.raise_for_status()
+            work = r.json()
+        return self._to_metadata(work) if work else None
+
+    def _to_metadata(self, w: dict) -> PaperMetadata:
+        openalex_id = w.get("id")
+        external_id = openalex_id.rsplit("/", 1)[-1] if openalex_id else None
+
+        authors: list[str] = []
+        for authorship in w.get("authorships") or []:
+            name = (authorship.get("author") or {}).get("display_name")
+            if name:
+                authors.append(name)
+
+        primary = w.get("primary_location") or {}
+        venue = (primary.get("source") or {}).get("display_name")
+        if not venue:
+            venue = (w.get("host_venue") or {}).get("display_name")
+
+        doi = w.get("doi")
+        if doi and doi.startswith("https://doi.org/"):
+            doi = doi[len("https://doi.org/"):]
+
+        source_url = primary.get("landing_page_url") or openalex_id
+
+        return PaperMetadata(
+            source_provider="openalex",
+            external_id=external_id,
+            title=w.get("title"),
+            authors=authors,
+            publication_year=w.get("publication_year"),
+            venue=venue,
+            doi=doi,
+            source_url=source_url,
+            abstract_text=reconstruct_abstract(w.get("abstract_inverted_index")),
+            citation_count=w.get("cited_by_count"),
+            metadata_json=json.dumps(w),
+        )
+
+
+def reconstruct_abstract(inverted: dict | None) -> str | None:
+    """Rebuild plain text from an OpenAlex abstract_inverted_index."""
+    if not inverted:
+        return None
+    max_pos = 0
+    for positions in inverted.values():
+        for p in positions or []:
+            if p > max_pos:
+                max_pos = p
+    words: list[str | None] = [None] * (max_pos + 1)
+    for word, positions in inverted.items():
+        for p in positions or []:
+            if 0 <= p <= max_pos:
+                words[p] = word
+    text = " ".join(w for w in words if w)
+    return text or None

@@ -46,7 +46,42 @@ public class PaperMapper {
 
     public PaperDto toDto(Paper p) {
         return new PaperDto(p.getId(), p.getTitle(), p.getDoi(), p.getAbstractText(), p.getPublicationYear(),
-                p.getPublicationVenue(), p.getSourceUrl(), p.getSourceProvider(), readStringList(p.getAuthors()));
+                p.getPublicationVenue(), p.getSourceUrl(), p.getSourceProvider(), p.getExternalId(),
+                citationCount(p), evidenceLevel(p), readStringList(p.getAuthors()));
+    }
+
+    /** Prefers the normalized column, falls back to the raw provider metadata for rows created before V3. */
+    private Integer citationCount(Paper p) {
+        if (p.getCitationCount() != null) {
+            return p.getCitationCount();
+        }
+        return readCitationCount(p.getMetadata());
+    }
+
+    private Integer readCitationCount(String metadataJson) {
+        if (metadataJson == null || metadataJson.isBlank()) {
+            return null;
+        }
+        try {
+            Map<String, Object> meta = objectMapper.readValue(metadataJson, OBJECT_MAP);
+            Object cited = meta.get("cited_by_count");
+            if (cited == null) {
+                cited = meta.get("citationCount");
+            }
+            if (cited instanceof Number n) {
+                return n.intValue();
+            }
+            if (cited != null) {
+                return Integer.valueOf(cited.toString());
+            }
+        } catch (Exception ignored) {
+            // Legacy rows may hold malformed metadata; citations are optional.
+        }
+        return null;
+    }
+
+    private String evidenceLevel(Paper p) {
+        return (p.getAbstractText() != null && !p.getAbstractText().isBlank()) ? "abstract_only" : "metadata_only";
     }
 
     public EvidenceDto toDto(Evidence e) {

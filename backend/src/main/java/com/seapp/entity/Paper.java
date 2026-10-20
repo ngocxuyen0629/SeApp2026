@@ -2,8 +2,8 @@ package com.seapp.entity;
 
 import jakarta.persistence.*;
 import lombok.*;
-import org.hibernate.annotations.UuidGenerator;
 import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.annotations.UuidGenerator;
 import org.hibernate.type.SqlTypes;
 
 import java.time.Instant;
@@ -39,6 +39,9 @@ public class Paper {
 
     @Column(name = "publication_venue", length = 500)
     private String publicationVenue;
+
+    @Column(name = "citation_count")
+    private Integer citationCount;
 
     @Column(name = "source_url", columnDefinition = "TEXT")
     private String sourceUrl;

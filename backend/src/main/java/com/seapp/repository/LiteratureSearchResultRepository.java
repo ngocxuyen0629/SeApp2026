@@ -1,0 +1,13 @@
+package com.seapp.repository;
+
+import com.seapp.entity.LiteratureSearchResult;
+import org.springframework.data.jpa.repository.JpaRepository;
+
+import java.util.List;
+import java.util.UUID;
+
+public interface LiteratureSearchResultRepository extends JpaRepository<LiteratureSearchResult, LiteratureSearchResult.LiteratureSearchResultId> {
+    List<LiteratureSearchResult> findBySearchId(UUID searchId);
+
+    List<LiteratureSearchResult> findBySearch_Id(UUID searchId);
+}

@@ -12,5 +12,10 @@ public record PaperDto(
         String publicationVenue,
         String sourceUrl,
         String sourceProvider,
+        String externalId,
+        /** Normalized citation count; null when the provider did not report one. */
+        Integer citationCount,
+        /** "abstract_only" when only the abstract is available, otherwise "metadata_only". */
+        String evidenceLevel,
         List<String> authors) {
 }

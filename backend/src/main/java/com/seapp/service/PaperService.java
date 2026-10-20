@@ -1,5 +1,6 @@
 package com.seapp.service;
 
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -13,6 +14,7 @@ import java.util.stream.Collectors;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.seapp.dto.PaperMetadata;
 import com.seapp.dto.paper.AddPaperRequest;
 import com.seapp.dto.paper.AnalysisFieldDto;
 import com.seapp.dto.paper.EvidenceDto;
@@ -20,6 +22,7 @@ import com.seapp.dto.paper.PaperAnalysisDto;
 import com.seapp.dto.paper.PaperDetailDto;
 import com.seapp.dto.paper.PaperDto;
 import com.seapp.dto.paper.ResearchMatrixDto;
+import com.seapp.dto.paper.UpdateProjectPaperRequest;
 import com.seapp.entity.Evidence;
 import com.seapp.entity.Paper;
 import com.seapp.entity.PaperAnalysis;
@@ -69,6 +72,48 @@ public class PaperService {
         return detailOf(link, null);
     }
 
+    /** Links a paper that already exists (typically a literature-search result) to the project. */
+    public PaperDetailDto linkPaper(UUID userId, UUID projectId, UUID paperId) {
+        ResearchProject project = projectAccess.requireOwned(userId, projectId);
+        Paper paper = paperRepository.findById(paperId)
+                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy bài báo: " + paperId));
+
+        ProjectPaper link = projectPaperRepository.findByProjectIdAndPaperId(projectId, paper.getId())
+                .orElseGet(() -> projectPaperRepository.save(ProjectPaper.builder()
+                        .project(project)
+                        .paper(paper)
+                        .build()));
+        return detailOf(link, null);
+    }
+
+    /** Updates the reading state / note of a paper inside the project. */
+    public PaperDetailDto updateProjectPaper(UUID userId, UUID projectId, UUID paperId,
+            UpdateProjectPaperRequest req) {
+        projectAccess.requireOwned(userId, projectId);
+        ProjectPaper link = projectPaperRepository.findByProjectIdAndPaperId(projectId, paperId)
+                .orElseThrow(() -> new ResourceNotFoundException("Bài báo không thuộc dự án: " + paperId));
+
+        if (req.relevanceStatus() != null) {
+            link.setRelevanceStatus(req.relevanceStatus());
+        }
+        if (req.readingStatus() != null) {
+            link.setReadingStatus(req.readingStatus());
+        }
+        if (req.userNote() != null) {
+            link.setUserNote(req.userNote());
+        }
+        link.setReviewedAt(Instant.now());
+        return detailOf(projectPaperRepository.save(link), null);
+    }
+
+    /** Removes the paper from the project. The Paper row itself is kept so it can be linked again later. */
+    public void removeProjectPaper(UUID userId, UUID projectId, UUID paperId) {
+        projectAccess.requireOwned(userId, projectId);
+        ProjectPaper link = projectPaperRepository.findByProjectIdAndPaperId(projectId, paperId)
+                .orElseThrow(() -> new ResourceNotFoundException("Bài báo không thuộc dự án: " + paperId));
+        projectPaperRepository.delete(link);
+    }
+
     @Transactional(readOnly = true)
     public List<PaperDetailDto> list(UUID userId, UUID projectId) {
         projectAccess.requireOwned(userId, projectId);
@@ -112,6 +157,44 @@ public class PaperService {
         Evidence e = evidenceRepository.findByIdAndProjectId(evidenceId, projectId)
                 .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy evidence: " + evidenceId));
         return mapper.toDto(e);
+    }
+
+    /** Creates (or reuses) a Paper row from provider metadata returned by the AI service. */
+    public Paper upsertFromMetadata(PaperMetadata meta) {
+        Paper existing = null;
+        if (meta.doi() != null && !meta.doi().isBlank()) {
+            existing = paperRepository.findByDoiIgnoreCase(meta.doi().strip()).orElse(null);
+        }
+        if (existing == null && meta.sourceProvider() != null && meta.externalId() != null) {
+            existing = paperRepository.findBySourceProviderAndExternalId(meta.sourceProvider(), meta.externalId())
+                    .orElse(null);
+        }
+        if (existing != null) {
+            return existing;
+        }
+        return paperRepository.save(Paper.builder()
+                .title(meta.title() == null ? "" : meta.title())
+                .doi(blankToNull(meta.doi()))
+                .abstractText(blankToNull(meta.abstractText()))
+                .publicationYear(meta.publicationYear())
+                .publicationVenue(blankToNull(meta.venue()))
+                .citationCount(meta.citationCount())
+                .sourceUrl(blankToNull(meta.sourceUrl()))
+                .sourceProvider(blankToNull(meta.sourceProvider()))
+                .externalId(blankToNull(meta.externalId()))
+                .authors(mapper.toJson(meta.authors() == null ? List.of() : meta.authors()))
+                .metadata(blankToNull(meta.metadataJson()))
+                .build());
+    }
+
+    @Transactional(readOnly = true)
+    public Paper findPaper(UUID id) {
+        return paperRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy bài báo: " + id));
+    }
+
+    public PaperDto toDto(Paper paper) {
+        return mapper.toDto(paper);
     }
 
     private Map<UUID, PaperAnalysisDto> latestAnalyses(UUID projectId, List<ProjectPaper> links) {

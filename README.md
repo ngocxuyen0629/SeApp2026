@@ -63,13 +63,13 @@ Phiên bản chính xác được khoá trong `frontend/package-lock.json`.
 | Công nghệ | Phiên bản | Vai trò |
 |---|---|---|
 | Java (Temurin) | 21 | Runtime / ngôn ngữ |
-| Spring Boot | 3.3.5 | Framework (web, data-jpa, security, validation, actuator) |
-| Hibernate / Spring Security | theo BOM của Spring Boot 3.3.5 | ORM / bảo mật |
+| Spring Boot | 4.1.1 | Framework (web, data-jpa, security, validation, actuator, flyway) |
+| Hibernate / Spring Security | theo BOM của Spring Boot 4.1.1 | ORM / bảo mật |
 | Flyway (`flyway-core`, `flyway-database-postgresql`) | theo BOM | Migration CSDL |
 | PostgreSQL JDBC driver | theo BOM | Kết nối CSDL |
 | jjwt (`api`, `impl`, `jackson`) | 0.12.6 | Phát hành và xác thực JWT |
-| springdoc-openapi-starter-webmvc-ui | 2.6.0 | Swagger UI / OpenAPI |
-| Lombok | theo BOM | Giảm boilerplate |
+| springdoc-openapi-starter-webmvc-ui | 3.1.1 | Swagger UI / OpenAPI (`/swagger-ui.html`) |
+| Lombok | 1.18.44 | Giảm boilerplate |
 | H2 (test) | theo BOM | CSDL cho kiểm thử |
 | Maven | 3.9 | Build (image `maven:3.9-eclipse-temurin-21`) |
 
@@ -79,7 +79,7 @@ Phiên bản chính xác được khoá trong `frontend/package-lock.json`.
 |---|---|---|
 | PostgreSQL + pgvector | 16 (`pgvector/pgvector:pg16`) | Lưu dữ liệu và vector embedding |
 | Docker Compose | v2 | Điều phối các service |
-| AI service | FastAPI (Python) | Chưa triển khai, phiên bản sẽ ghi khi thêm `ai/requirements.txt` |
+| AI service | FastAPI (Python), xem `ai/requirements.txt` | Tìm bài (OpenAlex / Semantic Scholar), chuẩn hoá metadata, phân tích bài báo bằng LLM |
 | LLM | Cấu hình bằng `LLM_PROVIDER`, `LLM_MODEL` | Mặc định dùng Anthropic API |
 
 ## Mô hình dữ liệu
@@ -122,7 +122,12 @@ Sau khi chạy:
 # CSDL
 docker compose up -d postgres
 
-# Backend
+# AI service (port 8000)
+cd ai
+pip install -r requirements.txt
+python -m uvicorn app.main:app --reload
+
+# Backend (port 8080)
 cd backend
 mvn spring-boot:run
 
@@ -175,7 +180,9 @@ SEApp/
 │       ├── features/            # auth, clarification, directions, gaps, map, matrix, papers, projects
 │       ├── styles/
 │       └── types/
-├── ai/                          # AI service (FastAPI) — chưa có nội dung
+├── ai/                          # AI service (FastAPI): tìm bài, chuẩn hoá metadata, phân tích bài báo
+│   ├── app/                     # main, openalex, semanticscholar, analysis, fulltext, config
+│   └── tests/
 ├── docs/                        # Tài liệu
 ├── docker-compose.yml
 └── .env.example
@@ -255,9 +262,10 @@ BREAKING CHANGE: JwtService.parse now throws ApiException
 ## Lộ trình
 
 - [x] Khung dự án, schema CSDL, cấu hình bảo mật JWT
-- [ ] API xác thực và quản lý dự án nghiên cứu
-- [ ] AI service (FastAPI) và tích hợp LLM
-- [ ] Tìm kiếm bài báo qua OpenAlex, trích xuất bằng chứng
+- [x] API xác thực và quản lý dự án nghiên cứu
+- [x] AI service (FastAPI) và tích hợp LLM
+- [x] Tìm kiếm bài báo qua OpenAlex / Semantic Scholar
+- [ ] Trích xuất bằng chứng và chuẩn hoá citation count
 - [ ] Ma trận so sánh, phát hiện research gap, đề xuất hướng nghiên cứu
 - [ ] Frontend kết nối API thật (thay dữ liệu mock)
 - [ ] Dockerfile cho frontend và ai

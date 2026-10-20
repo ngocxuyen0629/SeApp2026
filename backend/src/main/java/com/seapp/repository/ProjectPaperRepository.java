@@ -15,4 +15,8 @@ public interface ProjectPaperRepository extends JpaRepository<ProjectPaper, UUID
 
     @Query("select pp from ProjectPaper pp join fetch pp.paper where pp.project.id = :projectId order by pp.addedAt desc")
     List<ProjectPaper> findAllByProject(@Param("projectId") UUID projectId);
+
+    List<ProjectPaper> findByProjectId(UUID projectId);
+
+    boolean existsByProjectIdAndPaperId(UUID projectId, UUID paperId);
 }
