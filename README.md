@@ -151,20 +151,50 @@ npm run dev
 Backend dùng **H2 in-memory** (`backend/src/test/resources/application.yml`: `ddl-auto: create-drop`, Flyway tắt) nên `mvn test` chạy được không cần PostgreSQL:
 
 ```bash
-cd backend && mvn test     # 37 test
+cd backend && mvn test     # 192 test
 ```
 
 Cấu trúc test đặt cạnh code, đúng package của `main`:
 
 ```
 backend/src/test/java/com/seapp/
-├── controller/PaperControllerTest.java        # E2E qua chuỗi filter JWT thật
-├── security/JwtUtilsTest.java                  # ký / xác thực / hết hạn token
+├── ContextLoadTest.java                          # app context load được trên H2
+├── client/
+│   ├── AiScholarClientTest.java                  # HTTP server thật: path, query, parse JSON
+│   └── AiServiceClientTest.java                  # contract POST /api/v1/papers/analyze
+├── config/
+│   ├── DevUserSeederTest.java                    # seed tài khoản, bỏ qua tài khoản đã có
+│   ├── OpenApiConfigTest.java                    # metadata OpenAPI + bearer scheme
+│   └── SecurityConfigTest.java                   # bean filter chain, BCrypt, CORS
+├── controller/
+│   ├── AuthControllerTest.java                   # E2E đăng ký / đăng nhập / /me
+│   ├── LiteratureSearchControllerTest.java       # E2E tìm tài liệu + chống truy cập chéo dự án
+│   └── PaperControllerTest.java                  # E2E CRUD bài báo qua chuỗi filter JWT thật
+├── dto/
+│   ├── ApiResponseTest.java                      # envelope success / error
+│   └── DtoMappingTest.java                       # ánh xạ entity -> DTO
+├── entity/
+│   ├── EntityDefaultsTest.java                   # giá trị mặc định của builder và @PrePersist
+│   └── SchemaContractTest.java                   # mọi cột của entity phải có trong migration Flyway
+├── enums/EnumValuesTest.java                     # khoá giá trị enum (đồng bộ với DB)
+├── exception/GlobalExceptionHandlerTest.java     # status + error code của từng lỗi
+├── repository/RepositoryQueryTest.java           # các truy vấn đặc biệt (maxVersion, sắp xếp, scope)
+├── security/
+│   ├── CustomUserDetailsServiceTest.java         # nạp user + map quyền
+│   ├── JwtAuthenticationFilterTest.java           # filter đặt / không đặt SecurityContext
+│   └── JwtUtilsTest.java                         # ký, xác thực, hết hạn token
 └── service/
-    ├── LiteratureSearchServiceTest.java         # luồng tìm tài liệu + chống truy cập chéo dự án
-    ├── PaperMapperTest.java                     # ánh xạ citation count, evidence level
-    └── PaperServiceTest.java                   # thêm / gắn / sửa / gỡ bài báo trong dự án
+    ├── AuthServiceTest.java                      # đăng ký, đăng nhập, trùng email, tài khoản bị khoá
+    ├── LiteratureSearchServiceTest.java          # luồng tìm tài liệu + chống truy cập chéo dự án
+    ├── PaperAnalysisServiceTest.java             # trích xuất AI, bằng chứng, version, lỗi AI service
+    ├── PaperMapperTest.java                      # citation count, evidence level
+    ├── PaperServiceTest.java                     # thêm / gắn / sửa / gỡ bài báo trong dự án
+    └── ProjectAccessServiceTest.java             # kiểm tra quyền sở hữu dự án
 ```
+
+> `SchemaContractTest` đối chiếu `@Column` của entity với các file migration. Nếu entity khai báo
+> một cột mà migration chưa tạo, production (`ddl-auto=validate`) sẽ **không start được** —
+> nhưng khi dev chạy H2 thì lỗi này bị che. Test này bắt được trước khi deploy.
 
 AI service dùng `pytest`:
 
