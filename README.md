@@ -146,6 +146,32 @@ npm run dev
 | `mvn test` | `backend/` | Chạy kiểm thử (dùng H2) |
 | `mvn -DskipTests package` | `backend/` | Đóng gói JAR |
 
+## Kiểm thử
+
+Backend dùng **H2 in-memory** (`backend/src/test/resources/application.yml`: `ddl-auto: create-drop`, Flyway tắt) nên `mvn test` chạy được không cần PostgreSQL:
+
+```bash
+cd backend && mvn test     # 37 test
+```
+
+Cấu trúc test đặt cạnh code, đúng package của `main`:
+
+```
+backend/src/test/java/com/seapp/
+├── controller/PaperControllerTest.java        # E2E qua chuỗi filter JWT thật
+├── security/JwtUtilsTest.java                  # ký / xác thực / hết hạn token
+└── service/
+    ├── LiteratureSearchServiceTest.java         # luồng tìm tài liệu + chống truy cập chéo dự án
+    ├── PaperMapperTest.java                     # ánh xạ citation count, evidence level
+    └── PaperServiceTest.java                   # thêm / gắn / sửa / gỡ bài báo trong dự án
+```
+
+AI service dùng `pytest`:
+
+```bash
+cd ai && python -m pytest     # tests/test_scholar.py
+```
+
 ## Cấu hình
 
 Toàn bộ biến môi trường được mô tả trong [`.env.example`](.env.example):
