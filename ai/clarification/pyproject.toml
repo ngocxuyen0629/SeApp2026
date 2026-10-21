@@ -27,7 +27,7 @@ packages = ["src/clarification"]
 [tool.hatch.build.targets.sdist]
 include = [
   "/src", "/README.md",
-  "/pyproject.toml", "/uv.lock", "/.python-version",
+  "/pyproject.toml", "/uv.lock",
   "/.env.example", "/.gitignore",
   "/docs/API.md", "/Dockerfile", "/.dockerignore",
 ]
