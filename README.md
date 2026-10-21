@@ -2,7 +2,7 @@
 
 Nền tảng hỗ trợ khám phá nghiên cứu: từ một vấn đề nghiên cứu, hệ thống tìm bài báo, trích xuất bằng chứng, xây dựng ma trận so sánh, phát hiện khoảng trống (research gap) và đề xuất hướng nghiên cứu.
 
-> Trạng thái: **giai đoạn khởi tạo** (v0.1.0). Đã có khung dự án, schema CSDL và cấu hình bảo mật; các tính năng chính chưa được cài đặt.
+> Trạng thái: **đang phát triển**. Đã có xác thực, quản lý dự án, tìm/phân tích bài báo và service làm rõ ý tưởng. Clarification API chạy độc lập; luồng Java/UI cho M2 chưa được tích hợp.
 
 ## Mục lục
 
@@ -35,7 +35,8 @@ Nền tảng hỗ trợ khám phá nghiên cứu: từ một vấn đề nghiên
 |---|---|---|---|
 | Frontend | `frontend/` | 5173 | Hiện mới có khung và dữ liệu mock |
 | Backend | `backend/` | 8080 | REST API, xác thực JWT, health tại `/actuator/health` |
-| AI service | `ai/` | 8000 | Được tham chiếu trong `docker-compose.yml` nhưng **chưa có nội dung** (thư mục rỗng) |
+| AI service | `ai/app/` | 8000 | Tìm bài báo và phân tích bằng LLM |
+| Clarification API (M2) | `ai/clarification/` | 8001 | Service làm rõ ý tưởng, Gemini và lưu phiên SQLite; bật qua profile Compose riêng |
 | CSDL | — | 5432 | Chạy qua Docker Compose |
 
 Nguồn dữ liệu học thuật: [OpenAlex](https://openalex.org) (tuỳ chọn Semantic Scholar).
@@ -114,7 +115,15 @@ Sau khi chạy:
 - Backend: http://localhost:8080 (health: `/actuator/health`)
 - AI service: http://localhost:8000
 
-> Hiện tại `docker compose up` sẽ lỗi ở service `ai` (chưa có Dockerfile) và `frontend` (chưa có `frontend/Dockerfile`). Trong lúc đó hãy chạy `postgres` và `backend` bằng Docker, còn frontend chạy bằng `npm run dev`.
+> Frontend chưa có `frontend/Dockerfile`, nên chưa chạy toàn bộ stack bằng `docker compose up` được. Có thể chạy `postgres`, `ai`, `backend` bằng Docker và frontend bằng `npm run dev`.
+
+Clarification là service tùy chọn. Điền `CLARIFICATION_SERVICE_KEY` và các biến Gemini trong `.env` root, sau đó chạy:
+
+```powershell
+docker compose --profile clarification up --build -d clarification
+```
+
+Swagger: <http://localhost:8001/docs>. Xem [hướng dẫn API](ai/clarification/docs/API.md) và [chạy local](ai/clarification/README.md). Trong mạng Compose, backend có thể gọi `http://clarification:8001` sau khi bổ sung client Java và kiểm tra quyền project. Khóa nội bộ chỉ lưu ở server, không gửi xuống frontend. Volume `clarification-data` giữ phiên sau restart; `/health` chỉ xác nhận HTTP còn hoạt động.
 
 ## Chạy trong môi trường phát triển
 
@@ -181,6 +190,7 @@ Toàn bộ biến môi trường được mô tả trong [`.env.example`](.env.e
 - **Workflow**: `WORKFLOW_MAX_ITERATIONS`, `WORKFLOW_MAX_SEARCHES_PER_GAP`
 - **Nguồn học thuật**: `OPENALEX_BASE_URL`, `OPENALEX_MAILTO`, `SEMANTIC_SCHOLAR_API_KEY`
 - **AI service**: `LLM_PROVIDER`, `ANTHROPIC_API_KEY`, `LLM_MODEL`, `LLM_MAX_TOKENS`
+- **Clarification**: `CLARIFICATION_PORT`, `CLARIFICATION_SERVICE_KEY`, `CLARIFICATION_DATA_DIR`, `CLARIFICATION_OFFLINE`, `GEMINI_API_KEY`, `GEMINI_MODEL`, `GEMINI_TIMEOUT_SECONDS`, `GEMINI_BASE_URL`, `GEMINI_COMPOSE_QUESTIONS`. Compose cố định data dir `/var/lib/clarification` cho volume; chạy local dùng môi trường riêng trong `ai/clarification/`.
 - **Frontend**: `FRONTEND_PORT`, `VITE_API_BASE_URL`
 
 Khoá API của LLM chỉ nằm phía server (AI service), không đưa vào frontend. **Không commit file `.env`.**
@@ -206,8 +216,9 @@ SEApp/
 │       ├── features/            # auth, clarification, directions, gaps, map, matrix, papers, projects
 │       ├── styles/
 │       └── types/
-├── ai/                          # AI service (FastAPI): tìm bài, chuẩn hoá metadata, phân tích bài báo
+├── ai/                          # Các service AI với môi trường riêng
 │   ├── app/                     # main, openalex, semanticscholar, analysis, fulltext, config
+│   ├── clarification/           # M2 HTTP API, source, prompt và lockfile riêng
 │   └── tests/
 ├── docs/                        # Tài liệu
 ├── docker-compose.yml
@@ -294,4 +305,5 @@ BREAKING CHANGE: JwtService.parse now throws ApiException
 - [ ] Trích xuất bằng chứng và chuẩn hoá citation count
 - [ ] Ma trận so sánh, phát hiện research gap, đề xuất hướng nghiên cứu
 - [ ] Frontend kết nối API thật (thay dữ liệu mock)
-- [ ] Dockerfile cho frontend và ai
+- [x] Dockerfile cho AI service và clarification
+- [ ] Dockerfile cho frontend
