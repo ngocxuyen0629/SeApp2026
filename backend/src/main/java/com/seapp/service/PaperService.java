@@ -2,6 +2,7 @@ package com.seapp.service;
 
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -21,6 +22,7 @@ import com.seapp.dto.paper.EvidenceDto;
 import com.seapp.dto.paper.PaperAnalysisDto;
 import com.seapp.dto.paper.PaperDetailDto;
 import com.seapp.dto.paper.PaperDto;
+import com.seapp.dto.paper.PaperRankDto;
 import com.seapp.dto.paper.ResearchMatrixDto;
 import com.seapp.dto.paper.UpdateProjectPaperRequest;
 import com.seapp.entity.Evidence;
@@ -47,6 +49,7 @@ public class PaperService {
     private final PaperAnalysisRepository analysisRepository;
     private final EvidenceRepository evidenceRepository;
     private final PaperMapper mapper;
+    private final PaperRanker ranker;
 
     /** Adds a paper to the project, reusing an existing Paper row when the DOI / provider id matches. */
     public PaperDetailDto addPaper(UUID userId, UUID projectId, AddPaperRequest req) {
@@ -130,22 +133,35 @@ public class PaperService {
         return detailOf(link, latestAnalyses(projectId, List.of(link)).get(paperId));
     }
 
-    /** Side-by-side comparison; rows follow the order of paperIds, or all project papers when it is empty. */
+    /**
+     * Side-by-side comparison, each row carrying its rank within the project. Rows follow the order of
+     * paperIds when given, otherwise they are sorted best-ranked first.
+     */
     @Transactional(readOnly = true)
     public ResearchMatrixDto matrix(UUID userId, UUID projectId, List<UUID> paperIds) {
         projectAccess.requireOwned(userId, projectId);
-        List<ProjectPaper> links = projectPaperRepository.findAllByProject(projectId);
+        List<ProjectPaper> all = projectPaperRepository.findAllByProject(projectId);
+        Map<UUID, PaperAnalysisDto> latest = latestAnalyses(projectId, all);
+
+        // Rank against the whole project so a paper's rank does not change with the selected subset.
+        Map<UUID, PaperRankDto> ranks = ranker.rank(all.stream()
+                .map(l -> new PaperRanker.Candidate(mapper.toDto(l.getPaper()), l.getRelevanceStatus(),
+                        latest.get(l.getPaper().getId())))
+                .toList());
+
+        List<ProjectPaper> links = all;
         if (paperIds != null && !paperIds.isEmpty()) {
-            Map<UUID, ProjectPaper> byPaper = links.stream()
+            Map<UUID, ProjectPaper> byPaper = all.stream()
                     .collect(Collectors.toMap(l -> l.getPaper().getId(), l -> l));
             links = paperIds.stream().distinct().map(byPaper::get).filter(l -> l != null).toList();
+        } else {
+            links = all.stream().sorted(Comparator.comparingInt(l -> ranks.get(l.getPaper().getId()).rank())).toList();
         }
-        Map<UUID, PaperAnalysisDto> latest = latestAnalyses(projectId, links);
         List<ResearchMatrixDto.Row> rows = new ArrayList<>();
         for (ProjectPaper l : links) {
             PaperAnalysisDto a = latest.get(l.getPaper().getId());
             rows.add(new ResearchMatrixDto.Row(mapper.toDto(l.getPaper()), a != null,
-                    a != null ? a.fields() : emptyCells()));
+                    ranks.get(l.getPaper().getId()), a != null ? a.fields() : emptyCells()));
         }
         return new ResearchMatrixDto(PaperAnalysisService.FIELDS, rows);
     }
