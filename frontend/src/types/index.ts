@@ -41,6 +41,13 @@ export interface ChatMessage {
 
 export type ExtractionLevel = 'full_text' | 'abstract_only' | 'metadata_only'
 
+/** Where a paper stands in the project's research matrix; score is 0–100, the sum of `breakdown`. */
+export interface PaperRank {
+  rank: number
+  score: number
+  breakdown: Record<string, number>
+}
+
 export interface Paper {
   id: string
   title: string
@@ -57,6 +64,7 @@ export interface Paper {
   duplicateOf?: string
   readStatus: 'unread' | 'reading' | 'read'
   tags: string[]
+  rank?: PaperRank
 }
 
 export type MatrixFieldKey =

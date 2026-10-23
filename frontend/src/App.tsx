@@ -4,21 +4,14 @@ import { AuthProvider, useAuth } from '@/store/auth'
 import { ToastProvider } from '@/components/Toast'
 import { EmptyState } from '@/components/ui'
 import { RequireAuth } from '@/components/RequireAuth'
-import { AppShell } from '@/components/layout/AppShell'
+import { Workspace } from '@/components/layout/Workspace'
 import { PublicLayout } from '@/components/layout/PublicLayout'
-import { ProjectLayout } from '@/components/layout/ProjectLayout'
 import { ScrollToTop } from '@/components/layout/ScrollToTop'
 import { LandingPage } from '@/features/landing/LandingPage'
 import { LoginPage } from '@/features/auth/LoginPage'
 import { RegisterPage } from '@/features/auth/RegisterPage'
-import { ProjectsPage } from '@/features/projects/ProjectsPage'
-import { OverviewPage } from '@/features/projects/OverviewPage'
-import { ClarifyPage } from '@/features/clarification/ClarifyPage'
-import { PapersPage } from '@/features/papers/PapersPage'
-import { ReaderPage } from '@/features/papers/ReaderPage'
-import { MatrixPage } from '@/features/matrix/MatrixPage'
-import { GapsPage } from '@/features/gaps/GapsPage'
-import { DirectionsPage } from '@/features/directions/DirectionsPage'
+import { HomePage } from '@/features/workspace/HomePage'
+import { ProjectPage } from '@/features/workspace/ProjectPage'
 
 export default function App() {
   return (
@@ -37,17 +30,9 @@ export default function App() {
 
             {/* Workspace: signed-in users only */}
             <Route element={<RequireAuth />}>
-              <Route element={<AppShell />}>
-                <Route path="projects" element={<ProjectsPage />} />
-                <Route path="projects/:projectId" element={<ProjectLayout />}>
-                  <Route index element={<OverviewPage />} />
-                  <Route path="clarify" element={<ClarifyPage />} />
-                  <Route path="papers" element={<PapersPage />} />
-                  <Route path="papers/:paperId" element={<ReaderPage />} />
-                  <Route path="matrix" element={<MatrixPage />} />
-                  <Route path="gaps" element={<GapsPage />} />
-                  <Route path="directions" element={<DirectionsPage />} />
-                </Route>
+              <Route element={<Workspace />}>
+                <Route path="projects" element={<HomePage />} />
+                <Route path="projects/:projectId" element={<ProjectPage />} />
               </Route>
             </Route>
           </Routes>

@@ -29,6 +29,16 @@ export const STAGES: { id: StageId; label: string; path: string; hint: string }[
   { id: 'direction', label: 'Directions', path: 'directions', hint: 'Ranked research directions to choose from' },
 ]
 
+/** Workspace tabs. Free to open in any order; `validate` is just a filter on the gaps page. */
+export const SECTIONS: { id: StageId; label: string; path: string }[] = [
+  { id: 'idea', label: 'Overview', path: '' },
+  { id: 'clarify', label: 'Clarify', path: 'clarify' },
+  { id: 'literature', label: 'Papers', path: 'papers' },
+  { id: 'understand', label: 'Compare', path: 'matrix' },
+  { id: 'gaps', label: 'Gaps', path: 'gaps' },
+  { id: 'direction', label: 'Directions', path: 'directions' },
+]
+
 export const STAGE_STATUS: Record<StageStatus, { label: string; tone: Tone }> = {
   not_started: { label: 'Not started', tone: 'neutral' },
   in_progress: { label: 'In progress', tone: 'info' },

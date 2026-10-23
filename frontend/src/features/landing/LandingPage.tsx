@@ -13,7 +13,6 @@ import { IconButton } from '@/components/ui'
 import { Aurora, Glow } from '@/components/motion/Aurora'
 import { CountUp } from '@/components/motion/CountUp'
 import { Magnetic } from '@/components/motion/Magnetic'
-import { Marquee } from '@/components/motion/Marquee'
 import { ScrollProgress } from '@/components/motion/ScrollProgress'
 import { SpotCard } from '@/components/motion/Spotlight'
 import { SplitText } from '@/components/motion/SplitText'
@@ -45,13 +44,6 @@ export function LandingPage() {
       <ScrollProgress />
       <SectionDots />
       <div id="top"><Hero /></div>
-
-      <div className="select-none overflow-hidden bg-canvas py-10 sm:py-14">
-        <Marquee words={['Evidence', 'Quotes', 'Matrix', 'Gaps', 'Directions']} className="text-ink" seconds={46} />
-        <div className="mt-2 sm:mt-4">
-          <Marquee words={['Read', 'Compare', 'Verify', 'Decide']} reverse seconds={52} className="text-transparent [-webkit-text-stroke:1.5px_var(--color-line-strong)]" />
-        </div>
-      </div>
 
       <Stats />
       <Journey />
@@ -115,11 +107,11 @@ function Stats() {
     { n: 3, label: 'scores behind each direction' },
   ]
   return (
-    <section aria-label="At a glance" className="bg-canvas px-4 pb-20 lg:pb-28">
-      <dl className="mx-auto grid max-w-6xl gap-y-10 border-t border-line pt-12 sm:grid-cols-2 lg:grid-cols-4">
+    <section aria-label="At a glance" className="relative z-10 bg-canvas px-4 pb-20 lg:pb-28">
+      <dl className="mx-auto -mt-10 grid max-w-6xl gap-y-8 rounded-3xl border border-line bg-surface px-6 py-10 shadow-[0_30px_80px_-40px_rgb(75_91_200/0.35)] sm:grid-cols-2 sm:px-10 lg:-mt-16 lg:grid-cols-4 lg:py-12">
         {items.map((s, i) => (
           <Reveal key={s.label} from="up" delay={i * 0.1} className="flex flex-col lg:border-l lg:border-line lg:pl-8 lg:first:border-l-0 lg:first:pl-0">
-            <dd className="order-1 font-display text-7xl leading-none text-ink sm:text-8xl"><CountUp to={s.n} /></dd>
+            <dd className="order-1 font-display text-6xl leading-none text-brand sm:text-7xl"><CountUp to={s.n} /></dd>
             <dt className="order-2 mt-3 max-w-[14rem] text-sm text-ink-soft">{s.label}</dt>
           </Reveal>
         ))}

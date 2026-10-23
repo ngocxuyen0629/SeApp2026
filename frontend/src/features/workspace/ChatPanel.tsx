@@ -1,0 +1,81 @@
+import { useEffect, useRef, useState, type CSSProperties, type FormEvent } from 'react'
+import clsx from 'clsx'
+import { ArrowUp, Sparkles } from 'lucide-react'
+import { useProject } from '@/store/project'
+
+function Avatar() {
+  return (
+    <span aria-hidden className="line-aurora mr-2.5 mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-full text-night">
+      <Sparkles size={14} />
+    </span>
+  )
+}
+
+export function ChatPanel({ title, onSend }: { title: string; onSend: (text: string) => void }) {
+  const { bundle, thinking } = useProject()
+  const messages = bundle?.messages ?? []
+  const [draft, setDraft] = useState('')
+  const end = useRef<HTMLDivElement>(null)
+  useEffect(() => { end.current?.scrollIntoView({ block: 'end', behavior: 'smooth' }) }, [messages.length, thinking])
+
+  const last = messages[messages.length - 1]
+  const options = last?.role === 'agent' && !thinking ? last.options : undefined
+  const send = (text: string) => { if (text.trim() && !thinking) { onSend(text.trim()); setDraft('') } }
+  const submit = (e: FormEvent) => { e.preventDefault(); send(draft) }
+
+  return (
+    <div className="flex h-full min-h-0 flex-col">
+      <h1 className="truncate px-5 pb-3 pt-1 font-sans text-sm font-medium tracking-normal text-white/70 max-lg:hidden">{title}</h1>
+
+      <div className="scroll-dark min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-4 lg:px-6" aria-live="polite">
+        {messages.map((m) => (
+          <div key={m.id} className={clsx('msg-in flex', m.role === 'user' && 'justify-end')}>
+            {m.role === 'agent' && <Avatar />}
+            <div className={clsx('max-w-[85%] rounded-2xl px-4 py-2.5 text-sm leading-relaxed',
+              m.role === 'user' ? 'line-aurora rounded-br-md font-medium text-night' : 'glass rounded-tl-md text-white/90')}>
+              {m.text}
+              {m.explain && <p className="mt-1.5 text-xs text-white/50">{m.explain}</p>}
+            </div>
+          </div>
+        ))}
+        {thinking && (
+          <div className="msg-in flex items-center" role="status" aria-label="The AI is thinking">
+            <Avatar />
+            <div className="glass flex gap-1 rounded-2xl rounded-tl-md px-4 py-3.5 text-peach">
+              <span className="typing-dot" /><span className="typing-dot" /><span className="typing-dot" />
+            </div>
+          </div>
+        )}
+        {options && (
+          <ul className="flex flex-wrap gap-2 pl-[2.375rem]">
+            {options.map((o, i) => (
+              <li key={o} className="card-in" style={{ '--i': i } as CSSProperties}>
+                <button type="button" onClick={() => send(o)}
+                  className="rounded-full border border-peach/40 bg-peach/10 px-3.5 py-1.5 text-sm text-peach transition-[transform,background-color,color] duration-200 hover:-translate-y-0.5 hover:bg-peach hover:text-night active:scale-95">
+                  {o}
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+        <div ref={end} />
+      </div>
+
+      <form onSubmit={submit} className="shrink-0 p-3 lg:px-5 lg:pb-5">
+        <div className="glow-ring">
+          <div className="flex items-end gap-2 rounded-[1.2rem] bg-night p-1.5">
+            <label htmlFor="msg" className="sr-only">Message</label>
+            <textarea id="msg" rows={1} value={draft} onChange={(e) => setDraft(e.target.value)}
+              onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(draft) } }}
+              placeholder="Reply, or ask: find papers, show gaps, suggest directions…"
+              className="max-h-32 min-h-10 flex-1 resize-none bg-transparent px-3 py-2 text-sm text-white outline-none placeholder:text-white/35" />
+            <button type="submit" aria-label="Send" disabled={!draft.trim() || thinking}
+              className="btn-aurora inline-flex size-10 shrink-0 items-center justify-center rounded-full text-night disabled:opacity-30">
+              <ArrowUp aria-hidden size={18} strokeWidth={2.5} />
+            </button>
+          </div>
+        </div>
+      </form>
+    </div>
+  )
+}
