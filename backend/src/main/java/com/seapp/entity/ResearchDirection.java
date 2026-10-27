@@ -80,6 +80,7 @@ public class ResearchDirection {
     private String scoreMethod;
 
     @Builder.Default
+    @JdbcTypeCode(SqlTypes.NAMED_ENUM)
     @Enumerated(EnumType.STRING)
     @Column(name = "selection_status", nullable = false, length = 20)
     private DirectionStatus selectionStatus = DirectionStatus.PROPOSED;

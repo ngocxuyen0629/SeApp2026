@@ -4,7 +4,9 @@ import com.seapp.enums.SearchPurpose;
 import com.seapp.enums.SearchStatus;
 import jakarta.persistence.*;
 import lombok.*;
+import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.annotations.UuidGenerator;
+import org.hibernate.type.SqlTypes;
 
 import java.time.Instant;
 import java.util.UUID;
@@ -34,11 +36,13 @@ public class LiteratureSearch {
     private String queryText;
 
     @Builder.Default
+    @JdbcTypeCode(SqlTypes.NAMED_ENUM)
     @Enumerated(EnumType.STRING)
     @Column(name = "search_purpose", nullable = false, length = 30)
     private SearchPurpose searchPurpose = SearchPurpose.INITIAL_DISCOVERY;
 
     @Builder.Default
+    @JdbcTypeCode(SqlTypes.NAMED_ENUM)
     @Enumerated(EnumType.STRING)
     @Column(name = "status", nullable = false, length = 20)
     private SearchStatus status = SearchStatus.PENDING;

@@ -11,4 +11,6 @@ public interface ProblemProfileRepository extends JpaRepository<ProblemProfile, 
     List<ProblemProfile> findByProjectIdOrderByVersionDesc(UUID projectId);
 
     Optional<ProblemProfile> findByProjectIdAndVersion(UUID projectId, int version);
+
+    boolean existsByProjectId(UUID projectId);
 }

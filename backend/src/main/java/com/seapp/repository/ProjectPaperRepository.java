@@ -9,6 +9,7 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 import com.seapp.entity.ProjectPaper;
+import com.seapp.enums.RelevanceStatus;
 
 public interface ProjectPaperRepository extends JpaRepository<ProjectPaper, UUID> {
     Optional<ProjectPaper> findByProjectIdAndPaperId(UUID projectId, UUID paperId);
@@ -21,4 +22,9 @@ public interface ProjectPaperRepository extends JpaRepository<ProjectPaper, UUID
     boolean existsByProjectIdAndPaperId(UUID projectId, UUID paperId);
 
     int countByProjectId(UUID projectId);
+
+    boolean existsByProjectIdAndRelevanceStatus(UUID projectId, RelevanceStatus relevanceStatus);
+
+    List<ProjectPaper> findByProjectIdAndRelevanceStatus(UUID projectId, RelevanceStatus relevanceStatus);
 }
+

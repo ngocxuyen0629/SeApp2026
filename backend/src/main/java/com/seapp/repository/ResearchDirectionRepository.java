@@ -5,10 +5,16 @@ import java.util.UUID;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.stereotype.Repository;
 import com.seapp.entity.ResearchDirection;
+import com.seapp.enums.DirectionStatus;
 
 @Repository
 public interface ResearchDirectionRepository extends JpaRepository<ResearchDirection, UUID> {
     List<ResearchDirection> findByProjectId(UUID projectId);
 
     int countByProjectId(UUID projectId);
+
+    boolean existsByProjectIdAndSelectionStatus(UUID projectId, DirectionStatus selectionStatus);
+
+    List<ResearchDirection> findByProjectIdAndSelectionStatus(UUID projectId, DirectionStatus selectionStatus);
 }
+

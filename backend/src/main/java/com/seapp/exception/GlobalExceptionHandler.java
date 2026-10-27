@@ -26,6 +26,12 @@ public class GlobalExceptionHandler {
         return ApiResponse.error(HttpStatus.NOT_FOUND, ex.getMessage(), "NOT_FOUND");
     }
 
+    // 1-ext. Bắt lỗi nghiệp vụ ApiException
+    @ExceptionHandler(ApiException.class)
+    public ResponseEntity<ApiResponse<Object>> handleApiException(ApiException ex) {
+        return ApiResponse.error(ex.getStatus(), ex.getMessage(), ex.getErrorCode().name());
+    }
+
     // 1a. Email đã tồn tại (409 Conflict)
     @ExceptionHandler(DuplicateEmailException.class)
     public ResponseEntity<ApiResponse<Object>> handleDuplicateEmail(DuplicateEmailException ex) {
