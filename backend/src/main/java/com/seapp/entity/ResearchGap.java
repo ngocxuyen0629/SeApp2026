@@ -33,16 +33,19 @@ public class ResearchGap {
     private String description;
 
     @Builder.Default
+    @JdbcTypeCode(SqlTypes.NAMED_ENUM)
     @Enumerated(EnumType.STRING)
     @Column(name = "gap_type", nullable = false, length = 25)
     private GapType gapType = GapType.OTHER;
 
     @Builder.Default
+    @JdbcTypeCode(SqlTypes.NAMED_ENUM)
     @Enumerated(EnumType.STRING)
     @Column(name = "claim_origin", nullable = false, length = 25)
     private GapOrigin claimOrigin = GapOrigin.POTENTIAL_GAP;
 
     @Builder.Default
+    @JdbcTypeCode(SqlTypes.NAMED_ENUM)
     @Enumerated(EnumType.STRING)
     @Column(name = "verification_status", nullable = false, length = 25)
     private GapVerificationStatus verificationStatus = GapVerificationStatus.PROPOSED;
