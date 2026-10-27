@@ -91,11 +91,6 @@ public class PaperController {
         return ApiResponse.success(paperService.matrix(user.getId(), projectId, paperIds));
     }
 
-    @GetMapping("/projects/{projectId}/evidence/{evidenceId}")
-    public ResponseEntity<ApiResponse<EvidenceDto>> evidence(@AuthenticationPrincipal CustomUserDetails user,
-            @PathVariable UUID projectId, @PathVariable UUID evidenceId) {
-        return ApiResponse.success(paperService.evidence(user.getId(), projectId, evidenceId));
-    }
 
     /** Looks a paper up across all projects of the current user. */
     @GetMapping("/papers/{paperId}")
