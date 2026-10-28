@@ -13,7 +13,12 @@ app/
 ├── papers/              OpenAlex/Semantic Scholar adapters + normalized models
 ├── analysis/            Claude extraction, schemas, prompts and full-text fetcher
 └── clarification/       M2 workflow, Gemini adapter, state rules and SQLite store
+├── gaps/                M5 research-gap exploration (future implementation)
+└── directions/           M6 gap verification and research directions (future implementation)
 ```
+
+Tests are grouped by module under `tests/unit/{papers,analysis,clarification,gaps,directions}`;
+cross-layer endpoint tests belong in `tests/integration/`.
 
 ## Request paths
 
