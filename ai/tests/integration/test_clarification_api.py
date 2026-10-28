@@ -3,7 +3,7 @@ from uuid import uuid4
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from app.clarification.api import mount
+from app.api.clarification import mount
 
 
 def _client(monkeypatch, tmp_path) -> TestClient:

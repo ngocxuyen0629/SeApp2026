@@ -8,7 +8,7 @@ from urllib.parse import quote, urlparse
 import httpx
 import pymupdf
 
-from .config import settings
+from ..core.config import settings
 
 log = logging.getLogger(__name__)
 
