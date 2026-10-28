@@ -1,4 +1,5 @@
-from app.analysis import AnalyzeRequest, _clean
+from app.analysis.schemas import AnalyzeRequest
+from app.analysis.service import _clean
 
 
 def test_clean_drops_unverbatim_quotes_and_blank_fields():
@@ -26,8 +27,8 @@ def test_request_accepts_camel_case():
 
 import asyncio
 
-import app.analysis as an
-from app.config import settings
+import app.analysis.service as an
+from app.core.config import settings
 
 
 def _fake_tool(calls):
@@ -59,7 +60,7 @@ def test_fulltext_chunked_flow(monkeypatch):
 
     monkeypatch.setattr(an, "fetch_full_text", fake_fetch)
     req = AnalyzeRequest(title="T", abstract_text="abs", doi="10.1/x", allow_full_text=True)
-    out = asyncio.run(an.analyze(req))
+    out = asyncio.run(an.analyze_paper(req))
     assert out.scope == "FULL_TEXT"
     assert len(calls) > 2  # several chunk calls plus the merge call
     assert out.fields["methodology"].value == "BERT"
@@ -73,7 +74,7 @@ def test_falls_back_to_abstract_then_metadata(monkeypatch):
         return None
 
     monkeypatch.setattr(an, "fetch_full_text", none)
-    out = asyncio.run(an.analyze(AnalyzeRequest(title="T", abstract_text="Sentence about SQuAD.", allow_full_text=True)))
+    out = asyncio.run(an.analyze_paper(AnalyzeRequest(title="T", abstract_text="Sentence about SQuAD.", allow_full_text=True)))
     assert out.scope == "ABSTRACT"
-    out = asyncio.run(an.analyze(AnalyzeRequest(title="T", allow_full_text=True)))
+    out = asyncio.run(an.analyze_paper(AnalyzeRequest(title="T", allow_full_text=True)))
     assert out.scope == "METADATA" and out.confidence == 0

@@ -4,9 +4,10 @@ import json
 from fastapi.testclient import TestClient
 
 from app import main
-from app.models import PaperMetadata
-from app.openalex import OpenAlexClient, reconstruct_abstract
-from app.semanticscholar import SemanticScholarClient
+from app.api import papers
+from app.papers.models import PaperMetadata
+from app.papers.openalex import OpenAlexClient, reconstruct_abstract
+from app.papers.semanticscholar import SemanticScholarClient
 
 
 def test_reconstruct_abstract():
@@ -83,7 +84,7 @@ def test_search_route_returns_camel_case(monkeypatch):
     async def fake_search(query, per_page=0, page=1):
         return [PaperMetadata(source_provider="openalex", external_id="W1", title="T")]
 
-    monkeypatch.setattr(main._openalex, "search", fake_search)
+    monkeypatch.setattr(papers._openalex, "search", fake_search)
     client = TestClient(main.app)
     r = client.get(
         "/api/v1/papers/search",
@@ -99,7 +100,7 @@ def test_search_route_maps_upstream_error_to_502(monkeypatch):
     async def boom(query, per_page=0, page=1):
         raise RuntimeError("upstream down")
 
-    monkeypatch.setattr(main._openalex, "search", boom)
+    monkeypatch.setattr(papers._openalex, "search", boom)
     client = TestClient(main.app)
     r = client.get("/api/v1/papers/search", params={"q": "x"})
     assert r.status_code == 502

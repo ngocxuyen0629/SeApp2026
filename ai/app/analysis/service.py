@@ -2,86 +2,14 @@
 import asyncio
 import json
 import re
-from typing import Literal
-from uuid import UUID
 
 from anthropic import APIError, AsyncAnthropic
-from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel, ConfigDict
-from pydantic.alias_generators import to_camel
+from fastapi import HTTPException
 
-from .config import settings
+from ..core.config import settings
 from .fulltext import fetch_full_text
-
-router = APIRouter(prefix="/api/v1/papers", tags=["papers"])
-
-# Same keys and order as PaperAnalysisService.FIELDS in the backend.
-FIELDS: dict[str, str] = {
-    "research_problem": "The problem the paper addresses.",
-    "research_objective": "The stated aim, research question or hypothesis.",
-    "target_context": "Domain, population or setting the work targets.",
-    "methodology": "Approach, model or study design actually used.",
-    "dataset_or_sample": "Datasets, corpora or participant sample used.",
-    "evaluation_metrics": "Metrics or measures used to evaluate. Put each one in `items`.",
-    "main_findings": "Principal results the authors report.",
-    "limitations": "Limitations the authors state or that the text clearly shows.",
-    "future_work": "Future work the authors propose.",
-}
-
-SYSTEM_PROMPT = """You extract structured information from one academic paper for a literature matrix.
-Rules:
-- Use ONLY the supplied text. Never use outside knowledge about the paper.
-- If the text does not report a field, set value to null, items to [] and evidence to []. Do not guess.
-- `value` is a concise, faithful paraphrase (1-3 sentences). For list-like fields also fill `items`.
-- `evidence` quotes must be copied VERBATIM from the supplied text (max ~300 characters each, 1-3 per field).
-  Set `location` to the section if known ("abstract", "introduction", ...), else null.
-- `confidence` is 0-1: how well the text supports the field. Overall confidence reflects the text coverage
-  (an abstract-only input cannot support high confidence for methodology details).
-- Write values in the language of the paper."""
-
-MERGE_PROMPT = """You merge partial extractions of ONE paper. The paper was read in parts; each part produced
-candidate values per field. For every field produce the single best `value` (and `items` for list-like fields)
-by combining the candidates faithfully: add no fact absent from the candidates, drop duplicates, prefer the most
-specific statement, and treat a field as not reported (value null, items []) only if no part reports it.
-Return `evidence` as empty lists (quotes are handled separately). `confidence` is how well the parts support the field."""
-
-
-class _Model(BaseModel):
-    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
-
-
-class AnalyzeRequest(_Model):
-    paper_id: UUID | None = None
-    title: str
-    abstract_text: str | None = None
-    authors: list[str] | None = None
-    year: int | None = None
-    venue: str | None = None
-    doi: str | None = None
-    full_text: str | None = None
-    source_url: str | None = None
-    # When true and no full_text is supplied, try to fetch an open-access PDF by DOI / source_url.
-    allow_full_text: bool = False
-    scope: Literal["METADATA", "ABSTRACT", "FULL_TEXT"] = "ABSTRACT"
-
-
-class Quote(BaseModel):
-    text: str
-    location: str | None = None
-
-
-class FieldResult(BaseModel):
-    value: str | None = None
-    items: list[str] = []
-    evidence: list[Quote] = []
-    confidence: float | None = None
-
-
-class AnalyzeResponse(BaseModel):
-    fields: dict[str, FieldResult]
-    confidence: float
-    # What the extraction was really based on (lower than requested when no full text was found).
-    scope: Literal["METADATA", "ABSTRACT", "FULL_TEXT"] = "ABSTRACT"
+from .prompts import MERGE_PROMPT, SYSTEM_PROMPT
+from .schemas import FIELDS, AnalyzeRequest, AnalyzeResponse, FieldResult
 
 
 def _tool_schema() -> dict:
@@ -237,8 +165,7 @@ async def _extract_chunked(header: str, chunks: list[str]) -> dict:
     return merged
 
 
-@router.post("/analyze", response_model=AnalyzeResponse)
-async def analyze(req: AnalyzeRequest) -> AnalyzeResponse:
+async def analyze_paper(req: AnalyzeRequest) -> AnalyzeResponse:
     full = (req.full_text or "").strip()
     if not full and req.allow_full_text:
         full = await fetch_full_text(req.doi, req.source_url) or ""

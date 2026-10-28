@@ -12,7 +12,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.security import APIKeyHeader
 
-from .api_models import (
+from ..clarification.schemas import (
     ActionRequest,
     CreateSession,
     ErrorView,
@@ -24,8 +24,9 @@ from .api_models import (
     pending_view,
     profile_view,
 )
-from .api_runtime import ApiProblem, ApiRuntime
-from .config import load_settings
+from ..clarification.runtime import ApiRuntime
+from ..clarification.config import load_settings
+from ..core.errors import ApiProblem
 
 
 def create_router(runtime: ApiRuntime) -> APIRouter:

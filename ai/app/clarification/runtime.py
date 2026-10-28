@@ -9,7 +9,8 @@ from pathlib import Path
 
 from filelock import FileLock, Timeout
 
-from .api_models import (
+from ..core.errors import ApiProblem
+from .schemas import (
     ActionRequest,
     QuestionView,
     SessionView,
@@ -21,13 +22,8 @@ from .offline import OfflineLlmClient
 from .rules import REQUIRED_FIELDS, evaluate_readiness, issue_fingerprint
 from .search import initial_search_query
 from .service import ClarificationService
-from .session_store import SqliteSessionStore
+from .store import SqliteSessionStore
 from .workflow import build_graph
-
-
-class ApiProblem(Exception):
-    def __init__(self, status, code, message, session=None):
-        self.status, self.code, self.message, self.session = status, code, message, session
 
 
 class ApiRuntime:
