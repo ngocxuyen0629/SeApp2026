@@ -20,7 +20,10 @@ logger = logging.getLogger(__name__)
 OPENALEX_BASE_URL = os.getenv("OPENALEX_BASE_URL", "https://api.openalex.org")
 OPENALEX_MAILTO = os.getenv("OPENALEX_MAILTO", "")
 
-app = FastAPI(title="SEApp AI service")
+app = FastAPI(
+    title="SEApp AI service",
+    description="Scholarly search, paper analysis and project clarification.",
+)
 
 _openalex = OpenAlexClient()
 _semantic_scholar = SemanticScholarClient()
@@ -108,3 +111,14 @@ try:
     app.include_router(analysis_router)
 except ImportError as exc:  # pragma: no cover - optional dependency
     logger.warning("Paper analysis disabled: %s", exc)
+
+
+# Clarification (M2) lives in the same process. Its optional dependencies
+# (langgraph, langchain-google-genai, filelock) are installed with the service;
+# without them the scholarly and analysis endpoints keep working.
+try:
+    from .clarification.api import mount as mount_clarification
+
+    mount_clarification(app)
+except ImportError as exc:  # pragma: no cover - optional dependency
+    logger.warning("Clarification disabled: %s", exc)

@@ -17,12 +17,6 @@ services:
   ai:
     build: ./ai
     env_file: .env
-    ports:
-      - "${AI_PORT:-8000}:8000"
-
-  clarification:
-    profiles: ["clarification"]
-    build: ./ai/clarification
     environment:
       CLARIFICATION_SERVICE_KEY: ${CLARIFICATION_SERVICE_KEY:-}
       CLARIFICATION_DATA_DIR: /var/lib/clarification
@@ -33,7 +27,7 @@ services:
       GEMINI_BASE_URL: ${GEMINI_BASE_URL:-}
       GEMINI_COMPOSE_QUESTIONS: ${GEMINI_COMPOSE_QUESTIONS:-false}
     ports:
-      - "127.0.0.1:${CLARIFICATION_PORT:-8001}:8001"
+      - "${AI_PORT:-8000}:8000"
     volumes:
       - clarification-data:/var/lib/clarification
 

@@ -1,7 +1,15 @@
-fastapi==0.115.6
+# Single AI service: scholarly search, paper analysis and M2 clarification.
+fastapi==0.136.1
 uvicorn[standard]==0.34.0
 httpx==0.28.1
-pydantic==2.10.4
-pydantic-settings==2.7.0
+pydantic==2.14.1
+pydantic-settings>=2.7.0,<3
+python-dotenv==1.2.4
 anthropic>=0.40.0
 pymupdf>=1.25.0
+# Clarification (app/clarification)
+filelock==4.2.4
+langgraph==1.2.16
+langchain-core==1.6.12
+langchain-google-genai==4.4.2
+langsmith==0.14.11

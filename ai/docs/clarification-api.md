@@ -1,19 +1,20 @@
 # Tài liệu API module clarification
 
-Phiên bản module: **0.2.0**. Tài liệu đối chiếu với `src/clarification/api.py`, `api_models.py`, `api_runtime.py` và [OpenAPI](http://localhost:8001/openapi.json).
+Phiên bản module: **0.2.0**. Tài liệu đối chiếu với `ai/app/clarification/api.py`, `api_models.py`, `api_runtime.py` và [OpenAPI](http://localhost:8000/openapi.json).
 
 Module thực hiện M2 — Problem Clarification: nhận ý tưởng nghiên cứu, hỏi đáp làm rõ, tạo/chỉnh sửa/xác nhận Problem Profile có phiên bản và cung cấp truy vấn tìm kiếm ban đầu. Backend Java gọi API nội bộ này sau khi kiểm tra quyền truy cập dự án của người dùng.
 
 ## 1. Khởi động và cấu hình
 
-Từ root repo, chuyển vào thư mục `ai/clarification/`, dùng Python 3.12:
+Từ root repo, chuyển vào thư mục `ai/`, dùng Python 3.12 và cài dependency của service AI (module clarification nằm trong cùng tiến trình):
 
 ```powershell
-uv sync --frozen --no-dev
-uv run --no-dev python -m clarification --host 127.0.0.1 --port 8001
+cd ai
+pip install -r requirements.txt
+python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
-Cấu hình trong `.env` hoặc biến môi trường. Giữ file `.env` đang có; nếu chưa có thì tạo từ `.env.example`. Không ghi khóa thật vào tài liệu hoặc source code.
+Cấu hình trong `.env` ở root repo, `ai/.env` hoặc biến môi trường. Không ghi khóa thật vào tài liệu hoặc source code.
 
 | Biến | Cách sử dụng |
 |---|---|
@@ -26,14 +27,14 @@ Cấu hình trong `.env` hoặc biến môi trường. Giữ file `.env` đang c
 | `GEMINI_BASE_URL` | Gateway Gemini generateContent tùy chọn; để trống dùng endpoint mặc định |
 | `GEMINI_COMPOSE_QUESTIONS` | Cấu hình compose; trường bắt buộc và các chi tiết tìm kiếm vẫn được hỗ trợ khi giá trị là `false` |
 
-Biến môi trường ưu tiên hơn `.env`. Đường dẫn `.env` mặc định tính từ thư mục làm việc; có thể truyền `--env-file <path>` khi khởi động. Thay đổi cấu hình cần khởi động lại tiến trình.
+Biến môi trường ưu tiên hơn `.env`. Service tự đọc `.env` ở thư mục làm việc hoặc thư mục cha. Thay đổi cấu hình cần khởi động lại tiến trình.
 
 Ví dụ bật chế độ thử trên PowerShell, dùng một khóa nội bộ mới cho môi trường thử:
 
 ```powershell
 $env:CLARIFICATION_SERVICE_KEY = [guid]::NewGuid().ToString('N')
 $env:CLARIFICATION_OFFLINE = 'true'
-uv run python -m clarification --port 8001
+python -m uvicorn app.main:app --port 8000
 ```
 
 Backend/client phải sử dụng đúng giá trị khóa của tiến trình server. Chế độ offline chỉ kiểm tra cơ chế lưu, hỏi đáp và API; không đánh giá khả năng hiểu tiếng Việt.
@@ -43,7 +44,7 @@ Backend/client phải sử dụng đúng giá trị khóa của tiến trình se
 Địa chỉ server mặc định:
 
 ```text
-http://localhost:8001
+http://localhost:8000
 ```
 
 Base path nghiệp vụ:
@@ -146,12 +147,12 @@ Ví dụ **response rút gọn** sau một lượt hỏi; các field profile và
 
 **Revision khác profile version.** Một lượt có thể ghi nhiều bước và tăng revision nhiều lần. Profile version chỉ tăng khi có snapshot mới; review có thể tăng revision mà giữ nguyên version. Luôn lấy cả hai từ response, không tự cộng 1 ở client.
 
-## 5. GET /health — kiểm tra tiến trình
+## 5. GET /health/clarification — kiểm tra tiến trình
 
 Không cần xác thực, không có body.
 
 ```http
-GET http://localhost:8001/health
+GET http://localhost:8000/health/clarification
 ```
 
 Response 200, ví dụ server live:
@@ -191,7 +192,7 @@ Với project đã có hồ sơ, backend phải quản lý version không trùng
 **Chức năng:** lấy SessionView mới nhất sau tải lại trang, lỗi mạng hoặc xung đột revision. Không cần body hoặc query parameter.
 
 ```http
-GET http://localhost:8001/api/v1/clarification/projects/11111111-1111-4111-8111-111111111111/sessions/22222222-2222-4222-8222-222222222222
+GET http://localhost:8000/api/v1/clarification/projects/11111111-1111-4111-8111-111111111111/sessions/22222222-2222-4222-8222-222222222222
 X-Service-Key: <service key>
 ```
 
@@ -502,7 +503,7 @@ Request mới cần expectedRevision khớp. Replay một mutation thành công 
 
 Ví dụ dưới dùng dữ liệu cố định để kiểm tra API; thao tác review/confirm tự động trong script **chỉ dành cho dữ liệu thử**. Ở sản phẩm, hiển thị hồ sơ và nhận lựa chọn thật của người dùng trước confirm.
 
-Khởi động server với `CLARIFICATION_OFFLINE=true`. Trong terminal client, cấu hình `CLARIFICATION_SERVICE_KEY` cùng giá trị server. Chạy script bằng Python có `httpx` (môi trường `uv run python` của module đã có dependency này).
+Khởi động service AI với `CLARIFICATION_OFFLINE=true`. Trong terminal client, cấu hình `CLARIFICATION_SERVICE_KEY` cùng giá trị server. Script dùng `httpx` (đã có trong `ai/requirements.txt`).
 
 ```python
 import os
@@ -511,7 +512,7 @@ from uuid import uuid4
 import httpx
 
 project_id, session_id = uuid4(), uuid4()
-base = f"http://localhost:8001/api/v1/clarification/projects/{project_id}/sessions"
+base = f"http://localhost:8000/api/v1/clarification/projects/{project_id}/sessions"
 session_url = f"{base}/{session_id}"
 idea = (
     "domain=education; topic=AI tutoring; "
@@ -562,4 +563,4 @@ Với hội thoại thật, để `CLARIFICATION_OFFLINE=false`, cấu hình Gem
 - Chọn timeout HTTP dài hơn hai ngân sách phase cộng overhead; với mặc định 60 giây/phase có thể dùng 150 giây khi thử tích hợp.
 - Lưu profile theo UUID/version, không ghi đè snapshot cũ và không giữ transaction JPA mở khi chờ LLM.
 - Storage runtime hiện dùng SQLite trên volume local một host. Profile JSON export không chứa đủ state để tự dựng lại pending/attempts/transcript.
-- [OpenAPI](http://localhost:8001/openapi.json) là contract chi tiết về schema. Module chạy service riêng tại cổng 8001, độc lập môi trường dependency với AI service cổng 8000.
+- [OpenAPI](http://localhost:8000/openapi.json) là contract chi tiết về schema. Clarification chạy trong cùng service AI tại cổng 8000, dùng chung môi trường dependency; base path và `X-Service-Key` vẫn tách biệt với các endpoint tìm kiếm/phân tích bài báo.

@@ -2,7 +2,7 @@
 
 Nền tảng hỗ trợ khám phá nghiên cứu: từ một vấn đề nghiên cứu, hệ thống tìm bài báo, trích xuất bằng chứng, xây dựng ma trận so sánh, phát hiện khoảng trống (research gap) và đề xuất hướng nghiên cứu.
 
-> Trạng thái: **đang phát triển**. Đã có xác thực, quản lý dự án, tìm/phân tích bài báo và service làm rõ ý tưởng. Clarification API chạy độc lập; luồng Java/UI cho M2 chưa được tích hợp.
+> Trạng thái: **đang phát triển**. Đã có xác thực, quản lý dự án, tìm/phân tích bài báo và module làm rõ ý tưởng. Clarification (M2) chạy trong service AI; luồng Java/UI cho M2 chưa được tích hợp.
 
 ## Mục lục
 
@@ -35,8 +35,7 @@ Nền tảng hỗ trợ khám phá nghiên cứu: từ một vấn đề nghiên
 |---|---|---|---|
 | Frontend | `frontend/` | 5173 | Hiện mới có khung và dữ liệu mock |
 | Backend | `backend/` | 8080 | REST API, xác thực JWT, health tại `/actuator/health` |
-| AI service | `ai/app/` | 8000 | Tìm bài báo và phân tích bằng LLM |
-| Clarification API (M2) | `ai/clarification/` | 8001 | Service làm rõ ý tưởng, Gemini và lưu phiên SQLite; bật qua profile Compose riêng |
+| AI service | `ai/app/` | 8000 | Tìm bài báo, phân tích bằng LLM và module làm rõ ý tưởng (M2) |
 | CSDL | — | 5432 | Chạy qua Docker Compose |
 
 Nguồn dữ liệu học thuật: [OpenAlex](https://openalex.org) (tuỳ chọn Semantic Scholar).
@@ -80,7 +79,7 @@ Phiên bản chính xác được khoá trong `frontend/package-lock.json`.
 |---|---|---|
 | PostgreSQL + pgvector | 16 (`pgvector/pgvector:pg16`) | Lưu dữ liệu và vector embedding |
 | Docker Compose | v2 | Điều phối các service |
-| AI service | FastAPI (Python), xem `ai/requirements.txt` | Tìm bài (OpenAlex / Semantic Scholar), chuẩn hoá metadata, phân tích bài báo bằng LLM |
+| AI service | FastAPI (Python), xem `ai/requirements.txt` | Tìm bài (OpenAlex / Semantic Scholar), chuẩn hoá metadata, phân tích bài báo bằng LLM và làm rõ ý tưởng (M2, Gemini + SQLite) |
 | LLM | Cấu hình bằng `LLM_PROVIDER`, `LLM_MODEL` | Mặc định dùng Anthropic API |
 
 ## Mô hình dữ liệu
@@ -117,13 +116,7 @@ Sau khi chạy:
 
 > Frontend chưa có `frontend/Dockerfile`, nên chưa chạy toàn bộ stack bằng `docker compose up` được. Có thể chạy `postgres`, `ai`, `backend` bằng Docker và frontend bằng `npm run dev`.
 
-Clarification là service tùy chọn. Điền `CLARIFICATION_SERVICE_KEY` và các biến Gemini trong `.env` root, sau đó chạy:
-
-```powershell
-docker compose --profile clarification up --build -d clarification
-```
-
-Swagger: <http://localhost:8001/docs>. Xem [hướng dẫn API](ai/clarification/docs/API.md) và [chạy local](ai/clarification/README.md). Trong mạng Compose, backend có thể gọi `http://clarification:8001` sau khi bổ sung client Java và kiểm tra quyền project. Khóa nội bộ chỉ lưu ở server, không gửi xuống frontend. Volume `clarification-data` giữ phiên sau restart; `/health` chỉ xác nhận HTTP còn hoạt động.
+Clarification (M2) chạy trong cùng service AI ở cổng 8000, dùng `X-Service-Key` nội bộ. Điền `CLARIFICATION_SERVICE_KEY` và các biến Gemini trong `.env` root. Swagger: <http://localhost:8000/docs>. Xem [hướng dẫn API](ai/docs/clarification-api.md) và [chạy local](ai/docs/clarification.md). Backend gọi cùng `AI_SERVICE_URL` (`http://ai:8000` trong Compose) sau khi bổ sung client Java và kiểm tra quyền project. Khóa nội bộ chỉ lưu ở server, không gửi xuống frontend. Volume `clarification-data` giữ phiên sau restart; `/health/clarification` chỉ xác nhận HTTP còn hoạt động.
 
 ## Chạy trong môi trường phát triển
 
@@ -190,7 +183,7 @@ Toàn bộ biến môi trường được mô tả trong [`.env.example`](.env.e
 - **Workflow**: `WORKFLOW_MAX_ITERATIONS`, `WORKFLOW_MAX_SEARCHES_PER_GAP`
 - **Nguồn học thuật**: `OPENALEX_BASE_URL`, `OPENALEX_MAILTO`, `SEMANTIC_SCHOLAR_API_KEY`
 - **AI service**: `LLM_PROVIDER`, `ANTHROPIC_API_KEY`, `LLM_MODEL`, `LLM_MAX_TOKENS`
-- **Clarification**: `CLARIFICATION_PORT`, `CLARIFICATION_SERVICE_KEY`, `CLARIFICATION_DATA_DIR`, `CLARIFICATION_OFFLINE`, `GEMINI_API_KEY`, `GEMINI_MODEL`, `GEMINI_TIMEOUT_SECONDS`, `GEMINI_BASE_URL`, `GEMINI_COMPOSE_QUESTIONS`. Compose cố định data dir `/var/lib/clarification` cho volume; chạy local dùng môi trường riêng trong `ai/clarification/`.
+- **Clarification**: `CLARIFICATION_SERVICE_KEY`, `CLARIFICATION_DATA_DIR`, `CLARIFICATION_OFFLINE`, `GEMINI_API_KEY`, `GEMINI_MODEL`, `GEMINI_TIMEOUT_SECONDS`, `GEMINI_BASE_URL`, `GEMINI_COMPOSE_QUESTIONS`. Chạy trong service AI; Compose cố định data dir `/var/lib/clarification` cho volume, chạy local dùng `CLARIFICATION_DATA_DIR` trong `.env` root hoặc `ai/.env`.
 - **Frontend**: `FRONTEND_PORT`, `VITE_API_BASE_URL`
 
 Khoá API của LLM chỉ nằm phía server (AI service), không đưa vào frontend. **Không commit file `.env`.**
@@ -216,9 +209,10 @@ SEApp/
 │       ├── features/            # auth, clarification, directions, gaps, map, matrix, papers, projects
 │       ├── styles/
 │       └── types/
-├── ai/                          # Các service AI với môi trường riêng
+├── ai/                          # Service AI (một FastAPI)
 │   ├── app/                     # main, openalex, semanticscholar, analysis, fulltext, config
-│   ├── clarification/           # M2 HTTP API, source, prompt và lockfile riêng
+│   │   └── clarification/       # M2: router, workflow, prompt và session store SQLite
+│   ├── docs/                    # Hướng dẫn clarification
 │   └── tests/
 ├── docs/                        # Tài liệu
 ├── docker-compose.yml
@@ -305,5 +299,5 @@ BREAKING CHANGE: JwtService.parse now throws ApiException
 - [ ] Trích xuất bằng chứng và chuẩn hoá citation count
 - [ ] Ma trận so sánh, phát hiện research gap, đề xuất hướng nghiên cứu
 - [ ] Frontend kết nối API thật (thay dữ liệu mock)
-- [x] Dockerfile cho AI service và clarification
+- [x] Dockerfile cho AI service (gồm clarification)
 - [ ] Dockerfile cho frontend

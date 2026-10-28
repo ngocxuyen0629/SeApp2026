@@ -1,6 +1,5 @@
-"""Internal HTTP API for SEApp M2; mount router into ai/app/main.py or run standalone."""
+"""Internal HTTP API for SEApp M2, mounted into the AI service (`app.main`)."""
 
-import argparse
 import os
 import secrets
 from pathlib import Path
@@ -127,14 +126,24 @@ def install_error_handlers(app: FastAPI):
         )
 
 
-def create_app(
+def _default_env_file() -> Path | None:
+    """Reuse the repo-level .env when the service is started from `ai/` or repo root."""
+    for candidate in (Path(".env"), Path("../.env")):
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def create_runtime(
     *,
     settings=None,
     data_dir=None,
     service_key=None,
     llm_factory=None,
-    env_file: Path | None = Path(".env"),
-) -> FastAPI:
+    env_file: Path | None = None,
+) -> ApiRuntime:
+    """Build the clarification runtime; environment variables win over the .env file."""
+    env_file = _default_env_file() if env_file is None else env_file
     values = dotenv_values(env_file, encoding="utf-8-sig", interpolate=False) if env_file else {}
 
     def setting(name, default=""):
@@ -148,31 +157,22 @@ def create_app(
     directory = Path(
         data_dir if data_dir is not None else setting("CLARIFICATION_DATA_DIR", "data")
     )
-    runtime = ApiRuntime(settings, directory, key, llm_factory)
-    app = FastAPI(
-        title="Clarification API",
-        version="0.2.0",
-        description="SEApp M2: project-bound clarification and versioned Problem Profiles.",
-    )
+    return ApiRuntime(settings, directory, key, llm_factory)
+
+
+def mount(
+    app: FastAPI,
+    *,
+    runtime: ApiRuntime | None = None,
+    env_file: Path | None = None,
+) -> ApiRuntime:
+    """Attach the clarification router and error handlers to an existing FastAPI app."""
+    runtime = runtime or create_runtime(env_file=env_file)
     install_error_handlers(app)
     app.include_router(create_router(runtime))
 
-    @app.get("/health", tags=["health"])
+    @app.get("/health/clarification", tags=["health"])
     def health():
-        return {"status": "ok", "module": "clarification", "offline": settings.offline}
+        return {"status": "ok", "module": "clarification", "offline": runtime.settings.offline}
 
-    return app
-
-
-def main():
-    import uvicorn
-
-    parser = argparse.ArgumentParser(description="Clarification HTTP API")
-    parser.add_argument("--host", default="127.0.0.1")
-    parser.add_argument("--port", default=8001, type=int)
-    parser.add_argument("--env-file", type=Path, default=Path(".env"))
-    args = parser.parse_args()
-    uvicorn.run(create_app(env_file=args.env_file), host=args.host, port=args.port)
-
-
-app = create_app()
+    return runtime

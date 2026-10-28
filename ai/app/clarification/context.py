@@ -11,7 +11,7 @@ from .rules import evaluate_readiness, source_ids, unresolved_required_fields
 
 SCHEMAS = {"analyze": Analysis.model_json_schema(), "compose": Composition.model_json_schema()}
 PROMPTS = {
-    phase: files("clarification.prompts").joinpath(f"{phase}.txt").read_text(encoding="utf-8")
+    phase: files(f"{__package__}.prompts").joinpath(f"{phase}.txt").read_text(encoding="utf-8")
     for phase in SCHEMAS
 }
 
