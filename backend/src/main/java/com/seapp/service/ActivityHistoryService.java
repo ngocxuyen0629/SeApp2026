@@ -7,6 +7,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageImpl;
@@ -93,7 +94,7 @@ public class ActivityHistoryService {
         }
 
         // 2. Paper events
-        List<ProjectPaper> papers = projectPaperRepository.findByProjectId(projectId);
+        List<ProjectPaper> papers = projectPaperRepository.findAllByProject(projectId);
         for (ProjectPaper pp : papers) {
             Instant eventTime = pp.getReviewedAt() != null ? pp.getReviewedAt() : pp.getAddedAt();
             if (eventTime != null) {
@@ -188,6 +189,9 @@ public class ActivityHistoryService {
         });
 
         // Phân trang
+        if (pageable.isUnpaged()) {
+            return new PageImpl<>(events, pageable, events.size());
+        }
         int start = (int) pageable.getOffset();
         int end = Math.min(start + pageable.getPageSize(), events.size());
         List<HistoryEventResponse> pageContent = (start < events.size() && start <= end)
@@ -202,7 +206,31 @@ public class ActivityHistoryService {
         projectAccessService.requireOwned(userId, projectId);
 
         Page<AgentRun> runs = agentRunRepository.findByProjectIdOrderByCreatedAtDesc(projectId, pageable);
-        return runs.map(this::mapToAgentRunDetail);
+        if (runs.isEmpty()) {
+            return Page.empty(pageable);
+        }
+
+        List<UUID> runIds = runs.map(AgentRun::getId).toList();
+        List<AgentStepLog> allSteps = agentStepLogRepository.findByAgentRunIdInOrderByStepOrderAsc(runIds);
+        Map<UUID, List<AgentStepLogDto>> stepsByRunId = allSteps.stream()
+                .collect(Collectors.groupingBy(
+                        s -> s.getAgentRun().getId(),
+                        Collectors.mapping(
+                                s -> new AgentStepLogDto(
+                                        s.getId(),
+                                        s.getStepName(),
+                                        s.getStepOrder(),
+                                        s.getStatus(),
+                                        s.getExecutionTimeMs(),
+                                        s.getErrorMessage(),
+                                        s.getStartedAt(),
+                                        s.getCompletedAt()
+                                ),
+                                Collectors.toList()
+                        )
+                ));
+
+        return runs.map(run -> mapToAgentRunDetailWithSteps(run, stepsByRunId.getOrDefault(run.getId(), Collections.emptyList())));
     }
 
     @Transactional(readOnly = true)
@@ -289,6 +317,10 @@ public class ActivityHistoryService {
                 ))
                 .toList();
 
+        return mapToAgentRunDetailWithSteps(run, stepDtos);
+    }
+
+    private AgentRunDetailResponse mapToAgentRunDetailWithSteps(AgentRun run, List<AgentStepLogDto> stepDtos) {
         return new AgentRunDetailResponse(
                 run.getId(),
                 run.getProject().getId(),
