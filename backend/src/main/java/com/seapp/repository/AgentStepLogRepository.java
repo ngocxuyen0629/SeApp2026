@@ -14,6 +14,8 @@ public interface AgentStepLogRepository extends JpaRepository<AgentStepLog, UUID
 
     List<AgentStepLog> findByAgentRunIdOrderByStepOrderAsc(UUID agentRunId);
 
+    List<AgentStepLog> findByAgentRunIdInOrderByStepOrderAsc(java.util.Collection<UUID> agentRunIds);
+
     Optional<AgentStepLog> findByAgentRunIdAndStepOrder(UUID agentRunId, int stepOrder);
 
     void deleteByAgentRunId(UUID agentRunId);
