@@ -320,7 +320,7 @@ class TurnEngine:
                 if target is None and (composition.question or composition.options):
                     raise ValueError("Compose cannot ask without a target")
                 if needs_keywords and target is None and not composition.search_keywords.core_terms:
-                    raise ValueError("Gemini returned no core keywords")
+                    raise ValueError("LLM returned no core keywords")
                 self.timings["validation_s"] += time.perf_counter() - started
                 return composition
 

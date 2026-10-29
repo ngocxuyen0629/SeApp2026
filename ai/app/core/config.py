@@ -1,12 +1,14 @@
 """Environment-driven settings of the AI service."""
+from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+    model_config = SettingsConfigDict(env_file=(".env", "../.env"), extra="ignore")
 
-    anthropic_api_key: str = ""
-    llm_model: str = "claude-sonnet-5-5"
+    llm_base_url: str = ""
+    llm_api_key: SecretStr | None = None
+    llm_model: str = "gpt-6-luna"
     llm_max_tokens: int = 4096
     llm_timeout_seconds: float = 90
     openalex_base_url: str = "https://api.openalex.org"

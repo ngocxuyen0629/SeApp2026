@@ -334,7 +334,7 @@ class LlmContext(Model):
 class Settings(Model):
     api_key: SecretStr | None = None
     offline: StrictBool = False
-    model: str = "gemini-3.5-flash-lite"
+    model: str = "gpt-6-luna"
     base_url: str | None = None
     label: str = "LIVE"
     compose_questions: StrictBool = False
@@ -373,7 +373,7 @@ class Settings(Model):
 
     def require_api_key(self) -> str:
         if self.offline:
-            raise ValueError("FAKE offline mode cannot call Gemini")
+            raise ValueError("FAKE offline mode cannot call the LLM gateway")
         if self.api_key is None:
-            raise ValueError("GEMINI_API_KEY is required for API operations")
+            raise ValueError("LLM_API_KEY is required for API operations")
         return self.api_key.get_secret_value()

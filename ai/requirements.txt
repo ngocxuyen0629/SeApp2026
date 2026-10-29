@@ -5,11 +5,10 @@ httpx==0.28.1
 pydantic==2.14.1
 pydantic-settings>=2.7.0,<3
 python-dotenv==1.2.4
-anthropic>=0.40.0
 pymupdf>=1.25.0
 # Clarification (app/clarification)
 filelock==4.2.4
 langgraph==1.2.16
 langchain-core==1.6.12
-langchain-google-genai==4.4.2
+langchain-openai==1.7.2
 langsmith==0.14.11
