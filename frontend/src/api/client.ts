@@ -4,7 +4,7 @@
  * so they stay empty / local to the session.
  */
 import type {
-  ChatMessage, Evidence, MatrixCell, MatrixFieldKey, Paper, PaperAnalysis, PaperRank, ProjectBundle, ProjectSummary,
+  ChatMessage, Direction, Evidence, Gap, MatrixCell, MatrixFieldKey, Paper, PaperAnalysis, PaperRank, ProjectBundle, ProjectSummary,
   StageId, StageState, StageStatus,
 } from '@/types'
 import { ApiError, apiRequest } from './http'
@@ -13,6 +13,10 @@ const delay = <T,>(value: T, ms: number) => new Promise<T>((r) => setTimeout(() 
 
 /** Conversations of projects created or continued in this session (no chat endpoint yet). */
 const savedMessages = new Map<string, ChatMessage[]>()
+
+/** Verification results per project (M6). Kept here because /projects/:id has no gap endpoints yet. */
+const verifiedGaps = new Map<string, Gap[]>()
+const verifiedDirections = new Map<string, Direction[]>()
 
 export type ResultsTab = 'papers' | 'matrix' | 'gaps' | 'directions'
 export interface AgentReply { message: ChatMessage; tab?: ResultsTab; reload?: boolean }
@@ -138,7 +142,7 @@ export async function getProject(id: string): Promise<ProjectBundle | null> {
   const analyses = details.flatMap((d) => (d.analysis ? [toAnalysis(d.paper.id, d.analysis, evidence)] : []))
   return {
     project: summary, profile: [], messages: savedMessages.get(id) ?? [], papers: details.map((d) => toPaper(d, ranks.get(d.paper.id))), analyses, evidence,
-    gaps: [], directions: [], history: [],
+    gaps: verifiedGaps.get(id) ?? [], directions: verifiedDirections.get(id) ?? [], history: [],
     searchScope: { sources: [], queries: [], ranAt: summary.updatedAt, totalRetrieved: details.length },
   }
 }
@@ -212,14 +216,129 @@ export async function askAgent(bundle: ProjectBundle, text: string): Promise<Age
       ? reply('I compared the analysed papers side by side. Empty cells mean the paper did not report it.', 'matrix')
       : reply('No paper has been analysed yet. Find papers first, then I can compare them.', undefined, ['Find papers']), 300)
   }
+  if (/verify|kiểm chứng|phản biện|counter-evidence|counter search/.test(t)) {
+    try {
+      const gaps = await listGaps(bundle.project.id)
+      if (!gaps.length) {
+        return reply('No research gaps are recorded yet, so there is nothing to verify. Generate gaps first.', undefined, ['Suggest directions'])
+      }
+      const target = gaps[0]
+      const res = await verifyGap(bundle.project.id, target.id)
+      const extra = res.directions.length
+        ? ` I also drafted ${res.directions.length} research direction${res.directions.length === 1 ? '' : 's'} — say "directions" to see them.`
+        : ' No research direction was proposed for this verdict.'
+      return reply(
+        `I checked “${res.gap.title}” against ${res.paperCount} papers: ${res.gap.status.replace(/_/g, ' ').toLowerCase()}.${extra}`,
+        'gaps', undefined, true)
+    } catch {
+      return reply('Gap verification failed (AI service or literature source). Please try again in a moment.')
+    }
+  }
   if (/gap|thiếu|khoảng trống/.test(t)) {
-    return delay(reply(`Gap discovery is not available yet. This project has ${bundle.gaps.length} gaps so far.`, bundle.gaps.length ? 'gaps' : undefined), 300)
+    try {
+      const gaps = await listGaps(bundle.project.id)
+      return reply(gaps.length
+        ? `This project has ${gaps.length} gap${gaps.length === 1 ? '' : 's'}. Say "verify" and I will look for papers that challenge the strongest one.`
+        : 'No research gaps are recorded yet. Generate gaps first.',
+        gaps.length ? 'gaps' : undefined, gaps.length ? ['Verify the top gap'] : undefined)
+    } catch {
+      return reply('Could not load the gaps of this project.')
+    }
   }
   if (/direction|hướng|idea|đề xuất|propose|suggest/.test(t)) {
-    return delay(reply('Research directions are not available yet.', bundle.directions.length ? 'directions' : undefined), 300)
+    const directions = verifiedDirections.get(bundle.project.id) ?? []
+    return delay(directions.length
+      ? reply('Directions are ranked below — choose one and it is recorded as your research direction.', 'directions')
+      : reply('There are no directions yet. Say "verify" to check a research gap first; verified gaps come with directions.', 'gaps'), 300)
   }
   return delay(reply(
     'I can find papers, compare them, look for research gaps, or propose directions. What would you like?',
     undefined, ['Find papers', 'Compare methods', 'Show research gaps', 'Suggest directions'],
   ), 300)
+}
+
+// ---- gap verification (M6) ------------------------------------------------------------------
+// Reachable through the chat: "gap" lists recorded gaps, "verify" checks one against
+// counter-evidence and drafts directions. Results survive reload within the session.
+
+interface GapSummaryDto { id: string; title: string; description: string; gapType: string; verificationStatus: string; updatedAt: string }
+interface AssessmentDto { value: number; rationale: string }
+interface ReportPaperDto { provider: string; externalId: string | null; title: string; year: number | null; venue: string | null; doi: string | null; url: string | null; stance: string; claim: string; quote: string | null; confidence: number | null; evidenceId: string | null }
+interface DirectionReportDto { id: string; title: string; researchQuestion: string; rationale: string; method: string; resources: string[]; contribution: string; uncertainties: string[]; novelty: number | null; noveltyRationale: string; feasibility: number | null; feasibilityRationale: string; impact: number | null; impactRationale: string; selection: string }
+interface VerificationReportDto {
+  gapId: string; gapTitle: string; gapDescription: string; status: string; reasoningSummary: string; knownLimitations: string[]
+  insufficientEvidence: boolean; novelty: AssessmentDto | null; feasibility: AssessmentDto | null; impact: AssessmentDto | null
+  papers: ReportPaperDto[]; directions: DirectionReportDto[]
+}
+interface SelectDirectionResponse { selection: string }
+
+const GAP_STATUS: Record<string, Gap['status']> = {
+  PROPOSED: 'candidate', UNDER_VERIFICATION: 'needs_verification', EVIDENCE_SUPPORTED: 'evidence_supported',
+  UNSUPPORTED: 'refuted', CONTRADICTED: 'refuted', NEEDS_REVIEW: 'needs_verification',
+}
+const GAP_TYPE: Record<string, Gap['type']> = {
+  POPULATION: 'Population', CONTEXT: 'Context', METHODOLOGICAL: 'Methodological', EVALUATION: 'Evaluation / Outcome',
+  DATASET: 'Dataset', REPRODUCIBILITY: 'Replication',
+}
+const DIRECTION_STATUS: Record<string, Direction['selection']> = { SELECTED: 'selected', PROPOSED: 'proposed', REJECTED: 'dismissed', ALTERNATIVE: 'proposed' }
+
+function toGapListItem(g: GapSummaryDto): Gap {
+  return {
+    id: g.id, title: g.title, description: g.description, type: GAP_TYPE[g.gapType] ?? 'Extension',
+    status: GAP_STATUS[g.verificationStatus] ?? 'candidate', reasoning: '', links: [], relatedPaperIds: [],
+    checks: [], counterSearches: [], knownLimitations: [], questions: [],
+    iterations: { used: 0, max: 1 }, updatedAt: g.updatedAt,
+  }
+}
+
+function applyReport(projectId: string, r: VerificationReportDto): { gap: Gap; directions: Direction[]; paperCount: number } {
+  const gap: Gap = {
+    id: r.gapId, title: r.gapTitle, description: r.gapDescription,
+    type: 'Extension', status: GAP_STATUS[r.status] ?? 'needs_verification',
+    reasoning: r.reasoningSummary,
+    links: r.papers.filter((p) => p.evidenceId).map((p) => ({
+      evidenceId: p.evidenceId!, relation: p.stance === 'CONTRADICTING' ? 'contradicting' : p.stance === 'SUPPORTING' ? 'supporting' : 'contextual',
+      explanation: p.claim, claimKind: 'system_inference' as const,
+    })),
+    relatedPaperIds: [], checks: [], counterSearches: [],
+    knownLimitations: r.knownLimitations.filter(Boolean), questions: r.directions.map((d) => d.researchQuestion),
+    iterations: { used: 1, max: 1 }, stopReason: r.insufficientEvidence ? 'insufficient evidence' : undefined,
+    updatedAt: new Date().toISOString(),
+  }
+  const directions: Direction[] = r.directions.map((d, i) => ({
+    id: d.id, gapId: r.gapId, rank: i + 1, title: d.title, problemStatement: d.rationale,
+    researchQuestion: d.researchQuestion, rationale: d.rationale, method: d.method,
+    resources: d.resources, contribution: d.contribution, counterEvidence: [], uncertainties: d.uncertainties,
+    novelty: { value: d.novelty ?? 3, rationale: d.noveltyRationale },
+    feasibility: { value: d.feasibility ?? 3, rationale: d.feasibilityRationale },
+    impact: { value: d.impact ?? 3, rationale: d.impactRationale },
+    feasibilityFactors: [], selection: DIRECTION_STATUS[d.selection] ?? 'proposed',
+  }))
+  verifiedGaps.set(projectId, [
+    ...(verifiedGaps.get(projectId) ?? []).filter((g) => g.id !== r.gapId),
+    gap,
+  ])
+  verifiedDirections.set(projectId, directions)
+  return { gap, directions, paperCount: r.papers.length }
+}
+
+/** Reads the gaps recorded for the project (read-only; richer views belong to M5). */
+export async function listGaps(projectId: string): Promise<Gap[]> {
+  const existing = verifiedGaps.get(projectId)
+  const fresh = await apiRequest<GapSummaryDto[]>('GET', `/projects/${projectId}/gaps`)
+  const cached = new Map(existing?.map((g) => [g.id, g]))
+  const merged = fresh.map((g) => cached.get(g.id) ?? toGapListItem(g))
+  verifiedGaps.set(projectId, merged)
+  return merged
+}
+
+/** Runs the M6 verification for one gap and caches the report so the workspace can render it. */
+export async function verifyGap(projectId: string, gapId: string): Promise<{ gap: Gap; directions: Direction[]; paperCount: number }> {
+  const report = await apiRequest<VerificationReportDto>('POST', `/projects/${projectId}/gaps/${gapId}/verification`)
+  return applyReport(projectId, report)
+}
+
+/** Persists the user's direction choice; failures stay silent because the chat keeps its own state. */
+export async function persistDirection(projectId: string, directionId: string, selected: boolean) {
+  await apiRequest<SelectDirectionResponse>('POST', `/projects/${projectId}/directions/${directionId}/selection`, { selected })
 }

@@ -11,6 +11,8 @@ import com.seapp.enums.DirectionStatus;
 public interface ResearchDirectionRepository extends JpaRepository<ResearchDirection, UUID> {
     List<ResearchDirection> findByProjectId(UUID projectId);
 
+    List<ResearchDirection> findByGapId(UUID gapId);
+
     int countByProjectId(UUID projectId);
 
     boolean existsByProjectIdAndSelectionStatus(UUID projectId, DirectionStatus selectionStatus);

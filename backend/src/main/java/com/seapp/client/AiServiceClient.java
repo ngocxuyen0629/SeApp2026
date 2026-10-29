@@ -8,6 +8,7 @@ import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
 
+import com.seapp.ai.AiGapVerification;
 import com.seapp.ai.AiPaperAnalysis;
 
 @Component
@@ -29,5 +30,13 @@ public class AiServiceClient {
                 .body(request)
                 .retrieve()
                 .body(AiPaperAnalysis.Response.class);
+    }
+
+    public AiGapVerification.Response verifyGap(AiGapVerification.Request request) {
+        return restClient.post()
+                .uri("/api/v1/verification/gaps/verify")
+                .body(request)
+                .retrieve()
+                .body(AiGapVerification.Response.class);
     }
 }

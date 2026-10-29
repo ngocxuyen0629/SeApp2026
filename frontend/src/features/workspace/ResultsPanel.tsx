@@ -3,6 +3,7 @@ import clsx from 'clsx'
 import { Check, ExternalLink, FileText, Lightbulb, Search, Table2, Telescope, X } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import type { ResultsTab } from '@/api/client'
+import { persistDirection } from '@/api/client'
 import { useProject } from '@/store/project'
 import { Badge } from '@/components/ui'
 import { SpotCard } from '@/components/motion/Spotlight'
@@ -285,7 +286,9 @@ function Directions() {
                 <p className="mt-1.5 text-ink-soft"><span className="font-medium text-ink">Uncertain: </span>{d.uncertainties.join('; ')}</p>
               )}
             </details>
-            <button type="button" onClick={() => setDirection(d.id, chosen ? 'proposed' : 'selected')} aria-pressed={chosen}
+            <button type="button"
+              onClick={() => { setDirection(d.id, chosen ? 'proposed' : 'selected'); persistDirection(bundle!.project.id, d.id, !chosen).catch(() => { }) }}
+              aria-pressed={chosen}
               className={clsx('mt-3 inline-flex h-9 items-center gap-1 rounded-full px-4 text-sm font-medium transition-[background-color,color,transform] duration-200 active:scale-90',
                 chosen ? 'btn-aurora text-night' : 'border border-line-strong text-ink-soft hover:border-brand hover:text-brand')}>
               {chosen && <Check aria-hidden size={14} strokeWidth={3} />}{chosen ? 'Chosen' : 'Choose this'}
