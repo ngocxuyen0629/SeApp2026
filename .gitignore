@@ -58,3 +58,8 @@ pgdata/
 
 # ---------- Docker ----------
 docker-compose.override.yml
+
+# M5 task-local runtime and execution ledger
+.superpowers/
+ai/.venv-m5/
+ai/.temp-m5/

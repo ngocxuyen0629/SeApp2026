@@ -9,6 +9,12 @@ class Settings(BaseSettings):
     llm_model: str = "claude-sonnet-5-5"
     llm_max_tokens: int = 4096
     llm_timeout_seconds: float = 90
+    m5_llm_timeout_seconds: float = 60
+    m5_graph_timeout_seconds: float = 270
+    m5_llm_max_tokens: int = 8192
+    m5_prompt_version: str = "m5-gap-v2"
+    m5_llm_model: str | None = None
+    m5_max_concurrent_runs: int = 2
     openalex_base_url: str = "https://api.openalex.org"
     openalex_mailto: str = ""
     # Full texts up to single_pass_chars go in one call; longer ones are split into chunks of ~chunk_chars
