@@ -1,7 +1,7 @@
 /** Pure mapping from backend DTOs to the UI's domain types (kept free of fetch so it is unit-testable). */
 import type {
-  ChatMessage, Direction, Evidence, Gap, GapEvidenceLink, GapStatus, GapType, HistoryEvent, ProfileField, StageId,
-  FieldStatus, Provenance,
+  ChatMessage, Direction, Evidence, Gap, GapEvidenceLink, GapStatus, GapType, HistoryEvent, Journey, ProfileField, ProfileMeta,
+  StageId, StageStatus, FieldStatus, Provenance,
 } from '@/types'
 
 // ---- backend shapes -------------------------------------------------------------------------
@@ -25,7 +25,8 @@ export interface ClarificationReply { kind?: string; question?: string | null; o
 export interface ClarificationView {
   sessionId: string; revision: number; runStatus: string
   profile?: { version: number; clarificationStatus: string; profileData?: { fields?: Record<string, ProfileFieldDto> } } | null
-  readiness?: { search_ready?: boolean; can_confirm?: boolean; blocking_reasons?: string[] }
+  readiness?: { search_ready?: boolean; can_review?: boolean; can_confirm?: boolean; blocking_reasons?: string[] }
+  lastReviewedVersion?: number | null
   pendingTurn?: { clientTurnId: string; phase: string } | null
   reply?: ClarificationReply | null
   displayText?: string | null
@@ -160,3 +161,47 @@ export function toHistory(e: HistoryEventDto): HistoryEvent {
     detail: e.detail ?? undefined, stage: (e.stage && STAGE_BY_JOURNEY[e.stage]) || 'idea',
   }
 }
+
+// ---- profile review state -------------------------------------------------------------------
+
+export function toProfileMeta(view: ClarificationView | null): ProfileMeta | null {
+  if (!view?.profile) return null
+  const r = view.readiness ?? {}
+  return {
+    version: view.profile.version, status: view.profile.clarificationStatus, searchReady: !!r.search_ready,
+    canReview: !!r.can_review, canConfirm: !!r.can_confirm, blocking: r.blocking_reasons ?? [],
+    lastReviewedVersion: view.lastReviewedVersion ?? null,
+  }
+}
+
+/** Blocking reasons come as codes such as "MISSING:domain"; say what is wrong in plain words. */
+export function describeBlocking(code: string): string {
+  const [kind, field] = code.split(':')
+  const label = field ? (FIELD_LABELS[field]?.[0] ?? field) : ''
+  switch (kind) {
+    case 'MISSING': return `${label || 'A required detail'} is still missing`
+    case 'UNCONFIRMED': return `${label || 'A required detail'} has not been confirmed by you yet`
+    default: return code.replaceAll('_', ' ').toLowerCase()
+  }
+}
+
+// ---- journey --------------------------------------------------------------------------------
+
+export interface JourneyDto {
+  currentStage: string; overallProgressPercentage: number; nextActionHint: string | null
+  stages: { stage: string; status: string; completionNote: string | null; isUnlocked?: boolean; unlocked?: boolean; canComplete: boolean; guardReason: string | null }[]
+}
+
+export function toJourney(d: JourneyDto): Journey {
+  return {
+    current: STAGE_BY_JOURNEY[d.currentStage] ?? 'clarify', percent: d.overallProgressPercentage, hint: d.nextActionHint ?? '',
+    steps: d.stages.map((s) => ({
+      id: STAGE_BY_JOURNEY[s.stage] ?? 'clarify', status: s.status.toLowerCase() as StageStatus,
+      unlocked: s.isUnlocked ?? s.unlocked ?? false, canComplete: s.canComplete, blockedReason: s.guardReason ?? null,
+      note: s.completionNote ?? undefined,
+    })),
+  }
+}
+
+/** UI stage id -> the backend's journey stage name, for "mark this step done". */
+export const JOURNEY_STAGE_OUT: Record<string, string> = Object.fromEntries(Object.entries(STAGE_BY_JOURNEY).map(([k, v]) => [v, k]))

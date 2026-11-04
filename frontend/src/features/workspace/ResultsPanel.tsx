@@ -1,21 +1,25 @@
 import { useState, type CSSProperties, type ReactNode } from 'react'
 import clsx from 'clsx'
-import { Check, ExternalLink, FileText, Lightbulb, Search, Table2, Telescope, X } from 'lucide-react'
+import { Check, ClipboardList, ExternalLink, FileText, History, Lightbulb, Loader2, Search, Table2, Telescope, Trash2, X } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
-import type { ResultsTab } from '@/api/client'
+import { removePaper, saveNote, verifyEvidence, type ResultsTab } from '@/api/client'
 import { useProject } from '@/store/project'
 import { Badge } from '@/components/ui'
 import { SpotCard } from '@/components/motion/Spotlight'
 import { CountUp } from '@/components/motion/CountUp'
-import { GapStatusBadge, LevelBadge } from '@/components/badges'
+import { GapStatusBadge, LevelBadge, VerificationBadge } from '@/components/badges'
+import { ActivityPanel } from './ActivityPanel'
+import { ProfilePanel } from './ProfilePanel'
 import { FIELDS, authorsShort } from '@/lib/labels'
-import type { Direction, Gap, Paper } from '@/types'
+import type { Direction, Evidence, Gap, Paper } from '@/types'
 
-const TABS: { id: ResultsTab; label: string; icon: LucideIcon; ask: string }[] = [
+const TABS: { id: ResultsTab; label: string; icon: LucideIcon; ask?: string }[] = [
+  { id: 'profile', label: 'Profile', icon: ClipboardList, ask: 'Help me clarify my idea' },
   { id: 'papers', label: 'Papers', icon: FileText, ask: 'Find papers' },
   { id: 'matrix', label: 'Compare', icon: Table2, ask: 'Compare methods' },
   { id: 'gaps', label: 'Gaps', icon: Search, ask: 'Show research gaps' },
   { id: 'directions', label: 'Directions', icon: Lightbulb, ask: 'Suggest directions' },
+  { id: 'activity', label: 'Activity', icon: History },
 ]
 
 const stagger = (i: number) => ({ '--i': i }) as CSSProperties
@@ -29,18 +33,21 @@ export function ResultsPanel({ tab, onTab, onAsk }: {
   const { bundle } = useProject()
   if (!bundle) return null
   const counts: Record<ResultsTab, number> = {
-    papers: bundle.papers.length, matrix: bundle.analyses.length, gaps: bundle.gaps.length, directions: bundle.directions.length,
+    profile: bundle.profile.filter((f) => f.value).length, papers: bundle.papers.length, matrix: bundle.analyses.length,
+    gaps: bundle.gaps.length, directions: bundle.directions.length, activity: bundle.history.length,
   }
+  // The profile always has its (possibly empty) fields to show once a session exists
+  const isEmpty = tab === 'profile' ? bundle.profile.length === 0 : counts[tab] === 0
   const index = TABS.findIndex((t) => t.id === tab)
   const current = TABS[index]
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div role="tablist" aria-label="Results" className="relative grid shrink-0 grid-cols-4 border-b border-line bg-surface/80 backdrop-blur">
+      <div role="tablist" aria-label="Results" className="relative grid shrink-0 grid-cols-6 border-b border-line bg-surface/80 backdrop-blur">
         {TABS.map((t) => (
           <button key={t.id} type="button" role="tab" id={`tab-${t.id}`} aria-selected={tab === t.id} aria-controls="results-body"
             onClick={() => onTab(t.id)}
-            className={clsx('group flex h-14 flex-col items-center justify-center gap-0.5 text-xs transition-colors sm:flex-row sm:gap-1.5 sm:text-sm',
+            className={clsx('group flex h-14 flex-col items-center justify-center gap-0.5 text-[0.7rem] transition-colors xl:flex-row xl:gap-1.5 xl:text-sm',
               tab === t.id ? 'font-semibold text-brand' : 'text-ink-soft hover:text-ink')}>
             <t.icon aria-hidden size={16} className="transition-transform duration-300 group-hover:-translate-y-0.5 group-hover:rotate-[-6deg]" />
             <span className="flex items-center gap-1">
@@ -49,30 +56,34 @@ export function ResultsPanel({ tab, onTab, onAsk }: {
             </span>
           </button>
         ))}
-        <span aria-hidden className="bg-brand absolute bottom-0 left-0 h-[3px] w-1/4 rounded-full transition-transform duration-500 [transition-timing-function:var(--ease-out)]"
+        <span aria-hidden className="bg-brand absolute bottom-0 left-0 h-[3px] w-1/6 rounded-full transition-transform duration-500 [transition-timing-function:var(--ease-out)]"
           style={{ transform: `translateX(${index * 100}%)` }} />
       </div>
 
       <div id="results-body" role="tabpanel" aria-labelledby={`tab-${tab}`} className="min-h-0 flex-1 overflow-y-auto p-4 lg:p-6">
-        {counts[tab] === 0 ? (
+        {isEmpty ? (
           <div className="page-enter mx-auto mt-16 flex max-w-sm flex-col items-center text-center">
             <span className="bg-brand flex size-16 items-center justify-center rounded-full text-white [animation:float_5s_ease-in-out_infinite]">
               <Telescope aria-hidden size={28} />
             </span>
             <p className="mt-5 font-display text-2xl">Nothing here yet</p>
             <p className="mt-1 text-sm text-ink-soft">Ask the AI in the chat and the results will show up here.</p>
-            <button type="button" onClick={() => onAsk(current.ask)}
-              className="btn-aurora mt-5 inline-flex h-11 items-center rounded-full px-6 text-sm font-semibold text-night">
-              {current.ask}
-            </button>
+            {current.ask && (
+              <button type="button" onClick={() => onAsk(current.ask!)}
+                className="btn-aurora mt-5 inline-flex h-11 items-center rounded-full px-6 text-sm font-semibold text-night">
+                {current.ask}
+              </button>
+            )}
           </div>
         ) : (
           <div key={tab}>
             <p className="mb-4 text-sm text-ink-soft">{SUMMARY_LINE[tab](counts[tab])}</p>
+            {tab === 'profile' && <ProfilePanel />}
             {tab === 'papers' && <Papers />}
             {tab === 'matrix' && <Matrix />}
             {tab === 'gaps' && <Gaps />}
             {tab === 'directions' && <Directions />}
+            {tab === 'activity' && <ActivityPanel />}
           </div>
         )}
       </div>
@@ -81,6 +92,8 @@ export function ResultsPanel({ tab, onTab, onAsk }: {
 }
 
 const SUMMARY_LINE: Record<ResultsTab, (n: number) => ReactNode> = {
+  profile: (n) => <><b className="tabular font-display text-2xl font-normal text-ink"><CountUp to={n} duration={900} /></b> details filled in. Edit anything the AI got wrong; nothing counts as confirmed until you say so.</>,
+  activity: (n) => <><b className="tabular font-display text-2xl font-normal text-ink"><CountUp to={n} duration={900} /></b> things have happened in this project.</>,
   papers: (n) => <><b className="tabular font-display text-2xl font-normal text-ink"><CountUp to={n} duration={900} /></b> papers shortlisted. Include the ones you want analysed.</>,
   matrix: (n) => <><b className="tabular font-display text-2xl font-normal text-ink"><CountUp to={n} duration={900} /></b> papers compared. Empty cells mean the paper does not say.</>,
   gaps: (n) => <><b className="tabular font-display text-2xl font-normal text-ink"><CountUp to={n} duration={900} /></b> candidate gaps, each backed by the evidence below.</>,
@@ -116,6 +129,57 @@ function RankBadge({ rank }: { rank: NonNullable<Paper['rank']> }) {
       title={`Score ${rank.score}/100\n${why}`} aria-label={`Rank ${rank.rank}, score ${rank.score} out of 100`}>
       #{rank.rank}
     </span>
+  )
+}
+
+const READ_OPTIONS: { id: Paper['readStatus']; label: string }[] = [
+  { id: 'unread', label: 'Unread' }, { id: 'reading', label: 'Reading' }, { id: 'read', label: 'Read' },
+]
+
+/** Your own notes and bookkeeping for one paper, kept apart from what was extracted from it. */
+function PaperTools({ p }: { p: Paper }) {
+  const { bundle, updatePaper, refresh } = useProject()
+  const [note, setNote] = useState(p.note ?? '')
+  const [state, setState] = useState<'idle' | 'saving' | 'saved' | 'failed'>('idle')
+  const projectId = bundle!.project.id
+  const save = async () => {
+    setState('saving')
+    try { await saveNote(projectId, p.id, note); await refresh(); setState('saved') } catch { setState('failed') }
+  }
+  const remove = async () => {
+    if (!window.confirm(`Remove “${p.title}” from this project?`)) return
+    try { await removePaper(projectId, p.id); await refresh() } catch { setState('failed') }
+  }
+  return (
+    <div className="mt-3 space-y-2.5 border-t border-line pt-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <span id={`read-${p.id}`} className="text-xs font-medium text-ink-soft">Reading</span>
+        <div role="group" aria-labelledby={`read-${p.id}`} className="flex gap-1">
+          {READ_OPTIONS.map((o) => (
+            <button key={o.id} type="button" aria-pressed={p.readStatus === o.id} onClick={() => updatePaper(p.id, { readStatus: o.id })}
+              className={clsx('h-7 rounded-full px-3 text-xs font-medium transition-colors',
+                p.readStatus === o.id ? 'btn-aurora text-night' : 'border border-line-strong text-ink-soft hover:border-brand hover:text-brand')}>
+              {o.label}
+            </button>
+          ))}
+        </div>
+        <button type="button" onClick={remove} className="ml-auto inline-flex h-7 items-center gap-1 rounded-full px-2.5 text-xs text-ink-faint transition-colors hover:bg-bad-bg hover:text-bad">
+          <Trash2 aria-hidden size={13} /> Remove
+        </button>
+      </div>
+      <div>
+        <label htmlFor={`note-${p.id}`} className="text-xs font-medium text-ink-soft">Your note <span className="font-normal text-ink-faint">(only you wrote this)</span></label>
+        <textarea id={`note-${p.id}`} rows={2} value={note} onChange={(e) => { setNote(e.target.value); setState('idle') }}
+          className="mt-1 w-full resize-none rounded-lg border border-line-strong bg-canvas px-3 py-2 text-sm outline-none focus:border-brand" />
+        <div className="mt-1 flex items-center gap-2">
+          <button type="button" onClick={save} disabled={state === 'saving' || note === (p.note ?? '')}
+            className="inline-flex h-7 items-center gap-1.5 rounded-full border border-line-strong px-3 text-xs font-medium text-ink-soft hover:border-brand hover:text-brand disabled:opacity-40">
+            {state === 'saving' && <Loader2 aria-hidden size={12} className="animate-spin" />}Save note
+          </button>
+          <span role="status" className="text-xs text-ink-faint">{state === 'saved' ? 'Saved' : state === 'failed' ? 'Could not save, try again' : ''}</span>
+        </div>
+      </div>
+    </div>
   )
 }
 
@@ -162,13 +226,48 @@ function PaperCard({ p, i, onSelect }: { p: Paper; i: number; onSelect: (s: Pape
           </a>
         )}
       </details>
+      <details className="mt-2 text-sm">
+        <summary className={SUMMARY}>Notes and reading status</summary>
+        <PaperTools p={p} />
+      </details>
     </li>
+  )
+}
+
+/** The source quote behind a matrix cell, with the user's own check of it. */
+function CellQuote({ evidence }: { evidence: Evidence }) {
+  const { bundle, refresh } = useProject()
+  const [busy, setBusy] = useState(false)
+  const set = async (status: 'verified' | 'rejected' | 'unchecked') => {
+    setBusy(true)
+    try { await verifyEvidence(bundle!.project.id, evidence.id, status); await refresh() } catch { /* status stays as it was */ } finally { setBusy(false) }
+  }
+  return (
+    <details className="mt-1.5">
+      <summary className={SUMMARY}>Source quote</summary>
+      <blockquote className="mt-1 border-l-2 border-line pl-2 font-serif text-ink-soft">“{evidence.quote}”</blockquote>
+      <p className="mt-1 text-ink-faint">{evidence.location ? `Location: ${evidence.location}` : 'No location was reported for this quote.'}</p>
+      <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+        <VerificationBadge status={evidence.verification} />
+        <button type="button" disabled={busy} onClick={() => set(evidence.verification === 'verified' ? 'unchecked' : 'verified')} aria-pressed={evidence.verification === 'verified'}
+          className="h-6 rounded-full border border-line-strong px-2.5 text-[0.7rem] font-medium text-ink-soft hover:border-brand hover:text-brand disabled:opacity-50">
+          {evidence.verification === 'verified' ? 'Undo' : 'It matches'}
+        </button>
+        {evidence.verification !== 'rejected' && (
+          <button type="button" disabled={busy} onClick={() => set('rejected')}
+            className="h-6 rounded-full border border-line-strong px-2.5 text-[0.7rem] font-medium text-ink-soft hover:border-bad hover:text-bad disabled:opacity-50">
+            It does not match
+          </button>
+        )}
+      </div>
+    </details>
   )
 }
 
 function Matrix() {
   const { bundle } = useProject()
   const b = bundle!
+  const quotes = new Map(b.evidence.map((e) => [e.id, e]))
   const rows = b.analyses.map((a) => ({ a, paper: b.papers.find((p) => p.id === a.paperId)! })).filter((r) => r.paper)
     .sort((x, y) => byRank(x.paper, y.paper))
   return (
@@ -189,10 +288,13 @@ function Matrix() {
                 <span className="mt-1 block font-normal text-ink-faint">{authorsShort(paper.authors)}, {paper.year}</span>
               </th>
               {FIELDS.map((f) => {
-                const v = a.cells[f.key]?.value
+                const cell = a.cells[f.key]
+                const v = cell?.value
+                const ev = cell?.evidenceId ? quotes.get(cell.evidenceId) : undefined
                 return (
                   <td key={f.key} className="px-3 py-2.5 text-xs leading-relaxed">
                     {v ?? <span className="text-ink-faint">Not reported</span>}
+                    {v && ev && <CellQuote evidence={ev} />}
                   </td>
                 )
               })}

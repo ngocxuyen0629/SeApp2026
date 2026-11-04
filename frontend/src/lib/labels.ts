@@ -65,9 +65,11 @@ export const READ: Record<Paper['readStatus'], { label: string; tone: Tone }> = 
 }
 
 export const VERIFICATION: Record<Evidence['verification'], { label: string; tone: Tone; note: string }> = {
-  verified: { label: 'Verified quote', tone: 'ok', note: 'Matched word-for-word in the source text.' },
+  verified: { label: 'Verified quote', tone: 'ok', note: 'You checked this quote against the source.' },
   unchecked: { label: 'Not checked', tone: 'neutral', note: 'Not yet compared with the source text.' },
   unverifiable: { label: 'Unverifiable', tone: 'warn', note: 'Source text unavailable, so the quote cannot be matched.' },
+  rejected: { label: 'Rejected', tone: 'bad', note: 'You marked this quote as not matching the source.' },
+  needs_review: { label: 'Needs review', tone: 'warn', note: 'Flagged for a second look.' },
 }
 
 export const GAP_STATUS: Record<GapStatus, { label: string; tone: Tone; note: string }> = {

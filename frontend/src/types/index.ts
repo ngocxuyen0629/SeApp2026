@@ -64,6 +64,8 @@ export interface Paper {
   duplicateOf?: string
   readStatus: 'unread' | 'reading' | 'read'
   tags: string[]
+  /** The user's own note, kept apart from anything extracted from the paper. */
+  note?: string
   rank?: PaperRank
 }
 
@@ -85,7 +87,7 @@ export interface Evidence {
   /** Only set when the source gave us a real location. */
   location?: string
   kind: 'limitation' | 'finding' | 'method' | 'future_work' | 'context'
-  verification: 'verified' | 'unchecked' | 'unverifiable'
+  verification: 'verified' | 'unchecked' | 'unverifiable' | 'rejected' | 'needs_review'
 }
 
 export interface PaperAnalysis {
@@ -172,9 +174,34 @@ export interface HistoryEvent {
   stage: StageId
 }
 
+/** One step of the research journey as the server sees it, with what is stopping the user from finishing it. */
+export interface JourneyStep {
+  id: StageId
+  status: StageStatus
+  unlocked: boolean
+  canComplete: boolean
+  /** Why the step cannot be completed yet; null when it can. */
+  blockedReason: string | null
+  note?: string
+}
+export interface Journey { current: StageId; percent: number; steps: JourneyStep[]; hint: string }
+
+/** State of the clarifying conversation that the profile screen needs for review and confirm. */
+export interface ProfileMeta {
+  version: number
+  status: string
+  searchReady: boolean
+  canReview: boolean
+  canConfirm: boolean
+  blocking: string[]
+  lastReviewedVersion: number | null
+}
+
 export interface ProjectBundle {
   project: ProjectSummary
   profile: ProfileField[]
+  profileMeta: ProfileMeta | null
+  journey: Journey | null
   messages: ChatMessage[]
   papers: Paper[]
   analyses: PaperAnalysis[]
