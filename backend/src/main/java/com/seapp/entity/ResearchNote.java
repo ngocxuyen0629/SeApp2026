@@ -1,6 +1,8 @@
 package com.seapp.entity;
 
 import com.seapp.enums.NoteEntityType;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 import jakarta.persistence.*;
 import lombok.*;
 import org.hibernate.annotations.UuidGenerator;
@@ -29,6 +31,7 @@ public class ResearchNote {
     private String content;
 
     @Builder.Default
+    @JdbcTypeCode(SqlTypes.NAMED_ENUM)
     @Enumerated(EnumType.STRING)
     @Column(name = "linked_entity_type", nullable = false, length = 20)
     private NoteEntityType linkedEntityType = NoteEntityType.GENERAL;

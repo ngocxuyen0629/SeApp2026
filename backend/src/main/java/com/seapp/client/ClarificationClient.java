@@ -25,7 +25,8 @@ public class ClarificationClient {
             @Value("${seapp.ai.timeout-seconds}") long timeoutSeconds,
             @Value("${seapp.ai.service-key:}") String serviceKey) {
         JdkClientHttpRequestFactory factory = new JdkClientHttpRequestFactory(
-                HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build());
+                HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1) // uvicorn does not speak h2c upgrade
+                        .connectTimeout(Duration.ofSeconds(5)).build());
         factory.setReadTimeout(Duration.ofSeconds(timeoutSeconds));
         RestClient.Builder builder = RestClient.builder().baseUrl(baseUrl).requestFactory(factory);
         if (serviceKey != null && !serviceKey.isBlank()) {

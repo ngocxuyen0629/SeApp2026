@@ -113,7 +113,21 @@
                 <artifactId>maven-surefire-plugin</artifactId>
                 <configuration>
                     <systemPropertyVariables>
-                        <spring.profiles.active>test</spring.profiles.active>
+                        <!-- test settings live here so main/resources keeps the only application.properties -->
+                        <spring.datasource.url>jdbc:h2:mem:seapp;MODE=PostgreSQL;DB_CLOSE_DELAY=-1</spring.datasource.url>
+                        <spring.datasource.driver-class-name>org.h2.Driver</spring.datasource.driver-class-name>
+                        <spring.datasource.username>sa</spring.datasource.username>
+                        <spring.datasource.password>test</spring.datasource.password>
+                        <spring.jpa.hibernate.ddl-auto>create-drop</spring.jpa.hibernate.ddl-auto>
+                        <spring.flyway.enabled>false</spring.flyway.enabled>
+                        <seapp.security.jwt-secret>test-secret-test-secret-test-secret-test-secret</seapp.security.jwt-secret>
+                        <seapp.security.jwt-expiration-minutes>5</seapp.security.jwt-expiration-minutes>
+                        <seapp.ai.base-url>http://localhost:0</seapp.ai.base-url>
+                        <seapp.ai.timeout-seconds>1</seapp.ai.timeout-seconds>
+                        <seapp.openalex.base-url>http://localhost:0</seapp.openalex.base-url>
+                        <seapp.openalex.per-page>5</seapp.openalex.per-page>
+                        <seapp.workflow.max-iterations>2</seapp.workflow.max-iterations>
+                        <seapp.workflow.max-searches-per-gap>2</seapp.workflow.max-searches-per-gap>
                     </systemPropertyVariables>
                 </configuration>
             </plugin>

@@ -38,6 +38,7 @@ public class ProblemProfile {
     private Map<String, Object> profileData;
 
     @Builder.Default
+    @JdbcTypeCode(SqlTypes.NAMED_ENUM)
     @Enumerated(EnumType.STRING)
     @Column(name = "clarification_status", nullable = false, length = 20)
     private ClarificationStatus clarificationStatus = ClarificationStatus.DRAFT;

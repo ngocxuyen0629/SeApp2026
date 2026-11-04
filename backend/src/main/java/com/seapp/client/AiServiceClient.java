@@ -27,7 +27,8 @@ public class AiServiceClient {
 
     private static RestClient build(String baseUrl, long readTimeoutSeconds) {
         JdkClientHttpRequestFactory factory = new JdkClientHttpRequestFactory(
-                HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build());
+                HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1) // uvicorn does not speak h2c upgrade
+                        .connectTimeout(Duration.ofSeconds(5)).build());
         factory.setReadTimeout(Duration.ofSeconds(readTimeoutSeconds));
         return RestClient.builder().baseUrl(baseUrl).requestFactory(factory).build();
     }
