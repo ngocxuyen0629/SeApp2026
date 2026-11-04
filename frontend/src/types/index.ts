@@ -197,10 +197,19 @@ export interface ProfileMeta {
   lastReviewedVersion: number | null
 }
 
+/** What the clarifying agent is waiting for, and the search terms the profile has produced so far. */
+export interface Clarification {
+  /** The detail the open question is about, and why it is being asked (e.g. MISSING). */
+  pending: { field: string; reason: string } | null
+  searchQuery: string | null
+  keywords: { core: string[]; synonyms: string[]; optional: string[] }
+}
+
 export interface ProjectBundle {
   project: ProjectSummary
   profile: ProfileField[]
   profileMeta: ProfileMeta | null
+  clarification: Clarification | null
   journey: Journey | null
   messages: ChatMessage[]
   papers: Paper[]

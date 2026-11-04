@@ -196,6 +196,10 @@ SEAPP_STUB_ENGINE=1 SEAPP_API=http://localhost:8081/api npx vitest run tests/api
 
 Các bước dùng LLM (phân tích bài báo, sinh gap) cần `ANTHROPIC_API_KEY`; không có khóa thì backend trả 502/503 có mã lỗi rõ ràng thay vì tạo kết quả giả.
 
+## Xem thử giao diện với dữ liệu mẫu
+
+Không cần backend, AI service hay đăng nhập: mở `http://localhost:5173/demo` (hoặc thêm `?demo=1` vào bất kỳ địa chỉ nào). Giao diện chạy trên dữ liệu bịa sẵn trong bộ nhớ (5 dự án ở các bước khác nhau, một dự án đầy đủ bài báo, ma trận, gap, hướng nghiên cứu), thao tác chọn, đánh dấu, sửa hồ sơ đều hoạt động cho tới khi tải lại trang và không lưu ở đâu cả. Nút **Exit** cạnh logo (hoặc `?demo=0`) quay về dữ liệu thật. Câu trả lời của trợ lý trong chế độ này là câu có sẵn, ghi rõ "Sample mode".
+
 ## Cấu hình
 
 Toàn bộ biến môi trường được mô tả trong [`.env.example`](.env.example):

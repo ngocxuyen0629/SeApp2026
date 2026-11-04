@@ -1,6 +1,6 @@
 /** Pure mapping from backend DTOs to the UI's domain types (kept free of fetch so it is unit-testable). */
 import type {
-  ChatMessage, Direction, Evidence, Gap, GapEvidenceLink, GapStatus, GapType, HistoryEvent, Journey, ProfileField, ProfileMeta,
+  Clarification, ChatMessage, Direction, Evidence, Gap, GapEvidenceLink, GapStatus, GapType, HistoryEvent, Journey, ProfileField, ProfileMeta,
   StageId, StageStatus, FieldStatus, Provenance,
 } from '@/types'
 
@@ -24,13 +24,16 @@ export interface DirectionDto {
 export interface ClarificationReply { kind?: string; question?: string | null; options?: string[]; explanation?: string | null }
 export interface ClarificationView {
   sessionId: string; revision: number; runStatus: string
-  profile?: { version: number; clarificationStatus: string; profileData?: { fields?: Record<string, ProfileFieldDto> } } | null
+  profile?: { version: number; clarificationStatus: string; profileData?: { fields?: Record<string, ProfileFieldDto>; search_keywords?: KeywordsDto } } | null
+  pendingQuestion?: { questionId?: string; field: string; reason: string } | null
+  initialSearchQuery?: string | null
   readiness?: { search_ready?: boolean; can_review?: boolean; can_confirm?: boolean; blocking_reasons?: string[] }
   lastReviewedVersion?: number | null
   pendingTurn?: { clientTurnId: string; phase: string } | null
   reply?: ClarificationReply | null
   displayText?: string | null
 }
+export interface KeywordsDto { core_terms?: unknown[]; synonyms?: unknown[]; optional_terms?: unknown[] }
 export interface ProfileFieldDto { value: unknown; status?: string; origin?: string }
 export interface ClarificationMessageDto {
   id: string; sequence: number; role: string; text: string | null; reply?: ClarificationReply | null; timestamp: string
@@ -38,6 +41,7 @@ export interface ClarificationMessageDto {
 
 export interface HistoryEventDto {
   id: string; timestamp: string; actor: string; stage: string | null; title: string; detail: string | null
+  metadata?: Record<string, unknown> | null
 }
 
 // ---- gaps -----------------------------------------------------------------------------------
@@ -154,11 +158,46 @@ const STAGE_BY_JOURNEY: Record<string, StageId> = {
   GAP_DISCOVERY: 'gaps', GAP_VERIFICATION: 'validate', DIRECTION_SELECTION: 'direction',
 }
 
+const STAGE_NAME: Record<string, string> = {
+  IDEA_CLARIFICATION: 'Clarify idea', LITERATURE_DISCOVERY: 'Find papers', PAPER_ANALYSIS: 'Understand papers',
+  GAP_DISCOVERY: 'Find gaps', GAP_VERIFICATION: 'Validate gaps', DIRECTION_SELECTION: 'Choose direction',
+}
+const WORKFLOW_NAME: Record<string, string> = { GAP_DISCOVERY: 'Gap search' }
+const after = (text: string, sep = ': ') => (text.includes(sep) ? text.slice(text.indexOf(sep) + sep.length) : text)
+const words = (code: string) => code.toLowerCase().replaceAll('_', ' ')
+
+/**
+ * The server writes these lines in Vietnamese with raw enum names. The event's metadata says what happened, so the
+ * English line is built from that; free text that belongs to the user (paper, gap and direction titles) is kept.
+ */
 export function toHistory(e: HistoryEventDto): HistoryEvent {
   const actor = e.actor?.toLowerCase()
+  const m = e.metadata ?? {}
+  let title = e.title
+  let detail: string | undefined = e.detail ?? undefined
+  const stageName = typeof m.stage === 'string' ? (STAGE_NAME[m.stage] ?? words(m.stage)) : undefined
+
+  if (typeof m.projectPaperId === 'string') {
+    title = m.relevanceStatus === 'SELECTED' ? 'Paper included' : m.relevanceStatus === 'REJECTED' ? 'Paper excluded' : 'Paper updated'
+    detail = (e.detail ?? '').replace(/\s*\[[A-Z_]+\]\s*$/, '')
+  } else if (typeof m.gapId === 'string') {
+    title = `Gap proposed: ${after(e.title)}`
+  } else if (typeof m.directionId === 'string') {
+    title = `Direction: ${after(e.title)}`
+    detail = typeof m.selectionStatus === 'string' ? `Status: ${words(m.selectionStatus)}` : undefined
+  } else if (typeof m.agentRunId === 'string') {
+    const wf = typeof m.workflowType === 'string' ? (WORKFLOW_NAME[m.workflowType] ?? words(m.workflowType)) : 'AI'
+    title = `AI run: ${wf}`
+    detail = typeof m.status === 'string' ? `Status: ${words(m.status)}` : undefined
+  } else if (stageName) {
+    const done = m.status === 'COMPLETED'
+    title = done ? `Finished: ${stageName}` : `Started: ${stageName}`
+    // A completion note written by the user is theirs and is kept; the generated default is not
+    detail = done && e.detail && !e.detail.startsWith('Hoàn thành chặng') ? e.detail : undefined
+  }
   return {
-    id: e.id, at: e.timestamp, actor: actor === 'user' || actor === 'ai' ? actor : 'system', title: e.title,
-    detail: e.detail ?? undefined, stage: (e.stage && STAGE_BY_JOURNEY[e.stage]) || 'idea',
+    id: e.id, at: e.timestamp, actor: actor === 'user' || actor === 'ai' ? actor : 'system', title, detail,
+    stage: (e.stage && STAGE_BY_JOURNEY[e.stage]) || 'idea',
   }
 }
 
@@ -205,3 +244,23 @@ export function toJourney(d: JourneyDto): Journey {
 
 /** UI stage id -> the backend's journey stage name, for "mark this step done". */
 export const JOURNEY_STAGE_OUT: Record<string, string> = Object.fromEntries(Object.entries(STAGE_BY_JOURNEY).map(([k, v]) => [v, k]))
+
+// ---- what the clarifying agent is asking ----------------------------------------------------
+
+const termText = (t: unknown): string => (typeof t === 'string' ? t : t && typeof t === 'object' ? String((t as { term?: unknown; value?: unknown }).term ?? (t as { value?: unknown }).value ?? '') : '')
+const terms = (list: unknown[] | undefined): string[] => (list ?? []).map(termText).map((t) => t.trim()).filter(Boolean)
+
+export function toClarification(view: ClarificationView | null): Clarification | null {
+  if (!view) return null
+  const k = view.profile?.profileData?.search_keywords
+  return {
+    pending: view.pendingQuestion ? { field: view.pendingQuestion.field, reason: view.pendingQuestion.reason } : null,
+    searchQuery: view.initialSearchQuery ?? null,
+    keywords: { core: terms(k?.core_terms), synonyms: terms(k?.synonyms), optional: terms(k?.optional_terms) },
+  }
+}
+
+/** The name of a profile detail as the user sees it ("research_problem" -> "Research problem"). */
+export function fieldName(key: string): string {
+  return FIELD_LABELS[key]?.[0] ?? key.replaceAll('_', ' ').replace(/^./, (c) => c.toUpperCase())
+}

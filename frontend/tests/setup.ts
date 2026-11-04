@@ -4,5 +4,7 @@ import { afterEach } from 'vitest'
 if (typeof document !== 'undefined') {
   const { cleanup } = await import('@testing-library/react')
   await import('@testing-library/jest-dom/vitest')
+  // jsdom does not implement layout, so scrolling is a no-op
+  Element.prototype.scrollIntoView = () => undefined
   afterEach(() => cleanup())
 }

@@ -8,9 +8,10 @@ import type {
   StageId, StageState, StageStatus, Direction,
 } from '@/types'
 import { ApiError, apiRequest } from './http'
+import { demo, demoEnabled } from './demo'
 import {
   DIRECTION_OUT, GAP_VERDICT, JOURNEY_STAGE_OUT, replyFromView, toChatMessage, toDirection, toGap, toHistory, toJourney, toProfile,
-  toProfileMeta,
+  toProfileMeta, toClarification,
   type ClarificationMessageDto, type ClarificationView, type DirectionDto, type GapDto, type HistoryEventDto, type JourneyDto,
 } from './mappers'
 
@@ -115,6 +116,7 @@ function toAnalysis(paperId: string, a: AnalysisDto, evidence: Evidence[]): Pape
 // ---- projects -------------------------------------------------------------------------------
 
 export async function listProjects(): Promise<ProjectSummary[]> {
+  if (demoEnabled()) return demo.listProjects()
   return (await apiRequest<ProjectDto[]>('GET', '/projects')).map(toSummary)
 }
 
@@ -131,6 +133,7 @@ async function retryBusy<T>(call: () => Promise<T>): Promise<T> {
 
 /** Resolves to null when the project does not exist (or is not the user's). */
 export async function getProject(id: string): Promise<ProjectBundle | null> {
+  if (demoEnabled()) return demo.getProject(id)
   let project: ProjectDto
   let details: PaperDetailDto[]
   let matrix: MatrixDto | null
@@ -165,6 +168,7 @@ export async function getProject(id: string): Promise<ProjectBundle | null> {
     project: summary,
     profile: toProfile(session),
     profileMeta: toProfileMeta(session),
+    clarification: toClarification(session),
     journey: journey ? toJourney(journey) : null,
     messages: items.map((m, i) => toChatMessage(m, i === items.length - 1)),
     papers: details.map((d) => toPaper(d, ranks.get(d.paper.id))), analyses, evidence,
@@ -180,6 +184,7 @@ export async function createProject(
   input: string | { title: string; originalIdea: string; domain?: string },
 ): Promise<ProjectSummary> {
   const text = (typeof input === 'string' ? input : input.originalIdea).trim()
+  if (demoEnabled()) return demo.createProject(text)
   const body = typeof input === 'string'
     ? { title: text.length > 60 ? `${text.slice(0, 57)}…` : text, originalIdea: text }
     : { ...input, originalIdea: text }
@@ -190,6 +195,7 @@ export async function createProject(
 }
 
 export async function patchPaper(projectId: string, paperId: string, patch: Partial<Pick<Paper, 'selection' | 'readStatus'>>) {
+  if (demoEnabled()) return demo.patchPaper(projectId, paperId, patch)
   await apiRequest('PATCH', `/projects/${projectId}/papers/${paperId}`, {
     relevanceStatus: patch.selection && SELECTION_OUT[patch.selection],
     readingStatus: patch.readStatus && READ_OUT[patch.readStatus],
@@ -198,11 +204,13 @@ export async function patchPaper(projectId: string, paperId: string, patch: Part
 
 /** The user's verdict on a gap; reviewing at least one gap lets the "Validate" stage finish. */
 export async function reviewGap(projectId: string, gapId: string, verdict: keyof typeof GAP_VERDICT): Promise<void> {
+  if (demoEnabled()) return demo.reviewGap(projectId, gapId, verdict)
   await apiRequest('PATCH', `/projects/${projectId}/gaps/${gapId}/review`, { verificationStatus: GAP_VERDICT[verdict] })
 }
 
 /** Choosing a direction un-chooses the previous one on the server; callers should reload afterwards. */
 export async function selectDirection(projectId: string, directionId: string, selection: Direction['selection']): Promise<void> {
+  if (demoEnabled()) return demo.selectDirection(projectId, directionId, selection)
   await apiRequest('PATCH', `/projects/${projectId}/directions/${directionId}/select`, { selectionStatus: DIRECTION_OUT[selection] })
 }
 
@@ -290,6 +298,10 @@ export async function askAgent(bundle: ProjectBundle, text: string): Promise<Age
     ({ message: { id: `a${Date.now()}`, role: 'agent', text: body, options }, tab, reload })
 
   const clarifying = bundle.project.stages.find((s) => s.id === 'clarify')?.status !== 'completed'
+  if (demoEnabled()) {
+    const r = await demo.askAgent(bundle, COMMANDS.has(t) || !clarifying ? intentOf(text) : 'help', clarifying && !COMMANDS.has(t))
+    return { message: r.message, tab: r.tab as ResultsTab | undefined, reload: r.reload }
+  }
   if (clarifying && !COMMANDS.has(t)) {
     try {
       const view = await clarify(bundle.project.id, text)
@@ -360,36 +372,45 @@ export async function askAgent(bundle: ProjectBundle, text: string): Promise<Age
 
 /** Marks a journey step done; the server refuses when its real conditions are not met (400 with the reason). */
 export async function advanceStage(projectId: string, stage: StageId, completionNote?: string): Promise<void> {
+  if (demoEnabled()) return demo.advanceStage(projectId, stage)
   await apiRequest('POST', `/projects/${projectId}/journey/advance`, { stage: JOURNEY_STAGE_OUT[stage], completionNote })
 }
 
 /** Profile actions go through the clarification gateway, which supplies the current revision. */
 export async function setProfileField(projectId: string, field: string, value: string | string[]): Promise<void> {
+  if (demoEnabled()) return demo.setProfileField(projectId, field, value)
   await apiRequest('POST', `/projects/${projectId}/clarification/actions`, { action: 'set', field, value })
 }
 export async function reviewProfile(projectId: string, profileVersion: number): Promise<void> {
+  if (demoEnabled()) return demo.reviewProfile(projectId)
   await apiRequest('POST', `/projects/${projectId}/clarification/actions`, { action: 'review', profileVersion })
 }
 /** Confirming needs the version that was just reviewed, and the revision after that review. */
 export async function confirmProfile(projectId: string, profileVersion: number): Promise<void> {
+  if (demoEnabled()) return demo.confirmProfile(projectId)
   await apiRequest('POST', `/projects/${projectId}/clarification/actions`, { action: 'confirm', profileVersion })
 }
 
 const VERIFY_OUT = { verified: 'VERIFIED', rejected: 'REJECTED', unchecked: 'UNVERIFIED' } as const
 export async function verifyEvidence(projectId: string, evidenceId: string, status: keyof typeof VERIFY_OUT): Promise<void> {
+  if (demoEnabled()) return demo.verifyEvidence(projectId, evidenceId, status)
   await apiRequest('PATCH', `/projects/${projectId}/evidence/${evidenceId}/verify`, { status: VERIFY_OUT[status] })
 }
 
 export async function saveNote(projectId: string, paperId: string, note: string): Promise<void> {
+  if (demoEnabled()) return demo.saveNote(projectId, paperId, note)
   await apiRequest('PATCH', `/projects/${projectId}/papers/${paperId}`, { userNote: note })
 }
 export async function removePaper(projectId: string, paperId: string): Promise<void> {
+  if (demoEnabled()) return demo.removePaper(projectId, paperId)
   await apiRequest('DELETE', `/projects/${projectId}/papers/${paperId}`)
 }
 
 export async function renameProject(projectId: string, title: string): Promise<void> {
+  if (demoEnabled()) return demo.renameProject(projectId, title)
   await apiRequest('PUT', `/projects/${projectId}`, { title })
 }
 export async function deleteProject(projectId: string): Promise<void> {
+  if (demoEnabled()) return demo.deleteProject(projectId)
   await apiRequest('DELETE', `/projects/${projectId}`)
 }
