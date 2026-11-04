@@ -65,6 +65,10 @@ public class ResearchGap {
     @Column(name = "impact_assessment", columnDefinition = "jsonb")
     private String impactAssessment;
 
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(name = "verification_brief", columnDefinition = "jsonb")
+    private String verificationBrief;
+
     @Column(name = "known_limitations", columnDefinition = "TEXT")
     private String knownLimitations;
 

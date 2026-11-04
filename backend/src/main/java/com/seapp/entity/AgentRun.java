@@ -44,9 +44,11 @@ public class AgentRun {
     @Column(name = "max_iterations", nullable = false)
     private int maxIterations = 5;
 
+    @JdbcTypeCode(SqlTypes.JSON)
     @Column(name = "input_reference", columnDefinition = "jsonb")
     private String inputReference;
 
+    @JdbcTypeCode(SqlTypes.JSON)
     @Column(name = "output_reference", columnDefinition = "jsonb")
     private String outputReference;
 

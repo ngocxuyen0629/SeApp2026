@@ -10,6 +10,7 @@ import com.seapp.enums.RelationType;
 
 public interface GapEvidenceRepository extends JpaRepository<GapEvidence, UUID> {
     List<GapEvidence> findByGapId(UUID gapId);
+    List<GapEvidence> findByGapIdIn(Collection<UUID> gapIds);
 
     List<GapEvidence> findByEvidenceId(UUID evidenceId);
 

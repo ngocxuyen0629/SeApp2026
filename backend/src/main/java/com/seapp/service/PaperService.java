@@ -25,6 +25,8 @@ import com.seapp.dto.paper.PaperDto;
 import com.seapp.dto.paper.PaperRankDto;
 import com.seapp.dto.paper.ResearchMatrixDto;
 import com.seapp.dto.paper.UpdateProjectPaperRequest;
+import com.seapp.enums.JourneyStage;
+import com.seapp.enums.RelevanceStatus;
 import com.seapp.entity.Evidence;
 import com.seapp.entity.Paper;
 import com.seapp.entity.PaperAnalysis;
@@ -50,6 +52,7 @@ public class PaperService {
     private final EvidenceRepository evidenceRepository;
     private final PaperMapper mapper;
     private final PaperRanker ranker;
+    private final WorkflowEngineService workflow;
 
     /** Adds a paper to the project, reusing an existing Paper row when the DOI / provider id matches. */
     public PaperDetailDto addPaper(UUID userId, UUID projectId, AddPaperRequest req) {
@@ -106,7 +109,11 @@ public class PaperService {
             link.setUserNote(req.userNote());
         }
         link.setReviewedAt(Instant.now());
-        return detailOf(projectPaperRepository.save(link), null);
+        ProjectPaper saved = projectPaperRepository.save(link);
+        if (req.relevanceStatus() == RelevanceStatus.SELECTED) {
+            workflow.autoAdvanceIfEligible(projectId, JourneyStage.LITERATURE_DISCOVERY);
+        }
+        return detailOf(saved, null);
     }
 
     /** Removes the paper from the project. The Paper row itself is kept so it can be linked again later. */

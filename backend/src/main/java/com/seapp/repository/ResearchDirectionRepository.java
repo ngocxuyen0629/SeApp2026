@@ -10,6 +10,9 @@ import com.seapp.enums.DirectionStatus;
 @Repository
 public interface ResearchDirectionRepository extends JpaRepository<ResearchDirection, UUID> {
     List<ResearchDirection> findByProjectId(UUID projectId);
+    List<ResearchDirection> findByProjectIdOrderByCreatedAtDesc(UUID projectId);
+    List<ResearchDirection> findByGapIdIn(java.util.Collection<UUID> gapIds);
+    java.util.Optional<ResearchDirection> findByIdAndProjectId(UUID id, UUID projectId);
 
     int countByProjectId(UUID projectId);
 

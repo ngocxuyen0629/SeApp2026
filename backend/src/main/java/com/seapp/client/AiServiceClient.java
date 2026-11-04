@@ -8,19 +8,36 @@ import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
 
+import com.seapp.ai.AiGapGeneration;
 import com.seapp.ai.AiPaperAnalysis;
 
 @Component
 public class AiServiceClient {
 
     private final RestClient restClient;
+    /** Gap generation runs a multi-step LLM graph (up to ~270 s), so it needs a longer read timeout. */
+    private final RestClient gapRestClient;
 
     public AiServiceClient(@Value("${seapp.ai.base-url}") String baseUrl,
-            @Value("${seapp.ai.timeout-seconds}") long timeoutSeconds) {
+            @Value("${seapp.ai.timeout-seconds}") long timeoutSeconds,
+            @Value("${seapp.ai.gap-timeout-seconds:300}") long gapTimeoutSeconds) {
+        this.restClient = build(baseUrl, timeoutSeconds);
+        this.gapRestClient = build(baseUrl, gapTimeoutSeconds);
+    }
+
+    private static RestClient build(String baseUrl, long readTimeoutSeconds) {
         JdkClientHttpRequestFactory factory = new JdkClientHttpRequestFactory(
                 HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build());
-        factory.setReadTimeout(Duration.ofSeconds(timeoutSeconds));
-        this.restClient = RestClient.builder().baseUrl(baseUrl).requestFactory(factory).build();
+        factory.setReadTimeout(Duration.ofSeconds(readTimeoutSeconds));
+        return RestClient.builder().baseUrl(baseUrl).requestFactory(factory).build();
+    }
+
+    public AiGapGeneration.Response generateGaps(AiGapGeneration.Request request) {
+        return gapRestClient.post()
+                .uri("/api/v1/gaps/generate")
+                .body(request)
+                .retrieve()
+                .body(AiGapGeneration.Response.class);
     }
 
     public AiPaperAnalysis.Response analyzePaper(AiPaperAnalysis.Request request) {

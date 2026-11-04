@@ -14,6 +14,7 @@ import com.seapp.enums.GapVerificationStatus;
 public interface ResearchGapRepository extends JpaRepository<ResearchGap, UUID> {
 
     List<ResearchGap> findByProjectId(UUID projectId);
+    java.util.Optional<ResearchGap> findByIdAndProjectId(UUID id, UUID projectId);
 
     int countByProjectId(UUID projectId);
 
