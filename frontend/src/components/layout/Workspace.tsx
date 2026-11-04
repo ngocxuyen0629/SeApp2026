@@ -5,6 +5,7 @@ import { LogOut, Menu, Plus, X } from 'lucide-react'
 import { Logo } from '../Logo'
 import { useAuth } from '@/store/auth'
 import { listProjects } from '@/api/client'
+import { demoEnabled, setDemo } from '@/api/demo'
 import type { ProjectSummary } from '@/types'
 
 export interface WorkspaceContext {
@@ -39,6 +40,14 @@ export function Workspace() {
           <Logo className="transition-transform duration-500 group-hover:rotate-[-8deg] group-hover:scale-110" />
           <span className="font-serif text-lg">SEApp</span>
         </Link>
+        {demoEnabled() && (
+          <span className="ml-2 hidden items-center gap-1 rounded-full border border-peach/30 bg-peach/10 py-0.5 pl-2.5 pr-1 text-xs font-medium text-peach sm:inline-flex"
+            title="Everything here is made up and lives in memory. Nothing is saved.">
+            Sample data
+            <button type="button" onClick={() => { setDemo(false); window.location.assign('/projects') }}
+              className="rounded-full px-2 py-0.5 text-[0.7rem] text-peach/80 transition-colors hover:bg-peach/20 hover:text-peach">Exit</button>
+          </span>
+        )}
         {user && (
           <div className="ml-auto flex items-center gap-1.5">
             <span className="hidden max-w-48 truncate text-sm text-white/70 md:inline" title={user.email}>{user.name}</span>

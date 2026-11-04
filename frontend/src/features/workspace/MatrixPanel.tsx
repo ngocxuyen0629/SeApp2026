@@ -48,14 +48,14 @@ export function MatrixPanel({ wide }: { wide: boolean }) {
             <caption className="sr-only">Papers compared across research fields. “Not reported” means the paper does not say.</caption>
             <thead>
               <tr className="border-b border-line bg-sunken text-xs">
-                <th scope="col" className="sticky left-0 z-10 w-56 bg-sunken px-3 py-2.5 font-semibold">Paper</th>
+                <th scope="col" className="sticky left-0 z-10 w-56 min-w-56 max-w-56 border-r border-line bg-sunken px-3 py-2.5 font-semibold">Paper</th>
                 {FIELDS.map((f) => <th key={f.key} scope="col" className="w-60 px-3 py-2.5 font-semibold" title={f.hint}>{f.label}</th>)}
               </tr>
             </thead>
             <tbody>
               {rows.map(({ a, paper }) => (
                 <tr key={a.paperId} className="group border-b border-line align-top transition-colors last:border-0 hover:bg-brand-soft/50">
-                  <th scope="row" className="sticky left-0 z-10 bg-surface px-3 py-2.5 text-xs font-medium transition-colors group-hover:bg-brand-soft">
+                  <th scope="row" className="sticky left-0 z-10 w-56 min-w-56 max-w-56 border-r border-line bg-surface px-3 py-2.5 text-left text-xs font-medium transition-colors group-hover:bg-brand-soft">
                     {paper.rank && <RankBadge rank={paper.rank} />} {paper.title}
                     <span className="mt-1 block font-normal text-ink-faint">{authorsShort(paper.authors)}, {paper.year}</span>
                   </th>

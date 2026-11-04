@@ -5,6 +5,7 @@
  */
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { authRequest, ApiError } from '@/api/http'
+import { DEMO_USER, demoEnabled, setDemo } from '@/api/demo'
 
 export interface User { name: string; email: string }
 
@@ -47,6 +48,7 @@ const Ctx = createContext<AuthApi | null>(null)
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [session, setSession] = useState<Session | null>(read)
+  const [sample, setSample] = useState(demoEnabled)
 
   // Signing out in one tab signs out the others.
   useEffect(() => {
@@ -71,9 +73,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     (email, password) => start('/auth/login', { email: email.trim(), password }), [start])
   const register = useCallback<AuthApi['register']>(
     (name, email, password) => start('/auth/register', { displayName: name.trim(), email: email.trim(), password }), [start])
-  const signOut = useCallback(() => { write(null); setSession(null) }, [])
+  const signOut = useCallback(() => { write(null); setDemo(false); setSample(false); setSession(null) }, [])
 
-  const user = useMemo<User | null>(() => session && { name: session.name, email: session.email }, [session])
+  // Sample mode has no backend to sign in to, so it brings its own user
+  const user = useMemo<User | null>(() => (session ? { name: session.name, email: session.email } : sample ? DEMO_USER : null), [session, sample])
   const api = useMemo(() => ({ user, signIn, register, signOut }), [user, signIn, register, signOut])
   return <Ctx.Provider value={api}>{children}</Ctx.Provider>
 }

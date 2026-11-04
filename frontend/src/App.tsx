@@ -1,4 +1,5 @@
-import { BrowserRouter, Link, Route, Routes } from 'react-router-dom'
+import { BrowserRouter, Link, Navigate, Route, Routes } from 'react-router-dom'
+import { setDemo } from '@/api/demo'
 import { Compass } from 'lucide-react'
 import { AuthProvider, useAuth } from '@/store/auth'
 import { ToastProvider } from '@/components/Toast'
@@ -21,6 +22,8 @@ export default function App() {
         <ToastProvider>
           <Routes>
             {/* Public: landing page and sign-in */}
+            {/* Sample mode: made-up data in memory, no backend or sign-in needed */}
+            <Route path="demo" element={<DemoEntry />} />
             <Route path="login" element={<LoginPage />} />
             <Route path="register" element={<RegisterPage />} />
             <Route element={<PublicLayout />}>
@@ -40,6 +43,11 @@ export default function App() {
       </AuthProvider>
     </BrowserRouter>
   )
+}
+
+function DemoEntry() {
+  setDemo(true)
+  return <Navigate to="/projects" replace />
 }
 
 function NotFound() {
