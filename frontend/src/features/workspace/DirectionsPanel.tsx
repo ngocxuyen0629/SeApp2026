@@ -30,7 +30,7 @@ export function DirectionsPanel() {
         <Stat label="Directions" value={list.length} />
         <Stat label="Chosen" value={chosen} tone="brand" hint="You pick one" />
         <Stat label="Gaps covered" value={new Set(list.map((d) => d.gapId)).size} />
-        <Stat label="Scored" value={list.filter((d) => d.assessed !== false).length} hint="Not available yet" />
+        <Stat label="Scored" value={list.filter((d) => d.assessed !== false).length} hint={list.some((d) => d.assessed !== false) ? 'Out of 5 each' : 'Not available yet'} />
       </StatRow>
       <p className="mb-3 text-sm text-ink-soft">Each direction came out of a gap. Choose the one you want to pursue; the final decision is yours.</p>
       <ul className="space-y-3">
