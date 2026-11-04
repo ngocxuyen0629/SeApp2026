@@ -22,6 +22,8 @@ function Frame() {
   const { status, bundle, sendMessage } = useProject()
   const [tab, setTab] = useState<ResultsTab>('papers')
   const [view, setView] = useState<'chat' | 'results'>('chat')
+  // On a large screen the results can take the whole width (the matrix and the gap list then show details beside them)
+  const [wide, setWide] = useState(false)
 
   if (status === 'missing') {
     return (
@@ -51,8 +53,9 @@ function Frame() {
 
   return (
     <div className="flex h-full flex-col">
-      <JourneyBar />
-      <div className="flex min-h-0 flex-1 flex-col lg:grid lg:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)] lg:grid-rows-[minmax(0,1fr)]">
+      <JourneyBar onNavigate={(t) => { setTab(t); setView('results') }} />
+      <div className={clsx('flex min-h-0 flex-1 flex-col lg:grid lg:grid-rows-[minmax(0,1fr)]',
+        wide ? 'lg:grid-cols-[minmax(0,1fr)]' : 'lg:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)]')}>
       <div role="tablist" aria-label="View" className="relative mx-3 mb-2 grid shrink-0 grid-cols-2 rounded-full bg-white/8 p-1 lg:hidden">
         <span aria-hidden className={clsx('line-aurora absolute inset-y-1 left-1 w-[calc(50%-0.25rem)] rounded-full transition-transform duration-300 [transition-timing-function:var(--ease-out)]',
           view === 'results' && 'translate-x-full')} />
@@ -63,13 +66,13 @@ function Frame() {
           </button>
         ))}
       </div>
-      <section aria-label="Chat" className={clsx('min-h-0 flex-1', view !== 'chat' && 'hidden lg:block')}>
+      <section aria-label="Chat" className={clsx('min-h-0 flex-1', view !== 'chat' && 'hidden lg:block', wide && 'lg:hidden')}>
         <ChatPanel title={bundle.project.title} onSend={send} />
       </section>
       <section aria-label="Results"
-        className={clsx('on-light min-h-0 flex-1 overflow-hidden bg-canvas text-ink shadow-[0_-20px_60px_-20px_rgb(20_24_90/0.45)] max-lg:rounded-t-3xl lg:rounded-tl-[2rem]',
+        className={clsx('on-light min-h-0 flex-1 overflow-hidden bg-canvas text-ink shadow-[0_-20px_60px_-20px_rgb(20_24_90/0.45)] max-lg:rounded-t-3xl', wide ? 'lg:rounded-t-[2rem]' : 'lg:rounded-tl-[2rem]',
           view !== 'results' && 'hidden lg:block')}>
-        <ResultsPanel tab={tab} onTab={setTab} onAsk={send} />
+        <ResultsPanel tab={tab} onTab={setTab} onAsk={send} wide={wide} onToggleWide={() => setWide((w) => !w)} />
       </section>
       </div>
     </div>

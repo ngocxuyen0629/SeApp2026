@@ -48,9 +48,10 @@ describe('JourneyBar', () => {
   it('shows every step with its status in words for screen readers', () => {
     set(bundle({ journey: journey([step('clarify', 'completed'), step('literature', 'in_progress'), step('understand', 'not_started')]) }))
     render(<JourneyBar />)
-    expect(screen.getByRole('navigation', { name: 'Research journey' })).toBeInTheDocument()
-    expect(screen.getByText('Clarify').closest('li')).toHaveTextContent('completed')
-    expect(screen.getByText('Papers').closest('li')).toHaveAttribute('aria-current', 'step')
+    expect(screen.getByRole('region', { name: 'Research journey' })).toBeInTheDocument()
+    expect(screen.getByText('Clarify').closest('li')).toHaveTextContent(/done/i)
+    expect(screen.getByText('Find papers').closest('li')).toHaveAttribute('aria-current', 'step')
+    expect(screen.getByText('Understand').closest('li')).toHaveTextContent(/waiting/i)
     expect(screen.getByLabelText('17 percent complete')).toBeInTheDocument()
   })
 
@@ -66,7 +67,7 @@ describe('JourneyBar', () => {
   it('lets the user finish a step the server says is complete, then refreshes', async () => {
     set(bundle({ journey: journey([step('literature', 'in_progress', { canComplete: true })]) }))
     render(<JourneyBar />)
-    await userEvent.click(screen.getByRole('button', { name: /Mark “Papers” done/ }))
+    await userEvent.click(screen.getByRole('button', { name: /Mark “Find papers” done/ }))
     expect(client.advanceStage).toHaveBeenCalledWith('p1', 'literature')
     await waitFor(() => expect(store.refresh).toHaveBeenCalled())
   })
@@ -225,12 +226,14 @@ describe('ResultsPanel', () => {
   it('opens the quote behind a matrix cell and lets the user mark it verified', async () => {
     set(withMatrix())
     renderTab('matrix')
-    const cell = screen.getByText('Two-week follow-up').closest('td')!
-    await userEvent.click(within(cell).getByText('Source quote'))
-    expect(within(cell).getByText(/Follow-up lasted two weeks/)).toBeInTheDocument()
-    expect(within(cell).getByText('Location: Abstract')).toBeInTheDocument()
-    expect(within(cell).getByText('Not checked')).toBeInTheDocument()
-    await userEvent.click(within(cell).getByRole('button', { name: 'It matches' }))
+    expect(screen.queryByRole('complementary', { name: 'Source quote' })).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: /Two-week follow-up/ }))
+    const panel = screen.getByRole('complementary', { name: 'Source quote' })
+    expect(within(panel).getByText(/Follow-up lasted two weeks/)).toBeInTheDocument()
+    expect(within(panel).getByText('Location: Abstract')).toBeInTheDocument()
+    expect(within(panel).getByText('Tutoring study')).toBeInTheDocument()
+    expect(within(panel).getByText('Not checked')).toBeInTheDocument()
+    await userEvent.click(within(panel).getByRole('button', { name: 'It matches' }))
     expect(client.verifyEvidence).toHaveBeenCalledWith('p1', 'e1', 'verified')
     await waitFor(() => expect(store.refresh).toHaveBeenCalled())
   })
@@ -238,15 +241,25 @@ describe('ResultsPanel', () => {
   it('can reject a quote that does not match the source', async () => {
     set(withMatrix())
     renderTab('matrix')
-    const cell = screen.getByText('Two-week follow-up').closest('td')!
-    await userEvent.click(within(cell).getByRole('button', { name: 'It does not match' }))
+    await userEvent.click(screen.getByRole('button', { name: /Two-week follow-up/ }))
+    await userEvent.click(screen.getByRole('button', { name: 'It does not match' }))
     expect(client.verifyEvidence).toHaveBeenCalledWith('p1', 'e1', 'rejected')
   })
 
   it('does not show a quote link for an empty cell', () => {
     set(withMatrix())
     renderTab('matrix')
-    expect(screen.getAllByText('Source quote')).toHaveLength(1)
+    expect(screen.getAllByRole('button', { name: /show source quote/ })).toHaveLength(1)
+    expect(screen.getAllByText('Not reported').length).toBeGreaterThan(5)
+  })
+
+  it('closes the quote panel and shows how much of the matrix is filled in', async () => {
+    set(withMatrix())
+    renderTab('matrix')
+    expect(screen.getByText('Fields reported').closest('div')).toHaveTextContent('10%')
+    await userEvent.click(screen.getByRole('button', { name: /Two-week follow-up/ }))
+    await userEvent.click(screen.getByRole('button', { name: 'Close quote' }))
+    expect(screen.queryByRole('complementary', { name: 'Source quote' })).toBeNull()
   })
 
   it('says when a quote has no location instead of inventing one', async () => {
@@ -254,6 +267,7 @@ describe('ResultsPanel', () => {
     b.evidence = [{ ...quote, location: undefined }]
     set(b)
     renderTab('matrix')
+    await userEvent.click(screen.getByRole('button', { name: /Two-week follow-up/ }))
     expect(screen.getByText('No location was reported for this quote.')).toBeInTheDocument()
   })
 
@@ -354,5 +368,83 @@ describe('ChatPanel', () => {
     vi.spyOn(window, 'confirm').mockReturnValueOnce(false)
     await userEvent.click(screen.getByRole('button', { name: 'Delete project' }))
     expect(client.deleteProject).not.toHaveBeenCalled()
+  })
+})
+
+describe('GapsPanel and DirectionsPanel', () => {
+  const gap = (id: string, title: string, status: import('../src/types').Gap['status'], extra: Partial<import('../src/types').Gap> = {}): import('../src/types').Gap => ({
+    id, title, description: `${title} description`, type: 'Evaluation / Outcome', status, reasoning: `Why ${id}`,
+    links: [{ evidenceId: 'e1', relation: 'supporting', explanation: 'stated', claimKind: 'explicit_limitation' }],
+    relatedPaperIds: ['pa1'], checks: [{ id: 'c1', label: 'Is there a six-month study?', result: 'pending', detail: '' }],
+    counterSearches: [], knownLimitations: ['Only one paper'], questions: ['Does it last six months?'], iterations: { used: 1, max: 1 }, updatedAt: 't', ...extra,
+  })
+  const quote: Evidence = { id: 'e1', paperId: 'pa1', quote: 'Follow-up lasted two weeks.', kind: 'limitation', verification: 'unchecked' }
+  const paper: Paper = { id: 'pa1', title: 'Tutoring study', authors: [], year: 2024, venue: '', doi: null, url: '', citations: 0, relevance: 0, abstract: '', level: 'abstract_only', selection: 'selected', readStatus: 'unread', tags: [] }
+  const withGaps = () => bundle({
+    papers: [paper], evidence: [quote],
+    gaps: [gap('g1', 'No long-term data', 'candidate'), gap('g2', 'Missing populations', 'evidence_supported', { links: [], checks: [], questions: [] }), gap('g3', 'Already studied', 'refuted')],
+  })
+  const renderGaps = (wide: boolean) => render(<MemoryRouter><ResultsPanel tab="gaps" onTab={() => undefined} onAsk={() => undefined} wide={wide} /></MemoryRouter>)
+
+  it('counts gaps by what you decided and says they are only candidates', () => {
+    set(withGaps())
+    renderGaps(false)
+    expect(screen.getByText('Candidate gaps').closest('div')).toHaveTextContent('3')
+    expect(screen.getByText('Still to review').closest('div')).toHaveTextContent('1')
+    expect(screen.getByText('Evidence supports').closest('div')).toHaveTextContent('1')
+    expect(screen.getByText('Not supported', { selector: 'p' }).closest('div')).toHaveTextContent('1')
+    expect(screen.getByText(/candidates, not confirmed gaps/)).toBeInTheDocument()
+  })
+
+  it('opens the first gap with its quote, the paper it came from and what is still to check', () => {
+    set(withGaps())
+    renderGaps(false)
+    const detail = screen.getByRole('region', { name: /Details: No long-term data/ })
+    expect(within(detail).getByText(/Follow-up lasted two weeks/)).toBeInTheDocument()
+    expect(within(detail).getByText('Tutoring study')).toBeInTheDocument()
+    expect(within(detail).getByText('Supports')).toBeInTheDocument()
+    expect(within(detail).getByText(/stated by the authors/i)).toBeInTheDocument()
+    expect(within(detail).getByText('Is there a six-month study?')).toBeInTheDocument()
+    expect(within(detail).getByText('Does it last six months?')).toBeInTheDocument()
+  })
+
+  it('switches the detail when another gap is picked, and records the user verdict', async () => {
+    set(withGaps())
+    renderGaps(true)
+    await userEvent.click(screen.getByRole('button', { name: /Missing populations/ }))
+    const detail = screen.getByRole('region', { name: /Details: Missing populations/ })
+    await userEvent.click(within(detail).getByRole('button', { name: 'Not supported' }))
+    expect(store.reviewGap).toHaveBeenCalledWith('g2', 'refuted')
+  })
+
+  it('in the narrow layout the detail sits under the picked gap and collapses on a second click', async () => {
+    set(withGaps())
+    renderGaps(false)
+    expect(screen.getAllByRole('region', { name: /Details:/ })).toHaveLength(1)
+    await userEvent.click(screen.getByRole('button', { name: /No long-term data/ }))
+    expect(screen.queryByRole('region', { name: /Details:/ })).toBeNull()
+  })
+
+  it('marks the chosen direction and says directions are not scored', async () => {
+    const d = (id: string, title: string, selection: 'proposed' | 'selected'): import('../src/types').Direction => ({
+      id, gapId: 'g1', rank: 1, title, problemStatement: 'Does it last?', researchQuestion: 'Does it last?', rationale: 'Because', method: 'Cohort',
+      resources: [], contribution: '', counterEvidence: [], uncertainties: [], novelty: { value: 0, rationale: '' }, feasibility: { value: 0, rationale: '' },
+      impact: { value: 0, rationale: '' }, feasibilityFactors: [], selection, assessed: false,
+    })
+    set(bundle({ gaps: [gap('g1', 'No long-term data', 'candidate')], directions: [d('d1', 'Six-month study', 'selected'), d('d2', 'Replicate abroad', 'proposed')] }))
+    render(<MemoryRouter><ResultsPanel tab="directions" onTab={() => undefined} onAsk={() => undefined} /></MemoryRouter>)
+    expect(screen.getByRole('button', { name: 'Chosen' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getAllByText(/Not scored yet/)).toHaveLength(2)
+    expect(screen.getAllByText('From gap: No long-term data')).toHaveLength(2)
+    await userEvent.click(screen.getByRole('button', { name: 'Choose this' }))
+    expect(store.setDirection).toHaveBeenCalledWith('d2', 'selected')
+  })
+
+  it('expands to the whole width and back', async () => {
+    set(withGaps())
+    const toggle = vi.fn()
+    render(<MemoryRouter><ResultsPanel tab="gaps" onTab={() => undefined} onAsk={() => undefined} wide={false} onToggleWide={toggle} /></MemoryRouter>)
+    await userEvent.click(screen.getByRole('button', { name: /Expand/ }))
+    expect(toggle).toHaveBeenCalled()
   })
 })
