@@ -47,7 +47,7 @@ export function ResultsPanel({ tab, onTab, onAsk }: {
         {TABS.map((t) => (
           <button key={t.id} type="button" role="tab" id={`tab-${t.id}`} aria-selected={tab === t.id} aria-controls="results-body"
             onClick={() => onTab(t.id)}
-            className={clsx('group flex h-14 flex-col items-center justify-center gap-0.5 text-[0.7rem] transition-colors xl:flex-row xl:gap-1.5 xl:text-sm',
+            className={clsx('group flex h-14 min-w-0 flex-col items-center justify-center gap-0.5 px-1 text-[0.7rem] transition-colors 2xl:flex-row 2xl:gap-1.5 2xl:text-sm',
               tab === t.id ? 'font-semibold text-brand' : 'text-ink-soft hover:text-ink')}>
             <t.icon aria-hidden size={16} className="transition-transform duration-300 group-hover:-translate-y-0.5 group-hover:rotate-[-6deg]" />
             <span className="flex items-center gap-1">
@@ -92,12 +92,12 @@ export function ResultsPanel({ tab, onTab, onAsk }: {
 }
 
 const SUMMARY_LINE: Record<ResultsTab, (n: number) => ReactNode> = {
-  profile: (n) => <><b className="tabular font-display text-2xl font-normal text-ink"><CountUp to={n} duration={900} /></b> details filled in. Edit anything the AI got wrong; nothing counts as confirmed until you say so.</>,
-  activity: (n) => <><b className="tabular font-display text-2xl font-normal text-ink"><CountUp to={n} duration={900} /></b> things have happened in this project.</>,
-  papers: (n) => <><b className="tabular font-display text-2xl font-normal text-ink"><CountUp to={n} duration={900} /></b> papers shortlisted. Include the ones you want analysed.</>,
-  matrix: (n) => <><b className="tabular font-display text-2xl font-normal text-ink"><CountUp to={n} duration={900} /></b> papers compared. Empty cells mean the paper does not say.</>,
-  gaps: (n) => <><b className="tabular font-display text-2xl font-normal text-ink"><CountUp to={n} duration={900} /></b> candidate gaps, each backed by the evidence below.</>,
-  directions: (n) => <><b className="tabular font-display text-2xl font-normal text-ink"><CountUp to={n} duration={900} /></b> directions that came out of the gaps. Choose the one you want to pursue.</>,
+  profile: (n) => <><b className="tabular font-display text-2xl font-normal text-ink"><CountUp to={n} duration={900} /></b> {n === 1 ? 'detail' : 'details'} filled in. Fix anything the AI got wrong; only you can confirm.</>,
+  activity: (n) => <><b className="tabular font-display text-2xl font-normal text-ink"><CountUp to={n} duration={900} /></b> {n === 1 ? 'thing has' : 'things have'} happened in this project.</>,
+  papers: (n) => <><b className="tabular font-display text-2xl font-normal text-ink"><CountUp to={n} duration={900} /></b> {n === 1 ? 'paper' : 'papers'} shortlisted. Include the ones you want analysed.</>,
+  matrix: (n) => <><b className="tabular font-display text-2xl font-normal text-ink"><CountUp to={n} duration={900} /></b> {n === 1 ? 'paper' : 'papers'} compared. Empty cells mean the paper does not say.</>,
+  gaps: (n) => <><b className="tabular font-display text-2xl font-normal text-ink"><CountUp to={n} duration={900} /></b> candidate {n === 1 ? 'gap' : 'gaps'}, each backed by the evidence below.</>,
+  directions: (n) => <><b className="tabular font-display text-2xl font-normal text-ink"><CountUp to={n} duration={900} /></b> {n === 1 ? 'direction' : 'directions'} that came out of the gaps. Choose the one you want to pursue.</>,
 }
 
 function Papers() {
@@ -197,12 +197,13 @@ function PaperCard({ p, i, onSelect }: { p: Paper; i: number; onSelect: (s: Pape
             <LevelBadge level={p.level} short />
             {p.duplicateOf && <Badge tone="warn">Duplicate</Badge>}
             <span className="tabular text-xs text-ink-faint">{p.citations} citations</span>
-            <span className="flex items-center gap-1.5 text-xs text-ink-faint" title="How closely this matches your idea">
+            {/* The backend does not score relevance yet; showing "0% match" would claim a measurement that was never made */}
+            {p.relevance > 0 && <span className="flex items-center gap-1.5 text-xs text-ink-faint" title="How closely this matches your idea">
               <span aria-hidden className="h-1.5 w-16 overflow-hidden rounded-full bg-sunken">
                 <span className="bg-brand pip-in block h-full rounded-full" style={{ width: `${p.relevance}%`, ...stagger(i) }} />
               </span>
               <span className="tabular">{p.relevance}% match</span>
-            </span>
+            </span>}
           </div>
         </div>
         <div className="flex shrink-0 items-center gap-1">

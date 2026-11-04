@@ -21,6 +21,7 @@ import { ActivityPanel } from '../src/features/workspace/ActivityPanel'
 import { JourneyBar } from '../src/features/workspace/JourneyBar'
 import { ProfilePanel } from '../src/features/workspace/ProfilePanel'
 import { ResultsPanel } from '../src/features/workspace/ResultsPanel'
+import { ChatPanel } from '../src/features/workspace/ChatPanel'
 
 const step = (id: Journey['steps'][number]['id'], status: Journey['steps'][number]['status'], over: Partial<Journey['steps'][number]> = {}) =>
   ({ id, status, unlocked: status !== 'not_started', canComplete: false, blockedReason: null, ...over })
@@ -53,10 +54,12 @@ describe('JourneyBar', () => {
     expect(screen.getByLabelText('17 percent complete')).toBeInTheDocument()
   })
 
-  it('explains why a step is not done instead of offering a continue button', () => {
-    set(bundle({ journey: journey([step('literature', 'in_progress', { blockedReason: 'Select at least one paper' })]) }))
+  it('says what to do next in English and offers no continue button while the step is open', () => {
+    // the server's own text is Vietnamese with raw stage names; it must not reach the screen
+    set(bundle({ journey: journey([step('literature', 'in_progress', { blockedReason: 'Chặng LITERATURE_DISCOVERY yêu cầu có ít nhất 1 bài báo' })], 'Hãy tìm bài báo') }))
     render(<JourneyBar />)
-    expect(screen.getByText('Select at least one paper')).toBeInTheDocument()
+    expect(screen.getByText('Find papers and include at least one you want to use.')).toBeInTheDocument()
+    expect(screen.queryByText(/LITERATURE_DISCOVERY|Hãy/)).toBeNull()
     expect(screen.queryByRole('button')).toBeNull()
   })
 
@@ -307,5 +310,49 @@ describe('ResultsPanel', () => {
     renderTab('profile')
     expect(screen.getByText('Topic')).toBeInTheDocument()
     expect(screen.queryByText('Nothing here yet')).toBeNull()
+  })
+})
+
+describe('ChatPanel', () => {
+  const renderChat = (onSend = vi.fn()) => {
+    render(<MemoryRouter><ChatPanel title="Tutoring" onSend={onSend} /></MemoryRouter>)
+    return onSend
+  }
+
+  it('explains what happens next when there is no conversation yet, and starts it with the idea', async () => {
+    set(bundle({ project: { ...bundle().project, originalIdea: 'Does AI tutoring help?' } }))
+    const onSend = renderChat()
+    expect(screen.getByText('Let’s sharpen your idea')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Start with my idea' }))
+    expect(onSend).toHaveBeenCalledWith('Does AI tutoring help?')
+  })
+
+  it('does not show the empty state once there are messages', () => {
+    set(bundle({ messages: [{ id: 'm1', role: 'agent', text: 'Who are the students?' }] }))
+    renderChat()
+    expect(screen.queryByText('Let’s sharpen your idea')).toBeNull()
+    expect(screen.getByText('Who are the students?')).toBeInTheDocument()
+  })
+
+  it('keeps the message box reachable and sends with the arrow button', async () => {
+    set(bundle({ messages: [{ id: 'm1', role: 'agent', text: 'Hi' }] }))
+    const onSend = renderChat()
+    await userEvent.type(screen.getByLabelText('Message'), 'University students')
+    await userEvent.click(screen.getByRole('button', { name: 'Send' }))
+    expect(onSend).toHaveBeenCalledWith('University students')
+  })
+
+  it('renames the project from the title bar and deletes only after confirming', async () => {
+    set(bundle())
+    renderChat()
+    await userEvent.click(screen.getByRole('button', { name: 'Rename project' }))
+    const box = screen.getByLabelText('Project title')
+    await userEvent.clear(box)
+    await userEvent.type(box, 'New name{Enter}')
+    expect(client.renameProject).toHaveBeenCalledWith('p1', 'New name')
+
+    vi.spyOn(window, 'confirm').mockReturnValueOnce(false)
+    await userEvent.click(screen.getByRole('button', { name: 'Delete project' }))
+    expect(client.deleteProject).not.toHaveBeenCalled()
   })
 })

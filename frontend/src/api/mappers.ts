@@ -38,6 +38,7 @@ export interface ClarificationMessageDto {
 
 export interface HistoryEventDto {
   id: string; timestamp: string; actor: string; stage: string | null; title: string; detail: string | null
+  metadata?: Record<string, unknown> | null
 }
 
 // ---- gaps -----------------------------------------------------------------------------------
@@ -154,11 +155,46 @@ const STAGE_BY_JOURNEY: Record<string, StageId> = {
   GAP_DISCOVERY: 'gaps', GAP_VERIFICATION: 'validate', DIRECTION_SELECTION: 'direction',
 }
 
+const STAGE_NAME: Record<string, string> = {
+  IDEA_CLARIFICATION: 'Clarify idea', LITERATURE_DISCOVERY: 'Find papers', PAPER_ANALYSIS: 'Understand papers',
+  GAP_DISCOVERY: 'Find gaps', GAP_VERIFICATION: 'Validate gaps', DIRECTION_SELECTION: 'Choose direction',
+}
+const WORKFLOW_NAME: Record<string, string> = { GAP_DISCOVERY: 'Gap search' }
+const after = (text: string, sep = ': ') => (text.includes(sep) ? text.slice(text.indexOf(sep) + sep.length) : text)
+const words = (code: string) => code.toLowerCase().replaceAll('_', ' ')
+
+/**
+ * The server writes these lines in Vietnamese with raw enum names. The event's metadata says what happened, so the
+ * English line is built from that; free text that belongs to the user (paper, gap and direction titles) is kept.
+ */
 export function toHistory(e: HistoryEventDto): HistoryEvent {
   const actor = e.actor?.toLowerCase()
+  const m = e.metadata ?? {}
+  let title = e.title
+  let detail: string | undefined = e.detail ?? undefined
+  const stageName = typeof m.stage === 'string' ? (STAGE_NAME[m.stage] ?? words(m.stage)) : undefined
+
+  if (typeof m.projectPaperId === 'string') {
+    title = m.relevanceStatus === 'SELECTED' ? 'Paper included' : m.relevanceStatus === 'REJECTED' ? 'Paper excluded' : 'Paper updated'
+    detail = (e.detail ?? '').replace(/\s*\[[A-Z_]+\]\s*$/, '')
+  } else if (typeof m.gapId === 'string') {
+    title = `Gap proposed: ${after(e.title)}`
+  } else if (typeof m.directionId === 'string') {
+    title = `Direction: ${after(e.title)}`
+    detail = typeof m.selectionStatus === 'string' ? `Status: ${words(m.selectionStatus)}` : undefined
+  } else if (typeof m.agentRunId === 'string') {
+    const wf = typeof m.workflowType === 'string' ? (WORKFLOW_NAME[m.workflowType] ?? words(m.workflowType)) : 'AI'
+    title = `AI run: ${wf}`
+    detail = typeof m.status === 'string' ? `Status: ${words(m.status)}` : undefined
+  } else if (stageName) {
+    const done = m.status === 'COMPLETED'
+    title = done ? `Finished: ${stageName}` : `Started: ${stageName}`
+    // A completion note written by the user is theirs and is kept; the generated default is not
+    detail = done && e.detail && !e.detail.startsWith('Hoàn thành chặng') ? e.detail : undefined
+  }
   return {
-    id: e.id, at: e.timestamp, actor: actor === 'user' || actor === 'ai' ? actor : 'system', title: e.title,
-    detail: e.detail ?? undefined, stage: (e.stage && STAGE_BY_JOURNEY[e.stage]) || 'idea',
+    id: e.id, at: e.timestamp, actor: actor === 'user' || actor === 'ai' ? actor : 'system', title, detail,
+    stage: (e.stage && STAGE_BY_JOURNEY[e.stage]) || 'idea',
   }
 }
 

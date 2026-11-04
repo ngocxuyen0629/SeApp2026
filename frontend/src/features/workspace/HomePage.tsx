@@ -1,5 +1,5 @@
-import { useRef, useState, type FormEvent } from 'react'
-import { Link, useNavigate, useOutletContext } from 'react-router-dom'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { Link, useLocation, useNavigate, useOutletContext } from 'react-router-dom'
 import { ArrowRight, ArrowUp } from 'lucide-react'
 import { createProject } from '@/api/client'
 import type { WorkspaceContext } from '@/components/layout/Workspace'
@@ -22,6 +22,9 @@ export function HomePage() {
   const navigate = useNavigate()
   const [idea, setIdea] = useState('')
   const box = useRef<HTMLTextAreaElement>(null)
+  const { key } = useLocation()
+  // Arriving here (or pressing "New project" again while here) puts the cursor in the idea box
+  useEffect(() => { box.current?.focus() }, [key])
 
   const start = async (text: string) => {
     if (!text.trim()) return

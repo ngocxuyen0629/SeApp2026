@@ -160,7 +160,39 @@ describe('toProfile', () => {
   })
 })
 
-describe('toHistory', () => {
+describe('toHistory (English lines from structured data, not the server\'s Vietnamese text)', () => {
+  const ev = (over: Partial<import('../src/api/mappers').HistoryEventDto>) =>
+    ({ id: 'h', timestamp: 't', actor: 'SYSTEM', stage: null, title: 'x', detail: null, ...over })
+
+  it('describes a stage that started without showing the raw stage name or Vietnamese', () => {
+    const e = toHistory(ev({ stage: 'IDEA_CLARIFICATION', title: 'Bắt đầu chặng IDEA_CLARIFICATION',
+      detail: 'Chặng IDEA_CLARIFICATION đã được khởi tạo', metadata: { stage: 'IDEA_CLARIFICATION', status: 'IN_PROGRESS' } }))
+    expect(e.title).toBe('Started: Clarify idea')
+    expect(e.detail).toBeUndefined()
+  })
+
+  it('keeps a completion note the user wrote but drops the generated one', () => {
+    const base = { stage: 'LITERATURE_DISCOVERY', actor: 'USER', title: 'Hoàn thành chặng LITERATURE_DISCOVERY', metadata: { stage: 'LITERATURE_DISCOVERY', status: 'COMPLETED' } }
+    expect(toHistory(ev({ ...base, detail: 'Enough papers for now' }))).toMatchObject({ title: 'Finished: Find papers', detail: 'Enough papers for now' })
+    expect(toHistory(ev({ ...base, detail: 'Hoàn thành chặng LITERATURE_DISCOVERY' })).detail).toBeUndefined()
+  })
+
+  it('describes paper, gap, direction and AI-run events', () => {
+    expect(toHistory(ev({ title: 'Đã chọn bài báo nghiên cứu', detail: 'Tutoring study [SELECTED]', metadata: { projectPaperId: 'x', relevanceStatus: 'SELECTED' } })))
+      .toMatchObject({ title: 'Paper included', detail: 'Tutoring study' })
+    expect(toHistory(ev({ title: 'Paper', detail: 'Old [REJECTED]', metadata: { projectPaperId: 'x', relevanceStatus: 'REJECTED' } })).title).toBe('Paper excluded')
+    expect(toHistory(ev({ title: 'Phát hiện Gap nghiên cứu: No long-term data', detail: 'Short follow-up', metadata: { gapId: 'g' } })))
+      .toMatchObject({ title: 'Gap proposed: No long-term data', detail: 'Short follow-up' })
+    expect(toHistory(ev({ title: 'Hướng nghiên cứu: Six-month cohort', metadata: { directionId: 'd', selectionStatus: 'SELECTED' } })))
+      .toMatchObject({ title: 'Direction: Six-month cohort', detail: 'Status: selected' })
+    expect(toHistory(ev({ actor: 'AI', title: 'Thực thi AI Agent: GAP_DISCOVERY', metadata: { agentRunId: 'r', workflowType: 'GAP_DISCOVERY', status: 'COMPLETED' } })))
+      .toMatchObject({ title: 'AI run: Gap search', detail: 'Status: completed' })
+  })
+
+  it('falls back to the server text when it does not recognise the event', () => {
+    expect(toHistory(ev({ title: 'Something else', detail: 'details' }))).toMatchObject({ title: 'Something else', detail: 'details' })
+  })
+
   it('maps journey stages and actors', () => {
     const e = toHistory({ id: 'h', timestamp: 't', actor: 'AI', stage: 'GAP_DISCOVERY', title: 'Gaps generated', detail: null })
     expect(e).toMatchObject({ actor: 'ai', stage: 'gaps', detail: undefined })

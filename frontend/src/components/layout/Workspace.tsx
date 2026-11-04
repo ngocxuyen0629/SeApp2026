@@ -58,9 +58,17 @@ export function Workspace() {
           'glass absolute inset-y-0 left-0 z-30 flex w-72 flex-col rounded-tr-3xl border-l-0 border-b-0 bg-night/90 transition-transform duration-300 [transition-timing-function:var(--ease-out)] lg:static lg:w-64 lg:translate-x-0 lg:bg-white/[0.04]',
           navOpen ? 'translate-x-0' : '-translate-x-full')}>
           <div className="p-3">
-            <Link to="/projects"
-              className="btn-aurora flex h-11 items-center justify-center gap-2 rounded-full text-sm font-semibold text-night no-underline">
-              <Plus aria-hidden size={16} strokeWidth={2.5} /> New project
+            <Link to="/projects" state={{ focusIdea: Date.now() }} aria-current={pathname === '/projects' ? 'page' : undefined}
+              title="Describe a new research idea"
+              className={clsx(
+                'btn-aurora group flex h-12 items-center justify-center gap-2 rounded-full text-sm font-semibold text-night no-underline',
+                'shadow-[0_6px_22px_-8px_rgb(255_196_164/0.85)] transition-[transform,box-shadow,background-color] duration-200',
+                'hover:-translate-y-0.5 focus-visible:outline-2 focus-visible:outline-offset-2 active:translate-y-0',
+                pathname === '/projects' && 'ring-2 ring-white/60 ring-offset-2 ring-offset-night')}>
+              <span aria-hidden className="flex size-6 items-center justify-center rounded-full bg-night/12 transition-transform duration-300 group-hover:rotate-90">
+                <Plus size={15} strokeWidth={2.75} />
+              </span>
+              New project
             </Link>
           </div>
           <nav aria-label="Your projects" className="scroll-dark min-h-0 flex-1 overflow-y-auto px-2 pb-4">
