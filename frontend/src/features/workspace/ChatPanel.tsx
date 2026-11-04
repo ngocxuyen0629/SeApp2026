@@ -1,9 +1,6 @@
 import { useEffect, useRef, useState, type CSSProperties, type FormEvent } from 'react'
 import clsx from 'clsx'
-import { useNavigate, useOutletContext } from 'react-router-dom'
-import { ArrowUp, Check, Pencil, Sparkles, Trash2, X } from 'lucide-react'
-import { deleteProject, describeError, renameProject } from '@/api/client'
-import type { WorkspaceContext } from '@/components/layout/Workspace'
+import { ArrowUp, Sparkles } from 'lucide-react'
 import { useProject } from '@/store/project'
 
 function Avatar() {
@@ -14,65 +11,7 @@ function Avatar() {
   )
 }
 
-/** Project title with rename and delete. Deleting asks first because it removes the papers, gaps and history too. */
-function TitleBar({ title }: { title: string }) {
-  const { bundle, refresh } = useProject()
-  const outlet = useOutletContext<WorkspaceContext | null>()
-  const navigate = useNavigate()
-  const [editing, setEditing] = useState(false)
-  const [draft, setDraft] = useState(title)
-  const [error, setError] = useState<string | null>(null)
-  const id = bundle?.project.id
-  if (!id) return null
-
-  const save = async () => {
-    const next = draft.trim()
-    if (!next || next === title) { setEditing(false); return }
-    try {
-      await renameProject(id, next)
-      await refresh()
-      outlet?.refresh()
-      setEditing(false)
-      setError(null)
-    } catch (e) { setError(describeError(e)) }
-  }
-  const remove = async () => {
-    if (!window.confirm(`Delete “${title}”? Its papers, gaps and history will be removed too.`)) return
-    try {
-      await deleteProject(id)
-      outlet?.refresh()
-      navigate('/projects')
-    } catch (e) { setError(describeError(e)) }
-  }
-
-  return (
-    <div className="px-5 pb-3 pt-1 max-lg:hidden">
-      <div className="flex items-center gap-1.5">
-        {editing ? (
-          <>
-            <label htmlFor="project-title" className="sr-only">Project title</label>
-            <input id="project-title" value={draft} maxLength={255} autoFocus onChange={(e) => setDraft(e.target.value)}
-              onKeyDown={(e) => { if (e.key === 'Enter') save(); if (e.key === 'Escape') setEditing(false) }}
-              className="min-w-0 flex-1 rounded-lg border border-white/25 bg-white/8 px-2.5 py-1 text-sm text-white outline-none focus:border-peach" />
-            <button type="button" onClick={save} aria-label="Save title" className="inline-flex size-8 items-center justify-center rounded-full text-peach hover:bg-white/10"><Check aria-hidden size={15} /></button>
-            <button type="button" onClick={() => setEditing(false)} aria-label="Cancel" className="inline-flex size-8 items-center justify-center rounded-full text-white/60 hover:bg-white/10"><X aria-hidden size={15} /></button>
-          </>
-        ) : (
-          <>
-            <h1 className="min-w-0 flex-1 truncate font-sans text-sm font-medium tracking-normal text-white/70">{title}</h1>
-            <button type="button" onClick={() => { setDraft(title); setEditing(true) }} aria-label="Rename project" title="Rename"
-              className="inline-flex size-8 items-center justify-center rounded-full text-white/45 transition-colors hover:bg-white/10 hover:text-white"><Pencil aria-hidden size={14} /></button>
-            <button type="button" onClick={remove} aria-label="Delete project" title="Delete"
-              className="inline-flex size-8 items-center justify-center rounded-full text-white/45 transition-colors hover:bg-white/10 hover:text-red-300"><Trash2 aria-hidden size={14} /></button>
-          </>
-        )}
-      </div>
-      {error && <p role="alert" className="mt-1 text-xs text-red-300">{error}</p>}
-    </div>
-  )
-}
-
-export function ChatPanel({ title, onSend }: { title: string; onSend: (text: string) => void }) {
+export function ChatPanel({ onSend }: { onSend: (text: string) => void }) {
   const { bundle, thinking } = useProject()
   const messages = bundle?.messages ?? []
   const [draft, setDraft] = useState('')
@@ -86,7 +25,6 @@ export function ChatPanel({ title, onSend }: { title: string; onSend: (text: str
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <TitleBar title={title} />
 
       <div className="scroll-dark min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-4 lg:px-6" aria-live="polite">
         {messages.length === 0 && !thinking && (

@@ -5,18 +5,26 @@ import { removePaper, saveNote } from '@/api/client'
 import { Badge } from '@/components/ui'
 import { LevelBadge } from '@/components/badges'
 import { authorsShort } from '@/lib/labels'
+import { Search } from 'lucide-react'
 import { useProject } from '@/store/project'
 import type { Paper } from '@/types'
-import { CARD, H3, RankBadge, Stat, StatRow, SUMMARY, byRank, stagger } from './shared'
+import { AskButton, CARD, Chips, H3, RankBadge, Stat, StatRow, SUMMARY, Toolbar, byRank, stagger } from './shared'
 
 const READ_OPTIONS: { id: Paper['readStatus']; label: string }[] = [
   { id: 'unread', label: 'Unread' }, { id: 'reading', label: 'Reading' }, { id: 'read', label: 'Read' },
 ]
 
-export function PapersPanel() {
-  const { bundle, updatePaper } = useProject()
+type Which = 'all' | 'included' | 'excluded' | 'undecided'
+
+export function PapersPanel({ onAsk }: { onAsk: (text: string) => void }) {
+  const { bundle, updatePaper, thinking } = useProject()
   const b = bundle!
+  const [which, setWhich] = useState<Which>('all')
+  const [q, setQ] = useState('')
+  const term = q.trim().toLowerCase()
   const papers = [...b.papers].sort(byRank)
+    .filter((p) => which === 'all' || (which === 'included' ? p.selection === 'selected' : which === 'excluded' ? p.selection === 'excluded' : p.selection === 'candidate'))
+    .filter((p) => !term || `${p.title} ${p.authors.join(' ')} ${p.venue}`.toLowerCase().includes(term))
   const included = b.papers.filter((p) => p.selection === 'selected').length
   const excluded = b.papers.filter((p) => p.selection === 'excluded').length
   return (
@@ -27,7 +35,22 @@ export function PapersPanel() {
         <Stat label="Excluded" value={excluded} />
         <Stat label="Analysed" value={b.analyses.length} hint="In the matrix" />
       </StatRow>
+      <Toolbar action={<AskButton busy={thinking} onClick={() => onAsk('Find papers')}>Find more papers</AskButton>}>
+        <Chips<Which> label="Show papers" value={which} onChange={setWhich} options={[
+          { id: 'all', label: 'All', count: b.papers.length },
+          { id: 'included', label: 'Included', count: included },
+          { id: 'excluded', label: 'Excluded', count: excluded },
+          { id: 'undecided', label: 'Not decided', count: b.papers.length - included - excluded },
+        ]} />
+        <label className="relative">
+          <span className="sr-only">Search papers</span>
+          <Search aria-hidden size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-faint" />
+          <input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search papers"
+            className="h-8 w-44 rounded-full border border-line-strong bg-surface pl-8 pr-3 text-xs outline-none focus:border-brand" />
+        </label>
+      </Toolbar>
       <p className="mb-3 text-sm text-ink-soft">Include the papers you want me to read and compare. Excluding one keeps it on the list but out of the analysis.</p>
+      {papers.length === 0 && <p className="rounded-xl border border-dashed border-line-strong px-4 py-6 text-center text-sm text-ink-soft">No paper matches.</p>}
       <ul className="space-y-3">
         {papers.map((p, i) => <PaperCard key={p.id} i={i} p={p} onSelect={(selection) => updatePaper(p.id, { selection })} />)}
       </ul>

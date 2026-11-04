@@ -2,7 +2,7 @@ import clsx from 'clsx'
 import { Check } from 'lucide-react'
 import type { StageId, StageStatus } from '@/types'
 
-export interface StepperItem { id: StageId; label: string; status: StageStatus; locked?: boolean }
+export interface StepperItem { id: StageId; label: string; status: StageStatus; locked?: boolean; /** A short fact about the step, e.g. "24 papers". */ note?: string }
 
 const WORD: Record<StageStatus, string> = { completed: 'Done', in_progress: 'In progress', needs_review: 'Needs review', not_started: 'Waiting' }
 
@@ -36,6 +36,7 @@ export function StageStepper({ items, currentId, onSelect, label = 'Research jou
             <span className={clsx('mt-0.5 block font-mono text-[0.62rem] uppercase tracking-[0.06em]', done ? 'text-emerald-300' : active ? 'text-peach' : 'text-white/35')}>
               {WORD[s.status]}
             </span>
+            {s.note && <span className="mt-0.5 block text-[0.68rem] text-white/45">{s.note}</span>}
           </span>
         )
         return (

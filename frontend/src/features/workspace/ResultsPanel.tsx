@@ -3,6 +3,7 @@ import { ClipboardList, FileText, History, Lightbulb, Maximize2, Minimize2, Sear
 import type { LucideIcon } from 'lucide-react'
 import type { ResultsTab } from '@/api/client'
 import { useProject } from '@/store/project'
+import type { ProjectBundle } from '@/types'
 import { ActivityPanel } from './ActivityPanel'
 import { DirectionsPanel } from './DirectionsPanel'
 import { GapsPanel } from './GapsPanel'
@@ -11,7 +12,7 @@ import { PapersPanel } from './PapersPanel'
 import { ProfilePanel } from './ProfilePanel'
 import { Stat, StatRow } from './shared'
 
-const TABS: { id: ResultsTab; label: string; icon: LucideIcon; ask?: string }[] = [
+export const TABS: { id: ResultsTab; label: string; icon: LucideIcon; ask?: string }[] = [
   { id: 'profile', label: 'Profile', icon: ClipboardList, ask: 'Help me clarify my idea' },
   { id: 'papers', label: 'Papers', icon: FileText, ask: 'Find papers' },
   { id: 'matrix', label: 'Compare', icon: Table2, ask: 'Compare methods' },
@@ -29,10 +30,7 @@ export function ResultsPanel({ tab, onTab, onAsk, wide = false, onToggleWide }: 
 }) {
   const { bundle } = useProject()
   if (!bundle) return null
-  const counts: Record<ResultsTab, number> = {
-    profile: bundle.profile.filter((f) => f.value).length, papers: bundle.papers.length, matrix: bundle.analyses.length,
-    gaps: bundle.gaps.length, directions: bundle.directions.length, activity: bundle.history.length,
-  }
+  const counts = countsOf(bundle)
   // The profile always has its (possibly empty) fields to show once a session exists
   const isEmpty = tab === 'profile' ? bundle.profile.length === 0 : counts[tab] === 0
   const index = TABS.findIndex((t) => t.id === tab)
@@ -86,9 +84,9 @@ export function ResultsPanel({ tab, onTab, onAsk, wide = false, onToggleWide }: 
         ) : (
           <div key={tab}>
             {tab === 'profile' && <><ProfileStats /><ProfilePanel /></>}
-            {tab === 'papers' && <PapersPanel />}
-            {tab === 'matrix' && <MatrixPanel wide={wide} />}
-            {tab === 'gaps' && <GapsPanel wide={wide} />}
+            {tab === 'papers' && <PapersPanel onAsk={onAsk} />}
+            {tab === 'matrix' && <MatrixPanel wide={wide} onAsk={onAsk} />}
+            {tab === 'gaps' && <GapsPanel wide={wide} onAsk={onAsk} />}
             {tab === 'directions' && <DirectionsPanel />}
             {tab === 'activity' && <><ActivityStats /><ActivityPanel /></>}
           </div>
@@ -96,6 +94,14 @@ export function ResultsPanel({ tab, onTab, onAsk, wide = false, onToggleWide }: 
       </div>
     </div>
   )
+}
+
+/** How much each results tab holds; the sidebar shows the same numbers. */
+export function countsOf(bundle: ProjectBundle): Record<ResultsTab, number> {
+  return {
+    profile: bundle.profile.filter((f) => f.value).length, papers: bundle.papers.length, matrix: bundle.analyses.length,
+    gaps: bundle.gaps.length, directions: bundle.directions.length, activity: bundle.history.length,
+  }
 }
 
 function ProfileStats() {

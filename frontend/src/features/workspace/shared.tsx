@@ -1,5 +1,6 @@
 import type { CSSProperties, ReactNode } from 'react'
 import clsx from 'clsx'
+import { Loader2, Sparkles } from 'lucide-react'
 import type { Paper } from '@/types'
 
 export const stagger = (i: number) => ({ '--i': i }) as CSSProperties
@@ -45,5 +46,43 @@ export function RankBadge({ rank }: { rank: NonNullable<Paper['rank']> }) {
       title={`Score ${rank.score}/100\n${why}`} aria-label={`Rank ${rank.rank}, score ${rank.score} out of 100`}>
       #{rank.rank}
     </span>
+  )
+}
+
+/** A row of choices that narrows a list; each choice says how many items it holds. */
+export function Chips<T extends string>({ label, value, onChange, options }: {
+  label: string; value: T; onChange: (v: T) => void; options: { id: T; label: string; count: number }[]
+}) {
+  return (
+    <div role="group" aria-label={label} className="flex flex-wrap gap-1.5">
+      {options.map((o) => (
+        <button key={o.id} type="button" aria-pressed={value === o.id} onClick={() => onChange(o.id)}
+          className={clsx('h-8 rounded-full border px-3 text-xs font-medium transition-colors',
+            value === o.id ? 'border-brand bg-brand text-white' : 'border-line-strong bg-surface text-ink-soft hover:border-brand hover:text-brand')}>
+          {o.label} <span className="tabular opacity-70">{o.count}</span>
+        </button>
+      ))}
+    </div>
+  )
+}
+
+/** Asks the assistant to do (or redo) the work of a tab. Disabled while it is already busy. */
+export function AskButton({ children, onClick, busy }: { children: ReactNode; onClick: () => void; busy: boolean }) {
+  return (
+    <button type="button" onClick={onClick} disabled={busy}
+      className="btn-aurora inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full px-4 text-sm font-semibold disabled:opacity-50">
+      {busy ? <Loader2 aria-hidden size={14} className="animate-spin" /> : <Sparkles aria-hidden size={14} />}
+      {children}
+    </button>
+  )
+}
+
+/** Filters on the left, the tab's main action on the right. */
+export function Toolbar({ children, action }: { children?: ReactNode; action?: ReactNode }) {
+  return (
+    <div className="mb-3 flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
+      <div className="flex min-w-0 flex-wrap items-center gap-2">{children}</div>
+      {action}
+    </div>
   )
 }

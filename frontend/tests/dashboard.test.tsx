@@ -23,11 +23,11 @@ const project = (id: string, title: string, done: number, over: Partial<ProjectS
   paperCount: 0, gapCount: 0, stages: stagesWith(done), ...over,
 })
 
-function renderHome(projects: ProjectSummary[] | null, refresh = vi.fn()) {
+function renderHome(projects: ProjectSummary[] | null, refresh = vi.fn(), query = '') {
   render(
     <MemoryRouter initialEntries={['/projects']}>
       <Routes>
-        <Route element={<Outlet context={{ projects, refresh }} />}>
+        <Route element={<Outlet context={{ projects, refresh, query, setProjectNav: vi.fn() }} />}>
           <Route path="projects" element={<HomePage />} />
           <Route path="projects/:id" element={<p>Project page</p>} />
         </Route>
@@ -130,10 +130,11 @@ describe('HomePage', () => {
 
   it('shows progress on each card and labels a finished project as finished', () => {
     renderHome(projects)
-    const finished = screen.getByRole('link', { name: /Pair programming/ })
+    const catalog = within(screen.getByRole('region', { name: 'Your projects' }))
+    const finished = catalog.getByRole('link', { name: /Pair programming/ })
     expect(finished).toHaveTextContent('Finished')
     expect(finished).toHaveTextContent('6/6 steps')
-    expect(screen.getByRole('link', { name: /Sleep and memory/ })).toHaveTextContent('1/6 steps')
+    expect(catalog.getByRole('link', { name: /Sleep and memory/ })).toHaveTextContent('1/6 steps')
   })
 
   it('starts a project from the idea and goes to it', async () => {
@@ -165,5 +166,67 @@ describe('HomePage', () => {
   it('focuses the idea box on arrival', () => {
     renderHome(projects)
     expect(screen.getByLabelText('Your research idea')).toHaveFocus()
+  })
+})
+
+describe('HomePage: search, sort, layout and what is waiting', () => {
+  const projects = [
+    project('p1', 'Sleep and memory', 1, { updatedAt: '2026-11-03T10:00:00Z', domain: 'Psychology' }),
+    project('p2', 'AI tutoring', 2, { updatedAt: '2026-11-04T10:00:00Z' }),
+    project('p3', 'Pair programming', 6, { updatedAt: '2026-11-01T10:00:00Z' }),
+    project('p4', 'Zebra study', 4, { updatedAt: '2026-10-30T10:00:00Z' }),
+  ]
+  const links = () => within(screen.getByRole('region', { name: 'Your projects' })).getAllByRole('link').map((a) => a.getAttribute('href'))
+
+  it('narrows the list to what was typed in the search box, by title or field', () => {
+    renderHome(projects, vi.fn(), 'psych')
+    expect(links()).toEqual(['/projects/p1'])
+    expect(screen.getByText(/1 matching/)).toBeInTheDocument()
+  })
+
+  it('says so when nothing matches', () => {
+    renderHome(projects, vi.fn(), 'quantum')
+    expect(screen.getByText('No project matches your search.')).toBeInTheDocument()
+  })
+
+  it('sorts by progress or title', async () => {
+    renderHome(projects)
+    await userEvent.selectOptions(screen.getByLabelText('Sort'), 'progress')
+    expect(links()).toEqual(['/projects/p3', '/projects/p4', '/projects/p2', '/projects/p1'])
+    await userEvent.selectOptions(screen.getByLabelText('Sort'), 'title')
+    expect(links()).toEqual(['/projects/p2', '/projects/p3', '/projects/p1', '/projects/p4'])
+  })
+
+  it('switches to a list with one row per project', async () => {
+    renderHome(projects)
+    expect(screen.getByRole('button', { name: 'Grid layout' })).toHaveAttribute('aria-pressed', 'true')
+    await userEvent.click(screen.getByRole('button', { name: 'List layout' }))
+    expect(screen.getByRole('button', { name: 'List layout' })).toHaveAttribute('aria-pressed', 'true')
+    expect(links()).toHaveLength(4)
+    expect(screen.queryByText('New research idea')).toBeNull()
+  })
+
+  it('lists what is waiting in unfinished projects with the next thing to do, and hides it while searching', () => {
+    const { unmount } = render(<span />)
+    unmount()
+    renderHome(projects)
+    const waiting = screen.getByRole('region', { name: 'What is waiting for you' })
+    expect(within(waiting).getAllByRole('link')).toHaveLength(3) // p3 is finished, so the three others
+    expect(within(waiting).getByText('Compare the included papers to see what each one reports.')).toBeInTheDocument()
+  })
+
+  it('does not show the waiting section while a search is active', () => {
+    renderHome(projects, vi.fn(), 'sleep')
+    expect(screen.queryByRole('region', { name: 'What is waiting for you' })).toBeNull()
+  })
+
+  it('notes how many papers and gaps a project has under the matching steps', () => {
+    renderHome([project('p1', 'Rich', 3, { paperCount: 24, gapCount: 1 })])
+    const featured = screen.getByRole('region', { name: 'Continue where you left off' })
+    // once in the project's facts and once under the step it belongs to
+    expect(within(featured).getAllByText('24 papers')).toHaveLength(2)
+    expect(within(featured).getAllByText('1 gap')).toHaveLength(2)
+    expect(within(featured).getByText('Overall progress: 50%')).toBeInTheDocument()
+    expect(within(featured).getByRole('link', { name: /Activity/ })).toHaveAttribute('href', '/projects/p1?tab=activity')
   })
 })

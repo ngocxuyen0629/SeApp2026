@@ -24,13 +24,22 @@ export function AuthShell({ headline, children }: { headline: ReactNode; childre
         </Link>
         <div className="relative max-w-md">
           <h2 className="text-5xl leading-[1.02] text-balance text-white">{headline}</h2>
-          <ul className="mt-8 space-y-3">
+          <ul className="mt-8 space-y-2.5">
             {POINTS.map(({ icon: Icon, text }) => (
-              <li key={text} className="flex items-start gap-2.5 text-sm text-white/75">
-                <Icon aria-hidden size={16} className="mt-0.5 shrink-0 text-peach" />{text}
+              <li key={text} className="glass flex items-center gap-3 rounded-2xl px-4 py-3 text-sm text-white/80">
+                <span aria-hidden className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-white/10 text-peach"><Icon size={16} /></span>
+                {text}
               </li>
             ))}
           </ul>
+          <ol className="mt-8 flex items-center gap-1.5" aria-label="The six steps">
+            {['Clarify', 'Papers', 'Compare', 'Gaps', 'Validate', 'Directions'].map((step, i) => (
+              <li key={step} className="flex items-center gap-1.5">
+                {i > 0 && <span aria-hidden className="h-px w-3 bg-white/20" />}
+                <span className="rounded-full bg-white/8 px-2.5 py-1 font-mono text-[0.62rem] uppercase tracking-[0.06em] text-white/60">{step}</span>
+              </li>
+            ))}
+          </ol>
         </div>
         <p className="relative text-xs text-white/50">Research Discovery Platform</p>
       </aside>
@@ -39,8 +48,11 @@ export function AuthShell({ headline, children }: { headline: ReactNode; childre
         <Link to="/" className="inline-flex h-10 w-fit items-center gap-1 text-sm font-medium text-ink-soft no-underline hover:text-ink">
           <ArrowLeft aria-hidden size={16} /> Back to home
         </Link>
-        <div className="hero-stagger mx-auto flex w-full max-w-sm flex-1 flex-col justify-center py-8">
-          {children}
+        <div className="hero-stagger mx-auto flex w-full max-w-md flex-1 flex-col justify-center py-8">
+          <div className="rounded-3xl border border-line bg-surface p-6 shadow-pop sm:p-8">{children}</div>
+          <p className="mt-5 text-center text-sm text-ink-soft">
+            Just looking around? <Link to="/demo">Explore with sample data</Link>
+          </p>
         </div>
       </main>
     </div>

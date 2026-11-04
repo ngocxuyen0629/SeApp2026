@@ -5,7 +5,7 @@ import { Badge } from '@/components/ui'
 import { GapStatusBadge } from '@/components/badges'
 import { useProject } from '@/store/project'
 import type { Gap } from '@/types'
-import { H3, SECTION, Stat, StatRow, stagger } from './shared'
+import { AskButton, Chips, H3, SECTION, Stat, StatRow, Toolbar, stagger } from './shared'
 
 const RELATION: Record<string, { label: string; cls: string }> = {
   supporting: { label: 'Supports', cls: 'bg-ok-bg text-ok' },
@@ -17,26 +17,50 @@ const RELATION: Record<string, { label: string; cls: string }> = {
  * Candidate gaps as a list with the picked gap's reasoning, quotes and open questions beside it (or under it when the
  * sheet is narrow). Nothing here is a confirmed gap: only the user's own verdict changes a gap's status.
  */
-export function GapsPanel({ wide }: { wide: boolean }) {
-  const { bundle } = useProject()
-  const gaps = bundle!.gaps
-  const [pickedId, setPickedId] = useState<string | null>(gaps[0]?.id ?? null)
+type Which = 'all' | 'review' | 'supported' | 'refuted'
+
+export function GapsPanel({ wide, onAsk }: { wide: boolean; onAsk: (text: string) => void }) {
+  const { bundle, thinking } = useProject()
+  const all = bundle!.gaps
+  const [which, setWhich] = useState<Which>('all')
+  const [newestFirst, setNewestFirst] = useState(true)
+  const of = (g: Gap) => (g.status === 'evidence_supported' ? 'supported' : g.status === 'refuted' ? 'refuted' : 'review')
+  const gaps = all.filter((g) => which === 'all' || of(g) === which)
+    .sort((a, b) => (newestFirst ? b.updatedAt.localeCompare(a.updatedAt) : a.title.localeCompare(b.title)))
+  const [pickedId, setPickedId] = useState<string | null>(all[0]?.id ?? null)
   // null means the user collapsed the open gap (only possible in the stacked layout, where the detail sits under it)
   const picked = pickedId === null && !wide ? undefined : (gaps.find((g) => g.id === pickedId) ?? gaps[0])
 
-  const supported = gaps.filter((g) => g.status === 'evidence_supported').length
-  const refuted = gaps.filter((g) => g.status === 'refuted').length
-  const open = gaps.length - supported - refuted
+  const supported = all.filter((g) => g.status === 'evidence_supported').length
+  const refuted = all.filter((g) => g.status === 'refuted').length
+  const open = all.length - supported - refuted
 
   return (
     <>
       <StatRow>
-        <Stat label="Candidate gaps" value={gaps.length} />
+        <Stat label="Candidate gaps" value={all.length} />
         <Stat label="Still to review" value={open} tone="warn" hint="Not decided yet" />
         <Stat label="Evidence supports" value={supported} tone="ok" hint="Your verdict" />
         <Stat label="Not supported" value={refuted} tone="bad" hint="Your verdict" />
       </StatRow>
+      <Toolbar action={<AskButton busy={thinking} onClick={() => onAsk('Show research gaps')}>Look for gaps again</AskButton>}>
+        <Chips<Which> label="Show gaps" value={which} onChange={setWhich} options={[
+          { id: 'all', label: 'All', count: all.length },
+          { id: 'review', label: 'To review', count: open },
+          { id: 'supported', label: 'Evidence supports', count: supported },
+          { id: 'refuted', label: 'Not supported', count: refuted },
+        ]} />
+        <label className="flex items-center gap-1.5 text-xs text-ink-soft">
+          <span>Sort</span>
+          <select value={newestFirst ? 'new' : 'title'} onChange={(e) => setNewestFirst(e.target.value === 'new')}
+            className="h-8 rounded-full border border-line-strong bg-surface px-2.5 text-xs outline-none focus:border-brand">
+            <option value="new">Newest first</option>
+            <option value="title">Title</option>
+          </select>
+        </label>
+      </Toolbar>
       <p className="mb-3 text-sm text-ink-soft">These are candidates, not confirmed gaps. Read the quotes behind each one, then say whether it holds up.</p>
+      {gaps.length === 0 && <p className="rounded-xl border border-dashed border-line-strong px-4 py-6 text-center text-sm text-ink-soft">No gap in this group.</p>}
 
       <div className={clsx(wide ? 'grid grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)] items-start gap-4' : 'space-y-2')}>
         <ul className="space-y-2" aria-label="Candidate gaps">

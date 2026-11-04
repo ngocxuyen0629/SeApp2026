@@ -19,5 +19,9 @@ export function progressOf(p: ProjectSummary): Progress {
 
 /** The stepper's items for a project summary, in journey order. */
 export function stepperItems(p: ProjectSummary) {
-  return JOURNEY.map((id) => ({ id, label: stageLabel(id), status: p.stages.find((s) => s.id === id)?.status ?? ('not_started' as const) }))
+  const facts: Partial<Record<StageId, string>> = {
+    literature: p.paperCount > 0 ? `${p.paperCount} ${p.paperCount === 1 ? 'paper' : 'papers'}` : undefined,
+    gaps: p.gapCount > 0 ? `${p.gapCount} ${p.gapCount === 1 ? 'gap' : 'gaps'}` : undefined,
+  }
+  return JOURNEY.map((id) => ({ id, label: stageLabel(id), status: p.stages.find((s) => s.id === id)?.status ?? ('not_started' as const), note: facts[id] }))
 }

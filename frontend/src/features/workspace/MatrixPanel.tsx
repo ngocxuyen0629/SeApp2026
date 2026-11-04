@@ -6,7 +6,7 @@ import { VerificationBadge } from '@/components/badges'
 import { FIELDS, authorsShort } from '@/lib/labels'
 import { useProject } from '@/store/project'
 import type { Evidence, MatrixFieldKey, Paper } from '@/types'
-import { RankBadge, SECTION, Stat, StatRow, byRank } from './shared'
+import { AskButton, RankBadge, SECTION, Stat, StatRow, Toolbar, byRank } from './shared'
 
 interface Picked { paperId: string; field: MatrixFieldKey }
 
@@ -14,8 +14,8 @@ interface Picked { paperId: string; field: MatrixFieldKey }
  * The comparison table. A cell that came with a quote is a button; picking it opens the quote, where it came from and
  * the user's own check of it, beside the table when there is room and under it otherwise.
  */
-export function MatrixPanel({ wide }: { wide: boolean }) {
-  const { bundle } = useProject()
+export function MatrixPanel({ wide, onAsk }: { wide: boolean; onAsk: (text: string) => void }) {
+  const { bundle, thinking } = useProject()
   const b = bundle!
   const [picked, setPicked] = useState<Picked | null>(null)
   const quotes = new Map(b.evidence.map((e) => [e.id, e]))
@@ -40,7 +40,9 @@ export function MatrixPanel({ wide }: { wide: boolean }) {
         <Stat label="Quotes checked" value={`${checked}/${b.evidence.length}`} hint="By you" />
         <Stat label="Not reported" value={cells.length - reported} hint="Left empty on purpose" />
       </StatRow>
-      <p className="mb-3 text-sm text-ink-soft">Empty cells mean the paper does not say. Pick a value to see the quote behind it.</p>
+      <Toolbar action={<AskButton busy={thinking} onClick={() => onAsk('Compare methods')}>Compare included papers</AskButton>}>
+        <p className="text-sm text-ink-soft">Empty cells mean the paper does not say. Pick a value to see the quote behind it.</p>
+      </Toolbar>
 
       <div className={clsx(wide ? 'flex items-start gap-4' : 'space-y-3')}>
         <div className="card-in min-w-0 flex-1 overflow-x-auto rounded-2xl border border-line bg-surface">
