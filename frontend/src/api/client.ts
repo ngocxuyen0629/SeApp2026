@@ -9,11 +9,12 @@ import type {
 } from '@/types'
 import { ApiError, apiRequest } from './http'
 import {
-  DIRECTION_OUT, GAP_VERDICT, replyFromView, toChatMessage, toDirection, toGap, toHistory, toProfile,
-  type ClarificationMessageDto, type ClarificationView, type DirectionDto, type GapDto, type HistoryEventDto,
+  DIRECTION_OUT, GAP_VERDICT, JOURNEY_STAGE_OUT, replyFromView, toChatMessage, toDirection, toGap, toHistory, toJourney, toProfile,
+  toProfileMeta,
+  type ClarificationMessageDto, type ClarificationView, type DirectionDto, type GapDto, type HistoryEventDto, type JourneyDto,
 } from './mappers'
 
-export type ResultsTab = 'papers' | 'matrix' | 'gaps' | 'directions'
+export type ResultsTab = 'profile' | 'papers' | 'matrix' | 'gaps' | 'directions' | 'activity'
 export interface AgentReply { message: ChatMessage; tab?: ResultsTab; reload?: boolean }
 
 // ---- backend shapes -------------------------------------------------------------------------
@@ -74,7 +75,7 @@ function toPaper(d: PaperDetailDto, rank?: PaperRank): Paper {
     id: p.id, title: p.title, authors: p.authors ?? [], year: p.publicationYear ?? 0, venue: p.publicationVenue ?? '',
     doi: p.doi, url: p.sourceUrl ?? (p.doi ? `https://doi.org/${p.doi}` : ''), citations: p.citationCount ?? 0,
     relevance: 0, abstract: p.abstractText ?? '', level,
-    selection: SELECTION[d.relevanceStatus] ?? 'candidate', readStatus: READ[d.readingStatus] ?? 'unread', tags: [], rank,
+    selection: SELECTION[d.relevanceStatus] ?? 'candidate', readStatus: READ[d.readingStatus] ?? 'unread', tags: [], note: d.userNote ?? undefined, rank,
   }
 }
 
@@ -89,7 +90,9 @@ const ALL_KEYS: MatrixFieldKey[] = [
 const EVIDENCE_KIND: Record<string, Evidence['kind']> = {
   AUTHOR_LIMITATION: 'limitation', RESEARCH_FINDING: 'finding', METHODOLOGY: 'method', DATASET: 'method', FUTURE_WORK: 'future_work',
 }
-const VERIFICATION: Record<string, Evidence['verification']> = { VERIFIED: 'verified', UNVERIFIED: 'unchecked' }
+const VERIFICATION: Record<string, Evidence['verification']> = {
+  VERIFIED: 'verified', UNVERIFIED: 'unchecked', REJECTED: 'rejected', NEEDS_REVIEW: 'needs_review',
+}
 
 function toAnalysis(paperId: string, a: AnalysisDto, evidence: Evidence[]): PaperAnalysis {
   const cells = Object.fromEntries(
@@ -143,10 +146,11 @@ export async function getProject(id: string): Promise<ProjectBundle | null> {
     throw e
   }
   // Optional parts: a failing one must not stop the project from opening.
-  const [gapDtos, directionDtos, historyPage] = await Promise.all([
+  const [gapDtos, directionDtos, historyPage, journey] = await Promise.all([
     apiRequest<GapDto[]>('GET', `/projects/${id}/gaps`).catch(() => [] as GapDto[]),
     apiRequest<DirectionDto[]>('GET', `/projects/${id}/directions`).catch(() => [] as DirectionDto[]),
     apiRequest<{ content: HistoryEventDto[] }>('GET', `/projects/${id}/history`).catch(() => null),
+    apiRequest<JourneyDto>('GET', `/projects/${id}/journey`).catch(() => null),
   ])
   // A clarification session serves one request at a time (a second one gets 409 SESSION_BUSY), so ask in turn.
   const session = await apiRequest<ClarificationView>('GET', `/projects/${id}/clarification/session`).catch(() => null)
@@ -160,6 +164,8 @@ export async function getProject(id: string): Promise<ProjectBundle | null> {
   return {
     project: summary,
     profile: toProfile(session),
+    profileMeta: toProfileMeta(session),
+    journey: journey ? toJourney(journey) : null,
     messages: items.map((m, i) => toChatMessage(m, i === items.length - 1)),
     papers: details.map((d) => toPaper(d, ranks.get(d.paper.id))), analyses, evidence,
     gaps: gapDtos.map((g) => toGap(g, evidence)),
@@ -348,4 +354,42 @@ export async function askAgent(bundle: ProjectBundle, text: string): Promise<Age
     'I can find papers, compare them, look for research gaps, or propose directions. What would you like?',
     undefined, ['Find papers', 'Compare methods', 'Show research gaps', 'Suggest directions'],
   )
+}
+
+// ---- journey, profile, evidence, papers, project -------------------------------------------
+
+/** Marks a journey step done; the server refuses when its real conditions are not met (400 with the reason). */
+export async function advanceStage(projectId: string, stage: StageId, completionNote?: string): Promise<void> {
+  await apiRequest('POST', `/projects/${projectId}/journey/advance`, { stage: JOURNEY_STAGE_OUT[stage], completionNote })
+}
+
+/** Profile actions go through the clarification gateway, which supplies the current revision. */
+export async function setProfileField(projectId: string, field: string, value: string | string[]): Promise<void> {
+  await apiRequest('POST', `/projects/${projectId}/clarification/actions`, { action: 'set', field, value })
+}
+export async function reviewProfile(projectId: string, profileVersion: number): Promise<void> {
+  await apiRequest('POST', `/projects/${projectId}/clarification/actions`, { action: 'review', profileVersion })
+}
+/** Confirming needs the version that was just reviewed, and the revision after that review. */
+export async function confirmProfile(projectId: string, profileVersion: number): Promise<void> {
+  await apiRequest('POST', `/projects/${projectId}/clarification/actions`, { action: 'confirm', profileVersion })
+}
+
+const VERIFY_OUT = { verified: 'VERIFIED', rejected: 'REJECTED', unchecked: 'UNVERIFIED' } as const
+export async function verifyEvidence(projectId: string, evidenceId: string, status: keyof typeof VERIFY_OUT): Promise<void> {
+  await apiRequest('PATCH', `/projects/${projectId}/evidence/${evidenceId}/verify`, { status: VERIFY_OUT[status] })
+}
+
+export async function saveNote(projectId: string, paperId: string, note: string): Promise<void> {
+  await apiRequest('PATCH', `/projects/${projectId}/papers/${paperId}`, { userNote: note })
+}
+export async function removePaper(projectId: string, paperId: string): Promise<void> {
+  await apiRequest('DELETE', `/projects/${projectId}/papers/${paperId}`)
+}
+
+export async function renameProject(projectId: string, title: string): Promise<void> {
+  await apiRequest('PUT', `/projects/${projectId}`, { title })
+}
+export async function deleteProject(projectId: string): Promise<void> {
+  await apiRequest('DELETE', `/projects/${projectId}`)
 }

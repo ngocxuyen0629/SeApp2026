@@ -39,10 +39,6 @@ export function Workspace() {
           <Logo className="transition-transform duration-500 group-hover:rotate-[-8deg] group-hover:scale-110" />
           <span className="font-serif text-lg">SEApp</span>
         </Link>
-        <span className="ml-2 hidden rounded-full border border-peach/30 bg-peach/10 px-2.5 py-0.5 text-xs font-medium text-peach sm:inline"
-          title="Project data is still sample data; only sign-in is connected to the backend.">
-          Demo data
-        </span>
         {user && (
           <div className="ml-auto flex items-center gap-1.5">
             <span className="hidden max-w-48 truncate text-sm text-white/70 md:inline" title={user.email}>{user.name}</span>

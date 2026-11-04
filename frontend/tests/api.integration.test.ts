@@ -66,6 +66,39 @@ describe.skipIf(!API)('frontend data layer against the real backend', () => {
     expect(reply.message.options).toEqual(['Compare methods'])
   })
 
+  it('refuses to finish a step that is not open, with the server\'s reason', async () => {
+    await expect(client.advanceStage(projectId, 'direction')).rejects.toMatchObject({ status: 400 })
+    const b = (await client.getProject(projectId))!
+    expect(b.journey?.steps).toHaveLength(6)
+    const direction = b.journey!.steps.find((x) => x.id === 'direction')!
+    expect(direction.canComplete).toBe(false)
+    expect(direction.status).not.toBe('completed')
+  })
+
+  it('edits, reviews and confirms the problem profile, and the journey follows', async () => {
+    for (const [field, value] of [['topic', 'AI tutoring'], ['domain', 'Education'],
+      ['research_problem', 'Whether AI tutoring improves retention'], ['target', 'First-year students']] as const) {
+      await client.setProfileField(projectId, field, value)
+    }
+    let b = (await client.getProject(projectId))!
+    expect(b.profile.find((f) => f.key === 'domain')).toMatchObject({ value: 'Education', status: 'confirmed', source: 'user' })
+    expect(b.profileMeta).not.toBeNull()
+    expect(b.profileMeta!.status).not.toBe('CLARIFIED')
+
+    // confirming without reviewing the current version is refused
+    await expect(client.confirmProfile(projectId, b.profileMeta!.version)).rejects.toMatchObject({ status: 409 })
+
+    await client.reviewProfile(projectId, b.profileMeta!.version)
+    b = (await client.getProject(projectId))!
+    expect(b.profileMeta!.lastReviewedVersion).toBe(b.profileMeta!.version)
+    await client.confirmProfile(projectId, b.profileMeta!.version)
+
+    b = (await client.getProject(projectId))!
+    expect(b.profileMeta!.status).toBe('CLARIFIED')
+    expect(b.project.stages.find((x) => x.id === 'clarify')!.status).toBe('completed')
+    expect(b.journey!.steps.find((x) => x.id === 'literature')!.status).toBe('in_progress')
+  })
+
   it('reports a missing project as null instead of throwing', async () => {
     expect(await client.getProject('00000000-0000-0000-0000-000000000000')).toBeNull()
   })
@@ -138,7 +171,32 @@ describe.skipIf(!API || !process.env.SEAPP_STUB_ENGINE)('research journey throug
     b = (await client.getProject(p.id))!
     expect(b.gaps[0].status).toBe('evidence_supported')
     expect(b.directions[0].selection).toBe('selected')
+    // quotes can be checked, notes kept, the paper removed and the project renamed and deleted
+    const ev = b.evidence[0]
+    await client.verifyEvidence(p.id, ev.id, 'verified')
+    await client.saveNote(p.id, paper.paper.id, 'Read the methods section again')
+    let after = (await client.getProject(p.id))!
+    expect(after.evidence.find((e) => e.id === ev.id)!.verification).toBe('verified')
+    await client.verifyEvidence(p.id, ev.id, 'rejected')
+    after = (await client.getProject(p.id))!
+    expect(after.evidence.find((e) => e.id === ev.id)!.verification).toBe('rejected')
+    expect(after.papers[0].note).toBe('Read the methods section again')
+
+    await client.renameProject(p.id, 'Renamed project')
+    expect((await client.getProject(p.id))!.project.title).toBe('Renamed project')
+    await client.removePaper(p.id, paper.paper.id)
+    expect((await client.getProject(p.id))!.papers).toHaveLength(0)
+
     const status = Object.fromEntries(b.project.stages.map((s) => [s.id, s.status]))
     expect(status).toMatchObject({ literature: 'completed', understand: 'completed', gaps: 'completed', validate: 'completed', direction: 'completed' })
+  })
+
+  it('deletes a project and everything under it', async () => {
+    const http = await import('../src/api/http')
+    const client = await import('../src/api/client')
+    const p = await client.createProject({ title: 'To delete', originalIdea: 'Something short lived' })
+    await client.deleteProject(p.id)
+    expect(await client.getProject(p.id)).toBeNull()
+    await expect(http.apiRequest('GET', `/projects/${p.id}`)).rejects.toMatchObject({ status: 404 })
   })
 })

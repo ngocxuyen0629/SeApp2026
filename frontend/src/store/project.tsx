@@ -45,6 +45,8 @@ interface ProjectApi {
   thinking: boolean
   updatePaper: (id: string, patch: Partial<Pick<Paper, 'selection' | 'readStatus'>>) => void
   setDirection: (id: string, selection: Direction['selection']) => void
+  /** Re-reads the project from the server, keeping the conversation on screen. Call after any change made outside the store. */
+  refresh: () => Promise<void>
   /** Records the user's verdict on a gap and refreshes the project (stage progress changes with it). */
   reviewGap: (id: string, verdict: keyof typeof GAP_VERDICT) => Promise<void>
   /** Adds the user's message, waits for the agent, and says which results tab the answer belongs to. */
@@ -110,8 +112,8 @@ export function ProjectProvider({ projectId, children }: { projectId: string; ch
   }, [refresh])
 
   const api = useMemo<ProjectApi>(
-    () => ({ status, bundle: state.bundle, thinking: state.thinking, updatePaper, setDirection, reviewGap, sendMessage }),
-    [status, state.bundle, state.thinking, updatePaper, setDirection, reviewGap, sendMessage],
+    () => ({ status, bundle: state.bundle, thinking: state.thinking, refresh, updatePaper, setDirection, reviewGap, sendMessage }),
+    [status, state.bundle, state.thinking, refresh, updatePaper, setDirection, reviewGap, sendMessage],
   )
   return <Ctx.Provider value={api}>{children}</Ctx.Provider>
 }

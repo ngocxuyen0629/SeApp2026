@@ -5,6 +5,7 @@ import { FolderOpen } from 'lucide-react'
 import { ProjectProvider, useProject } from '@/store/project'
 import type { ResultsTab } from '@/api/client'
 import { ChatPanel } from './ChatPanel'
+import { JourneyBar } from './JourneyBar'
 import { ResultsPanel } from './ResultsPanel'
 
 export function ProjectPage() {
@@ -49,7 +50,9 @@ function Frame() {
   const resultCount = bundle.papers.length + bundle.gaps.length + bundle.directions.length
 
   return (
-    <div className="flex h-full flex-col lg:grid lg:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)]">
+    <div className="flex h-full flex-col">
+      <JourneyBar />
+      <div className="flex min-h-0 flex-1 flex-col lg:grid lg:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)]">
       <div role="tablist" aria-label="View" className="relative mx-3 mb-2 grid shrink-0 grid-cols-2 rounded-full bg-white/8 p-1 lg:hidden">
         <span aria-hidden className={clsx('line-aurora absolute inset-y-1 left-1 w-[calc(50%-0.25rem)] rounded-full transition-transform duration-300 [transition-timing-function:var(--ease-out)]',
           view === 'results' && 'translate-x-full')} />
@@ -68,6 +71,7 @@ function Frame() {
           view !== 'results' && 'hidden lg:block')}>
         <ResultsPanel tab={tab} onTab={setTab} onAsk={send} />
       </section>
+      </div>
     </div>
   )
 }
