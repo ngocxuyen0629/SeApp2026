@@ -83,7 +83,7 @@ export function ResultsPanel({ tab, onTab, onAsk, wide = false, onToggleWide }: 
           </div>
         ) : (
           <div key={tab}>
-            {tab === 'profile' && <><ProfileStats /><ProfilePanel /></>}
+            {tab === 'profile' && <><ProfileStats /><ProfilePanel onAsk={onAsk} /></>}
             {tab === 'papers' && <PapersPanel onAsk={onAsk} />}
             {tab === 'matrix' && <MatrixPanel wide={wide} onAsk={onAsk} />}
             {tab === 'gaps' && <GapsPanel wide={wide} onAsk={onAsk} />}

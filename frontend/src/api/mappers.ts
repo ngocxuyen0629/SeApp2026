@@ -1,6 +1,6 @@
 /** Pure mapping from backend DTOs to the UI's domain types (kept free of fetch so it is unit-testable). */
 import type {
-  ChatMessage, Direction, Evidence, Gap, GapEvidenceLink, GapStatus, GapType, HistoryEvent, Journey, ProfileField, ProfileMeta,
+  Clarification, ChatMessage, Direction, Evidence, Gap, GapEvidenceLink, GapStatus, GapType, HistoryEvent, Journey, ProfileField, ProfileMeta,
   StageId, StageStatus, FieldStatus, Provenance,
 } from '@/types'
 
@@ -24,13 +24,16 @@ export interface DirectionDto {
 export interface ClarificationReply { kind?: string; question?: string | null; options?: string[]; explanation?: string | null }
 export interface ClarificationView {
   sessionId: string; revision: number; runStatus: string
-  profile?: { version: number; clarificationStatus: string; profileData?: { fields?: Record<string, ProfileFieldDto> } } | null
+  profile?: { version: number; clarificationStatus: string; profileData?: { fields?: Record<string, ProfileFieldDto>; search_keywords?: KeywordsDto } } | null
+  pendingQuestion?: { questionId?: string; field: string; reason: string } | null
+  initialSearchQuery?: string | null
   readiness?: { search_ready?: boolean; can_review?: boolean; can_confirm?: boolean; blocking_reasons?: string[] }
   lastReviewedVersion?: number | null
   pendingTurn?: { clientTurnId: string; phase: string } | null
   reply?: ClarificationReply | null
   displayText?: string | null
 }
+export interface KeywordsDto { core_terms?: unknown[]; synonyms?: unknown[]; optional_terms?: unknown[] }
 export interface ProfileFieldDto { value: unknown; status?: string; origin?: string }
 export interface ClarificationMessageDto {
   id: string; sequence: number; role: string; text: string | null; reply?: ClarificationReply | null; timestamp: string
@@ -241,3 +244,23 @@ export function toJourney(d: JourneyDto): Journey {
 
 /** UI stage id -> the backend's journey stage name, for "mark this step done". */
 export const JOURNEY_STAGE_OUT: Record<string, string> = Object.fromEntries(Object.entries(STAGE_BY_JOURNEY).map(([k, v]) => [v, k]))
+
+// ---- what the clarifying agent is asking ----------------------------------------------------
+
+const termText = (t: unknown): string => (typeof t === 'string' ? t : t && typeof t === 'object' ? String((t as { term?: unknown; value?: unknown }).term ?? (t as { value?: unknown }).value ?? '') : '')
+const terms = (list: unknown[] | undefined): string[] => (list ?? []).map(termText).map((t) => t.trim()).filter(Boolean)
+
+export function toClarification(view: ClarificationView | null): Clarification | null {
+  if (!view) return null
+  const k = view.profile?.profileData?.search_keywords
+  return {
+    pending: view.pendingQuestion ? { field: view.pendingQuestion.field, reason: view.pendingQuestion.reason } : null,
+    searchQuery: view.initialSearchQuery ?? null,
+    keywords: { core: terms(k?.core_terms), synonyms: terms(k?.synonyms), optional: terms(k?.optional_terms) },
+  }
+}
+
+/** The name of a profile detail as the user sees it ("research_problem" -> "Research problem"). */
+export function fieldName(key: string): string {
+  return FIELD_LABELS[key]?.[0] ?? key.replaceAll('_', ' ').replace(/^./, (c) => c.toUpperCase())
+}

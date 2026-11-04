@@ -30,7 +30,7 @@ const gap = (id: string, title: string): Gap => ({
   knownLimitations: [], questions: [], iterations: { used: 1, max: 1 }, updatedAt: 't',
 })
 const bundleOf = (p: ProjectSummary): ProjectBundle => ({
-  project: p, profile: [], profileMeta: null, journey: null, messages: [], papers: [], analyses: [], evidence: [],
+  project: p, profile: [], profileMeta: null, clarification: null, journey: null, messages: [], papers: [], analyses: [], evidence: [],
   gaps: [gap('g1', 'No long-term data'), gap('g2', 'Missing populations')], directions: [], history: [],
   searchScope: { sources: [], queries: [], ranAt: '', totalRetrieved: 0 },
 })

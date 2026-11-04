@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type CSSProperties, type FormEvent } from 
 import clsx from 'clsx'
 import { ArrowUp, Sparkles } from 'lucide-react'
 import { useProject } from '@/store/project'
+import { ClarifyAgent, isClarifying } from './ClarifyAgent'
 
 function Avatar() {
   return (
@@ -11,7 +12,7 @@ function Avatar() {
   )
 }
 
-export function ChatPanel({ onSend }: { onSend: (text: string) => void }) {
+function Conversation({ onSend }: { onSend: (text: string) => void }) {
   const { bundle, thinking } = useProject()
   const messages = bundle?.messages ?? []
   const [draft, setDraft] = useState('')
@@ -90,4 +91,13 @@ export function ChatPanel({ onSend }: { onSend: (text: string) => void }) {
       </form>
     </div>
   )
+}
+
+/**
+ * While the idea is still being clarified the left side is the structured question-and-answer view; afterwards it
+ * is the open conversation for commands such as "find papers".
+ */
+export function ChatPanel({ onSend }: { onSend: (text: string) => void }) {
+  const { bundle } = useProject()
+  return bundle && isClarifying(bundle) ? <ClarifyAgent onSend={onSend} /> : <Conversation onSend={onSend} />
 }

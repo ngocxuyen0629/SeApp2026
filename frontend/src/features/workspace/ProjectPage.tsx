@@ -28,7 +28,9 @@ function Frame() {
   // The open tab lives in the address (?tab=gaps), so the sidebar, the journey steps and a shared link all agree
   const [params, setParams] = useSearchParams()
   const asked = params.get('tab') ?? ''
-  const tab: ResultsTab = TAB_IDS.has(asked) ? (asked as ResultsTab) : 'papers'
+  // With no tab in the address, a project still being clarified opens on its profile, any other on its papers
+  const fallback: ResultsTab = bundle && bundle.project.stages.find((s) => s.id === 'clarify')?.status !== 'completed' ? 'profile' : 'papers'
+  const tab: ResultsTab = TAB_IDS.has(asked) ? (asked as ResultsTab) : fallback
   const [view, setView] = useState<'chat' | 'results'>('chat')
   // On a large screen the results can take the whole width (the matrix and the gap list then show details beside them)
   const [wide, setWide] = useState(false)

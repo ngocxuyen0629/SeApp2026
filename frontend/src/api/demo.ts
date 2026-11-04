@@ -4,7 +4,7 @@
  * reloaded; nothing is saved anywhere. All titles, authors and quotes come from `mock-data.ts` and are fictional.
  */
 import type {
-  ChatMessage, Direction, Journey, JourneyStep, ProfileMeta, ProjectBundle, ProjectSummary, StageId, StageState, StageStatus,
+  ChatMessage, Clarification, Direction, Journey, JourneyStep, ProfileMeta, ProjectBundle, ProjectSummary, StageId, StageState, StageStatus,
 } from '@/types'
 import { JOURNEY } from '@/lib/progress'
 import { analyses, demoBundle, directions, evidence, gaps, papers, projectSummaries } from './mock-data'
@@ -118,6 +118,20 @@ function profileMetaOf(b: ProjectBundle): ProfileMeta {
   }
 }
 
+/** The open question is about the first required detail that is not confirmed yet. */
+function clarificationOf(b: ProjectBundle): Clarification {
+  const meta = profileMetaOf(b)
+  const next = meta.blocking[0]
+  const [reason, field] = next ? next.split(':') : []
+  const topic = b.profile.find((f) => f.key === 'topic')?.value
+  const core = topic ? topic.split(/[;,]| and /).map((t) => t.trim()).filter(Boolean).slice(0, 3) : []
+  return {
+    pending: meta.status === 'CLARIFIED' || !field ? null : { field, reason },
+    searchQuery: core.length ? core.map((t) => `"${t}"`).join(' AND ') : null,
+    keywords: { core, synonyms: core.length ? ['learning support', 'novice programmers'] : [], optional: core.length ? ['retention'] : [] },
+  }
+}
+
 function canFinish(b: ProjectBundle, id: StageId): boolean {
   switch (id) {
     case 'clarify': return profileMetaOf(b).status === 'CLARIFIED'
@@ -147,6 +161,7 @@ function view(b: ProjectBundle): ProjectBundle {
   out.project.gapCount = out.gaps.length
   out.journey = journeyOf(out)
   out.profileMeta = profileMetaOf(out)
+  out.clarification = clarificationOf(out)
   const current = out.journey.steps.find((s) => s.id === out.journey!.current)
   out.project.currentStage = current?.id ?? 'direction'
   return out

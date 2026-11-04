@@ -30,7 +30,7 @@ const step = (id: Journey['steps'][number]['id'], status: Journey['steps'][numbe
 function bundle(over: Partial<ProjectBundle> = {}): ProjectBundle {
   return {
     project: { id: 'p1', title: 'Tutoring', originalIdea: 'idea', domain: '', currentStage: 'clarify', updatedAt: '2026-11-04T10:00:00Z', paperCount: 0, gapCount: 0, stages: [] },
-    profile: [], profileMeta: null, journey: null, messages: [], papers: [], analyses: [], evidence: [], gaps: [], directions: [], history: [],
+    profile: [], profileMeta: null, clarification: null, journey: null, messages: [], papers: [], analyses: [], evidence: [], gaps: [], directions: [], history: [],
     searchScope: { sources: [], queries: [], ranAt: '', totalRetrieved: 0 },
     ...over,
   }
@@ -334,6 +334,10 @@ describe('ChatPanel', () => {
     return onSend
   }
 
+  const clarified = (over: Partial<ProjectBundle> = {}) => bundle({
+    project: { ...bundle().project, originalIdea: 'Does AI tutoring help?', stages: [{ id: 'clarify', status: 'completed' }] }, ...over,
+  })
+
   it('explains what happens next when there is no conversation yet, and starts it with the idea', async () => {
     set(bundle({ project: { ...bundle().project, originalIdea: 'Does AI tutoring help?' } }))
     const onSend = renderChat()
@@ -343,14 +347,14 @@ describe('ChatPanel', () => {
   })
 
   it('does not show the empty state once there are messages', () => {
-    set(bundle({ messages: [{ id: 'm1', role: 'agent', text: 'Who are the students?' }] }))
+    set(clarified({ messages: [{ id: 'm1', role: 'agent', text: 'Who are the students?' }] }))
     renderChat()
     expect(screen.queryByText('Let’s sharpen your idea')).toBeNull()
     expect(screen.getByText('Who are the students?')).toBeInTheDocument()
   })
 
   it('keeps the message box reachable and sends with the arrow button', async () => {
-    set(bundle({ messages: [{ id: 'm1', role: 'agent', text: 'Hi' }] }))
+    set(clarified({ messages: [{ id: 'm1', role: 'agent', text: 'Hi' }] }))
     const onSend = renderChat()
     await userEvent.type(screen.getByLabelText('Message'), 'University students')
     await userEvent.click(screen.getByRole('button', { name: 'Send' }))

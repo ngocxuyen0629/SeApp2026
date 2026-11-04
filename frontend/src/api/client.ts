@@ -11,7 +11,7 @@ import { ApiError, apiRequest } from './http'
 import { demo, demoEnabled } from './demo'
 import {
   DIRECTION_OUT, GAP_VERDICT, JOURNEY_STAGE_OUT, replyFromView, toChatMessage, toDirection, toGap, toHistory, toJourney, toProfile,
-  toProfileMeta,
+  toProfileMeta, toClarification,
   type ClarificationMessageDto, type ClarificationView, type DirectionDto, type GapDto, type HistoryEventDto, type JourneyDto,
 } from './mappers'
 
@@ -168,6 +168,7 @@ export async function getProject(id: string): Promise<ProjectBundle | null> {
     project: summary,
     profile: toProfile(session),
     profileMeta: toProfileMeta(session),
+    clarification: toClarification(session),
     journey: journey ? toJourney(journey) : null,
     messages: items.map((m, i) => toChatMessage(m, i === items.length - 1)),
     papers: details.map((d) => toPaper(d, ranks.get(d.paper.id))), analyses, evidence,
