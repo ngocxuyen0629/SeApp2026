@@ -1,0 +1,162 @@
+/** Pure mapping from backend DTOs to the UI's domain types (kept free of fetch so it is unit-testable). */
+import type {
+  ChatMessage, Direction, Evidence, Gap, GapEvidenceLink, GapStatus, GapType, HistoryEvent, ProfileField, StageId,
+  FieldStatus, Provenance,
+} from '@/types'
+
+// ---- backend shapes -------------------------------------------------------------------------
+
+export interface GapDto {
+  id: string; title: string; description: string; gapType: string; claimOrigin: string; verificationStatus: string
+  reasoningSummary: string | null; knownLimitations: string[]
+  verificationBrief: { verificationQuestions?: { id: string; question: string }[] } | null
+  evidenceLinks: { evidenceId: string; relation: string; explanation: string | null }[]
+  questions: { id: string; text: string; rationale: string | null }[]
+  directions: { id: string; title: string }[]
+  reviewedAt: string | null; createdAt: string
+}
+
+export interface DirectionDto {
+  id: string; gapId: string | null; researchQuestionId: string | null; title: string; problemStatement: string | null
+  rationale: string | null; proposedMethod: string | null; selectionStatus: string; selectedAt: string | null; createdAt: string
+}
+
+export interface ClarificationReply { kind?: string; question?: string | null; options?: string[]; explanation?: string | null }
+export interface ClarificationView {
+  sessionId: string; revision: number; runStatus: string
+  profile?: { version: number; clarificationStatus: string; profileData?: { fields?: Record<string, ProfileFieldDto> } } | null
+  readiness?: { search_ready?: boolean; can_confirm?: boolean; blocking_reasons?: string[] }
+  pendingTurn?: { clientTurnId: string; phase: string } | null
+  reply?: ClarificationReply | null
+  displayText?: string | null
+}
+export interface ProfileFieldDto { value: unknown; status?: string; origin?: string }
+export interface ClarificationMessageDto {
+  id: string; sequence: number; role: string; text: string | null; reply?: ClarificationReply | null; timestamp: string
+}
+
+export interface HistoryEventDto {
+  id: string; timestamp: string; actor: string; stage: string | null; title: string; detail: string | null
+}
+
+// ---- gaps -----------------------------------------------------------------------------------
+
+const GAP_TYPE: Record<string, GapType> = {
+  POPULATION: 'Population', CONTEXT: 'Context', METHODOLOGICAL: 'Methodological', EVALUATION: 'Evaluation / Outcome',
+  DATASET: 'Dataset', REPRODUCIBILITY: 'Replication', THEORETICAL: 'Theoretical', APPLICATION: 'Application', OTHER: 'Other',
+}
+const GAP_STATUS: Record<string, GapStatus> = {
+  PROPOSED: 'candidate', UNDER_VERIFICATION: 'needs_verification', NEEDS_REVIEW: 'needs_verification',
+  EVIDENCE_SUPPORTED: 'evidence_supported', UNSUPPORTED: 'refuted', CONTRADICTED: 'refuted',
+}
+const RELATION: Record<string, GapEvidenceLink['relation']> = {
+  SUPPORTING: 'supporting', CONTRADICTING: 'contradicting', CONTEXTUAL: 'contextual',
+}
+
+/** UI status -> backend verification status, for the user's own verdict on a gap. */
+export const GAP_VERDICT = { evidence_supported: 'EVIDENCE_SUPPORTED', refuted: 'UNSUPPORTED', needs_verification: 'NEEDS_REVIEW' } as const
+
+export function toGap(d: GapDto, evidence: Evidence[]): Gap {
+  const paperOf = new Map(evidence.map((e) => [e.id, e.paperId]))
+  const claimKind: GapEvidenceLink['claimKind'] = d.claimOrigin === 'EXPLICIT_LIMITATION' ? 'explicit_limitation' : 'system_inference'
+  const links: GapEvidenceLink[] = d.evidenceLinks.map((l) => ({
+    evidenceId: l.evidenceId, relation: RELATION[l.relation] ?? 'contextual', explanation: l.explanation ?? '', claimKind,
+  }))
+  const related = [...new Set(links.map((l) => paperOf.get(l.evidenceId)).filter((p): p is string => !!p))]
+  return {
+    id: d.id, title: d.title, description: d.description, type: GAP_TYPE[d.gapType] ?? 'Other',
+    status: GAP_STATUS[d.verificationStatus] ?? 'candidate', reasoning: d.reasoningSummary ?? '', links, relatedPaperIds: related,
+    // The engine lists what should be checked; nothing has been checked yet, so every item stays "pending".
+    checks: (d.verificationBrief?.verificationQuestions ?? []).map((q) => ({
+      id: q.id, label: q.question, result: 'pending' as const, detail: 'Not checked yet',
+    })),
+    counterSearches: [],
+    knownLimitations: d.knownLimitations ?? [], questions: d.questions.map((q) => q.text),
+    iterations: { used: 1, max: 1 }, updatedAt: d.reviewedAt ?? d.createdAt,
+  }
+}
+
+// ---- directions -----------------------------------------------------------------------------
+
+const DIRECTION_STATUS: Record<string, Direction['selection']> = {
+  PROPOSED: 'proposed', SELECTED: 'selected', REJECTED: 'dismissed', ALTERNATIVE: 'proposed',
+}
+export const DIRECTION_OUT: Record<Direction['selection'], string> = { proposed: 'PROPOSED', selected: 'SELECTED', dismissed: 'REJECTED' }
+
+const UNSCORED = { value: 0, rationale: 'Not assessed yet' }
+
+/** The backend has no scoring step yet, so directions are listed in creation order and flagged unassessed. */
+export function toDirection(d: DirectionDto, rank: number): Direction {
+  return {
+    id: d.id, gapId: d.gapId ?? '', rank, title: d.title, problemStatement: d.problemStatement ?? '',
+    researchQuestion: d.problemStatement ?? '', rationale: d.rationale ?? '', method: d.proposedMethod ?? '',
+    resources: [], contribution: '', counterEvidence: [], uncertainties: [],
+    novelty: UNSCORED, feasibility: UNSCORED, impact: UNSCORED, feasibilityFactors: [],
+    selection: DIRECTION_STATUS[d.selectionStatus] ?? 'proposed', assessed: false,
+  }
+}
+
+// ---- clarification --------------------------------------------------------------------------
+
+/** One chat bubble from a stored conversation message; assistant options come from its structured reply. */
+export function toChatMessage(m: ClarificationMessageDto, isLast: boolean): ChatMessage {
+  const agent = m.role !== 'USER'
+  const text = (m.reply?.question ?? m.text ?? '').trim()
+  return {
+    id: m.id, role: agent ? 'agent' : 'user', text: agent ? stripOfflineBanner(m.text ?? text) : (m.text ?? ''),
+    // Quick replies only make sense on the newest question
+    options: agent && isLast && m.reply?.options?.length ? m.reply.options : undefined,
+    explain: agent ? m.reply?.explanation ?? undefined : undefined,
+  }
+}
+
+/** Offline mode prefixes replies with a rehearsal notice; the notice belongs in the log, not the chat. */
+function stripOfflineBanner(text: string): string {
+  return text.split('\n').filter((l) => !l.startsWith('FAKE/OFFLINE')).join('\n').trim() || text
+}
+
+/** The agent's answer to the turn that was just sent. */
+export function replyFromView(view: ClarificationView, id: string): ChatMessage {
+  const r = view.reply
+  const text = (view.displayText ?? r?.question ?? '').trim()
+  return {
+    id, role: 'agent', text: stripOfflineBanner(text) || 'I updated the problem profile.',
+    options: r?.options?.length ? r.options : undefined, explain: r?.explanation ?? undefined,
+  }
+}
+
+const FIELD_LABELS: Record<string, [string, string]> = {
+  topic: ['Topic', 'The general subject.'], domain: ['Field', 'The research field.'],
+  research_problem: ['Research problem', 'What is not yet known.'], research_objective: ['Objective', 'What you want to achieve.'],
+  target: ['Who', 'The group you study.'], context: ['Setting', 'Where it happens.'],
+  phenomenon_or_intervention: ['Intervention', 'The factor or solution being examined.'],
+  expected_outcome: ['Outcome', 'The effect you care about.'], outcome_measure: ['Measure', 'How the outcome is observed.'],
+  comparison: ['Comparison', 'What it is compared against.'], constraints: ['Constraints', 'Limits on time, data or resources.'],
+}
+const FIELD_STATUS: Record<string, FieldStatus> = { MISSING: 'missing', INFERRED: 'inferred', TENTATIVE: 'tentative', CONFIRMED: 'confirmed' }
+
+export function toProfile(view: ClarificationView | null): ProfileField[] {
+  const fields = view?.profile?.profileData?.fields
+  if (!fields) return []
+  return Object.entries(fields).map(([key, f]) => {
+    const [label, hint] = FIELD_LABELS[key] ?? [key, '']
+    const value = Array.isArray(f.value) ? f.value.map((v) => (typeof v === 'object' && v ? (v as { value?: string }).value ?? '' : String(v))).join('; ') : f.value == null ? '' : String(f.value)
+    const source: Provenance = f.origin === 'USER' ? 'user' : 'ai'
+    return { key, label, hint, value, status: FIELD_STATUS[f.status ?? 'MISSING'] ?? 'missing', source }
+  })
+}
+
+// ---- history --------------------------------------------------------------------------------
+
+const STAGE_BY_JOURNEY: Record<string, StageId> = {
+  IDEA_CLARIFICATION: 'clarify', LITERATURE_DISCOVERY: 'literature', PAPER_ANALYSIS: 'understand',
+  GAP_DISCOVERY: 'gaps', GAP_VERIFICATION: 'validate', DIRECTION_SELECTION: 'direction',
+}
+
+export function toHistory(e: HistoryEventDto): HistoryEvent {
+  const actor = e.actor?.toLowerCase()
+  return {
+    id: e.id, at: e.timestamp, actor: actor === 'user' || actor === 'ai' ? actor : 'system', title: e.title,
+    detail: e.detail ?? undefined, stage: (e.stage && STAGE_BY_JOURNEY[e.stage]) || 'idea',
+  }
+}
