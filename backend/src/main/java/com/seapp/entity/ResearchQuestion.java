@@ -1,6 +1,8 @@
 package com.seapp.entity;
 
 import com.seapp.enums.QuestionStatus;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 import jakarta.persistence.*;
 import lombok.*;
 import org.hibernate.annotations.UuidGenerator;
@@ -34,6 +36,7 @@ public class ResearchQuestion {
     private String rationale;
 
     @Builder.Default
+    @JdbcTypeCode(SqlTypes.NAMED_ENUM)
     @Enumerated(EnumType.STRING)
     @Column(name = "status", nullable = false, length = 20)
     private QuestionStatus status = QuestionStatus.PROPOSED;

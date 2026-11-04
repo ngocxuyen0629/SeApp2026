@@ -1,4 +1,4 @@
-import type { CSSProperties, ReactNode } from 'react'
+import { useState, type CSSProperties, type ReactNode } from 'react'
 import clsx from 'clsx'
 import { Check, ExternalLink, FileText, Lightbulb, Search, Table2, Telescope, X } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
@@ -84,7 +84,7 @@ const SUMMARY_LINE: Record<ResultsTab, (n: number) => ReactNode> = {
   papers: (n) => <><b className="tabular font-display text-2xl font-normal text-ink"><CountUp to={n} duration={900} /></b> papers shortlisted. Include the ones you want analysed.</>,
   matrix: (n) => <><b className="tabular font-display text-2xl font-normal text-ink"><CountUp to={n} duration={900} /></b> papers compared. Empty cells mean the paper does not say.</>,
   gaps: (n) => <><b className="tabular font-display text-2xl font-normal text-ink"><CountUp to={n} duration={900} /></b> candidate gaps, each backed by the evidence below.</>,
-  directions: (n) => <><b className="tabular font-display text-2xl font-normal text-ink"><CountUp to={n} duration={900} /></b> directions, ranked best first.</>,
+  directions: (n) => <><b className="tabular font-display text-2xl font-normal text-ink"><CountUp to={n} duration={900} /></b> directions that came out of the gaps. Choose the one you want to pursue.</>,
 }
 
 function Papers() {
@@ -204,8 +204,16 @@ function Matrix() {
   )
 }
 
+const RELATION_LABEL: Record<string, string> = { supporting: 'Supports', contradicting: 'Contradicts', contextual: 'Context' }
+
 function Gaps() {
-  const { bundle } = useProject()
+  const { bundle, reviewGap } = useProject()
+  const [busy, setBusy] = useState<string | null>(null)
+  const quote = new Map(bundle!.evidence.map((e) => [e.id, e]))
+  const verdict = async (id: string, v: Parameters<typeof reviewGap>[1]) => {
+    setBusy(id)
+    try { await reviewGap(id, v) } catch { /* the gap keeps its previous status */ } finally { setBusy(null) }
+  }
   return (
     <ul className="space-y-3">
       {bundle!.gaps.map((g: Gap, i) => {
@@ -233,7 +241,50 @@ function Gaps() {
                     </ul>
                   </>
                 )}
+                {g.links.length > 0 && (
+                  <>
+                    <p className="mt-2 text-xs font-semibold">
+                      Evidence <span className="font-normal text-ink-faint">
+                        ({g.links[0].claimKind === 'explicit_limitation' ? 'stated by the authors' : 'inferred by the AI'})
+                      </span>
+                    </p>
+                    <ul className="mt-0.5 space-y-1.5 text-ink-soft">
+                      {g.links.map((l) => (
+                        <li key={`${l.evidenceId}-${l.relation}`} className="border-l-2 border-line pl-2.5">
+                          <span className="text-xs font-medium text-ink">{RELATION_LABEL[l.relation]}: </span>
+                          <q className="font-serif">{quote.get(l.evidenceId)?.quote ?? 'Quote not available'}</q>
+                          {l.explanation && <span className="block text-xs text-ink-faint">{l.explanation}</span>}
+                        </li>
+                      ))}
+                    </ul>
+                  </>
+                )}
+                {g.checks.length > 0 && (
+                  <>
+                    <p className="mt-2 text-xs font-semibold">Still to check</p>
+                    <ul className="mt-0.5 list-disc space-y-0.5 pl-5 text-ink-soft">
+                      {g.checks.map((c) => <li key={c.id}>{c.label}</li>)}
+                    </ul>
+                  </>
+                )}
+                {g.questions.length > 0 && (
+                  <>
+                    <p className="mt-2 text-xs font-semibold">Possible research questions</p>
+                    <ul className="mt-0.5 list-disc space-y-0.5 pl-5 text-ink-soft">
+                      {g.questions.map((q) => <li key={q}>{q}</li>)}
+                    </ul>
+                  </>
+                )}
               </details>
+              <div className="mt-3 flex flex-wrap gap-2">
+                {([['evidence_supported', 'Evidence supports it'], ['refuted', 'Not supported']] as const).map(([v, label]) => (
+                  <button key={v} type="button" disabled={busy === g.id} aria-pressed={g.status === v} onClick={() => verdict(g.id, v)}
+                    className={clsx('inline-flex h-8 items-center rounded-full px-3.5 text-xs font-medium transition-[background-color,color,transform] duration-200 active:scale-90 disabled:opacity-50',
+                      g.status === v ? 'btn-aurora text-night' : 'border border-line-strong text-ink-soft hover:border-brand hover:text-brand')}>
+                    {label}
+                  </button>
+                ))}
+              </div>
             </SpotCard>
           </li>
         )
@@ -266,17 +317,21 @@ function Directions() {
         return (
           <li key={d.id} style={stagger(i)} className={clsx(CARD, chosen && '!border-brand/50 shadow-[0_0_0_3px_rgb(75_91_200/0.15)]')}>
             <div className="flex items-start gap-3">
-              <span aria-hidden className="font-display text-5xl leading-none text-brand">{d.rank}</span>
+              {d.assessed !== false && <span aria-hidden className="font-display text-5xl leading-none text-brand">{d.rank}</span>}
               <div className="min-w-0 flex-1">
                 <h3 className={H3}>{d.title}</h3>
                 <p className="mt-1.5 font-serif text-sm italic text-ink-soft">{d.researchQuestion}</p>
               </div>
             </div>
-            <div className="mt-3 grid gap-1.5 sm:grid-cols-3 sm:gap-4">
-              <Score label="Novelty" value={d.novelty.value} i={i} />
-              <Score label="Feasibility" value={d.feasibility.value} i={i} />
-              <Score label="Impact" value={d.impact.value} i={i} />
-            </div>
+            {d.assessed === false ? (
+              <p className="mt-3 text-xs text-ink-faint">Not scored yet. Novelty, feasibility and impact have not been assessed, so this list is not a ranking.</p>
+            ) : (
+              <div className="mt-3 grid gap-1.5 sm:grid-cols-3 sm:gap-4">
+                <Score label="Novelty" value={d.novelty.value} i={i} />
+                <Score label="Feasibility" value={d.feasibility.value} i={i} />
+                <Score label="Impact" value={d.impact.value} i={i} />
+              </div>
+            )}
             <details className="mt-3 text-sm">
               <summary className={SUMMARY}>Details</summary>
               <p className="mt-1.5 text-ink-soft"><span className="font-medium text-ink">Why: </span>{d.rationale}</p>

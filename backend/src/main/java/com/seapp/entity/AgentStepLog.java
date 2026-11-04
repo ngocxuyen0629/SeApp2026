@@ -33,9 +33,11 @@ public class AgentStepLog {
     @Column(name = "step_order", nullable = false)
     private int stepOrder;
 
+    @JdbcTypeCode(SqlTypes.JSON)
     @Column(name = "input_reference", columnDefinition = "jsonb")
     private String inputReference;
 
+    @JdbcTypeCode(SqlTypes.JSON)
     @Column(name = "output_reference", columnDefinition = "jsonb")
     private String outputReference;
 

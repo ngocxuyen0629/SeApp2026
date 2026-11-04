@@ -1,6 +1,8 @@
 package com.seapp.entity;
 
 import com.seapp.enums.RelationType;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 import jakarta.persistence.*;
 import lombok.*;
 import org.hibernate.annotations.UuidGenerator;
@@ -29,6 +31,7 @@ public class GapEvidence {
     @JoinColumn(name = "evidence_id", nullable = false)
     private Evidence evidence;
 
+    @JdbcTypeCode(SqlTypes.NAMED_ENUM)
     @Enumerated(EnumType.STRING)
     @Column(name = "relationship_type", nullable = false, length = 20)
     private RelationType relationshipType;

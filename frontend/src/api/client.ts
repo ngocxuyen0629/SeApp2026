@@ -1,18 +1,17 @@
 /**
- * Data access for the UI. Projects, papers, analyses and literature search go to the backend
- * (`/api/projects/**`). Gaps, directions and the clarifying conversation have no endpoints yet,
- * so they stay empty / local to the session.
+ * Data access for the UI. Everything goes to the backend (`/api/projects/**`): projects, papers, analyses,
+ * literature search, the clarifying conversation (M2), gaps and directions (M5) and the journey history.
+ * Only the agent's one-off notes about searching/comparing live in the browser session.
  */
 import type {
   ChatMessage, Evidence, MatrixCell, MatrixFieldKey, Paper, PaperAnalysis, PaperRank, ProjectBundle, ProjectSummary,
-  StageId, StageState, StageStatus,
+  StageId, StageState, StageStatus, Direction,
 } from '@/types'
 import { ApiError, apiRequest } from './http'
-
-const delay = <T,>(value: T, ms: number) => new Promise<T>((r) => setTimeout(() => r(value), ms))
-
-/** Conversations of projects created or continued in this session (no chat endpoint yet). */
-const savedMessages = new Map<string, ChatMessage[]>()
+import {
+  DIRECTION_OUT, GAP_VERDICT, replyFromView, toChatMessage, toDirection, toGap, toHistory, toProfile,
+  type ClarificationMessageDto, type ClarificationView, type DirectionDto, type GapDto, type HistoryEventDto,
+} from './mappers'
 
 export type ResultsTab = 'papers' | 'matrix' | 'gaps' | 'directions'
 export interface AgentReply { message: ChatMessage; tab?: ResultsTab; reload?: boolean }
@@ -116,6 +115,17 @@ export async function listProjects(): Promise<ProjectSummary[]> {
   return (await apiRequest<ProjectDto[]>('GET', '/projects')).map(toSummary)
 }
 
+/** Retries once when the clarification session was busy with another request. */
+async function retryBusy<T>(call: () => Promise<T>): Promise<T> {
+  try {
+    return await call()
+  } catch (e) {
+    if (!(e instanceof ApiError) || e.status !== 409) throw e
+    await new Promise((r) => setTimeout(r, 400))
+    return call()
+  }
+}
+
 /** Resolves to null when the project does not exist (or is not the user's). */
 export async function getProject(id: string): Promise<ProjectBundle | null> {
   let project: ProjectDto
@@ -132,22 +142,34 @@ export async function getProject(id: string): Promise<ProjectBundle | null> {
     if (e instanceof ApiError && (e.status === 403 || e.status === 404)) return null
     throw e
   }
+  // Optional parts: a failing one must not stop the project from opening.
+  const [gapDtos, directionDtos, historyPage] = await Promise.all([
+    apiRequest<GapDto[]>('GET', `/projects/${id}/gaps`).catch(() => [] as GapDto[]),
+    apiRequest<DirectionDto[]>('GET', `/projects/${id}/directions`).catch(() => [] as DirectionDto[]),
+    apiRequest<{ content: HistoryEventDto[] }>('GET', `/projects/${id}/history`).catch(() => null),
+  ])
+  // A clarification session serves one request at a time (a second one gets 409 SESSION_BUSY), so ask in turn.
+  const session = await apiRequest<ClarificationView>('GET', `/projects/${id}/clarification/session`).catch(() => null)
+  const messages = await retryBusy(() => apiRequest<{ items: ClarificationMessageDto[] }>('GET', `/projects/${id}/clarification/messages`)).catch(() => null)
+
   const summary = toSummary(project)
   const ranks = new Map(matrix?.rows.flatMap((r) => (r.rank ? [[r.paper.id, r.rank] as const] : [])))
   const evidence: Evidence[] = []
   const analyses = details.flatMap((d) => (d.analysis ? [toAnalysis(d.paper.id, d.analysis, evidence)] : []))
+  const items = messages?.items ?? []
   return {
-    project: summary, profile: [], messages: savedMessages.get(id) ?? [], papers: details.map((d) => toPaper(d, ranks.get(d.paper.id))), analyses, evidence,
-    gaps: [], directions: [], history: [],
+    project: summary,
+    profile: toProfile(session),
+    messages: items.map((m, i) => toChatMessage(m, i === items.length - 1)),
+    papers: details.map((d) => toPaper(d, ranks.get(d.paper.id))), analyses, evidence,
+    gaps: gapDtos.map((g) => toGap(g, evidence)),
+    directions: directionDtos.map((d, i) => toDirection(d, i + 1)),
+    history: (historyPage?.content ?? []).map(toHistory),
     searchScope: { sources: [], queries: [], ranAt: summary.updatedAt, totalRetrieved: details.length },
   }
 }
 
-export function saveMessages(projectId: string, messages: ChatMessage[]) {
-  savedMessages.set(projectId, messages)
-}
-
-/** Starts a project from a one-line idea; the agent opens with its first clarifying question. */
+/** Starts a project from a one-line idea and opens its clarifying conversation with that idea as the first turn. */
 export async function createProject(
   input: string | { title: string; originalIdea: string; domain?: string },
 ): Promise<ProjectSummary> {
@@ -156,15 +178,8 @@ export async function createProject(
     ? { title: text.length > 60 ? `${text.slice(0, 57)}…` : text, originalIdea: text }
     : { ...input, originalIdea: text }
   const created = await apiRequest<ProjectDto>('POST', '/projects', body)
-  savedMessages.set(created.id, [
-    { id: 'u0', role: 'user', text },
-    {
-      id: 'a0', role: 'agent',
-      text: 'Thanks, that is a good starting point. Who would you like to focus on?',
-      options: ['University students', 'School students', 'Working professionals', 'I don’t know yet'],
-      explain: 'Why I ask: the group you study changes which papers are relevant.',
-    },
-  ])
+  // The project exists either way; if the clarification service is down the user can still continue without it.
+  try { await clarify(created.id, text) } catch { /* surfaced later when the user writes in the chat */ }
   return toSummary(created)
 }
 
@@ -174,6 +189,32 @@ export async function patchPaper(projectId: string, paperId: string, patch: Part
     readingStatus: patch.readStatus && READ_OUT[patch.readStatus],
   })
 }
+
+/** The user's verdict on a gap; reviewing at least one gap lets the "Validate" stage finish. */
+export async function reviewGap(projectId: string, gapId: string, verdict: keyof typeof GAP_VERDICT): Promise<void> {
+  await apiRequest('PATCH', `/projects/${projectId}/gaps/${gapId}/review`, { verificationStatus: GAP_VERDICT[verdict] })
+}
+
+/** Choosing a direction un-chooses the previous one on the server; callers should reload afterwards. */
+export async function selectDirection(projectId: string, directionId: string, selection: Direction['selection']): Promise<void> {
+  await apiRequest('PATCH', `/projects/${projectId}/directions/${directionId}/select`, { selectionStatus: DIRECTION_OUT[selection] })
+}
+
+// ---- clarification (M2) ---------------------------------------------------------------------
+
+/** Sends one user message to the clarifying agent, opening the project's session first when it does not exist. */
+async function clarify(projectId: string, text: string): Promise<ClarificationView> {
+  const turn = () => apiRequest<ClarificationView>('POST', `/projects/${projectId}/clarification/turns`, { text })
+  try {
+    return await turn()
+  } catch (e) {
+    if (!(e instanceof ApiError) || e.status !== 404) throw e
+    await apiRequest('POST', `/projects/${projectId}/clarification/session`)
+    return turn()
+  }
+}
+
+// ---- agent actions --------------------------------------------------------------------------
 
 /** Searches the literature for the project idea and links every new hit to the project. Returns how many were added. */
 async function findPapers(bundle: ProjectBundle): Promise<number> {
@@ -185,16 +226,75 @@ async function findPapers(bundle: ProjectBundle): Promise<number> {
   return fresh.length
 }
 
+/** Extracts the matrix fields of every included paper that has not been analysed yet, one at a time. */
+async function analysePapers(bundle: ProjectBundle): Promise<{ done: number; failed: string[]; skipped: boolean }> {
+  const analysed = new Set(bundle.analyses.map((a) => a.paperId))
+  const todo = bundle.papers.filter((p) => p.selection === 'selected' && !analysed.has(p.id))
+  if (todo.length === 0) return { done: 0, failed: [], skipped: true }
+  let done = 0
+  const failed: string[] = []
+  for (const p of todo) {
+    try {
+      await apiRequest('POST', `/projects/${bundle.project.id}/papers/${p.id}/analyze`)
+      done++
+    } catch (e) {
+      failed.push(e instanceof ApiError ? e.message : 'unknown error')
+    }
+  }
+  return { done, failed, skipped: false }
+}
+
+export function describeError(e: unknown): string {
+  if (!(e instanceof ApiError)) return 'Something went wrong. Please try again.'
+  if (e.status === 503) return 'The gap engine is not available right now (not configured, or busy). Please try again later.'
+  if (e.status === 504) return 'The gap engine took too long to answer. Please try again.'
+  if (e.status === 502 || e.status === 0) return `The AI service could not be reached: ${e.message}`
+  return e.message
+}
+
+/** The four quick replies the UI offers. They are matched exactly, before any keyword guessing. */
+const COMMAND_INTENT: Record<string, Intent> = {
+  'find papers': 'papers', 'compare methods': 'compare', 'show research gaps': 'gaps', 'suggest directions': 'directions',
+}
+const COMMANDS = new Set(Object.keys(COMMAND_INTENT))
+
+export type Intent = 'papers' | 'compare' | 'gaps' | 'directions' | 'help'
+
 /**
- * Stand-in for the AI agent: routes a message to the matching backend action. Gap and direction
- * generation have no endpoints yet, so those say so.
+ * Keywords are whole words: "research" must not count as "search", or "Show research gaps" would start a
+ * literature search.
+ */
+export function intentOf(text: string): Intent {
+  const t = text.toLowerCase().trim()
+  if (COMMAND_INTENT[t]) return COMMAND_INTENT[t]
+  if (/\b(papers?|find|search)\b|bài|tìm/.test(t)) return 'papers'
+  if (/\b(compare|matrix|method|analy[sz]e)\b|so sánh/.test(t)) return 'compare'
+  if (/\bgaps?\b|thiếu|khoảng trống/.test(t)) return 'gaps'
+  if (/\b(directions?|propose|suggest)\b|hướng|đề xuất/.test(t)) return 'directions'
+  return 'help'
+}
+
+/**
+ * The agent: routes a message to the matching backend action. While the idea is still being clarified, anything
+ * that is not one of the quick commands is an answer to the clarifying question.
  */
 export async function askAgent(bundle: ProjectBundle, text: string): Promise<AgentReply> {
-  const t = text.toLowerCase()
+  const t = text.toLowerCase().trim()
   const reply = (body: string, tab?: ResultsTab, options?: string[], reload?: boolean): AgentReply =>
     ({ message: { id: `a${Date.now()}`, role: 'agent', text: body, options }, tab, reload })
 
-  if (/paper|bài|find|tìm|search/.test(t)) {
+  const clarifying = bundle.project.stages.find((s) => s.id === 'clarify')?.status !== 'completed'
+  if (clarifying && !COMMANDS.has(t)) {
+    try {
+      const view = await clarify(bundle.project.id, text)
+      return { message: replyFromView(view, `a${Date.now()}`), reload: true }
+    } catch (e) {
+      return reply(describeError(e))
+    }
+  }
+
+  const intent = intentOf(text)
+  if (intent === 'papers') {
     try {
       const added = await findPapers(bundle)
       return reply(
@@ -207,19 +307,45 @@ export async function askAgent(bundle: ProjectBundle, text: string): Promise<Age
       return reply('The literature search failed. Please try again in a moment.')
     }
   }
-  if (/compare|matrix|so sánh|method/.test(t)) {
-    return delay(bundle.analyses.length
-      ? reply('I compared the analysed papers side by side. Empty cells mean the paper did not report it.', 'matrix')
-      : reply('No paper has been analysed yet. Find papers first, then I can compare them.', undefined, ['Find papers']), 300)
+  if (intent === 'compare') {
+    const r = await analysePapers(bundle)
+    if (r.skipped) {
+      return bundle.analyses.length
+        ? reply('I compared the analysed papers side by side. Empty cells mean the paper did not report it.', 'matrix')
+        : reply('Include the papers you want compared first, then ask me again.', 'papers', ['Find papers'])
+    }
+    const note = r.failed.length ? ` ${r.failed.length} could not be analysed (${r.failed[0]}).` : ''
+    return reply(
+      r.done > 0
+        ? `I analysed ${r.done} paper${r.done > 1 ? 's' : ''}. Empty cells mean the paper did not report it.${note}`
+        : `I could not analyse the papers.${note}`,
+      r.done > 0 ? 'matrix' : undefined, undefined, r.done > 0,
+    )
   }
-  if (/gap|thiếu|khoảng trống/.test(t)) {
-    return delay(reply(`Gap discovery is not available yet. This project has ${bundle.gaps.length} gaps so far.`, bundle.gaps.length ? 'gaps' : undefined), 300)
+  if (intent === 'gaps') {
+    if (bundle.analyses.length === 0) {
+      return reply('I need analysed papers before I can look for gaps. Want me to compare the included papers first?', undefined, ['Compare methods'])
+    }
+    try {
+      const gaps = await apiRequest<unknown[]>('POST', `/projects/${bundle.project.id}/gaps/generate`, {})
+      return reply(
+        gaps.length > 0
+          ? `I found ${gaps.length} candidate gap${gaps.length > 1 ? 's' : ''}. They are candidates, not confirmed gaps: check the quotes behind each one.`
+          : 'I did not find a gap I can support with the papers analysed so far. More or different papers may help.',
+        'gaps', undefined, true,
+      )
+    } catch (e) {
+      return reply(describeError(e))
+    }
   }
-  if (/direction|hướng|idea|đề xuất|propose|suggest/.test(t)) {
-    return delay(reply('Research directions are not available yet.', bundle.directions.length ? 'directions' : undefined), 300)
+  if (intent === 'directions') {
+    if (bundle.directions.length > 0) return reply(`Here are ${bundle.directions.length} directions that came out of the gaps. They are not scored yet.`, 'directions')
+    return bundle.gaps.length
+      ? reply('No directions were proposed for these gaps.')
+      : reply('Directions come from research gaps. Want me to look for gaps first?', undefined, ['Show research gaps'])
   }
-  return delay(reply(
+  return reply(
     'I can find papers, compare them, look for research gaps, or propose directions. What would you like?',
     undefined, ['Find papers', 'Compare methods', 'Show research gaps', 'Suggest directions'],
-  ), 300)
+  )
 }

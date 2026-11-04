@@ -96,7 +96,7 @@ export interface PaperAnalysis {
 
 export type GapType =
   | 'Population' | 'Context' | 'Methodological' | 'Evaluation / Outcome'
-  | 'Dataset' | 'Replication' | 'Extension'
+  | 'Dataset' | 'Replication' | 'Extension' | 'Theoretical' | 'Application' | 'Other'
 export type GapStatus = 'candidate' | 'needs_verification' | 'evidence_supported' | 'refuted'
 
 export interface GapEvidenceLink {
@@ -159,6 +159,8 @@ export interface Direction {
   impact: ScoreItem
   feasibilityFactors: { label: string; level: 'good' | 'ok' | 'risk'; note: string }[]
   selection: 'proposed' | 'selected' | 'dismissed'
+  /** false when the novelty/feasibility/impact scores are placeholders because nothing has scored this direction yet. */
+  assessed?: boolean
 }
 
 export interface HistoryEvent {

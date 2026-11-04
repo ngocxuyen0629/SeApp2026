@@ -2,6 +2,8 @@ package com.seapp.entity;
 
 import com.seapp.enums.GraphOriginType;
 import com.seapp.enums.GraphRelationshipType;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 import jakarta.persistence.*;
 import lombok.*;
 import org.hibernate.annotations.UuidGenerator;
@@ -34,6 +36,7 @@ public class ResearchGraphEdge {
     @JoinColumn(name = "target_node_id", nullable = false)
     private ResearchGraphNode targetNode;
 
+    @JdbcTypeCode(SqlTypes.NAMED_ENUM)
     @Enumerated(EnumType.STRING)
     @Column(name = "relationship_type", nullable = false, length = 30)
     private GraphRelationshipType relationshipType;
@@ -44,6 +47,7 @@ public class ResearchGraphEdge {
     private Evidence evidence;
 
     @Builder.Default
+    @JdbcTypeCode(SqlTypes.NAMED_ENUM)
     @Enumerated(EnumType.STRING)
     @Column(name = "origin_type", nullable = false, length = 20)
     private GraphOriginType originType = GraphOriginType.AI_INFERENCE;

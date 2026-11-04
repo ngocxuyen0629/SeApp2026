@@ -3,6 +3,8 @@ package com.seapp.entity;
 import com.seapp.enums.DocumentProcessingStatus;
 import com.seapp.enums.DocumentSource;
 import com.seapp.enums.ExtractionMethod;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 import jakarta.persistence.*;
 import lombok.*;
 import org.hibernate.annotations.UuidGenerator;
@@ -46,15 +48,18 @@ public class ProjectDocument {
     private Long fileSizeBytes;
 
     @Builder.Default
+    @JdbcTypeCode(SqlTypes.NAMED_ENUM)
     @Enumerated(EnumType.STRING)
     @Column(name = "document_source", nullable = false, length = 25)
     private DocumentSource documentSource = DocumentSource.USER_UPLOAD;
 
     @Builder.Default
+    @JdbcTypeCode(SqlTypes.NAMED_ENUM)
     @Enumerated(EnumType.STRING)
     @Column(name = "processing_status", nullable = false, length = 20)
     private DocumentProcessingStatus processingStatus = DocumentProcessingStatus.PENDING;
 
+    @JdbcTypeCode(SqlTypes.NAMED_ENUM)
     @Enumerated(EnumType.STRING)
     @Column(name = "extraction_method", length = 20)
     private ExtractionMethod extractionMethod;

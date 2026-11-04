@@ -21,4 +21,10 @@ public class ProjectAccessService {
         return projectRepository.findByIdAndUserId(projectId, userId)
                 .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy dự án: " + projectId));
     }
+
+    /** Project lookup without an owner check, for callers that already verified access in the same flow. */
+    public ResearchProject requireOwnedProject(UUID projectId) {
+        return projectRepository.findById(projectId)
+                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy dự án: " + projectId));
+    }
 }

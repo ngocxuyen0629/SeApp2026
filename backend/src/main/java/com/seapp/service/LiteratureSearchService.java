@@ -1,5 +1,6 @@
 package com.seapp.service;
 
+import com.seapp.exception.AiServiceException;
 import com.seapp.client.AiScholarClient;
 import com.seapp.dto.LiteratureSearchRequest;
 import com.seapp.dto.LiteratureSearchResponse;
@@ -109,7 +110,8 @@ public class LiteratureSearchService {
         searchRepository.save(search);
 
         if (search.getStatus() == SearchStatus.FAILED) {
-            throw new RuntimeException("Search failed: " + search.getErrorMessage());
+            // Details stay in the stored search record; the client only learns the source is unavailable.
+            throw new AiServiceException("Search failed: the literature source is unavailable, please try again later", null);
         }
 
         return new LiteratureSearchResponse(
