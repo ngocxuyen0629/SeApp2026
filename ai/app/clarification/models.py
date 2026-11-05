@@ -356,7 +356,10 @@ class Settings(Model):
             return None
         parsed = urlsplit(value)
         secure = parsed.scheme == "https"
-        local = parsed.scheme == "http" and parsed.hostname in {"localhost", "127.0.0.1", "::1"}
+        # Docker Desktop resolves this name to the host gateway; it is as local as loopback.
+        local = parsed.scheme == "http" and parsed.hostname in {
+            "localhost", "127.0.0.1", "::1", "host.docker.internal"
+        }
         if (
             not (secure or local)
             or not parsed.hostname

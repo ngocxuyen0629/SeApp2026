@@ -7,7 +7,6 @@ from contextlib import suppress
 from datetime import datetime, timezone
 from typing import Any, TypedDict
 
-from anthropic import AsyncAnthropic
 from langgraph.graph import END, START, StateGraph
 from pydantic import ValidationError
 

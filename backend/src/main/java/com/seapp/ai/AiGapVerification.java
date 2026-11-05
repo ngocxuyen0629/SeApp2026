@@ -12,8 +12,11 @@ public final class AiGapVerification {
     private AiGapVerification() {
     }
 
-    public record Request(String title, String description, String gapType, List<EvidenceIn> gapEvidence,
+    public record Request(GapInput gap, List<EvidenceIn> gapEvidence,
             String profileSummary, int maxQueries, int maxPapers) {
+    }
+
+    public record GapInput(String title, String description, String gapType) {
     }
 
     public record EvidenceIn(String text, String paperTitle) {

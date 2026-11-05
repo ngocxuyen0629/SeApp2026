@@ -93,7 +93,6 @@ public class GapVerificationService {
                 .currentStep("CALL_AI")
                 .status(AgentRunStatus.RUNNING)
                 .maxIterations(1)
-                .inputReference(json(Map.of("gapId", gapId.toString())))
                 .startedAt(Instant.now())
                 .createdAt(Instant.now())
                 .build());
@@ -101,7 +100,8 @@ public class GapVerificationService {
         AiGapVerification.Response ai;
         try {
             ai = aiClient.verifyGap(new AiGapVerification.Request(
-                    gap.getTitle(), gap.getDescription(), gap.getGapType().name(),
+                    new AiGapVerification.GapInput(
+                            gap.getTitle(), gap.getDescription(), gap.getGapType().name()),
                     gapEvidenceInputs(gap), project.getOriginalIdea(), 3, 8));
         } catch (RestClientException ex) {
             failRun(run, "AI service không kiểm chứng được gap: " + ex.getMessage());
@@ -116,7 +116,6 @@ public class GapVerificationService {
         run.setStatus(AgentRunStatus.COMPLETED);
         run.setCurrentStep("PERSISTED");
         run.setIterationCount(ai.iterations() != null ? ai.iterations() : 0);
-        run.setOutputReference(json(Map.of("stopReason", ai.stopReason() == null ? "" : ai.stopReason())));
         run.setCompletedAt(Instant.now());
         agentRunRepository.save(run);
 

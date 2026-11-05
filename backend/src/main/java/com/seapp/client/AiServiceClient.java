@@ -4,10 +4,13 @@ import java.net.http.HttpClient;
 import java.time.Duration;
 
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.MediaType;
 import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.seapp.ai.AiGapVerification;
 import com.seapp.ai.AiGapGeneration;
 import com.seapp.ai.AiPaperAnalysis;
@@ -15,6 +18,7 @@ import com.seapp.ai.AiPaperAnalysis;
 @Component
 public class AiServiceClient {
 
+    private static final ObjectMapper JSON = new ObjectMapper();
     private final RestClient restClient;
     /** Gap generation runs a multi-step LLM graph (up to ~270 s), so it needs a longer read timeout. */
     private final RestClient gapRestClient;
@@ -53,8 +57,17 @@ public class AiServiceClient {
     public AiGapVerification.Response verifyGap(AiGapVerification.Request request) {
         return restClient.post()
                 .uri("/api/v1/verification/gaps/verify")
-                .body(request)
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(json(request))
                 .retrieve()
                 .body(AiGapVerification.Response.class);
+    }
+
+    private static String json(Object value) {
+        try {
+            return JSON.writeValueAsString(value);
+        } catch (JsonProcessingException ex) {
+            throw new IllegalArgumentException("Không thể tạo yêu cầu xác minh gap", ex);
+        }
     }
 }
