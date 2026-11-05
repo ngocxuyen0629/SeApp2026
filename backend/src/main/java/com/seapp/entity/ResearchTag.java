@@ -1,6 +1,8 @@
 package com.seapp.entity;
 
 import com.seapp.enums.TagType;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 import jakarta.persistence.*;
 import lombok.*;
 import org.hibernate.annotations.UuidGenerator;
@@ -29,6 +31,7 @@ public class ResearchTag {
     private String name;
 
     @Builder.Default
+    @JdbcTypeCode(SqlTypes.NAMED_ENUM)
     @Enumerated(EnumType.STRING)
     @Column(name = "tag_type", nullable = false, length = 20)
     private TagType tagType = TagType.CUSTOM;

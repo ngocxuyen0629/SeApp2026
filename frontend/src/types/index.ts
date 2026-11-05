@@ -64,6 +64,8 @@ export interface Paper {
   duplicateOf?: string
   readStatus: 'unread' | 'reading' | 'read'
   tags: string[]
+  /** The user's own note, kept apart from anything extracted from the paper. */
+  note?: string
   rank?: PaperRank
 }
 
@@ -85,7 +87,7 @@ export interface Evidence {
   /** Only set when the source gave us a real location. */
   location?: string
   kind: 'limitation' | 'finding' | 'method' | 'future_work' | 'context'
-  verification: 'verified' | 'unchecked' | 'unverifiable'
+  verification: 'verified' | 'unchecked' | 'unverifiable' | 'rejected' | 'needs_review'
 }
 
 export interface PaperAnalysis {
@@ -96,7 +98,7 @@ export interface PaperAnalysis {
 
 export type GapType =
   | 'Population' | 'Context' | 'Methodological' | 'Evaluation / Outcome'
-  | 'Dataset' | 'Replication' | 'Extension'
+  | 'Dataset' | 'Replication' | 'Extension' | 'Theoretical' | 'Application' | 'Other'
 export type GapStatus = 'candidate' | 'needs_verification' | 'evidence_supported' | 'refuted'
 
 export interface GapEvidenceLink {
@@ -159,6 +161,8 @@ export interface Direction {
   impact: ScoreItem
   feasibilityFactors: { label: string; level: 'good' | 'ok' | 'risk'; note: string }[]
   selection: 'proposed' | 'selected' | 'dismissed'
+  /** false when the novelty/feasibility/impact scores are placeholders because nothing has scored this direction yet. */
+  assessed?: boolean
 }
 
 export interface HistoryEvent {
@@ -170,9 +174,43 @@ export interface HistoryEvent {
   stage: StageId
 }
 
+/** One step of the research journey as the server sees it, with what is stopping the user from finishing it. */
+export interface JourneyStep {
+  id: StageId
+  status: StageStatus
+  unlocked: boolean
+  canComplete: boolean
+  /** Why the step cannot be completed yet; null when it can. */
+  blockedReason: string | null
+  note?: string
+}
+export interface Journey { current: StageId; percent: number; steps: JourneyStep[]; hint: string }
+
+/** State of the clarifying conversation that the profile screen needs for review and confirm. */
+export interface ProfileMeta {
+  version: number
+  status: string
+  searchReady: boolean
+  canReview: boolean
+  canConfirm: boolean
+  blocking: string[]
+  lastReviewedVersion: number | null
+}
+
+/** What the clarifying agent is waiting for, and the search terms the profile has produced so far. */
+export interface Clarification {
+  /** The detail the open question is about, and why it is being asked (e.g. MISSING). */
+  pending: { field: string; reason: string } | null
+  searchQuery: string | null
+  keywords: { core: string[]; synonyms: string[]; optional: string[] }
+}
+
 export interface ProjectBundle {
   project: ProjectSummary
   profile: ProfileField[]
+  profileMeta: ProfileMeta | null
+  clarification: Clarification | null
+  journey: Journey | null
   messages: ChatMessage[]
   papers: Paper[]
   analyses: PaperAnalysis[]

@@ -16,6 +16,8 @@ def test_openapi_paths_and_methods_are_unchanged():
         "/api/v1/search": ["get"],
         "/api/v1/papers/analyze": ["post"],
         "/api/v1/verification/gaps/verify": ["post"],
+        "/api/v1/gaps/generate": ["post"],
+        "/api/v1/gaps/readiness": ["get"],
         "/api/v1/clarification/projects/{project_id}/sessions": ["post"],
         "/api/v1/clarification/projects/{project_id}/sessions/{session_id}": ["get"],
         "/api/v1/clarification/projects/{project_id}/sessions/{session_id}/turns": ["post"],

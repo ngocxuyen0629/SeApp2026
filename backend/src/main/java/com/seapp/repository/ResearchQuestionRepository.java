@@ -13,4 +13,6 @@ public interface ResearchQuestionRepository extends JpaRepository<ResearchQuesti
     List<ResearchQuestion> findByGapId(UUID gapId);
 
     int countByProjectId(UUID projectId);
+    List<ResearchQuestion> findByProjectId(UUID projectId);
+    List<ResearchQuestion> findByGapIdIn(java.util.Collection<UUID> gapIds);
 }

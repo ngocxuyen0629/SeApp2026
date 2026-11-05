@@ -2,7 +2,7 @@
 
 Nền tảng hỗ trợ khám phá nghiên cứu: từ một vấn đề nghiên cứu, hệ thống tìm bài báo, trích xuất bằng chứng, xây dựng ma trận so sánh, phát hiện khoảng trống (research gap) và đề xuất hướng nghiên cứu.
 
-> Trạng thái: **đang phát triển**. Đã có xác thực, quản lý dự án, tìm/phân tích bài báo và module làm rõ ý tưởng. Clarification (M2) chạy trong service AI; luồng Java/UI cho M2 chưa được tích hợp.
+> Trạng thái: **đang phát triển**. Đã nối xuyên suốt frontend → backend → AI cho: xác thực, dự án, tìm/phân tích bài báo, làm rõ ý tưởng (M2), sinh khoảng trống nghiên cứu (M5), duyệt gap và chọn hướng. Chưa có: kiểm chứng gap bằng tìm phản biện, chấm điểm hướng nghiên cứu, Research Map, upload PDF và xuất báo cáo.
 
 ## Mục lục
 
@@ -116,7 +116,7 @@ Sau khi chạy:
 
 > Frontend chưa có `frontend/Dockerfile`, nên chưa chạy toàn bộ stack bằng `docker compose up` được. Có thể chạy `postgres`, `ai`, `backend` bằng Docker và frontend bằng `npm run dev`.
 
-Clarification (M2) chạy trong cùng service AI ở cổng 8000, dùng `X-Service-Key` nội bộ và cùng LLM gateway với các module AI khác. Điền `CLARIFICATION_SERVICE_KEY` cùng các biến `LLM_*` trong `.env` root. Swagger: <http://localhost:8000/docs>. Xem [hướng dẫn API](ai/docs/clarification-api.md) và [chạy local](ai/docs/clarification.md). Backend gọi cùng `AI_SERVICE_URL` (`http://ai:8000` trong Compose) sau khi bổ sung client Java và kiểm tra quyền project. Khóa nội bộ chỉ lưu ở server, không gửi xuống frontend. Volume `clarification-data` giữ phiên sau restart; `/health/clarification` chỉ xác nhận HTTP còn hoạt động.
+Clarification (M2) chạy trong cùng service AI ở cổng 8000, dùng `X-Service-Key` nội bộ và cùng LLM gateway với các module AI khác. Điền `CLARIFICATION_SERVICE_KEY` cùng các biến `LLM_*` trong `.env` root. Swagger: <http://localhost:8000/docs>. Xem [hướng dẫn API](ai/docs/clarification-api.md) và [chạy local](ai/docs/clarification.md). Backend gọi cùng `AI_SERVICE_URL` (`http://ai:8000` trong Compose) qua `/api/projects/{id}/clarification/*` sau khi kiểm tra quyền project. Khóa nội bộ chỉ lưu ở server, không gửi xuống frontend. Volume `clarification-data` giữ phiên sau restart; `/health/clarification` chỉ xác nhận HTTP còn hoạt động.
 
 ## Chạy trong môi trường phát triển
 
@@ -150,11 +150,13 @@ npm run dev
 
 ## Kiểm thử
 
-Backend dùng **H2 in-memory** (`backend/src/test/resources/application.yml`: `ddl-auto: create-drop`, Flyway tắt) nên `mvn test` chạy được không cần PostgreSQL:
+Backend dùng **H2 in-memory** nên `mvn test` chạy được không cần PostgreSQL. Cấu hình test (H2, tắt Flyway, không gọi mạng) nằm trong `systemPropertyVariables` của surefire ở `backend/pom.xml`, nên `application.properties` là file cấu hình duy nhất:
 
 ```bash
-cd backend && mvn test     # 37 test
+cd backend && mvn test     # 124 test
 ```
+
+H2 không bắt được lỗi riêng của PostgreSQL (kiểu enum, jsonb). Vì vậy có thêm bài kiểm tra chạy thật trên PostgreSQL, xem [Kiểm thử tích hợp](#kiểm-thử-tích-hợp).
 
 Cấu trúc test đặt cạnh code, đúng package của `main`:
 
@@ -171,8 +173,32 @@ backend/src/test/java/com/seapp/
 AI service dùng `pytest`:
 
 ```bash
-cd ai && python -m pytest     # tests/test_scholar.py
+cd ai && python -m pytest     # 13 test (contract OpenAPI, clarification, analysis, scholar)
 ```
+
+Frontend dùng `vitest`:
+
+```bash
+cd frontend && npm test       # unit test của mapper và nhận diện ý định
+```
+
+### Kiểm thử tích hợp
+
+Luồng đầy đủ (dự án → làm rõ → bài báo → phân tích → gap → duyệt → chọn hướng) đã được chạy trên PostgreSQL thật qua backend và frontend data layer:
+
+```bash
+docker run -d --name seapp-it-pg -e POSTGRES_DB=seapp_it -e POSTGRES_USER=seapp -e POSTGRES_PASSWORD=seapp_it_pw -p 55432:5432 pgvector/pgvector:pg16
+# chạy AI service (CLARIFICATION_OFFLINE=true, CLARIFICATION_SERVICE_KEY=...) và backend trỏ tới DB trên, rồi:
+cd frontend
+SEAPP_API=http://localhost:8081/api npx vitest run tests/api.integration.test.ts
+SEAPP_STUB_ENGINE=1 SEAPP_API=http://localhost:8081/api npx vitest run tests/api.integration.test.ts   # khi M4/M5 được thay bằng stub
+```
+
+Các bước dùng LLM (phân tích bài báo, sinh gap) cần `ANTHROPIC_API_KEY`; không có khóa thì backend trả 502/503 có mã lỗi rõ ràng thay vì tạo kết quả giả.
+
+## Xem thử giao diện với dữ liệu mẫu
+
+Không cần backend, AI service hay đăng nhập: mở `http://localhost:5173/demo` (hoặc thêm `?demo=1` vào bất kỳ địa chỉ nào). Giao diện chạy trên dữ liệu bịa sẵn trong bộ nhớ (5 dự án ở các bước khác nhau, một dự án đầy đủ bài báo, ma trận, gap, hướng nghiên cứu), thao tác chọn, đánh dấu, sửa hồ sơ đều hoạt động cho tới khi tải lại trang và không lưu ở đâu cả. Nút **Exit** cạnh logo (hoặc `?demo=0`) quay về dữ liệu thật. Câu trả lời của trợ lý trong chế độ này là câu có sẵn, ghi rõ "Sample mode".
 
 ## Cấu hình
 
@@ -198,7 +224,7 @@ SEApp/
 │   │   ├── config/              # SecurityConfig, SeAppProperties
 │   │   └── security/            # JwtService, JwtAuthFilter, CurrentUser
 │   ├── src/main/resources/
-│   │   ├── application.yml
+│   │   ├── application.properties
 │   │   └── db/migration/        # Flyway migrations
 │   ├── src/test/
 │   └── Dockerfile

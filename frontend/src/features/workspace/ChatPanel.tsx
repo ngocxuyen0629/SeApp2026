@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type CSSProperties, type FormEvent } from 
 import clsx from 'clsx'
 import { ArrowUp, Sparkles } from 'lucide-react'
 import { useProject } from '@/store/project'
+import { ClarifyAgent, isClarifying } from './ClarifyAgent'
 
 function Avatar() {
   return (
@@ -11,7 +12,7 @@ function Avatar() {
   )
 }
 
-export function ChatPanel({ title, onSend }: { title: string; onSend: (text: string) => void }) {
+function Conversation({ onSend }: { onSend: (text: string) => void }) {
   const { bundle, thinking } = useProject()
   const messages = bundle?.messages ?? []
   const [draft, setDraft] = useState('')
@@ -25,9 +26,21 @@ export function ChatPanel({ title, onSend }: { title: string; onSend: (text: str
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <h1 className="truncate px-5 pb-3 pt-1 font-sans text-sm font-medium tracking-normal text-white/70 max-lg:hidden">{title}</h1>
 
       <div className="scroll-dark min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-4 lg:px-6" aria-live="polite">
+        {messages.length === 0 && !thinking && (
+          <div className="mx-auto mt-10 flex max-w-sm flex-col items-center text-center">
+            <Avatar />
+            <p className="mt-3 font-display text-2xl text-white">Let’s sharpen your idea</p>
+            <p className="mt-1.5 text-sm text-white/60">
+              I will ask a few short questions so I can find the right papers. You can answer “I don’t know yet” to any of them.
+            </p>
+            <button type="button" onClick={() => send(bundle?.project.originalIdea ?? '')} disabled={!bundle?.project.originalIdea}
+              className="btn-aurora mt-5 inline-flex h-11 items-center rounded-full px-6 text-sm font-semibold text-night disabled:opacity-40">
+              Start with my idea
+            </button>
+          </div>
+        )}
         {messages.map((m) => (
           <div key={m.id} className={clsx('msg-in flex', m.role === 'user' && 'justify-end')}>
             {m.role === 'agent' && <Avatar />}
@@ -67,7 +80,7 @@ export function ChatPanel({ title, onSend }: { title: string; onSend: (text: str
             <label htmlFor="msg" className="sr-only">Message</label>
             <textarea id="msg" rows={1} value={draft} onChange={(e) => setDraft(e.target.value)}
               onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(draft) } }}
-              placeholder="Reply, or ask: find papers, show gaps, suggest directions…"
+              placeholder="Reply, or ask for papers, gaps…"
               className="max-h-32 min-h-10 flex-1 resize-none bg-transparent px-3 py-2 text-sm text-white outline-none placeholder:text-white/35" />
             <button type="submit" aria-label="Send" disabled={!draft.trim() || thinking}
               className="btn-aurora inline-flex size-10 shrink-0 items-center justify-center rounded-full text-night disabled:opacity-30">
@@ -78,4 +91,13 @@ export function ChatPanel({ title, onSend }: { title: string; onSend: (text: str
       </form>
     </div>
   )
+}
+
+/**
+ * While the idea is still being clarified the left side is the structured question-and-answer view; afterwards it
+ * is the open conversation for commands such as "find papers".
+ */
+export function ChatPanel({ onSend }: { onSend: (text: string) => void }) {
+  const { bundle } = useProject()
+  return bundle && isClarifying(bundle) ? <ClarifyAgent onSend={onSend} /> : <Conversation onSend={onSend} />
 }

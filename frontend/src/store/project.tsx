@@ -1,10 +1,13 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useReducer, useRef, type ReactNode } from 'react'
-import { askAgent, getProject, patchPaper, saveMessages, type ResultsTab } from '@/api/client'
+import { askAgent, getProject, patchPaper, reviewGap as reviewGapApi, selectDirection, type ResultsTab } from '@/api/client'
+import type { GAP_VERDICT } from '@/api/mappers'
 import type { ChatMessage, Direction, Paper, ProjectBundle } from '@/types'
 
 type Action =
   | { type: 'loading' }
   | { type: 'loaded'; bundle: ProjectBundle | null }
+  /** Fresh server data, but the conversation on screen stays (it already includes the newest turn). */
+  | { type: 'refreshed'; bundle: ProjectBundle | null }
   | { type: 'paper'; id: string; patch: Partial<Pick<Paper, 'selection' | 'readStatus'>> }
   | { type: 'direction'; id: string; selection: Direction['selection'] }
   | { type: 'message'; message: ChatMessage }
@@ -21,6 +24,10 @@ function reducer(state: State, a: Action): State {
   if (a.type === 'loaded') return { status: a.bundle ? 'ready' : 'missing', bundle: a.bundle, thinking: false }
   if (a.type === 'thinking') return { ...state, thinking: a.value }
   const b = state.bundle
+  if (a.type === 'refreshed') {
+    if (!a.bundle) return state
+    return { ...state, status: 'ready', bundle: { ...a.bundle, messages: b?.messages ?? a.bundle.messages } }
+  }
   if (!b) return state
   switch (a.type) {
     case 'paper':
@@ -38,6 +45,10 @@ interface ProjectApi {
   thinking: boolean
   updatePaper: (id: string, patch: Partial<Pick<Paper, 'selection' | 'readStatus'>>) => void
   setDirection: (id: string, selection: Direction['selection']) => void
+  /** Re-reads the project from the server, keeping the conversation on screen. Call after any change made outside the store. */
+  refresh: () => Promise<void>
+  /** Records the user's verdict on a gap and refreshes the project (stage progress changes with it). */
+  reviewGap: (id: string, verdict: keyof typeof GAP_VERDICT) => Promise<void>
   /** Adds the user's message, waits for the agent, and says which results tab the answer belongs to. */
   sendMessage: (text: string) => Promise<ResultsTab | undefined>
 }
@@ -57,15 +68,32 @@ export function ProjectProvider({ projectId, children }: { projectId: string; ch
   }, [projectId])
   const { status } = state
 
+  const refresh = useCallback(async () => {
+    try { dispatch({ type: 'refreshed', bundle: await getProject(projectId) }) } catch { /* keep what is on screen */ }
+  }, [projectId])
+
   const updatePaper = useCallback<ProjectApi['updatePaper']>((id, patch) => {
     const before = bundleRef.current?.papers.find((p) => p.id === id)
     dispatch({ type: 'paper', id, patch })
-    // Optimistic: roll back if the server rejects the change.
-    patchPaper(projectId, id, patch).catch(() => {
+    // Optimistic: roll back if the server rejects the change. Selecting a paper can complete a journey stage.
+    patchPaper(projectId, id, patch).then(refresh, () => {
       if (before) dispatch({ type: 'paper', id, patch: { selection: before.selection, readStatus: before.readStatus } })
     })
-  }, [projectId])
-  const setDirection = useCallback<ProjectApi['setDirection']>((id, selection) => dispatch({ type: 'direction', id, selection }), [])
+  }, [projectId, refresh])
+
+  const setDirection = useCallback<ProjectApi['setDirection']>((id, selection) => {
+    const before = bundleRef.current?.directions.find((d) => d.id === id)
+    dispatch({ type: 'direction', id, selection })
+    // Choosing one direction un-chooses another on the server, so take the server's view afterwards.
+    selectDirection(projectId, id, selection).then(refresh, () => {
+      if (before) dispatch({ type: 'direction', id, selection: before.selection })
+    })
+  }, [projectId, refresh])
+
+  const reviewGap = useCallback<ProjectApi['reviewGap']>(async (id, verdict) => {
+    await reviewGapApi(projectId, id, verdict)
+    await refresh()
+  }, [projectId, refresh])
 
   const sendMessage = useCallback<ProjectApi['sendMessage']>(async (text) => {
     const b = bundleRef.current
@@ -73,17 +101,19 @@ export function ProjectProvider({ projectId, children }: { projectId: string; ch
     const user: ChatMessage = { id: `u${Date.now()}`, role: 'user', text }
     dispatch({ type: 'message', message: user })
     dispatch({ type: 'thinking', value: true })
-    const reply = await askAgent(b, text)
-    dispatch({ type: 'message', message: reply.message })
-    dispatch({ type: 'thinking', value: false })
-    saveMessages(projectId, [...b.messages, user, reply.message])
-    if (reply.reload) dispatch({ type: 'loaded', bundle: await getProject(projectId) })
-    return reply.tab
-  }, [projectId])
+    try {
+      const reply = await askAgent(b, text)
+      dispatch({ type: 'message', message: reply.message })
+      if (reply.reload) await refresh()
+      return reply.tab
+    } finally {
+      dispatch({ type: 'thinking', value: false })
+    }
+  }, [refresh])
 
   const api = useMemo<ProjectApi>(
-    () => ({ status, bundle: state.bundle, thinking: state.thinking, updatePaper, setDirection, sendMessage }),
-    [status, state.bundle, state.thinking, updatePaper, setDirection, sendMessage],
+    () => ({ status, bundle: state.bundle, thinking: state.thinking, refresh, updatePaper, setDirection, reviewGap, sendMessage }),
+    [status, state.bundle, state.thinking, refresh, updatePaper, setDirection, reviewGap, sendMessage],
   )
   return <Ctx.Provider value={api}>{children}</Ctx.Provider>
 }

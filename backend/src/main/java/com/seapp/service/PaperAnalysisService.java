@@ -23,6 +23,7 @@ import com.seapp.enums.AnalysisScope;
 import com.seapp.enums.EvidenceOrigin;
 import com.seapp.enums.EvidenceType;
 import com.seapp.enums.ExtractionStatus;
+import com.seapp.enums.JourneyStage;
 import com.seapp.exception.AiServiceException;
 import com.seapp.exception.ResourceNotFoundException;
 import com.seapp.repository.EvidenceRepository;
@@ -49,6 +50,7 @@ public class PaperAnalysisService {
     private final AiServiceClient aiClient;
     private final PaperMapper mapper;
     private final TransactionTemplate tx;
+    private final WorkflowEngineService workflow;
 
     /**
      * Runs the AI extraction for a paper in the project and stores it as a new analysis version.
@@ -140,6 +142,7 @@ public class PaperAnalysisService {
         analysis.setMatrixData(mapper.toJson(matrix));
         analysis = analysisRepository.save(analysis);
 
+        workflow.autoAdvanceIfEligible(projectId, JourneyStage.PAPER_ANALYSIS);
         return mapper.toDto(analysis, evidence);
     }
 

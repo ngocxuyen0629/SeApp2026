@@ -371,6 +371,9 @@ export const projectSummaries: ProjectSummary[] = [
 
 export const demoBundle: ProjectBundle = {
   project: projectSummaries[0],
+  profileMeta: null,
+  clarification: null,
+  journey: null,
   profile: [
     { key: 'topic', label: 'Topic', hint: 'The general subject area.', value: 'AI assistance in programming education', status: 'confirmed', source: 'user' },
     { key: 'domain', label: 'Domain', hint: 'The research field this belongs to.', value: 'Computing education', status: 'inferred', source: 'ai' },
