@@ -1,6 +1,6 @@
 # Clarification (M2)
 
-Module M2 của SEApp: hỏi đáp làm rõ ý tưởng và tạo Problem Profile có phiên bản. Module chạy **trong cùng service AI** (`ai/app/clarification`) tại cổng **8000**, dùng Gemini và lưu phiên bằng SQLite.
+Module M2 của SEApp: hỏi đáp làm rõ ý tưởng và tạo Problem Profile có phiên bản. Module chạy **trong cùng service AI** (`ai/app/clarification`) tại cổng **8000**, dùng LLM gateway OpenAI-compatible và lưu phiên bằng SQLite.
 
 ## Chạy local
 
@@ -12,7 +12,7 @@ pip install -r requirements.txt
 python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
-Điền `CLARIFICATION_SERVICE_KEY`, `GEMINI_API_KEY`, `GEMINI_MODEL` trong `.env` ở root repo (hoặc `ai/.env`). Biến môi trường ưu tiên hơn file; không commit khóa thật. `CLARIFICATION_OFFLINE=true` chỉ xử lý dữ liệu thử `field=value`.
+Điền `CLARIFICATION_SERVICE_KEY`, `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL` trong `.env` ở root repo (hoặc `ai/.env`). Biến môi trường ưu tiên hơn file; không commit khóa thật. `CLARIFICATION_OFFLINE=true` chỉ xử lý dữ liệu thử `field=value`.
 
 - Swagger: <http://localhost:8000/docs>.
 - Schema: <http://localhost:8000/openapi.json>.
@@ -28,7 +28,7 @@ API yêu cầu `X-Service-Key`; backend Java cần kiểm tra quyền project tr
 
 ## Docker
 
-Từ root repo, điền các biến clarification/Gemini trong `.env` root rồi chạy:
+Từ root repo, điền các biến clarification/LLM trong `.env` root rồi chạy:
 
 ```powershell
 docker compose up --build -d ai

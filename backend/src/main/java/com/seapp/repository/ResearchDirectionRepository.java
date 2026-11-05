@@ -14,6 +14,8 @@ public interface ResearchDirectionRepository extends JpaRepository<ResearchDirec
     List<ResearchDirection> findByGapIdIn(java.util.Collection<UUID> gapIds);
     java.util.Optional<ResearchDirection> findByIdAndProjectId(UUID id, UUID projectId);
 
+    List<ResearchDirection> findByGapId(UUID gapId);
+
     int countByProjectId(UUID projectId);
 
     boolean existsByProjectIdAndSelectionStatus(UUID projectId, DirectionStatus selectionStatus);

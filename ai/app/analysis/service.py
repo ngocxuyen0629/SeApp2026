@@ -3,10 +3,11 @@ import asyncio
 import json
 import re
 
-from anthropic import APIError, AsyncAnthropic
 from fastapi import HTTPException
+from langchain_core.messages import HumanMessage, SystemMessage
 
 from ..core.config import settings
+from ..core.llm.factory import create_chat_model
 from .fulltext import fetch_full_text
 from .prompts import MERGE_PROMPT, SYSTEM_PROMPT
 from .schemas import FIELDS, AnalyzeRequest, AnalyzeResponse, FieldResult
@@ -99,38 +100,28 @@ def _clean(raw: dict, source: str) -> AnalyzeResponse:
     return AnalyzeResponse(fields=fields, confidence=_clamp(raw.get("confidence")) or 0.0)
 
 
-_client: AsyncAnthropic | None = None
-
-
-def _get_client() -> AsyncAnthropic:
-    global _client
-    if _client is None:
-        if not settings.anthropic_api_key:
-            raise HTTPException(503, "ANTHROPIC_API_KEY chưa được cấu hình")
-        _client = AsyncAnthropic(api_key=settings.anthropic_api_key, timeout=settings.llm_timeout_seconds)
-    return _client
-
-
 async def _call_tool(system: str, prompt: str) -> dict:
+    tool = {
+        "type": "function",
+        "function": {
+            "name": "record_analysis",
+            "description": "Record the structured extraction of the paper.",
+            "parameters": _tool_schema(),
+        },
+    }
     try:
-        msg = await _get_client().messages.create(
-            model=settings.llm_model,
-            max_tokens=settings.llm_max_tokens,
-            system=system,
-            tools=[{
-                "name": "record_analysis",
-                "description": "Record the structured extraction of the paper.",
-                "input_schema": _tool_schema(),
-            }],
-            tool_choice={"type": "tool", "name": "record_analysis"},
-            messages=[{"role": "user", "content": prompt}],
+        model = create_chat_model(max_tokens=settings.llm_max_tokens).bind_tools(
+            [tool],
+            tool_choice={"type": "function", "function": {"name": "record_analysis"}},
         )
-    except APIError as e:
-        raise HTTPException(502, f"LLM provider error: {e}") from e
-    block = next((b for b in msg.content if b.type == "tool_use"), None)
-    if block is None:
+        message = await model.ainvoke([SystemMessage(content=system), HumanMessage(content=prompt)])
+    except ValueError as error:
+        raise HTTPException(503, str(error)) from error
+    except Exception as error:
+        raise HTTPException(502, f"LLM gateway error: {error}") from error
+    if not message.tool_calls:
         raise HTTPException(502, "LLM không trả về kết quả có cấu trúc")
-    return block.input
+    return message.tool_calls[0]["args"]
 
 
 async def _extract_chunked(header: str, chunks: list[str]) -> dict:

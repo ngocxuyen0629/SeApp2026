@@ -1,10 +1,10 @@
-"""M5 structured Anthropic nodes. Every node uses one bounded forced-tool call."""
+"""M5 structured gateway nodes. Every node uses one bounded forced-tool call."""
 import asyncio
 import json
 import time
 from typing import TYPE_CHECKING
 
-from anthropic import AsyncAnthropic
+from ..core.llm.factory import create_chat_model
 from ..core.config import settings
 from .runtime import ProviderFailure, provider_call
 from .schemas import (Candidate, CandidateGeneration, ComparisonOutput, ComparisonResult, BriefAnnotationsOutput)
@@ -44,9 +44,9 @@ class NodeFailure(Exception):
 
 
 def _get_client():
-    if not settings.anthropic_api_key:
-        raise NodeFailure("AI_SERVICE_ERROR")
-    return AsyncAnthropic(api_key=settings.anthropic_api_key, timeout=settings.m5_llm_timeout_seconds, max_retries=0)
+    return create_chat_model(model=settings.m5_llm_model or settings.llm_model,
+                             timeout=settings.m5_llm_timeout_seconds,
+                             max_tokens=settings.m5_llm_max_tokens)
 
 
 async def _call_tool(node: str, schema, state: "GapWorkflowState", previous: dict):
@@ -68,21 +68,21 @@ async def _call_tool(node: str, schema, state: "GapWorkflowState", previous: dic
     payload = {"snapshot": snapshot, **previous}
     try:
         message = await provider_call(runtime, state["deadline"], node, dict(
-            model=runtime["model"], max_tokens=settings.m5_llm_max_tokens,
-            system=SYSTEM_PROMPT + "\n" + NODE_INSTRUCTIONS[node],
-            tools=[{"name": node, "description": NODE_INSTRUCTIONS[node], "input_schema": schema.model_json_schema(by_alias=True)}],
-            tool_choice={"type": "tool", "name": node},
-            messages=[{"role": "user", "content": json.dumps(payload, ensure_ascii=False)}]))
+            tools=[{"type": "function", "function": {"name": node, "description": NODE_INSTRUCTIONS[node],
+                    "parameters": schema.model_json_schema(by_alias=True)}}],
+            tool_choice=node,
+            messages=[{"role": "system", "content": SYSTEM_PROMPT + "\n" + NODE_INSTRUCTIONS[node]},
+                      {"role": "user", "content": json.dumps(payload, ensure_ascii=False)}]))
     except TimeoutError as exc:
         raise NodeFailure("GAP_AI_TIMEOUT") from exc
     except ProviderFailure as exc:
         raise NodeFailure(exc.error_code) from exc
-    if message.stop_reason == "max_tokens":
+    if message.response_metadata.get("finish_reason") == "length":
         raise NodeFailure("GAP_AI_INVALID_OUTPUT")
-    blocks = [b for b in message.content if b.type == "tool_use" and b.name == node]
-    if len(blocks) != 1 or not isinstance(blocks[0].input, dict):
+    blocks = [b for b in message.tool_calls if b["name"] == node]
+    if len(blocks) != 1 or not isinstance(blocks[0]["args"], dict):
         raise NodeFailure("GAP_AI_INVALID_OUTPUT")
-    raw = blocks[0].input
+    raw = blocks[0]["args"]
     validate_source_references(raw, state["request"])
     return raw
 

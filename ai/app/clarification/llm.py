@@ -7,6 +7,9 @@ from collections.abc import Awaitable, Callable
 from typing import Protocol, TypeVar
 from urllib.parse import urlparse
 
+from langchain_core.messages import HumanMessage, SystemMessage
+
+from ..core.llm.factory import create_chat_model
 from .models import Analysis, Composition, LlmContext, QuestionTarget
 
 T = TypeVar("T")
@@ -17,7 +20,7 @@ class PermanentLlmError(ValueError):
 
 
 def generation_schema(model, *, suggestion_count=None, allow_question=True):
-    """Keep array bounds local: nested bounded arrays exceed Gemini's schema compiler."""
+    """Keep array bounds local so the gateway tool schema stays broadly compatible."""
 
     def simplify(value):
         if isinstance(value, dict):
@@ -85,50 +88,30 @@ def validate_composition(
     return value
 
 
-class GeminiLlmClient:
+class GatewayLlmClient:
     def __init__(self, settings, *, _test_base_url=None):
-        from langchain_google_genai import ChatGoogleGenerativeAI
-
-        args = {"base_url": settings.base_url} if settings.base_url else {}
         if _test_base_url:
             if urlparse(_test_base_url).hostname not in {"127.0.0.1", "localhost", "::1"}:
                 raise ValueError("Test endpoint must be loopback")
-            args = {"base_url": _test_base_url, "client_args": {"trust_env": False}}
-        elif settings.base_url and urlparse(settings.base_url).hostname in {
-            "127.0.0.1",
-            "localhost",
-            "::1",
-        }:
-            args["client_args"] = {"trust_env": False}
         self.settings = settings
-        self.model = ChatGoogleGenerativeAI(
+        self.model = create_chat_model(
+            base_url=_test_base_url or settings.base_url,
+            api_key=settings.require_api_key(),
             model=settings.model,
-            google_api_key=settings.require_api_key(),
-            vertexai=False,
-            max_retries=0,
             timeout=settings.timeout_seconds,
-            include_thoughts=False,
-            **args,
-        )
-        # Bind at the chat-model boundary: include_raw's RunnableParallel discards
-        # invocation kwargs, including the token budget and SDK retry override.
-        self.analyzer = self.model.bind(
-            response_mime_type="application/json",
-            response_json_schema=generation_schema(Analysis),
-            max_output_tokens=settings.analyze_output_tokens,
-            http_options={"retry_options": {"attempts": 1}},
-        )
-        self.composer = self.model.bind(
-            response_mime_type="application/json",
-            response_json_schema=generation_schema(Composition),
-            max_output_tokens=settings.compose_output_tokens,
-            http_options={"retry_options": {"attempts": 1}},
+            max_tokens=settings.analyze_output_tokens,
         )
         self.last_usage = {}
         self.last_error_info = {}
 
-    async def _invoke(self, runnable, context, target=None):
-        from langchain_core.messages import HumanMessage, SystemMessage
+    @staticmethod
+    def _structured_tool(name, description, schema):
+        return {
+            "type": "function",
+            "function": {"name": name, "description": description, "parameters": schema},
+        }
+
+    async def _invoke(self, context, target=None):
         from langsmith import tracing_context
 
         self.last_usage = {}
@@ -143,18 +126,24 @@ class GeminiLlmClient:
             raise PermanentLlmError("Mandatory context exceeds 24000 characters")
         prompt_data = json.loads(context.payload)
         if context.phase == "compose":
-            runnable = runnable.bind(
-                response_json_schema=generation_schema(
-                    Composition,
-                    suggestion_count=prompt_data.get("suggestion_count"),
-                    allow_question=target is not None,
-                )
+            output_tokens = self.settings.compose_output_tokens
+            schema = generation_schema(
+                Composition,
+                suggestion_count=prompt_data.get("suggestion_count"),
+                allow_question=target is not None,
             )
+            tool = self._structured_tool("compose_clarification", "Return the next clarification reply.", schema)
+        else:
+            output_tokens = self.settings.analyze_output_tokens
+            tool = self._structured_tool("analyze_clarification", "Analyze the clarification context.", generation_schema(Analysis))
         # The schema is already supplied through response_json_schema. Keep all
         # profile/messages/sources, but don't pay to send the same schema twice.
         prompt_data.pop("schema", None)
         payload = json.dumps(prompt_data, ensure_ascii=False, separators=(",", ":")) + suffix
         try:
+            runnable = self.model.bind(max_tokens=output_tokens).bind_tools(
+                [tool], tool_choice={"type": "function", "function": {"name": tool["function"]["name"]}}
+            )
             with tracing_context(enabled=False):
                 async with asyncio.timeout(self.settings.timeout_seconds):
                     raw = await runnable.ainvoke(
@@ -186,9 +175,9 @@ class GeminiLlmClient:
             self.last_error_info = {"provider_error_type": provider_type, "http_status": status}
             if status in {400, 401, 403, 404, 422}:
                 raise PermanentLlmError(
-                    f"Gemini rejected request (HTTP {status}); check key/model/config"
+                    f"LLM gateway rejected request (HTTP {status}); check key/model/config"
                 ) from None
-            transient = ConnectionError(f"Gemini transport failed ({status or provider_type})")
+            transient = ConnectionError(f"LLM gateway transport failed ({status or provider_type})")
             retry_after = response.headers.get("retry-after") if response is not None else None
             if retry_after:
                 try:
@@ -197,24 +186,14 @@ class GeminiLlmClient:
                     raise PermanentLlmError("Invalid Retry-After; retry manually") from None
             raise transient from None
         self.last_usage = dict(raw.usage_metadata or {})
-        finish = str(raw.response_metadata.get("finish_reason", "STOP"))
-        if any(reason in finish for reason in ["SAFETY", "BLOCKLIST", "PROHIBITED", "RECITATION"]):
-            raise PermanentLlmError("Gemini refused this request")
-        if "MAX_TOKENS" in finish:
-            raise ValueError("Gemini output was truncated")
-        content = raw.content
-        if isinstance(content, list):
-            content = "".join(
-                part.get("text", "")
-                for part in content
-                if isinstance(part, dict) and not part.get("thought")
-            )
-        if not content:
-            raise PermanentLlmError("Gemini returned no usable content")
-        try:
-            data = json.loads(content)
-        except (json.JSONDecodeError, TypeError):
-            raise ValueError("Gemini output is not a complete JSON document") from None
+        finish = str(raw.response_metadata.get("finish_reason", "stop")).lower()
+        if finish in {"content_filter", "safety"}:
+            raise PermanentLlmError("LLM gateway refused this request")
+        if finish in {"length", "max_tokens"}:
+            raise ValueError("LLM output was truncated")
+        if not raw.tool_calls:
+            raise ValueError("LLM did not return the required structured tool call")
+        data = raw.tool_calls[0]["args"]
         if context.phase == "analyze":
             return validate_analysis(data, context)
         return validate_composition(
@@ -222,13 +201,13 @@ class GeminiLlmClient:
         )
 
     async def analyze(self, context):
-        return await self._invoke(self.analyzer, context)
+        return await self._invoke(context)
 
     async def compose(self, context, target):
-        return await self._invoke(self.composer, context, target)
+        return await self._invoke(context, target)
 
     async def aclose(self):
-        await self.model.aclose()
+        return None
 
 
 class LlmClient(Protocol):

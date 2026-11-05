@@ -21,19 +21,19 @@ def load_settings(*, offline: bool, env_file: Path | None = Path(".env")) -> Set
     def setting(name):
         return (os.environ.get(name, values.get(name)) or "").strip()
 
-    key = setting("GEMINI_API_KEY")
-    compose = setting("GEMINI_COMPOSE_QUESTIONS").lower() or "false"
+    key = setting("LLM_API_KEY")
+    compose = setting("CLARIFICATION_COMPOSE_QUESTIONS").lower() or "false"
     if compose not in {"true", "false"}:
-        raise ValueError("GEMINI_COMPOSE_QUESTIONS must be true or false")
-    timeout = setting("GEMINI_TIMEOUT_SECONDS") or str(
+        raise ValueError("CLARIFICATION_COMPOSE_QUESTIONS must be true or false")
+    timeout = setting("CLARIFICATION_TIMEOUT_SECONDS") or str(
         Settings.model_fields["timeout_seconds"].default
     )
     if not timeout.isascii() or not timeout.isdecimal() or int(timeout) < 1:
-        raise ValueError("GEMINI_TIMEOUT_SECONDS phải là số nguyên dương")
+        raise ValueError("CLARIFICATION_TIMEOUT_SECONDS phải là số nguyên dương")
     return Settings(
         api_key=SecretStr(key) if key else None,
-        model=setting("GEMINI_MODEL") or Settings.model_fields["model"].default,
-        base_url=setting("GEMINI_BASE_URL") or None,
+        model=setting("LLM_MODEL") or Settings.model_fields["model"].default,
+        base_url=setting("LLM_BASE_URL") or None,
         compose_questions=compose == "true",
         timeout_seconds=int(timeout),
     )
