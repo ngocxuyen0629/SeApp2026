@@ -1,6 +1,5 @@
 package com.seapp.controller;
 
-import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
@@ -16,9 +15,6 @@ import com.seapp.dto.ApiResponse;
 import com.seapp.dto.verification.GapVerificationReportResponse;
 import com.seapp.security.CustomUserDetails;
 import com.seapp.service.GapVerificationService;
-import com.seapp.service.ProjectAccessService;
-import com.seapp.entity.ResearchGap;
-import com.seapp.repository.ResearchGapRepository;
 
 import lombok.RequiredArgsConstructor;
 
@@ -31,8 +27,6 @@ import lombok.RequiredArgsConstructor;
 public class GapVerificationController {
 
     private final GapVerificationService gapVerificationService;
-    private final ProjectAccessService access;
-    private final ResearchGapRepository gapRepository;
 
     public record SelectDirectionRequest(Boolean selected) {
     }
@@ -67,24 +61,4 @@ public class GapVerificationController {
         return ApiResponse.success(Map.of("selection", "SELECTED"));
     }
 
-    /** Minimal read-only gap listing so the M6 flow can pick a gap to verify (M5 owns richer views). */
-    @GetMapping("/api/projects/{projectId}/gaps")
-    public ResponseEntity<ApiResponse<List<GapSummaryDto>>> listGaps(
-            @AuthenticationPrincipal CustomUserDetails user,
-            @PathVariable UUID projectId) {
-        access.requireOwned(user.getId(), projectId);
-        List<GapSummaryDto> gaps = gapRepository.findByProjectIdOrderByCreatedAtDesc(projectId).stream()
-                .map(GapVerificationController::toSummary)
-                .toList();
-        return ApiResponse.success(gaps);
-    }
-
-    private static GapSummaryDto toSummary(ResearchGap g) {
-        return new GapSummaryDto(g.getId(), g.getTitle(), g.getDescription(),
-                g.getGapType().name(), g.getVerificationStatus().name(), g.getUpdatedAt());
-    }
-
-    public record GapSummaryDto(UUID id, String title, String description, String gapType,
-            String verificationStatus, java.time.Instant updatedAt) {
-    }
 }

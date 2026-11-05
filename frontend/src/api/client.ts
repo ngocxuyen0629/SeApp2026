@@ -175,8 +175,8 @@ export async function getProject(id: string): Promise<ProjectBundle | null> {
     journey: journey ? toJourney(journey) : null,
     messages: items.map((m, i) => toChatMessage(m, i === items.length - 1)),
     papers: details.map((d) => toPaper(d, ranks.get(d.paper.id))), analyses, evidence,
-    gaps: gapDtos.map((g) => toGap(g, evidence)),
-    directions: directionDtos.map((d, i) => toDirection(d, i + 1)),
+    gaps: gapDtos.map((g) => verifiedGaps.get(id)?.find((v) => v.id === g.id) ?? toGap(g, evidence)),
+    directions: directionDtos.map((d, i) => verifiedDirections.get(id)?.find((v) => v.id === d.id) ?? toDirection(d, i + 1)),
     history: (historyPage?.content ?? []).map(toHistory),
     searchScope: { sources: [], queries: [], ranAt: summary.updatedAt, totalRetrieved: details.length },
   }
@@ -440,7 +440,7 @@ export async function deleteProject(projectId: string): Promise<void> {
 // Reachable through the chat: "gap" lists recorded gaps, "verify" checks one against
 // counter-evidence and drafts directions. Results survive reload within the session.
 
-interface GapSummaryDto { id: string; title: string; description: string; gapType: string; verificationStatus: string; updatedAt: string }
+interface GapSummaryDto { id: string; title: string; description: string; gapType: string; verificationStatus: string; createdAt: string }
 interface AssessmentDto { value: number; rationale: string }
 interface ReportPaperDto { provider: string; externalId: string | null; title: string; year: number | null; venue: string | null; doi: string | null; url: string | null; stance: string; claim: string; quote: string | null; confidence: number | null; evidenceId: string | null }
 interface DirectionReportDto { id: string; title: string; researchQuestion: string; rationale: string; method: string; resources: string[]; contribution: string; uncertainties: string[]; novelty: number | null; noveltyRationale: string; feasibility: number | null; feasibilityRationale: string; impact: number | null; impactRationale: string; selection: string }
@@ -466,7 +466,7 @@ function toGapListItem(g: GapSummaryDto): Gap {
     id: g.id, title: g.title, description: g.description, type: GAP_TYPE[g.gapType] ?? 'Extension',
     status: GAP_STATUS[g.verificationStatus] ?? 'candidate', reasoning: '', links: [], relatedPaperIds: [],
     checks: [], counterSearches: [], knownLimitations: [], questions: [],
-    iterations: { used: 0, max: 1 }, updatedAt: g.updatedAt,
+    iterations: { used: 0, max: 1 }, updatedAt: g.createdAt,
   }
 }
 
