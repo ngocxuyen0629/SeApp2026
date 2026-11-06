@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState, type CSSProperties, type FormEvent } from 'react'
 import clsx from 'clsx'
-import { ArrowUp, Sparkles } from 'lucide-react'
+import { Send, Sparkles } from 'lucide-react'
 import { useProject } from '@/store/project'
 import { ClarifyAgent, isClarifying } from './ClarifyAgent'
+import { AgentText } from './AgentText'
 
 function Avatar() {
   return (
@@ -28,6 +29,7 @@ function Conversation({ onSend }: { onSend: (text: string) => void }) {
     <div className="flex h-full min-h-0 flex-col">
 
       <div className="scroll-dark min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-4 lg:px-6" aria-live="polite">
+      <div className="mx-auto w-full max-w-3xl space-y-6">
         {messages.length === 0 && !thinking && (
           <div className="mx-auto mt-10 flex max-w-sm flex-col items-center text-center">
             <Avatar />
@@ -42,12 +44,11 @@ function Conversation({ onSend }: { onSend: (text: string) => void }) {
           </div>
         )}
         {messages.map((m) => (
-          <div key={m.id} className={clsx('msg-in flex', m.role === 'user' && 'justify-end')}>
+          <div key={m.id} className={clsx('agent-turn flex', m.role === 'user' && 'justify-end')}>
             {m.role === 'agent' && <Avatar />}
-            <div className={clsx('max-w-[85%] rounded-2xl px-4 py-2.5 text-sm leading-relaxed',
-              m.role === 'user' ? 'line-aurora rounded-br-md font-medium text-night' : 'glass rounded-tl-md text-white/90')}>
-              {m.text}
-              {m.explain && <p className="mt-1.5 text-xs text-white/50">{m.explain}</p>}
+            <div className={m.role === 'user' ? 'line-aurora max-w-[85%] whitespace-pre-wrap rounded-2xl rounded-br-md px-4 py-2.5 text-sm font-medium leading-relaxed text-night' : 'min-w-0 flex-1 py-1 text-base text-white/90'}>
+              {m.role === 'agent' ? <AgentText text={m.text} /> : m.text}
+              {m.explain && <div className="mt-3 text-sm text-white/75"><AgentText text={m.explain} /></div>}
             </div>
           </div>
         ))}
@@ -73,18 +74,19 @@ function Conversation({ onSend }: { onSend: (text: string) => void }) {
         )}
         <div ref={end} />
       </div>
+      </div>
 
-      <form onSubmit={submit} className="shrink-0 p-3 lg:px-5 lg:pb-5">
-        <div className="glow-ring">
-          <div className="flex items-end gap-2 rounded-[1.2rem] bg-night p-1.5">
+      <form onSubmit={submit} className="chat-reading-width shrink-0 pb-3 lg:pb-5">
+        <div className="chat-composer">
+          <div className="flex items-end gap-2 p-1.5">
             <label htmlFor="msg" className="sr-only">Message</label>
             <textarea id="msg" rows={1} value={draft} onChange={(e) => setDraft(e.target.value)}
-              onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(draft) } }}
+              onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(draft) } }}
               placeholder="Reply, or ask for papers, gaps…"
-              className="max-h-32 min-h-10 flex-1 resize-none bg-transparent px-3 py-2 text-sm text-white outline-none placeholder:text-white/35" />
-            <button type="submit" aria-label="Send" disabled={!draft.trim() || thinking}
-              className="btn-aurora inline-flex size-10 shrink-0 items-center justify-center rounded-full text-night disabled:opacity-30">
-              <ArrowUp aria-hidden size={18} strokeWidth={2.5} />
+              className="chat-input" />
+            <button type="submit" aria-label="Send" title="Send" disabled={!draft.trim() || thinking}
+              className="chat-send">
+              <Send aria-hidden size={18} />
             </button>
           </div>
         </div>

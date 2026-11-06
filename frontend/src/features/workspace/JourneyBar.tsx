@@ -1,5 +1,5 @@
-import { useState } from 'react'
-import { Check, Loader2 } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import { Check, ChevronDown, Loader2 } from 'lucide-react'
 import { advanceStage, describeError, type ResultsTab } from '@/api/client'
 import { StageStepper } from '@/components/StageStepper'
 import { stageLabel } from '@/lib/progress'
@@ -30,11 +30,35 @@ export function JourneyBar({ onNavigate }: { onNavigate?: (tab: ResultsTab) => v
   const { bundle, refresh } = useProject()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const progress = useRef<HTMLDetailsElement>(null)
+  const closeProgress = () => {
+    if (!progress.current?.open) return
+    progress.current.open = false
+    progress.current.querySelector('summary')?.focus()
+  }
+  useEffect(() => {
+    const outside = (event: PointerEvent) => {
+      if (progress.current && !progress.current.contains(event.target as Node)) progress.current.open = false
+    }
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && progress.current?.open) {
+        event.preventDefault()
+        closeProgress()
+      }
+    }
+    document.addEventListener('pointerdown', outside)
+    document.addEventListener('keydown', escape)
+    return () => {
+      document.removeEventListener('pointerdown', outside)
+      document.removeEventListener('keydown', escape)
+    }
+  }, [])
   const journey = bundle?.journey
   if (!bundle || !journey) return null
 
   const current = journey.steps.find((s) => s.id === journey.current)
   const canFinish = !!current && current.status === 'in_progress' && current.canComplete
+  const completed = journey.steps.filter((s) => s.status === 'completed').length
 
   const finish = async () => {
     if (!current) return
@@ -51,25 +75,28 @@ export function JourneyBar({ onNavigate }: { onNavigate?: (tab: ResultsTab) => v
   }
 
   return (
-    <section aria-label="Research journey" className="mx-3 mb-2.5 shrink-0 rounded-2xl border border-white/10 bg-white/[0.04] px-3 pb-2 pt-2.5 lg:mx-5">
-      <div className="flex items-start gap-3">
-        <div className="scroll-dark min-w-0 flex-1 overflow-x-auto">
-          <div className="min-w-[30rem]">
-            <StageStepper items={journey.steps.map((s) => ({ id: s.id, label: stageLabel(s.id), status: s.status }))}
-              currentId={journey.current} compact
-              onSelect={onNavigate ? (id) => { const t = STEP_TAB[id]; if (t) onNavigate(t) } : undefined} />
+    <section aria-label="Research journey" className="relative z-20 mx-3 mb-2.5 shrink-0 rounded-lg border border-white/10 bg-white/[0.04] px-3 py-1 lg:mx-5">
+      <div className="flex flex-wrap items-start gap-x-3 gap-y-1">
+        <details ref={progress} className="group min-w-0 flex-1 basis-64">
+          <summary className="flex min-h-8 cursor-pointer list-none flex-wrap items-center gap-x-3 gap-y-1 rounded text-xs [&::-webkit-details-marker]:hidden">
+            <span className="flex min-w-0 items-center gap-2 text-white" aria-live="polite">
+              <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-peach" />
+              {completed === journey.steps.length ? 'Research complete' : current ? `Current: ${stageLabel(current.id)}` : 'Research progress'}
+            </span>
+            <span className="tabular text-white/65" aria-label={`${journey.percent} percent complete`}>{completed}/{journey.steps.length} steps done</span>
+            <span className="ml-auto inline-flex items-center gap-1 whitespace-nowrap text-peach">View progress <ChevronDown aria-hidden size={13} className="transition-transform group-open:rotate-180" /></span>
+          </summary>
+          <div className="scroll-dark absolute right-0 top-full z-30 mt-2 max-h-[60dvh] w-full max-w-3xl overflow-y-auto rounded-xl border border-white/15 bg-night p-4 shadow-xl">
+            <div className="scroll-dark overflow-x-auto" role="region" aria-label="Journey steps" tabIndex={0}>
+              <div className="min-w-[30rem] p-2">
+                <StageStepper items={journey.steps.map((s) => ({ id: s.id, label: stageLabel(s.id), status: s.status }))}
+                  currentId={journey.current} compact
+                  onSelect={onNavigate ? (id) => { const t = STEP_TAB[id]; if (t) { onNavigate(t); closeProgress() } } : undefined} />
+              </div>
+            </div>
+            <p className="mt-2 text-xs text-white/70">{completed === journey.steps.length ? 'All research steps are complete.' : current ? STEP_HINT[current.id] : journey.hint}</p>
           </div>
-        </div>
-        <div className="tabular shrink-0 pt-1 text-right max-sm:hidden" aria-label={`${journey.percent} percent complete`}>
-          <p className="font-display text-xl leading-none text-white">{journey.percent}<span className="text-sm text-white/50">%</span></p>
-          <p className="mt-1 font-mono text-[0.6rem] uppercase tracking-[0.08em] text-white/40">Complete</p>
-        </div>
-      </div>
-
-      <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1.5 border-t border-white/10 pt-1.5 text-xs">
-        <p className="min-w-0 flex-1 text-[0.8rem] text-white/70" aria-live="polite">
-          {error ?? (canFinish ? 'This step looks done. Mark it when you are ready to move on.' : current ? STEP_HINT[current.id] : journey.hint)}
-        </p>
+        </details>
         {canFinish && (
           <button type="button" onClick={finish} disabled={busy}
             className="btn-aurora inline-flex h-8 items-center gap-1.5 rounded-full px-3.5 text-xs font-semibold text-night disabled:opacity-50">
@@ -78,6 +105,7 @@ export function JourneyBar({ onNavigate }: { onNavigate?: (tab: ResultsTab) => v
           </button>
         )}
       </div>
+      {error && <p role="alert" className="mt-1 pb-1 text-xs text-rose-200">{error}</p>}
     </section>
   )
 }

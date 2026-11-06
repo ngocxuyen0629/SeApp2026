@@ -36,6 +36,16 @@ describe('toGap', () => {
   it('separates what the authors said from what the AI inferred', () => {
     expect(toGap(gap(), evidence).links.every((l) => l.claimKind === 'explicit_limitation')).toBe(true)
     expect(toGap(gap({ claimOrigin: 'POTENTIAL_GAP' }), evidence).links.every((l) => l.claimKind === 'system_inference')).toBe(true)
+    expect(toGap(gap({ claimOrigin: 'POTENTIAL_GAP', evidenceLinks: [] }), []).claimOrigin).toBe('system_inference')
+  })
+
+  it('preserves scope, assumptions and refutation criteria from the stored verification brief', () => {
+    const brief = {
+      claim: 'No long-term evidence in this scope', scope: { problem: 'Retention', population: 'First-year students' },
+      assumptions: [{ id: 'a1', statement: 'Short-term gains might persist' }],
+      refutationCriteria: [{ questionId: 'q1', observation: 'A long-term controlled study exists', effect: 'REFUTE', scopeMatch: 'Same population' }],
+    }
+    expect(toGap(gap({ verificationBrief: brief }), evidence).verificationBrief).toEqual(brief)
   })
 
   it('lists each related paper once', () => {

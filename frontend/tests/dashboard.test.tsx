@@ -27,7 +27,7 @@ function renderHome(projects: ProjectSummary[] | null, refresh = vi.fn(), query 
   render(
     <MemoryRouter initialEntries={['/projects']}>
       <Routes>
-        <Route element={<Outlet context={{ projects, refresh, query, setProjectNav: vi.fn() }} />}>
+        <Route element={<Outlet context={{ projects, refresh, query, setProjectTitle: vi.fn() }} />}>
           <Route path="projects" element={<HomePage />} />
           <Route path="projects/:id" element={<p>Project page</p>} />
         </Route>
@@ -199,6 +199,7 @@ describe('HomePage: search, sort, layout and what is waiting', () => {
 
   it('switches to a list with one row per project', async () => {
     renderHome(projects)
+    expect(screen.queryByRole('button', { name: /New research idea/ })).toBeNull()
     expect(screen.getByRole('button', { name: 'Grid layout' })).toHaveAttribute('aria-pressed', 'true')
     await userEvent.click(screen.getByRole('button', { name: 'List layout' }))
     expect(screen.getByRole('button', { name: 'List layout' })).toHaveAttribute('aria-pressed', 'true')

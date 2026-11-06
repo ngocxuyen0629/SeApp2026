@@ -1,12 +1,12 @@
 import { useState } from 'react'
 import clsx from 'clsx'
-import { Quote, X } from 'lucide-react'
-import { verifyEvidence } from '@/api/client'
+import { ArrowRight, Quote, X } from 'lucide-react'
+import { describeError, verifyEvidence } from '@/api/client'
 import { VerificationBadge } from '@/components/badges'
 import { FIELDS, authorsShort } from '@/lib/labels'
 import { useProject } from '@/store/project'
 import type { Evidence, MatrixFieldKey, Paper } from '@/types'
-import { AskButton, RankBadge, SECTION, Stat, StatRow, Toolbar, byRank } from './shared'
+import { AskButton, RankBadge, SECTION, Toolbar, byRank } from './shared'
 
 interface Picked { paperId: string; field: MatrixFieldKey }
 
@@ -14,44 +14,88 @@ interface Picked { paperId: string; field: MatrixFieldKey }
  * The comparison table. A cell that came with a quote is a button; picking it opens the quote, where it came from and
  * the user's own check of it, beside the table when there is room and under it otherwise.
  */
-export function MatrixPanel({ wide, onAsk }: { wide: boolean; onAsk: (text: string) => void }) {
-  const { bundle, thinking } = useProject()
+export function MatrixPanel({ wide, onAsk, onNext }: { wide: boolean; onAsk: (text: string) => void; onNext?: () => void }) {
+  const { bundle, thinking, refresh } = useProject()
   const b = bundle!
   const [picked, setPicked] = useState<Picked | null>(null)
+  const [query, setQuery] = useState('')
+  const [filter, setFilter] = useState('all')
+  const [columns, setColumns] = useState<MatrixFieldKey[]>(FIELDS.map((f) => f.key))
+  const fields = FIELDS.filter((f) => columns.includes(f.key))
   const quotes = new Map(b.evidence.map((e) => [e.id, e]))
-  const rows = b.analyses.map((a) => ({ a, paper: b.papers.find((p) => p.id === a.paperId)! })).filter((r) => r.paper)
+  const allRows = b.analyses.map((a) => ({ a, paper: b.papers.find((p) => p.id === a.paperId)! })).filter((r) => r.paper)
     .sort((x, y) => byRank(x.paper, y.paper))
+  const rows = allRows.filter(({ paper, a }) =>
+    `${paper.title} ${paper.authors.join(' ')} ${paper.year}`.toLowerCase().includes(query.trim().toLowerCase())
+    && (filter !== 'selected' || paper.selection === 'selected')
+    && (filter !== 'missing' || FIELDS.some((f) => !a.cells[f.key]?.value)))
+  const pending = b.papers.filter((p) => p.selection === 'selected' && !b.analyses.some((a) => a.paperId === p.id)).length
 
-  const cells = rows.flatMap((r) => FIELDS.map((f) => r.a.cells[f.key]))
+  const cells = allRows.flatMap((r) => FIELDS.map((f) => r.a.cells[f.key]))
   const reported = cells.filter((c) => c?.value).length
   const checked = b.evidence.filter((e) => e.verification === 'verified').length
 
-  const current = picked ? rows.find((r) => r.a.paperId === picked.paperId) : undefined
+  const current = picked && columns.includes(picked.field) ? rows.find((r) => r.a.paperId === picked.paperId) : undefined
   const evidence = current && picked ? quotes.get(current.a.cells[picked.field]?.evidenceId ?? '') : undefined
-  const panel = current && picked && evidence
-    ? <EvidencePanel evidence={evidence} paper={current.paper} field={picked.field} onClose={() => setPicked(null)} />
+  const panel = current && picked
+    ? <EvidencePanel key={`${current.paper.id}-${picked.field}`} evidence={evidence} value={current.a.cells[picked.field]?.value ?? ''} paper={current.paper} field={picked.field} onClose={() => setPicked(null)} />
     : null
 
   return (
     <>
-      <StatRow>
-        <Stat label="Papers compared" value={rows.length} />
-        <Stat label="Fields reported" value={cells.length ? `${Math.round((reported / cells.length) * 100)}%` : '0%'} hint={`${reported} of ${cells.length} cells`} tone="brand" />
-        <Stat label="Quotes checked" value={`${checked}/${b.evidence.length}`} hint="By you" />
-        <Stat label="Not reported" value={cells.length - reported} hint="Left empty on purpose" />
-      </StatRow>
+      <header className="mb-4">
+        <p className={SECTION}>M4 · Paper understanding</p>
+        <h2 className="mt-1 font-display text-2xl text-ink">Research synthesis matrix</h2>
+        <p className="mt-1 text-sm text-ink-soft">Compare what the papers report, then inspect the evidence behind each finding.</p>
+      </header>
+      {b.loadErrors?.matrix && <div role="alert" className="mb-3 rounded-xl border border-bad/30 bg-bad-bg p-3 text-sm text-bad">Matrix ranking could not be loaded. Available paper analyses are still shown. <button type="button" onClick={() => void refresh()} className="font-semibold underline">Retry loading matrix</button></div>}
+      <div aria-label="Comparison summary" className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-ink-soft">
+        <span>{allRows.length} papers compared</span><span>{cells.length ? Math.round((reported / cells.length) * 100) : 0}% fields reported</span>
+        <span>{checked}/{b.evidence.length} quotes checked</span>
+        <details className="relative">
+          <summary className="cursor-pointer rounded font-medium text-brand">Missing fields details</summary>
+          <p className="mt-1">{reported} of {cells.length} cells reported · {cells.length - reported} not reported. Empty cells mean the paper does not say.</p>
+        </details>
+      </div>
       <Toolbar action={<AskButton busy={thinking} onClick={() => onAsk('Compare methods')}>Compare included papers</AskButton>}>
         <p className="text-sm text-ink-soft">Empty cells mean the paper does not say. Pick a value to see the quote behind it.</p>
       </Toolbar>
+      {pending > 0 && <p className="mb-3 rounded-xl border border-line bg-sunken px-3 py-2 text-sm text-ink-soft">{pending} included {pending === 1 ? 'paper has' : 'papers have'} not been analysed yet. Use “Compare included papers” to analyse them.</p>}
+      {thinking && <p role="status" className="mb-3 text-sm text-brand">The AI is working. Results will update when it finishes; details appear in the chat.</p>}
+      <div className="mb-3 flex flex-wrap items-end gap-3">
+        <label className="min-w-0 flex-1 text-xs font-medium text-ink-soft">Search compared papers
+          <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Title, author or year"
+            className="mt-1 h-9 w-full min-w-40 rounded-lg border border-line-strong bg-surface px-3 text-sm outline-none focus:border-brand" />
+        </label>
+        <label className="text-xs font-medium text-ink-soft">Paper filter
+          <select value={filter} onChange={(e) => setFilter(e.target.value)} className="mt-1 block h-9 rounded-lg border border-line-strong bg-surface px-2 text-sm outline-none focus:border-brand">
+            <option value="all">All compared papers</option><option value="selected">Included papers</option><option value="missing">Missing reported fields</option>
+          </select>
+        </label>
+      </div>
+      <details className="mb-3 rounded-xl border border-line bg-surface px-3 py-2">
+        <summary className="cursor-pointer text-sm font-medium text-ink-soft">Visible columns · {fields.length}/{FIELDS.length}</summary>
+        <fieldset className="mt-3 flex flex-wrap gap-x-4 gap-y-2">
+          <legend className="sr-only">Matrix columns</legend>
+          {FIELDS.map((f) => <label key={f.key} className="flex items-center gap-2 text-xs text-ink-soft">
+            <input type="checkbox" checked={columns.includes(f.key)} disabled={columns.length === 1 && columns.includes(f.key)}
+              onChange={() => setColumns((v) => v.includes(f.key) ? v.filter((k) => k !== f.key) : [...v, f.key])} className="accent-brand" />{f.label}
+          </label>)}
+        </fieldset>
+      </details>
+      <p role="status" className="mb-2 text-xs text-ink-faint">Showing {rows.length} of {allRows.length} compared papers</p>
+      {rows.length === 0 && <div className="mb-3 rounded-xl border border-dashed border-line-strong p-4 text-sm text-ink-soft">
+        {allRows.length === 0 ? 'No paper analyses yet. Include papers in the Papers tab, then compare them.' : <>No compared paper matches these filters. <button type="button" onClick={() => { setQuery(''); setFilter('all') }} className="font-medium text-brand underline">Clear filters</button></>}
+      </div>}
 
-      <div className={clsx(wide ? 'flex items-start gap-4' : 'space-y-3')}>
-        <div className="card-in min-w-0 flex-1 overflow-x-auto rounded-2xl border border-line bg-surface">
+      <div className={clsx('min-w-0', wide ? 'xl:flex xl:items-start xl:gap-4' : 'space-y-3')}>
+        <div role="region" aria-label="Scrollable research matrix" tabIndex={0} className="card-in max-h-[65vh] min-w-0 flex-1 overflow-auto rounded-2xl border border-line bg-surface focus-visible:outline-2 focus-visible:outline-brand">
           <table className="w-max min-w-full border-collapse text-left text-sm">
             <caption className="sr-only">Papers compared across research fields. “Not reported” means the paper does not say.</caption>
-            <thead>
+            <thead className="sticky top-0 z-20">
               <tr className="border-b border-line bg-sunken text-xs">
                 <th scope="col" className="sticky left-0 z-10 w-56 min-w-56 max-w-56 border-r border-line bg-sunken px-3 py-2.5 font-semibold">Paper</th>
-                {FIELDS.map((f) => <th key={f.key} scope="col" className="w-60 px-3 py-2.5 font-semibold" title={f.hint}>{f.label}</th>)}
+                {fields.map((f) => <th key={f.key} scope="col" className="w-60 px-3 py-2.5 font-semibold" title={f.hint}>{f.label}</th>)}
               </tr>
             </thead>
             <tbody>
@@ -61,21 +105,21 @@ export function MatrixPanel({ wide, onAsk }: { wide: boolean; onAsk: (text: stri
                     {paper.rank && <RankBadge rank={paper.rank} />} {paper.title}
                     <span className="mt-1 block font-normal text-ink-faint">{authorsShort(paper.authors)}, {paper.year}</span>
                   </th>
-                  {FIELDS.map((f) => {
+                  {fields.map((f) => {
                     const cell = a.cells[f.key]
                     const v = cell?.value
                     const ev = cell?.evidenceId ? quotes.get(cell.evidenceId) : undefined
                     const on = picked?.paperId === a.paperId && picked.field === f.key
                     return (
                       <td key={f.key} className={clsx('px-3 py-2.5 text-xs leading-relaxed', on && 'bg-brand-soft')}>
-                        {!v ? <span className="text-ink-faint">Not reported</span> : ev ? (
-                          <button type="button" aria-pressed={on} aria-label={`${v} (show source quote)`}
+                        {!v ? <span className="text-ink-faint">Not reported</span> : (
+                          <button type="button" aria-pressed={on} aria-label={`${v} (${ev ? 'show source quote' : 'show extracted detail'})`}
                             onClick={() => setPicked(on ? null : { paperId: a.paperId, field: f.key })}
                             className="group/cell -mx-1.5 flex w-full items-start gap-1.5 rounded-md px-1.5 py-1 text-left transition-colors hover:bg-brand-soft focus-visible:bg-brand-soft">
                             <span className="min-w-0 flex-1">{v}</span>
-                            <Quote aria-hidden size={12} className={clsx('mt-0.5 shrink-0 transition-colors', ev.verification === 'verified' ? 'text-ok' : ev.verification === 'rejected' ? 'text-bad' : 'text-ink-faint group-hover/cell:text-brand')} />
+                            <Quote aria-hidden size={12} className={clsx('mt-0.5 shrink-0 transition-colors', ev?.verification === 'verified' ? 'text-ok' : ev?.verification === 'rejected' ? 'text-bad' : 'text-ink-faint group-hover/cell:text-brand')} />
                           </button>
-                        ) : v}
+                        )}
                       </td>
                     )
                   })}
@@ -84,19 +128,24 @@ export function MatrixPanel({ wide, onAsk }: { wide: boolean; onAsk: (text: stri
             </tbody>
           </table>
         </div>
-        {panel && <div className={clsx(wide && 'sticky top-0 w-80 shrink-0')}>{panel}</div>}
+        {panel && <div className={clsx('mt-3 min-w-0', wide && 'xl:sticky xl:top-0 xl:mt-0 xl:w-80 xl:shrink-0')}>{panel}</div>}
       </div>
+      {onNext && <div className="mt-4 flex justify-end"><button type="button" onClick={onNext} className="inline-flex h-10 items-center gap-2 rounded-full border border-line-strong px-4 text-sm font-medium text-brand hover:bg-brand-soft">Explore research gaps <ArrowRight aria-hidden size={15} /></button></div>}
     </>
   )
 }
 
 /** The source quote behind a matrix cell, with the user's own check of it. */
-function EvidencePanel({ evidence, paper, field, onClose }: { evidence: Evidence; paper: Paper; field: MatrixFieldKey; onClose: () => void }) {
+function EvidencePanel({ evidence, value, paper, field, onClose }: { evidence?: Evidence; value: string; paper: Paper; field: MatrixFieldKey; onClose: () => void }) {
   const { bundle, refresh } = useProject()
   const [busy, setBusy] = useState(false)
+  const [feedback, setFeedback] = useState<{ error: boolean; text: string } | null>(null)
   const set = async (status: 'verified' | 'rejected' | 'unchecked') => {
+    if (!evidence) return
     setBusy(true)
-    try { await verifyEvidence(bundle!.project.id, evidence.id, status); await refresh() } catch { /* status stays as it was */ } finally { setBusy(false) }
+    setFeedback(null)
+    try { await verifyEvidence(bundle!.project.id, evidence.id, status); await refresh(); setFeedback({ error: false, text: 'Quote review saved.' }) }
+    catch (e) { setFeedback({ error: true, text: describeError(e) }) } finally { setBusy(false) }
   }
   const label = FIELDS.find((f) => f.key === field)?.label
   return (
@@ -111,6 +160,8 @@ function EvidencePanel({ evidence, paper, field, onClose }: { evidence: Evidence
           <X aria-hidden size={15} />
         </button>
       </div>
+      <p className="mt-3 text-sm text-ink">{value}</p>
+      {!evidence ? <p className="mt-3 text-sm text-warn">No source quote is attached to this value. Check the original paper before relying on it.</p> : <>
       <blockquote className="mt-3 rounded-lg border-l-2 border-brand bg-canvas px-3 py-2.5 font-serif text-sm leading-relaxed text-ink-soft">“{evidence.quote}”</blockquote>
       <p className="mt-2 text-xs text-ink-faint">{evidence.location ? `Location: ${evidence.location}` : 'No location was reported for this quote.'}</p>
       <div className="mt-3 flex flex-wrap items-center gap-1.5">
@@ -126,6 +177,8 @@ function EvidencePanel({ evidence, paper, field, onClose }: { evidence: Evidence
           </button>
         )}
       </div>
+      </>}
+      {feedback && <p role={feedback.error ? 'alert' : 'status'} className={clsx('mt-3 text-sm', feedback.error ? 'text-bad' : 'text-ok')}>{feedback.text}</p>}
     </aside>
   )
 }

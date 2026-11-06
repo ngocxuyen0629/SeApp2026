@@ -140,12 +140,13 @@ export async function getProject(id: string): Promise<ProjectBundle | null> {
   let project: ProjectDto
   let details: PaperDetailDto[]
   let matrix: MatrixDto | null
+  const loadErrors: NonNullable<ProjectBundle['loadErrors']> = {}
   try {
     ;[project, details, matrix] = await Promise.all([
       apiRequest<ProjectDto>('GET', `/projects/${id}`),
       apiRequest<PaperDetailDto[]>('GET', `/projects/${id}/papers`),
       // Ranking is a nicety: the project still opens without it.
-      apiRequest<MatrixDto>('GET', `/projects/${id}/matrix`).catch(() => null),
+      apiRequest<MatrixDto>('GET', `/projects/${id}/matrix`).catch(() => { loadErrors.matrix = true; return null }),
     ])
   } catch (e) {
     if (e instanceof ApiError && (e.status === 403 || e.status === 404)) return null
@@ -153,7 +154,7 @@ export async function getProject(id: string): Promise<ProjectBundle | null> {
   }
   // Optional parts: a failing one must not stop the project from opening.
   const [gapDtos, directionDtos, historyPage, journey] = await Promise.all([
-    apiRequest<GapDto[]>('GET', `/projects/${id}/gaps`).catch(() => [] as GapDto[]),
+    apiRequest<GapDto[]>('GET', `/projects/${id}/gaps`).catch(() => { loadErrors.gaps = true; return [] as GapDto[] }),
     apiRequest<DirectionDto[]>('GET', `/projects/${id}/directions`).catch(() => [] as DirectionDto[]),
     apiRequest<{ content: HistoryEventDto[] }>('GET', `/projects/${id}/history`).catch(() => null),
     apiRequest<JourneyDto>('GET', `/projects/${id}/journey`).catch(() => null),
@@ -168,6 +169,7 @@ export async function getProject(id: string): Promise<ProjectBundle | null> {
   const analyses = details.flatMap((d) => (d.analysis ? [toAnalysis(d.paper.id, d.analysis, evidence)] : []))
   const items = messages?.items ?? []
   return {
+    loadErrors,
     project: summary,
     profile: toProfile(session),
     profileMeta: toProfileMeta(session),
