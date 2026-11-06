@@ -1,42 +1,34 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import clsx from 'clsx'
-import { ChevronRight, LogOut, Menu, Plus, Search, X } from 'lucide-react'
-import type { LucideIcon } from 'lucide-react'
+import { ChevronRight, FolderOpen, LogOut, Menu, PanelLeftClose, PanelLeftOpen, Plus, Search, X } from 'lucide-react'
 import { Logo } from '../Logo'
 import { useAuth } from '@/store/auth'
-import { listProjects, type ResultsTab } from '@/api/client'
+import { listProjects } from '@/api/client'
 import { demoEnabled, setDemo } from '@/api/demo'
 import type { ProjectSummary } from '@/types'
-
-/** What the open project offers in the sidebar: one entry per results tab, with how much is in it. */
-export interface ProjectNav {
-  title: string
-  current: ResultsTab
-  items: { id: ResultsTab; label: string; icon: LucideIcon; count: number }[]
-  onPick: (tab: ResultsTab) => void
-}
 
 export interface WorkspaceContext {
   projects: ProjectSummary[] | null
   refresh: () => void
   /** What the user typed in the search box; pages and the sidebar list narrow to it. */
   query: string
-  /** A project page registers its navigation here so the sidebar can show it (null when it leaves). */
-  setProjectNav: (nav: ProjectNav | null) => void
+  /** Keep the breadcrumb current after a project rename. */
+  setProjectTitle: (title: string | null) => void
 }
 
 const matches = (p: ProjectSummary, q: string) => !q.trim() || `${p.title} ${p.originalIdea} ${p.domain}`.toLowerCase().includes(q.trim().toLowerCase())
 
-/** Signed-in frame: night backdrop, a top bar with breadcrumb and search, a sidebar with the open project's sections, and the routed page. */
+/** Signed-in frame: breadcrumb, project search and navigation, and the routed page. */
 export function Workspace() {
   const { user, signOut } = useAuth()
   const navigate = useNavigate()
   const { pathname } = useLocation()
   const [projects, setProjects] = useState<ProjectSummary[] | null>(null)
   const [navOpen, setNavOpen] = useState(false)
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
   const [query, setQuery] = useState('')
-  const [projectNav, setProjectNav] = useState<ProjectNav | null>(null)
+  const [projectTitle, setProjectTitle] = useState<string | null>(null)
   const search = useRef<HTMLInputElement>(null)
 
   const refresh = useCallback(() => { listProjects().then(setProjects).catch(() => setProjects([])) }, [])
@@ -52,8 +44,7 @@ export function Workspace() {
   const openId = pathname.match(/^\/projects\/([^/]+)/)?.[1]
   const open = projects?.find((p) => p.id === openId)
   const shown = useMemo(() => (projects ?? []).filter((p) => matches(p, query)), [projects, query])
-  // The nav belongs to the open project; once the user is elsewhere it must not linger
-  const nav = openId ? projectNav : null
+  const openTitle = (openId ? projectTitle : null) ?? open?.title
 
   return (
     <div className="theme-bright on-dark relative flex h-dvh flex-col overflow-hidden bg-night text-white">
@@ -61,7 +52,7 @@ export function Workspace() {
         Skip to content
       </a>
       <header className="relative z-40 flex h-14 shrink-0 items-center gap-2 px-3 lg:px-5">
-        <button type="button" aria-label={navOpen ? 'Close menu' : 'Open menu'} aria-expanded={navOpen}
+        <button type="button" aria-label={navOpen ? 'Close menu' : 'Open menu'} aria-expanded={navOpen} aria-controls="workspace-sidebar"
           onClick={() => setNavOpen((o) => !o)}
           className="inline-flex size-10 items-center justify-center rounded-full text-white/80 transition-colors hover:bg-white/10 lg:hidden">
           {navOpen ? <X aria-hidden size={20} /> : <Menu aria-hidden size={20} />}
@@ -79,16 +70,17 @@ export function Workspace() {
           </span>
         )}
 
-        <nav aria-label="Breadcrumb" className="ml-3 hidden min-w-0 items-center gap-1 text-sm text-white/50 xl:flex">
-          <Link to="/projects" className="text-white/50 no-underline hover:text-white">Workspace</Link>
-          <ChevronRight aria-hidden size={14} className="shrink-0" />
-          {open ? (
+        <nav aria-label="Breadcrumb" className="ml-1 flex min-w-0 flex-1 items-center gap-1 text-sm text-white/50 lg:ml-3">
+          <Link to="/projects" className="hidden text-white/50 no-underline hover:text-white xl:inline">Workspace</Link>
+          <ChevronRight aria-hidden size={14} className="hidden shrink-0 xl:block" />
+          {openTitle ? (
             <>
-              <Link to="/projects" className="text-white/50 no-underline hover:text-white">Projects</Link>
-              <ChevronRight aria-hidden size={14} className="shrink-0" />
-              <span aria-current="page" className="truncate font-medium text-white/85">{open.title}</span>
+              <Link to="/projects" className="hidden text-white/50 no-underline hover:text-white xl:inline">Projects</Link>
+              <ChevronRight aria-hidden size={14} className="hidden shrink-0 xl:block" />
+              <span aria-current="page" title={openTitle} className="truncate font-medium text-white/85">{openTitle}</span>
             </>
           ) : <span aria-current="page" className="font-medium text-white/85">Projects</span>}
+          <div id="project-actions" className="relative shrink-0" />
         </nav>
 
         <div className="ml-auto flex items-center gap-2">
@@ -115,50 +107,38 @@ export function Workspace() {
       </header>
 
       <div className="relative z-10 flex min-h-0 flex-1">
-        <aside className={clsx(
-          'glass absolute inset-y-0 left-0 z-30 flex w-72 flex-col rounded-tr-3xl border-l-0 border-b-0 bg-night/90 transition-transform duration-300 [transition-timing-function:var(--ease-out)] lg:static lg:w-64 lg:translate-x-0 lg:bg-white/[0.04]',
-          navOpen ? 'translate-x-0' : '-translate-x-full')}>
+        <aside id="workspace-sidebar" aria-label="Workspace sidebar" data-collapsed={sidebarCollapsed} className={clsx(
+          'workspace-sidebar glass absolute inset-y-0 left-0 z-30 flex w-72 shrink-0 flex-col rounded-tr-3xl border-l-0 border-b-0 bg-night/90 lg:static lg:translate-x-0 lg:bg-white/[0.04]',
+          sidebarCollapsed && 'sidebar-compact',
+          !navOpen && 'max-lg:invisible',
+           navOpen ? 'translate-x-0' : '-translate-x-full')}>
+          <div className="hidden h-14 shrink-0 items-center px-2 lg:flex">
+            <button type="button" aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+              title={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'} aria-expanded={!sidebarCollapsed} aria-controls="workspace-sidebar"
+              onClick={() => setSidebarCollapsed((collapsed) => !collapsed)}
+              className="flex h-10 w-full items-center gap-3 overflow-hidden rounded-lg px-[18px] text-sm text-white/80 transition-colors hover:bg-white/10">
+              {sidebarCollapsed ? <PanelLeftOpen aria-hidden size={20} className="shrink-0" /> : <PanelLeftClose aria-hidden size={20} className="shrink-0" />}
+              <span className="sidebar-label whitespace-nowrap">Collapse sidebar</span>
+            </button>
+          </div>
           <div className="p-3">
             <Link to="/projects" state={{ focusIdea: Date.now() }} aria-current={pathname === '/projects' ? 'page' : undefined}
-              title="Describe a new research idea"
+              title="Describe a new research idea" aria-label="New project"
               className={clsx(
-                'btn-aurora group flex h-12 items-center justify-center gap-2 rounded-full text-sm font-semibold text-night no-underline',
+                'sidebar-new btn-aurora group flex h-12 items-center justify-center gap-2 rounded-full text-sm font-semibold text-night no-underline',
                 'shadow-[0_6px_22px_-8px_rgb(255_196_164/0.85)] transition-[transform,box-shadow,background-color] duration-200',
                 'hover:-translate-y-0.5 focus-visible:outline-2 focus-visible:outline-offset-2 active:translate-y-0',
                 pathname === '/projects' && 'ring-2 ring-white/60 ring-offset-2 ring-offset-night')}>
-              <span aria-hidden className="flex size-6 items-center justify-center rounded-full bg-night/12 transition-transform duration-300 group-hover:rotate-90">
+              <span aria-hidden className="flex size-6 shrink-0 items-center justify-center rounded-full bg-night/12 transition-transform duration-300 group-hover:rotate-90">
                 <Plus size={15} strokeWidth={2.75} />
               </span>
-              New project
+               <span className="sidebar-label whitespace-nowrap">New project</span>
             </Link>
           </div>
 
-          <div className="scroll-dark min-h-0 flex-1 overflow-y-auto px-2 pb-4">
-            {nav && (
-              <nav aria-label="This project" className="mb-4">
-                <p className="truncate px-2.5 pb-2 pt-1 font-mono text-[0.7rem] uppercase tracking-[0.1em] text-white/45" title={nav.title}>This project</p>
-                <ul className="space-y-0.5">
-                  {nav.items.map((it) => {
-                    const on = nav.current === it.id
-                    return (
-                      <li key={it.id}>
-                        <button type="button" aria-current={on ? 'page' : undefined} onClick={() => { nav.onPick(it.id); setNavOpen(false) }}
-                          className={clsx('relative flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-sm transition-[background-color,color] duration-200',
-                            on ? 'bg-white/12 font-medium text-white' : 'text-white/65 hover:bg-white/8 hover:text-white')}>
-                          {on && <span aria-hidden className="line-aurora absolute inset-y-2 left-0 w-0.5 rounded-full" />}
-                          <it.icon aria-hidden size={16} className={on ? 'text-peach' : 'text-white/50'} />
-                          <span className="flex-1">{it.label}</span>
-                          {it.count > 0 && <span className="tabular rounded-full bg-white/10 px-1.5 text-[0.7rem] text-white/70">{it.count}</span>}
-                        </button>
-                      </li>
-                    )
-                  })}
-                </ul>
-              </nav>
-            )}
-
+          <div className="scroll-dark min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-2 pb-4">
             <nav aria-label="Your projects">
-              <p className="flex items-center justify-between px-2.5 pb-2 pt-1 font-mono text-[0.7rem] uppercase tracking-[0.1em] text-white/45">
+              <p className="sidebar-heading flex h-8 items-center justify-between px-2.5 pb-2 pt-1 font-mono text-[0.7rem] uppercase tracking-[0.1em] text-white/45">
                 <span>Your projects</span>
                 {projects && <span className="tabular rounded-full bg-white/10 px-1.5 text-white/60">{shown.length}</span>}
               </p>
@@ -166,21 +146,22 @@ export function Workspace() {
               <ul className="stagger space-y-0.5">
                 {shown.map((p) => (
                   <li key={p.id}>
-                    <NavLink to={`/projects/${p.id}`} title={p.title}
+                    <NavLink to={`/projects/${p.id}`} title={p.title} aria-label={p.title}
                       className={({ isActive }) => clsx(
-                        'relative block truncate rounded-lg px-3 py-2 text-sm no-underline transition-[background-color,color,transform] duration-200 hover:translate-x-0.5',
+                        'relative flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm no-underline transition-[background-color,color] duration-200',
                         isActive ? 'bg-white/12 font-medium text-white' : 'text-white/65 hover:bg-white/8 hover:text-white')}>
                       {({ isActive }) => (
                         <>
                           {isActive && <span aria-hidden className="line-aurora absolute inset-y-2 left-0 w-0.5 rounded-full" />}
-                          {p.title}
+                          <FolderOpen aria-hidden size={16} className="shrink-0 text-white/60" />
+                          <span className="sidebar-label truncate">{p.title}</span>
                         </>
                       )}
                     </NavLink>
                   </li>
                 ))}
               </ul>
-              {projects && shown.length === 0 && <p className="px-3 text-sm text-white/45">{query ? 'No project matches your search.' : 'No projects yet.'}</p>}
+              {projects && shown.length === 0 && <p className="sidebar-label px-3 text-sm text-white/45">{query ? 'No project matches your search.' : 'No projects yet.'}</p>}
             </nav>
           </div>
         </aside>
@@ -188,7 +169,7 @@ export function Workspace() {
           className="absolute inset-0 z-20 bg-night/60 lg:hidden" />}
 
         <main id="main" className="scroll-dark min-h-0 min-w-0 flex-1 overflow-y-auto">
-          <Outlet context={{ projects, refresh, query, setProjectNav } satisfies WorkspaceContext} />
+          <Outlet context={{ projects, refresh, query, setProjectTitle } satisfies WorkspaceContext} />
         </main>
       </div>
     </div>

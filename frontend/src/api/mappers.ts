@@ -9,7 +9,7 @@ import type {
 export interface GapDto {
   id: string; title: string; description: string; gapType: string; claimOrigin: string; verificationStatus: string
   reasoningSummary: string | null; knownLimitations: string[]
-  verificationBrief: { verificationQuestions?: { id: string; question: string }[] } | null
+  verificationBrief: (NonNullable<Gap['verificationBrief']> & { verificationQuestions?: { id: string; question: string }[] }) | null
   evidenceLinks: { evidenceId: string; relation: string; explanation: string | null }[]
   questions: { id: string; text: string; rationale: string | null }[]
   directions: { id: string; title: string }[]
@@ -71,6 +71,7 @@ export function toGap(d: GapDto, evidence: Evidence[]): Gap {
   return {
     id: d.id, title: d.title, description: d.description, type: GAP_TYPE[d.gapType] ?? 'Other',
     status: GAP_STATUS[d.verificationStatus] ?? 'candidate', reasoning: d.reasoningSummary ?? '', links, relatedPaperIds: related,
+    claimOrigin: claimKind, verificationBrief: d.verificationBrief,
     // The engine lists what should be checked; nothing has been checked yet, so every item stays "pending".
     checks: (d.verificationBrief?.verificationQuestions ?? []).map((q) => ({
       id: q.id, label: q.question, result: 'pending' as const, detail: 'Not checked yet',

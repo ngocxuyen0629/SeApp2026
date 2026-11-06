@@ -46,23 +46,29 @@ beforeEach(() => {
 describe('JourneyBar', () => {
   const journey = (steps: Journey['steps'], hint = 'Pick papers'): Journey => ({ current: 'literature', percent: 17, hint, steps })
 
-  it('shows every step with its status in words for screen readers', () => {
+  it('starts collapsed and reveals each step with its status when requested', async () => {
     set(bundle({ journey: journey([step('clarify', 'completed'), step('literature', 'in_progress'), step('understand', 'not_started')]) }))
     render(<JourneyBar />)
     expect(screen.getByRole('region', { name: 'Research journey' })).toBeInTheDocument()
+    expect(screen.getByRole('list', { name: 'Research journey' })).not.toBeVisible()
+    expect(screen.getByText('1/3 steps done')).toBeVisible()
+    await userEvent.click(screen.getByText('View progress'))
+    expect(screen.getByRole('list', { name: 'Research journey' })).toBeVisible()
     expect(screen.getByText('Clarify').closest('li')).toHaveTextContent(/done/i)
     expect(screen.getByText('Find papers').closest('li')).toHaveAttribute('aria-current', 'step')
     expect(screen.getByText('Understand').closest('li')).toHaveTextContent(/waiting/i)
     expect(screen.getByLabelText('17 percent complete')).toBeInTheDocument()
   })
 
-  it('says what to do next in English and offers no continue button while the step is open', () => {
+  it('reveals the next-action hint only on expansion and offers no completion button before eligibility', async () => {
     // the server's own text is Vietnamese with raw stage names; it must not reach the screen
     set(bundle({ journey: journey([step('literature', 'in_progress', { blockedReason: 'Chặng LITERATURE_DISCOVERY yêu cầu có ít nhất 1 bài báo' })], 'Hãy tìm bài báo') }))
     render(<JourneyBar />)
-    expect(screen.getByText('Find papers and include at least one you want to use.')).toBeInTheDocument()
+    expect(screen.getByText('Find papers and include at least one you want to use.')).not.toBeVisible()
+    await userEvent.click(screen.getByText('View progress'))
+    expect(screen.getByText('Find papers and include at least one you want to use.')).toBeVisible()
     expect(screen.queryByText(/LITERATURE_DISCOVERY|Hãy/)).toBeNull()
-    expect(screen.queryByRole('button')).toBeNull()
+    expect(screen.queryByRole('button', { name: /done/ })).toBeNull()
   })
 
   it('lets the user finish a step the server says is complete, then refreshes', async () => {
@@ -78,7 +84,8 @@ describe('JourneyBar', () => {
     set(bundle({ journey: journey([step('literature', 'in_progress', { canComplete: true })]) }))
     render(<JourneyBar />)
     await userEvent.click(screen.getByRole('button', { name: /done/ }))
-    expect(await screen.findByText('Stage needs a selected paper')).toBeInTheDocument()
+    expect(await screen.findByRole('alert')).toHaveTextContent('Stage needs a selected paper')
+    expect(screen.getByRole('list', { name: 'Research journey' })).not.toBeVisible()
     expect(store.refresh).not.toHaveBeenCalled()
   })
 
@@ -86,6 +93,46 @@ describe('JourneyBar', () => {
     set(bundle())
     const { container } = render(<JourneyBar />)
     expect(container).toBeEmptyDOMElement()
+  })
+
+  it('keeps step navigation in the expanded view and can collapse again', async () => {
+    set(bundle({ journey: journey([step('clarify', 'completed'), step('literature', 'in_progress'), step('understand', 'not_started')]) }))
+    const navigate = vi.fn()
+    render(<JourneyBar onNavigate={navigate} />)
+    await userEvent.click(screen.getByText('View progress'))
+    await userEvent.click(screen.getByRole('button', { name: 'Understand: waiting' }))
+    expect(navigate).toHaveBeenCalledWith('matrix')
+    expect(screen.getByRole('button', { name: 'Understand: waiting' })).not.toBeVisible()
+    expect(screen.getByText('View progress').closest('summary')).toHaveFocus()
+    await userEvent.click(screen.getByText('View progress'))
+    await userEvent.click(screen.getByText('View progress'))
+    expect(screen.getByRole('button', { name: 'Understand: waiting' })).not.toBeVisible()
+  })
+
+  it('opens an out-of-flow popup and dismisses it on Escape or outside pointer', async () => {
+    set(bundle({ journey: journey([step('literature', 'in_progress')]) }))
+    render(<><JourneyBar /><button type="button">Outside</button></>)
+    const trigger = screen.getByText('View progress').closest('summary')!
+    await userEvent.click(trigger)
+    const steps = screen.getByRole('region', { name: 'Journey steps' })
+    expect(steps.parentElement).toHaveClass('absolute', 'top-full')
+    expect(steps.firstElementChild).toHaveClass('p-2')
+    expect(steps).toBeVisible()
+    await userEvent.keyboard('{Escape}')
+    expect(steps).not.toBeVisible()
+    expect(trigger).toHaveFocus()
+    await userEvent.click(trigger)
+    await userEvent.click(screen.getByRole('button', { name: 'Outside' }))
+    expect(steps).not.toBeVisible()
+    expect(screen.getByRole('button', { name: 'Outside' })).toHaveFocus()
+  })
+
+  it('reports a completed journey without a redundant finish action', () => {
+    set(bundle({ journey: journey([step('clarify', 'completed'), step('literature', 'completed')]) }))
+    render(<JourneyBar />)
+    expect(screen.getByText('Research complete')).toBeVisible()
+    expect(screen.getByText('2/2 steps done')).toBeVisible()
+    expect(screen.queryByRole('button', { name: /done/ })).toBeNull()
   })
 })
 
@@ -207,6 +254,12 @@ describe('ActivityPanel', () => {
 })
 
 describe('ResultsPanel', () => {
+  it('contains its header and menu layers so they cannot cover the journey popup', () => {
+    set(bundle())
+    const { container } = render(<ResultsPanel tab="matrix" onTab={vi.fn()} onAsk={vi.fn()} />)
+    expect(container.querySelector('.research-results')).toHaveClass('isolate')
+  })
+
   const paper: Paper = { id: 'pa1', title: 'Tutoring study', authors: ['A'], year: 2024, venue: 'V', doi: null, url: '', citations: 0, relevance: 0, abstract: 'Abs', level: 'abstract_only', selection: 'selected', readStatus: 'unread', tags: [], note: 'my note' }
   const quote: Evidence = { id: 'e1', paperId: 'pa1', quote: 'Follow-up lasted two weeks.', location: 'Abstract', kind: 'limitation', verification: 'unchecked' }
   const cells = Object.fromEntries(['problem', 'objective', 'context', 'sample', 'methodology', 'dataset', 'metrics', 'findings', 'limitations', 'futureWork']
@@ -257,7 +310,9 @@ describe('ResultsPanel', () => {
   it('closes the quote panel and shows how much of the matrix is filled in', async () => {
     set(withMatrix())
     renderTab('matrix')
-    expect(screen.getByText('Fields reported').closest('div')).toHaveTextContent('10%')
+    expect(screen.getByLabelText('Comparison summary')).toHaveTextContent('10% fields reported')
+    await userEvent.click(screen.getByText('Missing fields details'))
+    expect(screen.getByText(/1 of 10 cells reported · 9 not reported/)).toBeVisible()
     await userEvent.click(screen.getByRole('button', { name: /Two-week follow-up/ }))
     await userEvent.click(screen.getByRole('button', { name: 'Close quote' }))
     expect(screen.queryByRole('complementary', { name: 'Source quote' })).toBeNull()
@@ -270,6 +325,69 @@ describe('ResultsPanel', () => {
     renderTab('matrix')
     await userEvent.click(screen.getByRole('button', { name: /Two-week follow-up/ }))
     expect(screen.getByText('No location was reported for this quote.')).toBeInTheDocument()
+  })
+
+  it('filters compared papers and clears an empty result', async () => {
+    set(withMatrix())
+    renderTab('matrix')
+    await userEvent.type(screen.getByLabelText('Search compared papers'), 'absent')
+    expect(screen.getByText(/No compared paper matches/)).toBeInTheDocument()
+    expect(screen.queryByRole('rowheader', { name: /Tutoring study/ })).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: 'Clear filters' }))
+    expect(screen.getByRole('rowheader', { name: /Tutoring study/ })).toBeInTheDocument()
+  })
+
+  it('can hide matrix columns but always keeps at least one', async () => {
+    set(withMatrix())
+    renderTab('matrix')
+    await userEvent.click(screen.getByText(/Visible columns/))
+    const checks = screen.getAllByRole('checkbox')
+    for (const checkbox of checks.slice(0, -1)) await userEvent.click(checkbox)
+    expect(screen.getAllByRole('columnheader')).toHaveLength(2)
+    expect(checks.at(-1)).toBeDisabled()
+    expect(screen.getByRole('columnheader', { name: 'Future work' })).toBeInTheDocument()
+  })
+
+  it('shows extracted values without attached quotes without inventing evidence', async () => {
+    const b = withMatrix()
+    b.analyses[0].cells.limitations.evidenceId = undefined
+    set(b)
+    renderTab('matrix')
+    await userEvent.click(screen.getByRole('button', { name: /show extracted detail/ }))
+    expect(screen.getByText(/No source quote is attached/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'It matches' })).toBeNull()
+  })
+
+  it('reports failed evidence writes and allows retry', async () => {
+    client.verifyEvidence.mockRejectedValueOnce(new Error('Could not save quote'))
+    set(withMatrix())
+    renderTab('matrix')
+    await userEvent.click(screen.getByRole('button', { name: /Two-week follow-up/ }))
+    await userEvent.click(screen.getByRole('button', { name: 'It matches' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not save quote')
+    await userEvent.click(screen.getByRole('button', { name: 'It matches' }))
+    expect(await screen.findByText('Quote review saved.')).toBeInTheDocument()
+  })
+
+  it('keeps the analysis action available before the first analysis and navigates without running M5', async () => {
+    set(bundle({ papers: [paper] }))
+    const onAsk = vi.fn()
+    const onTab = vi.fn()
+    render(<ResultsPanel tab="matrix" onTab={onTab} onAsk={onAsk} />)
+    expect(screen.getByText(/1 included paper has not been analysed/)).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Explore research gaps' }))
+    expect(onTab).toHaveBeenCalledWith('gaps')
+    expect(onAsk).not.toHaveBeenCalled()
+    await userEvent.click(screen.getByRole('button', { name: 'Compare included papers' }))
+    expect(onAsk).toHaveBeenCalledWith('Compare methods')
+  })
+
+  it('reports unavailable matrix ranking and lets the user retry', async () => {
+    set({ ...withMatrix(), loadErrors: { matrix: true } })
+    renderTab('matrix')
+    expect(screen.getByRole('alert')).toHaveTextContent('Matrix ranking could not be loaded')
+    await userEvent.click(screen.getByRole('button', { name: 'Retry loading matrix' }))
+    expect(store.refresh).toHaveBeenCalled()
   })
 
   it('lets the user set reading status, keep a note and remove a paper', async () => {
@@ -363,8 +481,9 @@ describe('ChatPanel', () => {
 
   it('renames the project from the header and deletes only after confirming', async () => {
     set(bundle())
-    render(<MemoryRouter><ProjectHeader /></MemoryRouter>)
+    render(<MemoryRouter><div id="project-actions" /><ProjectHeader /></MemoryRouter>)
     expect(screen.getByRole('heading', { name: 'Tutoring' })).toBeInTheDocument()
+    await userEvent.click(screen.getByLabelText('Project actions'))
     await userEvent.click(screen.getByRole('button', { name: 'Rename project' }))
     const box = screen.getByLabelText('Project title')
     await userEvent.clear(box)
@@ -372,8 +491,55 @@ describe('ChatPanel', () => {
     expect(client.renameProject).toHaveBeenCalledWith('p1', 'New name')
 
     vi.spyOn(window, 'confirm').mockReturnValueOnce(false)
+    await waitFor(() => expect(screen.queryByLabelText('Project title')).toBeNull())
+    await userEvent.click(screen.getByLabelText('Project actions'))
     await userEvent.click(screen.getByRole('button', { name: 'Delete project' }))
     expect(client.deleteProject).not.toHaveBeenCalled()
+  })
+
+  it('does not repeat the original idea under the project title', () => {
+    const b = clarified()
+    set(b)
+    render(<MemoryRouter><ProjectHeader /></MemoryRouter>)
+    expect(screen.getByRole('heading', { name: b.project.title })).toBeInTheDocument()
+    expect(screen.queryByText(b.project.originalIdea)).toBeNull()
+    expect(b.project.originalIdea).toBe('Does AI tutoring help?')
+  })
+
+  it('keeps rename errors and the draft in the actions popup', async () => {
+    client.renameProject.mockRejectedValueOnce(new Error('Could not rename project'))
+    set(bundle())
+    render(<MemoryRouter><div id="project-actions" /><ProjectHeader /></MemoryRouter>)
+    await userEvent.click(screen.getByLabelText('Project actions'))
+    await userEvent.click(screen.getByRole('button', { name: 'Rename project' }))
+    await userEvent.clear(screen.getByLabelText('Project title'))
+    await userEvent.type(screen.getByLabelText('Project title'), 'Revised title')
+    await userEvent.click(screen.getByRole('button', { name: 'Save title' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not rename project')
+    expect(screen.getByLabelText('Project title')).toHaveValue('Revised title')
+  })
+
+  it('closes project actions on Escape and restores focus to the trigger', async () => {
+    set(bundle())
+    render(<MemoryRouter><div id="project-actions" /><ProjectHeader /></MemoryRouter>)
+    const trigger = screen.getByLabelText('Project actions')
+    await userEvent.click(trigger)
+    await userEvent.click(screen.getByRole('button', { name: 'Rename project' }))
+    await userEvent.keyboard('{Escape}')
+    expect(trigger.closest('details')).not.toHaveAttribute('open')
+    expect(trigger).toHaveFocus()
+  })
+
+  it('still confirms deletion and displays a failed deletion', async () => {
+    client.deleteProject.mockRejectedValueOnce(new Error('Could not delete project'))
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    set(bundle())
+    render(<MemoryRouter><div id="project-actions" /><ProjectHeader /></MemoryRouter>)
+    await userEvent.click(screen.getByLabelText('Project actions'))
+    await userEvent.click(screen.getByRole('button', { name: 'Delete project' }))
+    expect(window.confirm).toHaveBeenCalledWith(expect.stringContaining('papers, gaps and history'))
+    expect(client.deleteProject).toHaveBeenCalledWith('p1')
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not delete project')
   })
 })
 
@@ -395,10 +561,12 @@ describe('GapsPanel and DirectionsPanel', () => {
   it('counts gaps by what you decided and says they are only candidates', () => {
     set(withGaps())
     renderGaps(false)
-    expect(screen.getByText('Candidate gaps').closest('div')).toHaveTextContent('3')
-    expect(screen.getByText('Still to review').closest('div')).toHaveTextContent('1')
-    expect(screen.getByText('Evidence supports', { selector: 'p' }).closest('div')).toHaveTextContent('1')
-    expect(screen.getByText('Not supported', { selector: 'p' }).closest('div')).toHaveTextContent('1')
+    const filters = screen.getByRole('group', { name: 'Show gaps' })
+    expect(within(filters).getByRole('button', { name: 'All 3' })).toHaveAttribute('aria-pressed', 'true')
+    expect(within(filters).getByRole('button', { name: 'To review 1' })).toBeInTheDocument()
+    expect(within(filters).getByRole('button', { name: 'Evidence supports 1' })).toBeInTheDocument()
+    expect(within(filters).getByRole('button', { name: 'Not supported 1' })).toBeInTheDocument()
+    expect(screen.queryByText('Still to review')).toBeNull()
     expect(screen.getByText(/candidates, not confirmed gaps/)).toBeInTheDocument()
   })
 
@@ -409,7 +577,7 @@ describe('GapsPanel and DirectionsPanel', () => {
     expect(within(detail).getByText(/Follow-up lasted two weeks/)).toBeInTheDocument()
     expect(within(detail).getByText('Tutoring study')).toBeInTheDocument()
     expect(within(detail).getByText('Supports')).toBeInTheDocument()
-    expect(within(detail).getByText(/stated by the authors/i)).toBeInTheDocument()
+    expect(within(detail).getByText('Author-stated limitation')).toBeInTheDocument()
     expect(within(detail).getByText('Is there a six-month study?')).toBeInTheDocument()
     expect(within(detail).getByText('Does it last six months?')).toBeInTheDocument()
   })
@@ -452,6 +620,67 @@ describe('GapsPanel and DirectionsPanel', () => {
     render(<MemoryRouter><ResultsPanel tab="gaps" onTab={() => undefined} onAsk={() => undefined} wide={false} onToggleWide={toggle} /></MemoryRouter>)
     await userEvent.click(screen.getByRole('button', { name: /Expand/ }))
     expect(toggle).toHaveBeenCalled()
+  })
+
+  it('filters gaps by type and search and resets both', async () => {
+    const b = withGaps()
+    b.gaps[1].type = 'Population'
+    set(b)
+    renderGaps(true)
+    await userEvent.selectOptions(screen.getByLabelText('Gap type'), 'Population')
+    expect(screen.getByRole('list', { name: 'Candidate gaps' }).children).toHaveLength(1)
+    await userEvent.type(screen.getByLabelText('Search gaps'), 'absent')
+    expect(screen.getByText('No gap in this group.')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Clear filters' }))
+    expect(screen.getByRole('list', { name: 'Candidate gaps' }).children).toHaveLength(3)
+  })
+
+  it('shows the verification brief for the selected gap', async () => {
+    const b = withGaps()
+    b.gaps[1].claimOrigin = 'system_inference'
+    b.gaps[1].verificationBrief = {
+      claim: 'Rural settings are underrepresented', scope: { problem: 'Retention', population: 'Rural students', dataset: null },
+      assumptions: [{ id: 'a1', statement: 'Existing samples are urban' }],
+      refutationCriteria: [{ questionId: 'q1', observation: 'A rural multi-site study exists', effect: 'REFUTE', scopeMatch: 'Same intervention' }],
+    }
+    set(b)
+    renderGaps(true)
+    await userEvent.click(screen.getByRole('button', { name: /Missing populations/ }))
+    expect(screen.getByText(/AI-inferred opportunity/)).toBeInTheDocument()
+    expect(screen.getByText('Rural students')).toBeInTheDocument()
+    expect(screen.getByText('Existing samples are urban')).toBeInTheDocument()
+    expect(screen.getByText('A rural multi-site study exists')).toBeInTheDocument()
+  })
+
+  it('shows a failed gap review and can retry without changing the selected gap', async () => {
+    store.reviewGap.mockRejectedValueOnce(new Error('Could not save verdict')).mockResolvedValueOnce(undefined)
+    set(withGaps())
+    renderGaps(true)
+    await userEvent.click(screen.getByRole('button', { name: 'Not supported' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not save verdict')
+    await userEvent.click(screen.getByRole('button', { name: 'Not supported' }))
+    expect(await screen.findByText('Gap review saved.')).toBeInTheDocument()
+    expect(store.reviewGap).toHaveBeenLastCalledWith('g1', 'refuted')
+  })
+
+  it('separates evidence by its relation', () => {
+    const b = withGaps()
+    b.gaps[0].links.push({ evidenceId: 'e2', relation: 'contradicting', explanation: 'A longer study exists', claimKind: 'system_inference' })
+    b.evidence.push({ ...quote, id: 'e2', quote: 'A six-month follow-up was reported.' })
+    set(b)
+    renderGaps(true)
+    expect(screen.getByText('Supports · 1 quotes')).toBeInTheDocument()
+    expect(screen.getByText('Contradicts · 1 quotes')).toBeInTheDocument()
+    expect(screen.getByText(/A six-month follow-up was reported/)).toBeInTheDocument()
+  })
+
+  it('does not call a failed gap load an empty project and offers retry', async () => {
+    set(bundle({ loadErrors: { gaps: true } }))
+    renderGaps(false)
+    expect(screen.getByRole('alert')).toHaveTextContent('Research gaps could not be loaded')
+    expect(screen.queryByText(/No research gaps yet/)).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: 'Retry loading gaps' }))
+    expect(store.refresh).toHaveBeenCalled()
   })
 })
 

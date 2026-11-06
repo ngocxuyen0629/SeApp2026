@@ -1,11 +1,12 @@
 import { useState } from 'react'
 import clsx from 'clsx'
 import { Check, ChevronRight } from 'lucide-react'
+import { describeError } from '@/api/client'
 import { Badge } from '@/components/ui'
 import { GapStatusBadge } from '@/components/badges'
 import { useProject } from '@/store/project'
 import type { Gap } from '@/types'
-import { AskButton, Chips, H3, SECTION, Stat, StatRow, Toolbar, stagger } from './shared'
+import { AskButton, Chips, H3, SECTION, Toolbar, stagger } from './shared'
 
 const RELATION: Record<string, { label: string; cls: string }> = {
   supporting: { label: 'Supports', cls: 'bg-ok-bg text-ok' },
@@ -20,12 +21,15 @@ const RELATION: Record<string, { label: string; cls: string }> = {
 type Which = 'all' | 'review' | 'supported' | 'refuted'
 
 export function GapsPanel({ wide, onAsk }: { wide: boolean; onAsk: (text: string) => void }) {
-  const { bundle, thinking } = useProject()
+  const { bundle, thinking, refresh } = useProject()
   const all = bundle!.gaps
   const [which, setWhich] = useState<Which>('all')
   const [newestFirst, setNewestFirst] = useState(true)
+  const [query, setQuery] = useState('')
+  const [type, setType] = useState('all')
   const of = (g: Gap) => (g.status === 'evidence_supported' ? 'supported' : g.status === 'refuted' ? 'refuted' : 'review')
-  const gaps = all.filter((g) => which === 'all' || of(g) === which)
+  const gaps = all.filter((g) => (which === 'all' || of(g) === which) && (type === 'all' || g.type === type)
+    && `${g.title} ${g.description}`.toLowerCase().includes(query.trim().toLowerCase()))
     .sort((a, b) => (newestFirst ? b.updatedAt.localeCompare(a.updatedAt) : a.title.localeCompare(b.title)))
   const [pickedId, setPickedId] = useState<string | null>(all[0]?.id ?? null)
   // null means the user collapsed the open gap (only possible in the stacked layout, where the detail sits under it)
@@ -37,12 +41,12 @@ export function GapsPanel({ wide, onAsk }: { wide: boolean; onAsk: (text: string
 
   return (
     <>
-      <StatRow>
-        <Stat label="Candidate gaps" value={all.length} />
-        <Stat label="Still to review" value={open} tone="warn" hint="Not decided yet" />
-        <Stat label="Evidence supports" value={supported} tone="ok" hint="Your verdict" />
-        <Stat label="Not supported" value={refuted} tone="bad" hint="Your verdict" />
-      </StatRow>
+      <header className="mb-4">
+        <p className={SECTION}>M5 · Research gap discovery</p>
+        <h2 className="mt-1 font-display text-2xl text-ink">Research gap explorer</h2>
+        <p className="mt-1 text-sm text-ink-soft">Explore scoped research opportunities, trace their evidence and identify what still needs checking.</p>
+      </header>
+      {bundle!.loadErrors?.gaps && <div role="alert" className="mb-3 rounded-xl border border-bad/30 bg-bad-bg p-3 text-sm text-bad">Research gaps could not be loaded. This does not mean the project has no gaps. <button type="button" onClick={() => void refresh()} className="font-semibold underline">Retry loading gaps</button></div>}
       <Toolbar action={<AskButton busy={thinking} onClick={() => onAsk('Show research gaps')}>Look for gaps again</AskButton>}>
         <Chips<Which> label="Show gaps" value={which} onChange={setWhich} options={[
           { id: 'all', label: 'All', count: all.length },
@@ -59,18 +63,34 @@ export function GapsPanel({ wide, onAsk }: { wide: boolean; onAsk: (text: string
           </select>
         </label>
       </Toolbar>
+      {thinking && <p role="status" className="mb-3 text-sm text-brand">The AI is working. Results will update when it finishes; details appear in the chat.</p>}
+      <div className="mb-3 flex flex-wrap items-end gap-3">
+        <label className="min-w-0 flex-1 text-xs font-medium text-ink-soft">Search gaps
+          <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Title or description"
+            className="mt-1 h-9 w-full min-w-40 rounded-lg border border-line-strong bg-surface px-3 text-sm outline-none focus:border-brand" />
+        </label>
+        <label className="text-xs font-medium text-ink-soft">Gap type
+          <select value={type} onChange={(e) => setType(e.target.value)} className="mt-1 block h-9 max-w-full rounded-lg border border-line-strong bg-surface px-2 text-sm outline-none focus:border-brand">
+            <option value="all">All types</option>{[...new Set(all.map((g) => g.type))].sort().map((t) => <option key={t} value={t}>{t}</option>)}
+          </select>
+        </label>
+      </div>
       <p className="mb-3 text-sm text-ink-soft">These are candidates, not confirmed gaps. Read the quotes behind each one, then say whether it holds up.</p>
-      {gaps.length === 0 && <p className="rounded-xl border border-dashed border-line-strong px-4 py-6 text-center text-sm text-ink-soft">No gap in this group.</p>}
+      <p role="status" className="mb-2 text-xs text-ink-faint">Showing {gaps.length} of {all.length} candidate gaps</p>
+      {gaps.length === 0 && <div className="rounded-xl border border-dashed border-line-strong px-4 py-6 text-center text-sm text-ink-soft">
+        <p>{bundle!.loadErrors?.gaps ? 'Gap data is unavailable. Retry loading before reviewing gaps.' : all.length === 0 ? 'No research gaps yet. Analyse the included papers, then ask the AI to look for gaps. If it finds none, its explanation appears in the chat.' : 'No gap in this group.'}</p>
+        {all.length > 0 && <button type="button" onClick={() => { setQuery(''); setType('all'); setWhich('all') }} className="mt-2 font-medium text-brand underline">Clear filters</button>}
+      </div>}
 
-      <div className={clsx(wide ? 'grid grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)] items-start gap-4' : 'space-y-2')}>
+      <div className={clsx(wide ? 'grid items-start gap-4 lg:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]' : 'space-y-2')}>
         <ul className="space-y-2" aria-label="Candidate gaps">
           {gaps.map((g, i) => {
             const on = picked?.id === g.id
             return (
               <li key={g.id} style={stagger(i)} className="card-in">
-                <button type="button" aria-current={on} onClick={() => setPickedId(on && !wide ? null : g.id)}
+                <button type="button" aria-current={on} aria-expanded={!wide ? on : undefined} onClick={() => setPickedId(on && !wide ? null : g.id)}
                   className={clsx('group relative flex w-full items-start gap-3 overflow-hidden rounded-2xl border bg-surface p-3.5 text-left transition-[border-color,box-shadow] duration-200',
-                    on ? 'border-brand/50 shadow-pop' : 'border-line hover:border-lilac/60')}>
+                    on ? 'border-brand/50 shadow-pop' : 'border-line hover:border-brand/40')}>
                   <span aria-hidden className={clsx('absolute inset-y-0 left-0 w-1 transition-colors', on ? 'bg-brand' : 'bg-transparent group-hover:bg-lilac/60')} />
                   <span className="min-w-0 flex-1">
                     <span className="flex flex-wrap items-center gap-1.5">
@@ -82,12 +102,12 @@ export function GapsPanel({ wide, onAsk }: { wide: boolean; onAsk: (text: string
                   </span>
                   <ChevronRight aria-hidden size={16} className={clsx('mt-1 shrink-0 text-ink-faint transition-transform', on && (wide ? 'text-brand' : 'rotate-90 text-brand'))} />
                 </button>
-                {!wide && on && <div className="mt-2"><GapDetail gap={g} /></div>}
+                {!wide && on && <div className="mt-2"><GapDetail key={g.id} gap={g} /></div>}
               </li>
             )
           })}
         </ul>
-        {wide && picked && <div className="sticky top-0"><GapDetail gap={picked} /></div>}
+        {wide && picked && <div className="min-w-0 lg:sticky lg:top-0"><GapDetail key={picked.id} gap={picked} /></div>}
       </div>
     </>
   )
@@ -96,23 +116,32 @@ export function GapsPanel({ wide, onAsk }: { wide: boolean; onAsk: (text: string
 function GapDetail({ gap: g }: { gap: Gap }) {
   const { bundle, reviewGap } = useProject()
   const [busy, setBusy] = useState(false)
+  const [feedback, setFeedback] = useState<{ error: boolean; text: string } | null>(null)
+  const origin = g.claimOrigin ?? g.links[0]?.claimKind
   const quote = new Map(bundle!.evidence.map((e) => [e.id, e]))
   const paperTitle = new Map(bundle!.papers.map((p) => [p.id, p.title]))
   const verdict = async (v: Parameters<typeof reviewGap>[1]) => {
     setBusy(true)
-    try { await reviewGap(g.id, v) } catch { /* the gap keeps its previous status */ } finally { setBusy(false) }
+    setFeedback(null)
+    try { await reviewGap(g.id, v); setFeedback({ error: false, text: 'Gap review saved.' }) }
+    catch (e) { setFeedback({ error: true, text: describeError(e) }) } finally { setBusy(false) }
   }
   return (
-    <section aria-label={`Details: ${g.title}`} className="card-in rounded-2xl border border-line bg-surface p-4">
+    <section aria-label={`Details: ${g.title}`} className="card-in min-w-0 break-words rounded-2xl border border-line bg-surface p-4">
       <h3 className={clsx(H3, 'text-base', g.status === 'refuted' && 'text-ink-faint line-through')}>{g.title}</h3>
       <p className="mt-1.5 text-sm text-ink-soft">{g.description}</p>
+      <p className="mt-3 text-xs font-medium text-brand">{origin === 'explicit_limitation' ? 'Author-stated limitation' : origin === 'system_inference' ? 'AI-inferred opportunity · not a proven gap' : 'Claim origin not reported'}</p>
+      {g.verificationBrief?.claim && <Block title="Claim to check"><p className="text-sm text-ink-soft">{g.verificationBrief.claim}</p></Block>}
+      {g.verificationBrief?.scope && <Block title="Research scope"><dl className="space-y-1 text-sm text-ink-soft">
+        {Object.entries(g.verificationBrief.scope).filter(([, v]) => v).map(([k, v]) => <div key={k}><dt className="inline font-medium capitalize">{k}: </dt><dd className="inline">{v}</dd></div>)}
+      </dl></Block>}
 
       {g.reasoning && <Block title="Why the AI thinks so"><p className="text-sm text-ink-soft">{g.reasoning}</p></Block>}
 
-      {g.links.length > 0 && (
-        <Block title={`Evidence · ${g.links[0].claimKind === 'explicit_limitation' ? 'stated by the authors' : 'inferred by the AI'}`}>
+      {Object.entries(RELATION).map(([relation, group]) => g.links.some((l) => l.relation === relation) && (
+        <Block key={relation} title={`${group.label} · ${g.links.filter((l) => l.relation === relation).length} quotes`}>
           <ul className="space-y-2">
-            {g.links.map((l) => {
+            {g.links.filter((l) => l.relation === relation).map((l) => {
               const e = quote.get(l.evidenceId)
               const rel = RELATION[l.relation]
               return (
@@ -128,7 +157,11 @@ function GapDetail({ gap: g }: { gap: Gap }) {
             })}
           </ul>
         </Block>
-      )}
+      ))}
+
+      {!!g.verificationBrief?.assumptions?.length && <Block title="Unverified assumptions"><ul className="list-disc space-y-1 pl-5 text-sm text-ink-soft">
+        {g.verificationBrief.assumptions.map((a) => <li key={a.id}>{a.statement}</li>)}
+      </ul></Block>}
 
       {g.checks.length > 0 && (
         <Block title="Still to check">
@@ -145,6 +178,9 @@ function GapDetail({ gap: g }: { gap: Gap }) {
           <ul className="list-disc space-y-0.5 pl-5 text-sm text-ink-soft">{g.knownLimitations.map((k) => <li key={k}>{k}</li>)}</ul>
         </Block>
       )}
+      {!!g.verificationBrief?.refutationCriteria?.length && <Block title="What would challenge this gap?"><ul className="list-disc space-y-2 pl-5 text-sm text-ink-soft">
+        {g.verificationBrief.refutationCriteria.map((c, i) => <li key={`${c.questionId}-${i}`}>{c.observation}<p className="mt-0.5 text-xs text-ink-faint">{c.effect.toLowerCase()} · {c.scopeMatch}</p></li>)}
+      </ul></Block>}
 
       <div className="mt-4 flex flex-wrap gap-2 border-t border-line pt-3">
         {([['evidence_supported', 'Evidence supports it'], ['refuted', 'Not supported']] as const).map(([v, label]) => (
@@ -155,6 +191,7 @@ function GapDetail({ gap: g }: { gap: Gap }) {
           </button>
         ))}
       </div>
+      {feedback && <p role={feedback.error ? 'alert' : 'status'} className={clsx('mt-3 text-sm', feedback.error ? 'text-bad' : 'text-ok')}>{feedback.text}</p>}
     </section>
   )
 }

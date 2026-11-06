@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { Link, useLocation, useNavigate, useOutletContext } from 'react-router-dom'
 import clsx from 'clsx'
-import { ArrowRight, ArrowUp, FileText, FolderKanban, History, LayoutGrid, Lightbulb, List, Plus, TrendingUp } from 'lucide-react'
+import { ArrowRight, FileText, FolderKanban, History, LayoutGrid, Lightbulb, List, Send, TrendingUp } from 'lucide-react'
 import { createProject } from '@/api/client'
 import type { WorkspaceContext } from '@/components/layout/Workspace'
 import { StageStepper } from '@/components/StageStepper'
@@ -105,7 +105,7 @@ export function HomePage() {
               <Magnetic className="ml-auto" strength={0.25}>
                 <button type="submit" disabled={!idea.trim() || starting} aria-label="Start"
                   className="btn-aurora inline-flex size-11 items-center justify-center rounded-full text-night disabled:opacity-30">
-                  <ArrowUp aria-hidden size={18} strokeWidth={2.5} />
+                  <Send aria-hidden size={18} />
                 </button>
               </Magnetic>
             </div>
@@ -176,14 +176,6 @@ export function HomePage() {
             {layout === 'grid' ? (
               <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
                 {shown.map((p, i) => <li key={p.id} className="card-in" style={{ '--i': i } as React.CSSProperties}><ProjectCard p={p} /></li>)}
-                <li className="card-in" style={{ '--i': shown.length } as React.CSSProperties}>
-                  <button type="button" onClick={() => { window.scrollTo({ top: 0 }); box.current?.focus() }}
-                    className="group flex h-full min-h-44 w-full flex-col items-center justify-center gap-2 rounded-2xl border border-dashed border-white/20 p-4 text-center text-white/70 transition-[border-color,background-color,color] duration-200 hover:border-peach/60 hover:bg-white/5 hover:text-white">
-                    <span aria-hidden className="flex size-10 items-center justify-center rounded-full bg-white/10 transition-transform duration-300 group-hover:rotate-90"><Plus size={18} /></span>
-                    <span className="text-sm font-medium">New research idea</span>
-                    <span className="text-xs text-white/45">Write it in the box above</span>
-                  </button>
-                </li>
               </ul>
             ) : (
               <ul className="divide-y divide-white/8 overflow-hidden rounded-2xl border border-white/10 bg-white/[0.03]">

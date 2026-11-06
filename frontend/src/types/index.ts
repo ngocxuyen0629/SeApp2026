@@ -129,6 +129,13 @@ export interface Gap {
   title: string
   description: string
   type: GapType
+  claimOrigin?: 'explicit_limitation' | 'system_inference'
+  verificationBrief?: {
+    claim?: string
+    scope?: { problem?: string; population?: string | null; context?: string | null; method?: string | null; dataset?: string | null; outcome?: string | null }
+    assumptions?: { id: string; statement: string }[]
+    refutationCriteria?: { questionId: string; observation: string; effect: string; scopeMatch: string }[]
+  } | null
   status: GapStatus
   reasoning: string
   links: GapEvidenceLink[]
@@ -206,6 +213,7 @@ export interface Clarification {
 }
 
 export interface ProjectBundle {
+  loadErrors?: { matrix?: boolean; gaps?: boolean }
   project: ProjectSummary
   profile: ProfileField[]
   profileMeta: ProfileMeta | null
