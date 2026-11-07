@@ -1,0 +1,101 @@
+package com.seapp.controller;
+
+import java.util.List;
+import java.util.UUID;
+
+import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+
+import com.seapp.dto.ApiResponse;
+import com.seapp.dto.paper.AddPaperRequest;
+import com.seapp.dto.paper.EvidenceDto;
+import com.seapp.dto.paper.PaperAnalysisDto;
+import com.seapp.dto.paper.PaperDetailDto;
+import com.seapp.dto.paper.PaperDto;
+import com.seapp.dto.paper.ResearchMatrixDto;
+import com.seapp.dto.paper.UpdateProjectPaperRequest;
+import com.seapp.security.CustomUserDetails;
+import com.seapp.service.PaperAnalysisService;
+import com.seapp.service.PaperService;
+
+import jakarta.validation.Valid;
+import lombok.RequiredArgsConstructor;
+
+@RestController
+@RequestMapping("/api")
+@RequiredArgsConstructor
+public class PaperController {
+
+    private final PaperService paperService;
+    private final PaperAnalysisService analysisService;
+
+    @PostMapping("/projects/{projectId}/papers")
+    public ResponseEntity<ApiResponse<PaperDetailDto>> addPaper(@AuthenticationPrincipal CustomUserDetails user,
+            @PathVariable UUID projectId, @Valid @RequestBody AddPaperRequest request) {
+        return ApiResponse.created(paperService.addPaper(user.getId(), projectId, request));
+    }
+
+    @GetMapping("/projects/{projectId}/papers")
+    public ResponseEntity<ApiResponse<List<PaperDetailDto>>> list(@AuthenticationPrincipal CustomUserDetails user,
+            @PathVariable UUID projectId) {
+        return ApiResponse.success(paperService.list(user.getId(), projectId));
+    }
+
+    @GetMapping("/projects/{projectId}/papers/{paperId}")
+    public ResponseEntity<ApiResponse<PaperDetailDto>> detail(@AuthenticationPrincipal CustomUserDetails user,
+            @PathVariable UUID projectId, @PathVariable UUID paperId) {
+        return ApiResponse.success(paperService.detail(user.getId(), projectId, paperId));
+    }
+
+    /** Links a paper that already exists (e.g. a literature-search result) into the project. */
+    @PostMapping("/projects/{projectId}/papers/{paperId}")
+    public ResponseEntity<ApiResponse<PaperDetailDto>> linkPaper(@AuthenticationPrincipal CustomUserDetails user,
+            @PathVariable UUID projectId, @PathVariable UUID paperId) {
+        return ApiResponse.created(paperService.linkPaper(user.getId(), projectId, paperId));
+    }
+
+    @PatchMapping("/projects/{projectId}/papers/{paperId}")
+    public ResponseEntity<ApiResponse<PaperDetailDto>> updateProjectPaper(
+            @AuthenticationPrincipal CustomUserDetails user,
+            @PathVariable UUID projectId,
+            @PathVariable UUID paperId,
+            @Valid @RequestBody UpdateProjectPaperRequest request) {
+        return ApiResponse.success(paperService.updateProjectPaper(user.getId(), projectId, paperId, request));
+    }
+
+    @DeleteMapping("/projects/{projectId}/papers/{paperId}")
+    public ResponseEntity<Void> removeProjectPaper(@AuthenticationPrincipal CustomUserDetails user,
+            @PathVariable UUID projectId, @PathVariable UUID paperId) {
+        paperService.removeProjectPaper(user.getId(), projectId, paperId);
+        return ResponseEntity.noContent().build();
+    }
+
+    @PostMapping("/projects/{projectId}/papers/{paperId}/analyze")
+    public ResponseEntity<ApiResponse<PaperAnalysisDto>> analyze(@AuthenticationPrincipal CustomUserDetails user,
+            @PathVariable UUID projectId, @PathVariable UUID paperId) {
+        return ApiResponse.success(analysisService.analyze(user.getId(), projectId, paperId));
+    }
+
+    @GetMapping("/projects/{projectId}/matrix")
+    public ResponseEntity<ApiResponse<ResearchMatrixDto>> matrix(@AuthenticationPrincipal CustomUserDetails user,
+            @PathVariable UUID projectId, @RequestParam(required = false) List<UUID> paperIds) {
+        return ApiResponse.success(paperService.matrix(user.getId(), projectId, paperIds));
+    }
+
+
+    /** Looks a paper up across all projects of the current user. */
+    @GetMapping("/papers/{paperId}")
+    public ResponseEntity<ApiResponse<PaperDto>> getPaper(@AuthenticationPrincipal CustomUserDetails user,
+            @PathVariable UUID paperId) {
+        return ApiResponse.success(paperService.toDto(paperService.findPaper(paperId)));
+    }
+}

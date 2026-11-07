@@ -17,17 +17,32 @@ services:
   ai:
     build: ./ai
     env_file: .env
+    environment:
+      # Override only when the local gateway needs the Docker host address.
+      LLM_BASE_URL: ${DOCKER_LLM_BASE_URL:-${LLM_BASE_URL}}
+      CLARIFICATION_SERVICE_KEY: ${CLARIFICATION_SERVICE_KEY:-}
+      CLARIFICATION_DATA_DIR: /var/lib/clarification
+      CLARIFICATION_OFFLINE: ${CLARIFICATION_OFFLINE:-false}
+      CLARIFICATION_TIMEOUT_SECONDS: ${CLARIFICATION_TIMEOUT_SECONDS:-60}
+      CLARIFICATION_COMPOSE_QUESTIONS: ${CLARIFICATION_COMPOSE_QUESTIONS:-false}
     ports:
       - "${AI_PORT:-8000}:8000"
+    volumes:
+      - clarification-data:/var/lib/clarification
 
   backend:
     build: ./backend
     env_file: .env
     environment:
+      SERVER_PORT: 8080
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-seapp}
       SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER:-seapp}
       SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:-seapp}
       AI_SERVICE_URL: http://ai:8000
+      CLARIFICATION_SERVICE_KEY: ${CLARIFICATION_SERVICE_KEY:-}
+      # Opt in only for an existing schema without Flyway history.
+      SPRING_FLYWAY_BASELINE_ON_MIGRATE: ${SPRING_FLYWAY_BASELINE_ON_MIGRATE:-false}
+      SPRING_FLYWAY_BASELINE_VERSION: ${SPRING_FLYWAY_BASELINE_VERSION:-1}
     depends_on:
       postgres:
         condition: service_healthy
@@ -48,3 +63,4 @@ services:
 
 volumes:
   pgdata:
+  clarification-data:

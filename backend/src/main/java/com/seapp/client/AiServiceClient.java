@@ -1,0 +1,73 @@
+package com.seapp.client;
+
+import java.net.http.HttpClient;
+import java.time.Duration;
+
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.MediaType;
+import org.springframework.http.client.JdkClientHttpRequestFactory;
+import org.springframework.stereotype.Component;
+import org.springframework.web.client.RestClient;
+
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.seapp.ai.AiGapVerification;
+import com.seapp.ai.AiGapGeneration;
+import com.seapp.ai.AiPaperAnalysis;
+
+@Component
+public class AiServiceClient {
+
+    private static final ObjectMapper JSON = new ObjectMapper();
+    private final RestClient restClient;
+    /** Gap generation runs a multi-step LLM graph (up to ~270 s), so it needs a longer read timeout. */
+    private final RestClient gapRestClient;
+
+    public AiServiceClient(@Value("${seapp.ai.base-url}") String baseUrl,
+            @Value("${seapp.ai.timeout-seconds}") long timeoutSeconds,
+            @Value("${seapp.ai.gap-timeout-seconds:300}") long gapTimeoutSeconds) {
+        this.restClient = build(baseUrl, timeoutSeconds);
+        this.gapRestClient = build(baseUrl, gapTimeoutSeconds);
+    }
+
+    private static RestClient build(String baseUrl, long readTimeoutSeconds) {
+        JdkClientHttpRequestFactory factory = new JdkClientHttpRequestFactory(
+                HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1) // uvicorn does not speak h2c upgrade
+                        .connectTimeout(Duration.ofSeconds(5)).build());
+        factory.setReadTimeout(Duration.ofSeconds(readTimeoutSeconds));
+        return RestClient.builder().baseUrl(baseUrl).requestFactory(factory).build();
+    }
+
+    public AiGapGeneration.Response generateGaps(AiGapGeneration.Request request) {
+        return gapRestClient.post()
+                .uri("/api/v1/gaps/generate")
+                .body(request)
+                .retrieve()
+                .body(AiGapGeneration.Response.class);
+    }
+
+    public AiPaperAnalysis.Response analyzePaper(AiPaperAnalysis.Request request) {
+        return restClient.post()
+                .uri("/api/v1/papers/analyze")
+                .body(request)
+                .retrieve()
+                .body(AiPaperAnalysis.Response.class);
+    }
+
+    public AiGapVerification.Response verifyGap(AiGapVerification.Request request) {
+        return restClient.post()
+                .uri("/api/v1/verification/gaps/verify")
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(json(request))
+                .retrieve()
+                .body(AiGapVerification.Response.class);
+    }
+
+    private static String json(Object value) {
+        try {
+            return JSON.writeValueAsString(value);
+        } catch (JsonProcessingException ex) {
+            throw new IllegalArgumentException("Không thể tạo yêu cầu xác minh gap", ex);
+        }
+    }
+}

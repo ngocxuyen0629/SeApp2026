@@ -1,0 +1,472 @@
+/**
+ * Data access for the UI. Everything goes to the backend (`/api/projects/**`): projects, papers, analyses,
+ * literature search, the clarifying conversation (M2), gaps and directions (M5) and the journey history.
+ * Only the agent's one-off notes about searching/comparing live in the browser session.
+ */
+import type {
+  ChatMessage, Direction, Evidence, Gap, MatrixCell, MatrixFieldKey, Paper, PaperAnalysis, PaperRank, ProjectBundle, ProjectSummary,
+  StageId, StageState, StageStatus,
+} from '@/types'
+import { ApiError, apiRequest } from './http'
+import { demo, demoEnabled } from './demo'
+import {
+  DIRECTION_OUT, GAP_VERDICT, JOURNEY_STAGE_OUT, replyFromView, toChatMessage, toDirection, toGap, toHistory, toJourney, toProfile,
+  toProfileMeta, toClarification,
+  type ClarificationMessageDto, type ClarificationView, type DirectionDto, type GapDto, type HistoryEventDto, type JourneyDto,
+} from './mappers'
+
+export type ResultsTab = 'profile' | 'papers' | 'matrix' | 'gaps' | 'directions' | 'activity'
+export interface AgentReply { message: ChatMessage; tab?: ResultsTab; reload?: boolean }
+
+// ---- backend shapes -------------------------------------------------------------------------
+
+interface StageDto { stage: string; status: string; completionNote: string | null }
+interface ProjectDto {
+  id: string; title: string; originalIdea: string; domain: string | null; currentStage: string
+  paperCount: number; gapCount: number; stages: StageDto[]; updatedAt: string
+}
+interface PaperDto {
+  id: string; title: string; doi: string | null; abstractText: string | null; publicationYear: number | null
+  publicationVenue: string | null; sourceUrl: string | null; citationCount: number | null
+  evidenceLevel: string | null; authors: string[]
+}
+interface EvidenceDto {
+  id: string; field: string; text: string; location: string | null; type: string
+  verificationStatus: string; paperId: string
+}
+interface FieldDto { value: string; reported: boolean; evidence: EvidenceDto[] }
+interface AnalysisDto { createdAt: string; fields: Record<string, FieldDto> }
+interface PaperDetailDto {
+  paper: PaperDto; relevanceStatus: string; readingStatus: string; userNote: string | null; analysis: AnalysisDto | null
+}
+interface MatrixDto { rows: { paper: { id: string }; rank: PaperRank | null }[] }
+interface SearchDto { results: { paper: PaperDto }[] }
+
+// ---- mapping --------------------------------------------------------------------------------
+
+const STAGE_IDS: Record<string, StageId> = {
+  IDEA_CLARIFICATION: 'clarify', LITERATURE_DISCOVERY: 'literature', PAPER_ANALYSIS: 'understand',
+  GAP_DISCOVERY: 'gaps', GAP_VERIFICATION: 'validate', DIRECTION_SELECTION: 'direction',
+}
+const stageId = (s: string): StageId => STAGE_IDS[s] ?? 'idea'
+const stageStatus = (s: string) => s.toLowerCase() as StageStatus
+
+function toSummary(p: ProjectDto): ProjectSummary {
+  const stages: StageState[] = [
+    { id: 'idea', status: 'completed' },
+    ...p.stages.map((s) => ({ id: stageId(s.stage), status: stageStatus(s.status), note: s.completionNote ?? undefined })),
+  ]
+  return {
+    id: p.id, title: p.title, originalIdea: p.originalIdea, domain: p.domain ?? '',
+    currentStage: stageId(p.currentStage), updatedAt: p.updatedAt, paperCount: p.paperCount, gapCount: p.gapCount, stages,
+  }
+}
+
+const SELECTION: Record<string, Paper['selection']> = {
+  UNREVIEWED: 'candidate', NEEDS_REVIEW: 'candidate', SELECTED: 'selected', REJECTED: 'excluded',
+}
+const READ: Record<string, Paper['readStatus']> = { UNREAD: 'unread', READING: 'reading', READ: 'read', NEEDS_REVISIT: 'unread' }
+const SELECTION_OUT: Record<Paper['selection'], string> = { candidate: 'UNREVIEWED', selected: 'SELECTED', excluded: 'REJECTED' }
+const READ_OUT: Record<Paper['readStatus'], string> = { unread: 'UNREAD', reading: 'READING', read: 'READ' }
+
+function toPaper(d: PaperDetailDto, rank?: PaperRank): Paper {
+  const p = d.paper
+  const level = p.evidenceLevel === 'abstract_only' || p.evidenceLevel === 'metadata_only' ? p.evidenceLevel : 'full_text'
+  return {
+    id: p.id, title: p.title, authors: p.authors ?? [], year: p.publicationYear ?? 0, venue: p.publicationVenue ?? '',
+    doi: p.doi, url: p.sourceUrl ?? (p.doi ? `https://doi.org/${p.doi}` : ''), citations: p.citationCount ?? 0,
+    relevance: 0, abstract: p.abstractText ?? '', level,
+    selection: SELECTION[d.relevanceStatus] ?? 'candidate', readStatus: READ[d.readingStatus] ?? 'unread', tags: [], note: d.userNote ?? undefined, rank,
+  }
+}
+
+const FIELD_KEYS: Record<string, MatrixFieldKey> = {
+  research_problem: 'problem', research_objective: 'objective', target_context: 'context',
+  dataset_or_sample: 'dataset', methodology: 'methodology', evaluation_metrics: 'metrics',
+  main_findings: 'findings', limitations: 'limitations', future_work: 'futureWork',
+}
+const ALL_KEYS: MatrixFieldKey[] = [
+  'problem', 'objective', 'context', 'sample', 'methodology', 'dataset', 'metrics', 'findings', 'limitations', 'futureWork',
+]
+const EVIDENCE_KIND: Record<string, Evidence['kind']> = {
+  AUTHOR_LIMITATION: 'limitation', RESEARCH_FINDING: 'finding', METHODOLOGY: 'method', DATASET: 'method', FUTURE_WORK: 'future_work',
+}
+const VERIFICATION: Record<string, Evidence['verification']> = {
+  VERIFIED: 'verified', UNVERIFIED: 'unchecked', REJECTED: 'rejected', NEEDS_REVIEW: 'needs_review',
+}
+
+function toAnalysis(paperId: string, a: AnalysisDto, evidence: Evidence[]): PaperAnalysis {
+  const cells = Object.fromEntries(
+    ALL_KEYS.map((k) => [k, { value: null, origin: 'extracted' } as MatrixCell]),
+  ) as Record<MatrixFieldKey, MatrixCell>
+  for (const [name, f] of Object.entries(a.fields)) {
+    const key = FIELD_KEYS[name]
+    if (!key) continue
+    cells[key] = { value: f.reported ? f.value : null, origin: 'extracted', evidenceId: f.evidence?.[0]?.id }
+    for (const e of f.evidence ?? []) {
+      evidence.push({
+        id: e.id, paperId, quote: e.text, location: e.location ?? undefined,
+        kind: EVIDENCE_KIND[e.type] ?? 'context', verification: VERIFICATION[e.verificationStatus] ?? 'unverifiable',
+      })
+    }
+  }
+  return { paperId, cells, extractedAt: a.createdAt }
+}
+
+// ---- projects -------------------------------------------------------------------------------
+
+export async function listProjects(): Promise<ProjectSummary[]> {
+  if (demoEnabled()) return demo.listProjects()
+  return (await apiRequest<ProjectDto[]>('GET', '/projects')).map(toSummary)
+}
+
+/** Retries once when the clarification session was busy with another request. */
+async function retryBusy<T>(call: () => Promise<T>): Promise<T> {
+  try {
+    return await call()
+  } catch (e) {
+    if (!(e instanceof ApiError) || e.status !== 409) throw e
+    await new Promise((r) => setTimeout(r, 400))
+    return call()
+  }
+}
+
+/** Resolves to null when the project does not exist (or is not the user's). */
+export async function getProject(id: string): Promise<ProjectBundle | null> {
+  if (demoEnabled()) return demo.getProject(id)
+  let project: ProjectDto
+  let details: PaperDetailDto[]
+  let matrix: MatrixDto | null
+  const loadErrors: NonNullable<ProjectBundle['loadErrors']> = {}
+  try {
+    ;[project, details, matrix] = await Promise.all([
+      apiRequest<ProjectDto>('GET', `/projects/${id}`),
+      apiRequest<PaperDetailDto[]>('GET', `/projects/${id}/papers`),
+      // Ranking is a nicety: the project still opens without it.
+      apiRequest<MatrixDto>('GET', `/projects/${id}/matrix`).catch(() => { loadErrors.matrix = true; return null }),
+    ])
+  } catch (e) {
+    if (e instanceof ApiError && (e.status === 403 || e.status === 404)) return null
+    throw e
+  }
+  // Optional parts: a failing one must not stop the project from opening.
+  const [gapDtos, directionDtos, historyPage, journey] = await Promise.all([
+    apiRequest<GapDto[]>('GET', `/projects/${id}/gaps`).catch(() => { loadErrors.gaps = true; return [] as GapDto[] }),
+    apiRequest<DirectionDto[]>('GET', `/projects/${id}/directions`).catch(() => [] as DirectionDto[]),
+    apiRequest<{ content: HistoryEventDto[] }>('GET', `/projects/${id}/history`).catch(() => null),
+    apiRequest<JourneyDto>('GET', `/projects/${id}/journey`).catch(() => null),
+  ])
+  // A clarification session serves one request at a time (a second one gets 409 SESSION_BUSY), so ask in turn.
+  const session = await apiRequest<ClarificationView>('GET', `/projects/${id}/clarification/session`).catch(() => null)
+  const messages = await retryBusy(() => apiRequest<{ items: ClarificationMessageDto[] }>('GET', `/projects/${id}/clarification/messages`)).catch(() => null)
+
+  const summary = toSummary(project)
+  const ranks = new Map(matrix?.rows.flatMap((r) => (r.rank ? [[r.paper.id, r.rank] as const] : [])))
+  const evidence: Evidence[] = []
+  const analyses = details.flatMap((d) => (d.analysis ? [toAnalysis(d.paper.id, d.analysis, evidence)] : []))
+  const items = messages?.items ?? []
+  return {
+    loadErrors,
+    project: summary,
+    profile: toProfile(session),
+    profileMeta: toProfileMeta(session),
+    clarification: toClarification(session),
+    journey: journey ? toJourney(journey) : null,
+    messages: items.map((m, i) => toChatMessage(m, i === items.length - 1)),
+    papers: details.map((d) => toPaper(d, ranks.get(d.paper.id))), analyses, evidence,
+    gaps: gapDtos.map((g) => toGap(g, evidence)),
+    directions: directionDtos.map((d, i) => toDirection(d, i + 1)),
+    history: (historyPage?.content ?? []).map(toHistory),
+    searchScope: { sources: [], queries: [], ranAt: summary.updatedAt, totalRetrieved: details.length },
+  }
+}
+
+/** Starts a project from a one-line idea and opens its clarifying conversation with that idea as the first turn. */
+export async function createProject(
+  input: string | { title: string; originalIdea: string; domain?: string },
+): Promise<ProjectSummary> {
+  const text = (typeof input === 'string' ? input : input.originalIdea).trim()
+  if (demoEnabled()) return demo.createProject(text)
+  const body = typeof input === 'string'
+    ? { title: text.length > 60 ? `${text.slice(0, 57)}…` : text, originalIdea: text }
+    : { ...input, originalIdea: text }
+  const created = await apiRequest<ProjectDto>('POST', '/projects', body)
+  // The project exists either way; if the clarification service is down the user can still continue without it.
+  try { await clarify(created.id, text) } catch { /* surfaced later when the user writes in the chat */ }
+  return toSummary(created)
+}
+
+export async function patchPaper(projectId: string, paperId: string, patch: Partial<Pick<Paper, 'selection' | 'readStatus'>>) {
+  if (demoEnabled()) return demo.patchPaper(projectId, paperId, patch)
+  await apiRequest('PATCH', `/projects/${projectId}/papers/${paperId}`, {
+    relevanceStatus: patch.selection && SELECTION_OUT[patch.selection],
+    readingStatus: patch.readStatus && READ_OUT[patch.readStatus],
+  })
+}
+
+/** The user's verdict on a gap; reviewing at least one gap lets the "Validate" stage finish. */
+export async function reviewGap(projectId: string, gapId: string, verdict: keyof typeof GAP_VERDICT): Promise<void> {
+  if (demoEnabled()) return demo.reviewGap(projectId, gapId, verdict)
+  await apiRequest('PATCH', `/projects/${projectId}/gaps/${gapId}/review`, { verificationStatus: GAP_VERDICT[verdict] })
+}
+
+/** Choosing a direction un-chooses the previous one on the server; callers should reload afterwards. */
+export async function selectDirection(projectId: string, directionId: string, selection: Direction['selection']): Promise<void> {
+  if (demoEnabled()) return demo.selectDirection(projectId, directionId, selection)
+  await apiRequest('PATCH', `/projects/${projectId}/directions/${directionId}/select`, { selectionStatus: DIRECTION_OUT[selection] })
+}
+
+// ---- clarification (M2) ---------------------------------------------------------------------
+
+/** Sends one user message to the clarifying agent, opening the project's session first when it does not exist. */
+async function clarify(projectId: string, text: string): Promise<ClarificationView> {
+  const turn = () => apiRequest<ClarificationView>('POST', `/projects/${projectId}/clarification/turns`, { text })
+  try {
+    return await turn()
+  } catch (e) {
+    if (!(e instanceof ApiError) || e.status !== 404) throw e
+    await apiRequest('POST', `/projects/${projectId}/clarification/session`)
+    return turn()
+  }
+}
+
+// ---- agent actions --------------------------------------------------------------------------
+
+/** Searches the literature for the project idea and links every new hit to the project. Returns how many were added. */
+async function findPapers(bundle: ProjectBundle): Promise<number> {
+  const id = bundle.project.id
+  const res = await apiRequest<SearchDto>('POST', `/projects/${id}/literature-searches`, { query: bundle.project.originalIdea })
+  const known = new Set(bundle.papers.map((p) => p.id))
+  const fresh = res.results.map((r) => r.paper.id).filter((pid) => !known.has(pid))
+  await Promise.allSettled(fresh.map((pid) => apiRequest('POST', `/projects/${id}/papers/${pid}`)))
+  return fresh.length
+}
+
+/** Extracts the matrix fields of every included paper that has not been analysed yet, one at a time. */
+async function analysePapers(bundle: ProjectBundle): Promise<{ done: number; failed: string[]; skipped: boolean }> {
+  const analysed = new Set(bundle.analyses.map((a) => a.paperId))
+  const todo = bundle.papers.filter((p) => p.selection === 'selected' && !analysed.has(p.id))
+  if (todo.length === 0) return { done: 0, failed: [], skipped: true }
+  let done = 0
+  const failed: string[] = []
+  for (const p of todo) {
+    try {
+      await apiRequest('POST', `/projects/${bundle.project.id}/papers/${p.id}/analyze`)
+      done++
+    } catch (e) {
+      failed.push(e instanceof ApiError ? e.message : 'unknown error')
+    }
+  }
+  return { done, failed, skipped: false }
+}
+
+export function describeError(e: unknown): string {
+  if (!(e instanceof ApiError)) return 'Something went wrong. Please try again.'
+  if (e.status === 503) return 'The gap engine is not available right now (not configured, or busy). Please try again later.'
+  if (e.status === 504) return 'The gap engine took too long to answer. Please try again.'
+  if (e.status === 502 || e.status === 0) return `The AI service could not be reached: ${e.message}`
+  return e.message
+}
+
+/** The four quick replies the UI offers. They are matched exactly, before any keyword guessing. */
+const COMMAND_INTENT: Record<string, Intent> = {
+  'find papers': 'papers', 'compare methods': 'compare', 'show research gaps': 'gaps', 'suggest directions': 'directions',
+}
+const COMMANDS = new Set(Object.keys(COMMAND_INTENT))
+
+export type Intent = 'papers' | 'compare' | 'gaps' | 'directions' | 'help'
+
+/**
+ * Keywords are whole words: "research" must not count as "search", or "Show research gaps" would start a
+ * literature search.
+ */
+export function intentOf(text: string): Intent {
+  const t = text.toLowerCase().trim()
+  if (COMMAND_INTENT[t]) return COMMAND_INTENT[t]
+  if (/\b(papers?|find|search)\b|bài|tìm/.test(t)) return 'papers'
+  if (/\b(compare|matrix|method|analy[sz]e)\b|so sánh/.test(t)) return 'compare'
+  if (/\bgaps?\b|thiếu|khoảng trống/.test(t)) return 'gaps'
+  if (/\b(directions?|propose|suggest)\b|hướng|đề xuất/.test(t)) return 'directions'
+  return 'help'
+}
+
+/**
+ * The agent: routes a message to the matching backend action. While the idea is still being clarified, anything
+ * that is not one of the quick commands is an answer to the clarifying question.
+ */
+export async function askAgent(bundle: ProjectBundle, text: string, requestedGapId?: string): Promise<AgentReply> {
+  const t = text.toLowerCase().trim()
+  const reply = (body: string, tab?: ResultsTab, options?: string[], reload?: boolean): AgentReply =>
+    ({ message: { id: `a${Date.now()}`, role: 'agent', text: body, options }, tab, reload })
+
+  const clarifying = bundle.project.stages.find((s) => s.id === 'clarify')?.status !== 'completed'
+  const intent = requestedGapId ? 'gaps' : intentOf(text)
+  if (!clarifying && !requestedGapId) {
+    const plain = t.normalize('NFD').replace(/\p{M}/gu, '')
+    const mentionsGap = /\b(gaps?|khoang\s+trong)\b/.test(plain)
+    const asksToVerify = /\b(verify|verifying|verfy|kiem\s+chung|phan\s+bien)\b/.test(plain)
+    const asksForCounterEvidence = /\b(counter[\p{Pd}\s]*(evidence|search)|phan\s+chung)\b/u.test(plain)
+    const asksToCheckGap = mentionsGap && /\b((?:re)?check(?:ing)?|validat(?:e|ing))\b/.test(plain)
+    const namesVerification = (intent === 'gaps' || intent === 'help') && /\bverification\b/.test(plain)
+    if (asksForCounterEvidence || asksToCheckGap || namesVerification || (asksToVerify && (mentionsGap || intent === 'help'))) {
+      return reply('Open the gap in Gaps and use Verify this gap when you want to run a check.', 'gaps')
+    }
+  }
+
+  if (demoEnabled()) {
+    if (requestedGapId) return reply('Sample mode: open a real project to verify a gap.', 'gaps')
+    const r = await demo.askAgent(bundle, COMMANDS.has(t) || !clarifying ? intent : 'help', clarifying && !COMMANDS.has(t))
+    return { message: r.message, tab: r.tab as ResultsTab | undefined, reload: r.reload }
+  }
+  if (clarifying && !COMMANDS.has(t) && !requestedGapId) {
+    try {
+      const view = await clarify(bundle.project.id, text)
+      return { message: replyFromView(view, `a${Date.now()}`), reload: true }
+    } catch (e) {
+      return reply(describeError(e))
+    }
+  }
+
+  if (intent === 'papers') {
+    try {
+      const added = await findPapers(bundle)
+      return reply(
+        added > 0
+          ? `I found ${added} new papers for “${bundle.project.originalIdea}”. Include or exclude any of them and I will keep that in mind.`
+          : 'I searched again but found nothing new for this idea.',
+        'papers', undefined, added > 0,
+      )
+    } catch {
+      return reply('The literature search failed. Please try again in a moment.')
+    }
+  }
+  if (intent === 'compare') {
+    const r = await analysePapers(bundle)
+    if (r.skipped) {
+      return bundle.analyses.length
+        ? reply('I compared the analysed papers side by side. Empty cells mean the paper did not report it.', 'matrix')
+        : reply('Include the papers you want compared first, then ask me again.', 'papers', ['Find papers'])
+    }
+    const note = r.failed.length ? ` ${r.failed.length} could not be analysed (${r.failed[0]}).` : ''
+    return reply(
+      r.done > 0
+        ? `I analysed ${r.done} paper${r.done > 1 ? 's' : ''}. Empty cells mean the paper did not report it.${note}`
+        : `I could not analyse the papers.${note}`,
+      r.done > 0 ? 'matrix' : undefined, undefined, r.done > 0,
+    )
+  }
+  if (requestedGapId) {
+    try {
+      const gaps = await apiRequest<Pick<GapDto, 'id'>[]>('GET', `/projects/${bundle.project.id}/gaps`)
+      if (!gaps.some((g) => g.id === requestedGapId)) {
+        return reply('This gap is no longer available. Reload the project and choose another gap.', 'gaps', undefined, true)
+      }
+      const res = await verifyGap(bundle.project.id, requestedGapId)
+      const extra = res.directionCount
+        ? ` I also drafted ${res.directionCount} research direction${res.directionCount === 1 ? '' : 's'} — say "directions" to see them.`
+        : ' No research direction was proposed for this verdict.'
+      return reply(
+        `I checked “${res.gap.title}” against ${res.paperCount} papers: ${res.gap.status.replace(/_/g, ' ').toLowerCase()}.${extra}`,
+        'gaps', undefined, true)
+    } catch {
+      return reply('Gap verification failed (AI service or literature source). Please try again in a moment.')
+    }
+  }
+  if (intent === 'gaps') {
+    if (bundle.analyses.length === 0) {
+      return reply('I need analysed papers before I can look for gaps. Want me to compare the included papers first?', undefined, ['Compare methods'])
+    }
+    try {
+      const gaps = await apiRequest<unknown[]>('POST', `/projects/${bundle.project.id}/gaps/generate`, {})
+      return reply(
+        gaps.length > 0
+          ? `I found ${gaps.length} candidate gap${gaps.length > 1 ? 's' : ''}. They are candidates, not confirmed gaps: check the quotes behind each one.`
+          : 'I did not find a gap I can support with the papers analysed so far. More or different papers may help.',
+        'gaps', undefined, true,
+      )
+    } catch (e) {
+      return reply(describeError(e))
+    }
+  }
+  if (intent === 'directions') {
+    if (bundle.directions.length > 0) return reply('Here are the research directions from your gaps.', 'directions')
+    return bundle.gaps.length
+      ? reply('No directions were proposed for these gaps.')
+      : reply('Directions come from research gaps. Want me to look for gaps first?', undefined, ['Show research gaps'])
+  }
+  return reply(
+    'I can find papers, compare them, look for research gaps, or propose directions. What would you like?',
+    undefined, ['Find papers', 'Compare methods', 'Show research gaps', 'Suggest directions'],
+  )
+}
+
+// ---- journey, profile, evidence, papers, project -------------------------------------------
+
+/** Marks a journey step done; the server refuses when its real conditions are not met (400 with the reason). */
+export async function advanceStage(projectId: string, stage: StageId, completionNote?: string): Promise<void> {
+  if (demoEnabled()) return demo.advanceStage(projectId, stage)
+  await apiRequest('POST', `/projects/${projectId}/journey/advance`, { stage: JOURNEY_STAGE_OUT[stage], completionNote })
+}
+
+/** Profile actions go through the clarification gateway, which supplies the current revision. */
+export async function setProfileField(projectId: string, field: string, value: string | string[]): Promise<void> {
+  if (demoEnabled()) return demo.setProfileField(projectId, field, value)
+  await apiRequest('POST', `/projects/${projectId}/clarification/actions`, { action: 'set', field, value })
+}
+export async function reviewProfile(projectId: string, profileVersion: number): Promise<void> {
+  if (demoEnabled()) return demo.reviewProfile(projectId)
+  await apiRequest('POST', `/projects/${projectId}/clarification/actions`, { action: 'review', profileVersion })
+}
+/** Confirming needs the version that was just reviewed, and the revision after that review. */
+export async function confirmProfile(projectId: string, profileVersion: number): Promise<void> {
+  if (demoEnabled()) return demo.confirmProfile(projectId)
+  await apiRequest('POST', `/projects/${projectId}/clarification/actions`, { action: 'confirm', profileVersion })
+}
+
+const VERIFY_OUT = { verified: 'VERIFIED', rejected: 'REJECTED', unchecked: 'UNVERIFIED' } as const
+export async function verifyEvidence(projectId: string, evidenceId: string, status: keyof typeof VERIFY_OUT): Promise<void> {
+  if (demoEnabled()) return demo.verifyEvidence(projectId, evidenceId, status)
+  await apiRequest('PATCH', `/projects/${projectId}/evidence/${evidenceId}/verify`, { status: VERIFY_OUT[status] })
+}
+
+export async function saveNote(projectId: string, paperId: string, note: string): Promise<void> {
+  if (demoEnabled()) return demo.saveNote(projectId, paperId, note)
+  await apiRequest('PATCH', `/projects/${projectId}/papers/${paperId}`, { userNote: note })
+}
+export async function removePaper(projectId: string, paperId: string): Promise<void> {
+  if (demoEnabled()) return demo.removePaper(projectId, paperId)
+  await apiRequest('DELETE', `/projects/${projectId}/papers/${paperId}`)
+}
+
+export async function renameProject(projectId: string, title: string): Promise<void> {
+  if (demoEnabled()) return demo.renameProject(projectId, title)
+  await apiRequest('PUT', `/projects/${projectId}`, { title })
+}
+export async function deleteProject(projectId: string): Promise<void> {
+  if (demoEnabled()) return demo.deleteProject(projectId)
+  await apiRequest('DELETE', `/projects/${projectId}`)
+}
+
+// ---- gap verification (M6) ------------------------------------------------------------------
+interface VerificationReportDto {
+  gapTitle: string; status: string; papers: unknown[]; directions: unknown[]
+}
+interface SelectDirectionResponse { selection: string }
+
+const GAP_STATUS: Record<string, Gap['status']> = {
+  PROPOSED: 'candidate', UNDER_VERIFICATION: 'needs_verification', EVIDENCE_SUPPORTED: 'evidence_supported',
+  UNSUPPORTED: 'refuted', CONTRADICTED: 'refuted', NEEDS_REVIEW: 'needs_verification',
+}
+async function verifyGap(projectId: string, gapId: string) {
+  const r = await apiRequest<VerificationReportDto>('POST', `/projects/${projectId}/gaps/${gapId}/verification`)
+  return {
+    gap: { title: r.gapTitle, status: GAP_STATUS[r.status] ?? 'needs_verification' },
+    directionCount: r.directions.length,
+    paperCount: r.papers.length,
+  }
+}
+
+/** Persists the user's direction choice; failures stay silent because the chat keeps its own state. */
+export async function persistDirection(projectId: string, directionId: string, selected: boolean) {
+  await apiRequest<SelectDirectionResponse>('POST', `/projects/${projectId}/directions/${directionId}/selection`, { selected })
+}

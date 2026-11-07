@@ -1,0 +1,205 @@
+import { useState } from 'react'
+import clsx from 'clsx'
+import { Check, ChevronRight } from 'lucide-react'
+import { describeError } from '@/api/client'
+import { Badge } from '@/components/ui'
+import { GapStatusBadge } from '@/components/badges'
+import { useProject } from '@/store/project'
+import type { Gap } from '@/types'
+import { AskButton, Chips, H3, SECTION, Toolbar, stagger } from './shared'
+
+const RELATION: Record<string, { label: string; cls: string }> = {
+  supporting: { label: 'Supports', cls: 'bg-ok-bg text-ok' },
+  contradicting: { label: 'Contradicts', cls: 'bg-bad-bg text-bad' },
+  contextual: { label: 'Context', cls: 'bg-neutral-bg text-neutral' },
+}
+
+/**
+ * Candidate gaps as a list with the picked gap's reasoning, quotes and open questions beside it (or under it when the
+ * sheet is narrow). Nothing here is a confirmed gap: only the user's own verdict changes a gap's status.
+ */
+type Which = 'all' | 'review' | 'supported' | 'refuted'
+
+export function GapsPanel({ wide, onAsk }: { wide: boolean; onAsk: (text: string, verificationGapId?: string) => void }) {
+  const { bundle, thinking, refresh } = useProject()
+  const all = bundle!.gaps
+  const [which, setWhich] = useState<Which>('all')
+  const [newestFirst, setNewestFirst] = useState(true)
+  const [query, setQuery] = useState('')
+  const [type, setType] = useState('all')
+  const of = (g: Gap) => (g.status === 'evidence_supported' ? 'supported' : g.status === 'refuted' ? 'refuted' : 'review')
+  const gaps = all.filter((g) => (which === 'all' || of(g) === which) && (type === 'all' || g.type === type)
+    && `${g.title} ${g.description}`.toLowerCase().includes(query.trim().toLowerCase()))
+    .sort((a, b) => (newestFirst ? b.updatedAt.localeCompare(a.updatedAt) : a.title.localeCompare(b.title)))
+  const [pickedId, setPickedId] = useState<string | null>(all[0]?.id ?? null)
+  // null means the user collapsed the open gap (only possible in the stacked layout, where the detail sits under it)
+  const picked = pickedId === null && !wide ? undefined : (gaps.find((g) => g.id === pickedId) ?? gaps[0])
+
+  const supported = all.filter((g) => g.status === 'evidence_supported').length
+  const refuted = all.filter((g) => g.status === 'refuted').length
+  const open = all.length - supported - refuted
+
+  return (
+    <>
+      <header className="mb-4">
+        <p className={SECTION}>M5 · Research gap discovery</p>
+        <h2 className="mt-1 font-display text-2xl text-ink">Research gap explorer</h2>
+        <p className="mt-1 text-sm text-ink-soft">Explore scoped research opportunities, trace their evidence and identify what still needs checking.</p>
+      </header>
+      {bundle!.loadErrors?.gaps && <div role="alert" className="mb-3 rounded-xl border border-bad/30 bg-bad-bg p-3 text-sm text-bad">Research gaps could not be loaded. This does not mean the project has no gaps. <button type="button" onClick={() => void refresh()} className="font-semibold underline">Retry loading gaps</button></div>}
+      <Toolbar action={<AskButton busy={thinking} onClick={() => onAsk('Show research gaps')}>Look for gaps again</AskButton>}>
+        <Chips<Which> label="Show gaps" value={which} onChange={setWhich} options={[
+          { id: 'all', label: 'All', count: all.length },
+          { id: 'review', label: 'To review', count: open },
+          { id: 'supported', label: 'Evidence supports', count: supported },
+          { id: 'refuted', label: 'Not supported', count: refuted },
+        ]} />
+        <label className="flex items-center gap-1.5 text-xs text-ink-soft">
+          <span>Sort</span>
+          <select value={newestFirst ? 'new' : 'title'} onChange={(e) => setNewestFirst(e.target.value === 'new')}
+            className="h-8 rounded-full border border-line-strong bg-surface px-2.5 text-xs outline-none focus:border-brand">
+            <option value="new">Newest first</option>
+            <option value="title">Title</option>
+          </select>
+        </label>
+      </Toolbar>
+      {thinking && <p role="status" className="mb-3 text-sm text-brand">The AI is working. Results will update when it finishes; details appear in the chat.</p>}
+      <div className="mb-3 flex flex-wrap items-end gap-3">
+        <label className="min-w-0 flex-1 text-xs font-medium text-ink-soft">Search gaps
+          <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Title or description"
+            className="mt-1 h-9 w-full min-w-40 rounded-lg border border-line-strong bg-surface px-3 text-sm outline-none focus:border-brand" />
+        </label>
+        <label className="text-xs font-medium text-ink-soft">Gap type
+          <select value={type} onChange={(e) => setType(e.target.value)} className="mt-1 block h-9 max-w-full rounded-lg border border-line-strong bg-surface px-2 text-sm outline-none focus:border-brand">
+            <option value="all">All types</option>{[...new Set(all.map((g) => g.type))].sort().map((t) => <option key={t} value={t}>{t}</option>)}
+          </select>
+        </label>
+      </div>
+      <p className="mb-3 text-sm text-ink-soft">These are candidates, not confirmed gaps. Read the quotes behind each one, then say whether it holds up.</p>
+      <p role="status" className="mb-2 text-xs text-ink-faint">Showing {gaps.length} of {all.length} candidate gaps</p>
+      {gaps.length === 0 && <div className="rounded-xl border border-dashed border-line-strong px-4 py-6 text-center text-sm text-ink-soft">
+        <p>{bundle!.loadErrors?.gaps ? 'Gap data is unavailable. Retry loading before reviewing gaps.' : all.length === 0 ? 'No research gaps yet. Analyse the included papers, then ask the AI to look for gaps. If it finds none, its explanation appears in the chat.' : 'No gap in this group.'}</p>
+        {all.length > 0 && <button type="button" onClick={() => { setQuery(''); setType('all'); setWhich('all') }} className="mt-2 font-medium text-brand underline">Clear filters</button>}
+      </div>}
+
+      <div className={clsx(wide ? 'grid items-start gap-4 lg:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]' : 'space-y-2')}>
+        <ul className="space-y-2" aria-label="Candidate gaps">
+          {gaps.map((g, i) => {
+            const on = picked?.id === g.id
+            return (
+              <li key={g.id} style={stagger(i)} className="card-in">
+                <button type="button" aria-current={on} aria-expanded={!wide ? on : undefined} onClick={() => setPickedId(on && !wide ? null : g.id)}
+                  className={clsx('group relative flex w-full items-start gap-3 overflow-hidden rounded-2xl border bg-surface p-3.5 text-left transition-[border-color,box-shadow] duration-200',
+                    on ? 'border-brand/50 shadow-pop' : 'border-line hover:border-brand/40')}>
+                  <span aria-hidden className={clsx('absolute inset-y-0 left-0 w-1 transition-colors', on ? 'bg-brand' : 'bg-transparent group-hover:bg-lilac/60')} />
+                  <span className="min-w-0 flex-1">
+                    <span className="flex flex-wrap items-center gap-1.5">
+                      <Badge tone="brand">{g.type}</Badge>
+                      <GapStatusBadge status={g.status} />
+                    </span>
+                    <span className={clsx(H3, 'mt-2 block', g.status === 'refuted' && 'text-ink-faint line-through')}>{g.title}</span>
+                    <span className="tabular mt-1.5 block text-xs text-ink-faint">{g.relatedPaperIds.length} {g.relatedPaperIds.length === 1 ? 'paper' : 'papers'} · {g.links.length} {g.links.length === 1 ? 'quote' : 'quotes'}</span>
+                  </span>
+                  <ChevronRight aria-hidden size={16} className={clsx('mt-1 shrink-0 text-ink-faint transition-transform', on && (wide ? 'text-brand' : 'rotate-90 text-brand'))} />
+                </button>
+                {!wide && on && <div className="mt-2"><GapDetail key={g.id} gap={g} onAsk={onAsk} /></div>}
+              </li>
+            )
+          })}
+        </ul>
+        {wide && picked && <div className="min-w-0 lg:sticky lg:top-0"><GapDetail key={picked.id} gap={picked} onAsk={onAsk} /></div>}
+      </div>
+    </>
+  )
+}
+
+function GapDetail({ gap: g, onAsk }: { gap: Gap; onAsk: (text: string, verificationGapId?: string) => void }) {
+  const { bundle, reviewGap, thinking } = useProject()
+  const [busy, setBusy] = useState(false)
+  const [feedback, setFeedback] = useState<{ error: boolean; text: string } | null>(null)
+  const origin = g.claimOrigin ?? g.links[0]?.claimKind
+  const quote = new Map(bundle!.evidence.map((e) => [e.id, e]))
+  const paperTitle = new Map(bundle!.papers.map((p) => [p.id, p.title]))
+  const verdict = async (v: Parameters<typeof reviewGap>[1]) => {
+    setBusy(true)
+    setFeedback(null)
+    try { await reviewGap(g.id, v); setFeedback({ error: false, text: 'Gap review saved.' }) }
+    catch (e) { setFeedback({ error: true, text: describeError(e) }) } finally { setBusy(false) }
+  }
+  return (
+    <section aria-label={`Details: ${g.title}`} className="card-in min-w-0 break-words rounded-2xl border border-line bg-surface p-4">
+      <h3 className={clsx(H3, 'text-base', g.status === 'refuted' && 'text-ink-faint line-through')}>{g.title}</h3>
+      <p className="mt-1.5 text-sm text-ink-soft">{g.description}</p>
+      <p className="mt-3 text-xs font-medium text-brand">{origin === 'explicit_limitation' ? 'Author-stated limitation' : origin === 'system_inference' ? 'AI-inferred opportunity · not a proven gap' : 'Claim origin not reported'}</p>
+      {g.verificationBrief?.claim && <Block title="Claim to check"><p className="text-sm text-ink-soft">{g.verificationBrief.claim}</p></Block>}
+      {g.verificationBrief?.scope && <Block title="Research scope"><dl className="space-y-1 text-sm text-ink-soft">
+        {Object.entries(g.verificationBrief.scope).filter(([, v]) => v).map(([k, v]) => <div key={k}><dt className="inline font-medium capitalize">{k}: </dt><dd className="inline">{v}</dd></div>)}
+      </dl></Block>}
+
+      {g.reasoning && <Block title="Why the AI thinks so"><p className="text-sm text-ink-soft">{g.reasoning}</p></Block>}
+
+      {Object.entries(RELATION).map(([relation, group]) => g.links.some((l) => l.relation === relation) && (
+        <Block key={relation} title={`${group.label} · ${g.links.filter((l) => l.relation === relation).length} quotes`}>
+          <ul className="space-y-2">
+            {g.links.filter((l) => l.relation === relation).map((l) => {
+              const e = quote.get(l.evidenceId)
+              const rel = RELATION[l.relation]
+              return (
+                <li key={`${l.evidenceId}-${l.relation}`} className="rounded-lg border border-line bg-canvas px-3 py-2.5">
+                  <span className="flex flex-wrap items-center gap-1.5">
+                    <span className={clsx('rounded-sm px-1.5 py-0.5 text-[0.7rem] font-medium', rel.cls)}>{rel.label}</span>
+                    {e && paperTitle.get(e.paperId) && <span className="min-w-0 truncate text-xs text-ink-faint">{paperTitle.get(e.paperId)}</span>}
+                  </span>
+                  <q className="mt-1.5 block font-serif text-sm text-ink-soft">{e?.quote ?? 'Quote not available'}</q>
+                  {l.explanation && <span className="mt-1 block text-xs text-ink-faint">{l.explanation}</span>}
+                </li>
+              )
+            })}
+          </ul>
+        </Block>
+      ))}
+
+      {!!g.verificationBrief?.assumptions?.length && <Block title="Unverified assumptions"><ul className="list-disc space-y-1 pl-5 text-sm text-ink-soft">
+        {g.verificationBrief.assumptions.map((a) => <li key={a.id}>{a.statement}</li>)}
+      </ul></Block>}
+
+      {g.checks.length > 0 && (
+        <Block title="Still to check">
+          <ul className="list-disc space-y-0.5 pl-5 text-sm text-ink-soft">{g.checks.map((c) => <li key={c.id}>{c.label}</li>)}</ul>
+        </Block>
+      )}
+      {g.questions.length > 0 && (
+        <Block title="Possible research questions">
+          <ul className="list-disc space-y-0.5 pl-5 text-sm text-ink-soft">{g.questions.map((q) => <li key={q}>{q}</li>)}</ul>
+        </Block>
+      )}
+      {g.knownLimitations.length > 0 && (
+        <Block title="Keep in mind">
+          <ul className="list-disc space-y-0.5 pl-5 text-sm text-ink-soft">{g.knownLimitations.map((k) => <li key={k}>{k}</li>)}</ul>
+        </Block>
+      )}
+      {!!g.verificationBrief?.refutationCriteria?.length && <Block title="What would challenge this gap?"><ul className="list-disc space-y-2 pl-5 text-sm text-ink-soft">
+        {g.verificationBrief.refutationCriteria.map((c, i) => <li key={`${c.questionId}-${i}`}>{c.observation}<p className="mt-0.5 text-xs text-ink-faint">{c.effect.toLowerCase()} · {c.scopeMatch}</p></li>)}
+      </ul></Block>}
+
+      <div className="mt-4 flex flex-wrap gap-2 border-t border-line pt-3">
+        {([['evidence_supported', 'Evidence supports it'], ['refuted', 'Not supported']] as const).map(([v, label]) => (
+          <button key={v} type="button" disabled={busy} aria-pressed={g.status === v} onClick={() => verdict(v)}
+            className={clsx('inline-flex h-9 items-center gap-1.5 rounded-full px-4 text-sm font-medium transition-[background-color,color,transform] duration-200 active:scale-95 disabled:opacity-50',
+              g.status === v ? 'btn-aurora text-night' : 'border border-line-strong text-ink-soft hover:border-brand hover:text-brand')}>
+            {g.status === v && <Check aria-hidden size={14} strokeWidth={3} />}{label}
+          </button>
+        ))}
+      </div>
+      {feedback && <p role={feedback.error ? 'alert' : 'status'} className={clsx('mt-3 text-sm', feedback.error ? 'text-bad' : 'text-ok')}>{feedback.text}</p>}
+      <div className="mt-4 border-t border-line pt-3">
+        <p className="mb-2 text-xs text-ink-faint">M6 searches for counter-evidence for this selected gap. It does not prove global novelty.</p>
+        <AskButton busy={thinking || busy} onClick={() => onAsk(`Verify “${g.title}”`, g.id)}>Verify this gap (M6)</AskButton>
+      </div>
+    </section>
+  )
+}
+
+function Block({ title, children }: { title: string; children: React.ReactNode }) {
+  return <div className="mt-4"><p className={clsx(SECTION, 'mb-1.5')}>{title}</p>{children}</div>
+}

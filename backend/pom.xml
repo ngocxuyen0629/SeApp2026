@@ -4,11 +4,11 @@
     <modelVersion>4.0.0</modelVersion>
 
     <parent>
-        <groupId>org.springframework.boot</groupId>
-        <artifactId>spring-boot-starter-parent</artifactId>
-        <version>3.3.5</version>
-        <relativePath/>
-    </parent>
+		<groupId>org.springframework.boot</groupId>
+		<artifactId>spring-boot-starter-parent</artifactId>
+		<version>4.1.1</version>
+		<relativePath/> <!-- lookup parent from repository -->
+	</parent>
 
     <groupId>com.seapp</groupId>
     <artifactId>seapp-backend</artifactId>
@@ -18,6 +18,7 @@
 
     <properties>
         <java.version>21</java.version>
+        <lombok.version>1.18.44</lombok.version>
         <jjwt.version>0.12.6</jjwt.version>
     </properties>
 
@@ -43,8 +44,8 @@
             <artifactId>spring-boot-starter-actuator</artifactId>
         </dependency>
         <dependency>
-            <groupId>org.flywaydb</groupId>
-            <artifactId>flyway-core</artifactId>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-flyway</artifactId>
         </dependency>
         <dependency>
             <groupId>org.flywaydb</groupId>
@@ -80,7 +81,7 @@
         <dependency>
             <groupId>org.springdoc</groupId>
             <artifactId>springdoc-openapi-starter-webmvc-ui</artifactId>
-            <version>2.6.0</version>
+            <version>3.1.1</version>
         </dependency>
 
         <dependency>
@@ -98,10 +99,38 @@
             <artifactId>h2</artifactId>
             <scope>test</scope>
         </dependency>
+
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-configuration-processor</artifactId>
+            <optional>true</optional>
+        </dependency>
     </dependencies>
 
     <build>
         <plugins>
+            <plugin>
+                <artifactId>maven-surefire-plugin</artifactId>
+                <configuration>
+                    <systemPropertyVariables>
+                        <!-- test settings live here so main/resources keeps the only application.properties -->
+                        <spring.datasource.url>jdbc:h2:mem:seapp;MODE=PostgreSQL;DB_CLOSE_DELAY=-1</spring.datasource.url>
+                        <spring.datasource.driver-class-name>org.h2.Driver</spring.datasource.driver-class-name>
+                        <spring.datasource.username>sa</spring.datasource.username>
+                        <spring.datasource.password>test</spring.datasource.password>
+                        <spring.jpa.hibernate.ddl-auto>create-drop</spring.jpa.hibernate.ddl-auto>
+                        <spring.flyway.enabled>false</spring.flyway.enabled>
+                        <seapp.security.jwt-secret>test-secret-test-secret-test-secret-test-secret</seapp.security.jwt-secret>
+                        <seapp.security.jwt-expiration-minutes>5</seapp.security.jwt-expiration-minutes>
+                        <seapp.ai.base-url>http://localhost:0</seapp.ai.base-url>
+                        <seapp.ai.timeout-seconds>1</seapp.ai.timeout-seconds>
+                        <seapp.openalex.base-url>http://localhost:0</seapp.openalex.base-url>
+                        <seapp.openalex.per-page>5</seapp.openalex.per-page>
+                        <seapp.workflow.max-iterations>2</seapp.workflow.max-iterations>
+                        <seapp.workflow.max-searches-per-gap>2</seapp.workflow.max-searches-per-gap>
+                    </systemPropertyVariables>
+                </configuration>
+            </plugin>
             <plugin>
                 <groupId>org.springframework.boot</groupId>
                 <artifactId>spring-boot-maven-plugin</artifactId>

@@ -1,0 +1,382 @@
+"""Validated domain contracts shared by policy, persistence and adapters."""
+
+from datetime import UTC, datetime
+from typing import Annotated, Literal
+from urllib.parse import urlsplit
+from uuid import UUID, uuid4
+
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    SecretStr,
+    StrictBool,
+    StrictInt,
+    field_validator,
+    model_validator,
+)
+
+Counter = Annotated[StrictInt, Field(ge=0)]
+Version = Annotated[StrictInt, Field(ge=1)]
+Text = Annotated[str, Field(min_length=1, max_length=8000)]
+FieldName = Literal[
+    "topic",
+    "domain",
+    "research_problem",
+    "research_objective",
+    "target",
+    "context",
+    "phenomenon_or_intervention",
+    "expected_outcome",
+    "outcome_measure",
+    "comparison",
+    "constraints",
+]
+Act = Literal[
+    "ANSWER",
+    "CORRECT",
+    "ASK_EXPLANATION",
+    "ASK_SUGGESTIONS",
+    "DEFER",
+    "REJECT_PROPOSAL",
+    "OFF_TOPIC",
+]
+
+
+def now() -> datetime:
+    return datetime.now(UTC)
+
+
+class Model(BaseModel):
+    model_config = ConfigDict(extra="forbid", validate_assignment=True)
+
+
+class FieldValue(Model):
+    value: Text | None = None
+    status: Literal["MISSING", "INFERRED", "TENTATIVE", "CONFIRMED"] = "MISSING"
+    origin: Literal["USER", "AI", "MIXED"] = "USER"
+    source_message_ids: list[UUID] = Field(default_factory=list, max_length=100)
+    source_quotes: list[Text] = Field(default_factory=list, max_length=100)
+    deferred: StrictBool = False
+    not_applicable: StrictBool = False
+    clarification_needed: Text | None = None
+
+    @model_validator(mode="after")
+    def consistent(self):
+        if (self.value is None) != (self.status == "MISSING"):
+            raise ValueError("MISSING requires null; other statuses require a value")
+        if len(self.source_message_ids) != len(self.source_quotes):
+            raise ValueError("Each source needs one quote")
+        if self.not_applicable and (self.origin == "AI" or not self.source_message_ids):
+            raise ValueError("not_applicable requires user evidence")
+        return self
+
+
+class ProfileFields(Model):
+    topic: FieldValue = Field(default_factory=FieldValue)
+    domain: FieldValue = Field(default_factory=FieldValue)
+    research_problem: FieldValue = Field(default_factory=FieldValue)
+    research_objective: FieldValue = Field(default_factory=FieldValue)
+    target: FieldValue = Field(default_factory=FieldValue)
+    context: FieldValue = Field(default_factory=FieldValue)
+    phenomenon_or_intervention: FieldValue = Field(default_factory=FieldValue)
+    expected_outcome: FieldValue = Field(default_factory=FieldValue)
+    outcome_measure: FieldValue = Field(default_factory=FieldValue)
+    comparison: FieldValue = Field(default_factory=FieldValue)
+    constraints: list[FieldValue] = Field(default_factory=list, max_length=100)
+
+    @model_validator(mode="after")
+    def constraint_values(self):
+        if any(item.value is None for item in self.constraints):
+            raise ValueError("Constraint items require string values")
+        return self
+
+
+class Readiness(Model):
+    can_review: StrictBool = False
+    can_confirm: StrictBool = False
+    search_ready: StrictBool = False
+    blocking_reasons: list[Text] = Field(default_factory=list, max_length=100)
+
+
+class Issue(Model):
+    id: UUID = Field(default_factory=uuid4)
+    kind: Literal["CONFLICT", "SCOPE"]
+    affected_fields: list[FieldName] = Field(min_length=1, max_length=11)
+    description: str = Field(default="", max_length=8000)
+    fingerprint: str = Field(default="", max_length=64)
+    evidence_source_ids: list[UUID] = Field(default_factory=list, max_length=100)
+    status: Literal["OPEN", "RESOLVED"] = "OPEN"
+    resolution_reason: Text | None = None
+    resolution_source_ids: list[UUID] = Field(default_factory=list, max_length=100)
+    resolved_by: Literal["USER"] | None = None
+
+    @model_validator(mode="after")
+    def resolution(self):
+        if self.status == "RESOLVED" and not (
+            self.resolution_reason and self.resolution_source_ids and self.resolved_by
+        ):
+            raise ValueError("Resolution requires a user reason and source")
+        return self
+
+
+class KeywordGroups(Model):
+    core_terms: list[Text] = Field(default_factory=list, max_length=100)
+    synonyms: list[Text] = Field(default_factory=list, max_length=100)
+    optional_terms: list[Text] = Field(default_factory=list, max_length=100)
+
+    def limited(self, limit: int = 5) -> "KeywordGroups":
+        """Keep a small, ordered, case-insensitively unique keyword set."""
+        selected = {"core_terms": [], "synonyms": [], "optional_terms": []}
+        seen = set()
+        remaining = max(0, limit)
+        for group in selected:
+            for raw in getattr(self, group):
+                term = raw.strip()
+                key = term.casefold()
+                if not term or key in seen:
+                    continue
+                selected[group].append(term)
+                seen.add(key)
+                remaining -= 1
+                if not remaining:
+                    return type(self)(**selected)
+        return type(self)(**selected)
+
+
+class ProfileData(Model):
+    schema_version: Annotated[StrictInt, Field(ge=1, le=1)] = 1
+    fields: ProfileFields = Field(default_factory=ProfileFields)
+    search_keywords: KeywordGroups = Field(default_factory=KeywordGroups)
+    keyword_version: Version | None = None
+    keyword_state: Literal["MISSING", "CURRENT", "STALE"] = "MISSING"
+    assumptions: list[Text] = Field(default_factory=list, max_length=100)
+    conflicts: list[Issue] = Field(default_factory=list, max_length=100)
+    scope_issues: list[Issue] = Field(default_factory=list, max_length=100)
+    unresolved_questions: list[Text] = Field(default_factory=list, max_length=100)
+    readiness: Readiness = Field(default_factory=Readiness)
+
+
+class Profile(Model):
+    id: UUID = Field(default_factory=uuid4)
+    project_id: UUID = Field(default_factory=uuid4)
+    version: Version = 1
+    profile_data: ProfileData = Field(default_factory=ProfileData)
+    status: Literal["DRAFT", "IN_PROGRESS", "READY_FOR_REVIEW", "CONFIRMED", "NEEDS_REVIEW"] = (
+        "DRAFT"
+    )
+    created_by: Literal["USER", "AI", "MIXED"] = "USER"
+    created_at: datetime = Field(default_factory=now)
+    updated_at: datetime = Field(default_factory=now)
+
+    @model_validator(mode="after")
+    def payload_limit(self):
+        if len(self.model_dump_json().encode("utf-8")) > 65536:
+            raise ValueError("Profile exceeds 64 KiB UTF-8")
+        return self
+
+
+class Reply(Model):
+    kind: Literal["QUESTION", "SUGGESTIONS", "REVIEW", "NOTICE"] = "NOTICE"
+    question: Text | None = None
+    options: list[Text] = Field(default_factory=list, max_length=3)
+    explanation: str = Field(default="", max_length=16000)
+
+
+class Message(Model):
+    id: UUID = Field(default_factory=uuid4)
+    sequence: Version
+    role: Literal["USER", "ASSISTANT", "SYSTEM"]
+    kind: Literal["CHAT", "LOCAL_EDIT", "LOCAL_RESOLUTION", "CANCEL"] = "CHAT"
+    text: Annotated[str, Field(min_length=1, max_length=32768)]
+    reply_to: UUID | None = None
+    related_profile_id: UUID | None = None
+    reply: Reply | None = None
+    timestamp: datetime = Field(default_factory=now)
+
+    @model_validator(mode="after")
+    def input_limit(self):
+        if self.role == "USER" and len(self.text) > 8000:
+            raise ValueError("User input exceeds 8000 characters")
+        return self
+
+
+class Patch(Model):
+    field: FieldName
+    value: FieldValue | list[FieldValue]
+    operation: Literal["PROPOSE", "REPLACE", "ACCEPT"] = "PROPOSE"
+
+    @model_validator(mode="after")
+    def shape(self):
+        if (self.field == "constraints") != isinstance(self.value, list):
+            raise ValueError("Only constraints accepts a list")
+        return self
+
+
+class Analysis(Model):
+    acts: list[Act] = Field(default_factory=list, max_length=6)
+    patches: list[Patch] = Field(default_factory=list, max_length=100)
+    conflicts: list[Issue] = Field(default_factory=list, max_length=100)
+    scope_issues: list[Issue] = Field(default_factory=list, max_length=100)
+    explanations: list[Text] = Field(default_factory=list, max_length=100)
+
+    @model_validator(mode="after")
+    def payload_limit(self):
+        if len(self.model_dump_json().encode("utf-8")) > 65536:
+            raise ValueError("Analysis exceeds 64 KiB UTF-8")
+        return self
+
+
+class QuestionTarget(Model):
+    field: FieldName
+    reason: Literal["CONFLICT", "SCOPE", "MISSING", "UNCERTAIN", "EXPLORE", "REFINE"]
+    context_revision: str = Field(min_length=1, max_length=64)
+    question_id: UUID = Field(default_factory=uuid4)
+
+
+class Attempt(Model):
+    episode: Counter
+    logical_call: Literal["ANALYZE", "COMPOSE"]
+    attempt: Annotated[StrictInt, Field(ge=1, le=2)]
+    outcome: Literal["STARTED", "SUCCESS", "ERROR", "UNKNOWN"] = "STARTED"
+    input_tokens: Counter | None = None
+    output_tokens: Counter | None = None
+    error_type: str | None = Field(default=None, max_length=100)
+    provider_error_type: str | None = Field(default=None, max_length=100)
+    http_status: int | None = Field(default=None, ge=100, le=599)
+    elapsed_ms: float | None = Field(default=None, ge=0)
+
+
+class PendingTurn(Model):
+    client_turn_id: UUID
+    message_id: UUID
+    base_profile_id: UUID
+    base_profile_version: Version
+    phase: Literal["ANALYZE", "COMPOSE"] = "ANALYZE"
+    status: Literal["PENDING", "COMPLETED", "CANCELLED"] = "PENDING"
+    analysis: Analysis | None = None
+    candidate: Profile | None = None
+    attempts: list[Attempt] = Field(default_factory=list)
+    last_error: str | None = Field(default=None, max_length=8000)
+
+
+class Session(Model):
+    id: UUID = Field(default_factory=uuid4)
+    current_profile: Profile = Field(default_factory=Profile)
+    project_id: UUID | None = None
+    revision: Counter = 0
+    original_idea: str = Field(default="", max_length=8000)
+    pending_turn: PendingTurn | None = None
+    pending_question: QuestionTarget | None = None
+    asked_questions: list[QuestionTarget] = Field(default_factory=list)
+    recent_messages: list[Message] = Field(default_factory=list, max_length=6)
+    source_messages: list[Message] = Field(default_factory=list)
+    question_count: Counter = 0
+    user_message_count: Counter = 0
+    run_status: Literal["WAITING_USER", "PROCESSING", "PAUSED", "FAILED", "COMPLETED"] = (
+        "WAITING_USER"
+    )
+    last_reviewed_version: Version | None = None
+
+    @model_validator(mode="after")
+    def project_matches(self):
+        if self.project_id is None:
+            object.__setattr__(self, "project_id", self.current_profile.project_id)
+        elif self.project_id != self.current_profile.project_id:
+            raise ValueError("Session and profile project IDs must match")
+        return self
+
+
+class LocalCommand(Model):
+    command_id: UUID = Field(default_factory=uuid4)
+    raw_text: Text
+    name: Literal[
+        "set", "resolve", "review", "confirm", "cancel", "retry", "profile", "export", "skip"
+    ]
+    arguments: dict[str, str | list[str]] = Field(default_factory=dict)
+
+
+class Composition(Model):
+    explanation: str = Field(default="", max_length=16000)
+    question: Text | None = None
+    options: list[Text] = Field(default_factory=list, max_length=3)
+    search_keywords: KeywordGroups = Field(default_factory=KeywordGroups)
+
+    @model_validator(mode="after")
+    def payload_limit(self):
+        if len(self.model_dump_json().encode("utf-8")) > 32768:
+            raise ValueError("Composition exceeds 32 KiB UTF-8")
+        return self
+
+
+class TurnResult(Model):
+    session: Session
+    display_text: str = Field(max_length=32768)
+    reply: Reply | None = None
+
+
+class LlmContext(Model):
+    messages: list[Message] = Field(default_factory=list)
+    source_index: dict[UUID, Message] = Field(default_factory=dict)
+    system_prompt: str = ""
+    payload: str = ""
+    phase: Literal["analyze", "compose"] = "analyze"
+    profile: Profile | None = None
+    pending_question: QuestionTarget | None = None
+
+    @model_validator(mode="after")
+    def sources_match(self):
+        if any(key != message.id for key, message in self.source_index.items()):
+            raise ValueError("Invalid source index")
+        return self
+
+
+class Settings(Model):
+    api_key: SecretStr | None = None
+    offline: StrictBool = False
+    model: str = "gpt-6-luna"
+    base_url: str | None = None
+    label: str = "LIVE"
+    compose_questions: StrictBool = False
+    max_questions: Counter = 8
+    max_user_messages: Counter = 20
+    max_input_chars: Version = 8000
+    max_context_chars: Version = 24000
+    max_profile_bytes: Version = 65536
+    max_analysis_bytes: Version = 65536
+    max_reply_bytes: Version = 32768
+    timeout_seconds: Version = 60
+    analyze_output_tokens: Version = 4096
+    compose_output_tokens: Version = 2048
+
+    @field_validator("base_url")
+    @classmethod
+    def valid_base_url(cls, value):
+        if value is None:
+            return None
+        parsed = urlsplit(value)
+        secure = parsed.scheme == "https"
+        # Docker Desktop resolves this name to the host gateway; it is as local as loopback.
+        local = parsed.scheme == "http" and parsed.hostname in {
+            "localhost", "127.0.0.1", "::1", "host.docker.internal"
+        }
+        if (
+            not (secure or local)
+            or not parsed.hostname
+            or parsed.username is not None
+            or parsed.password is not None
+            or parsed.query
+            or parsed.fragment
+            or any(c.isspace() for c in value)
+        ):
+            raise ValueError("base_url must be HTTPS (or HTTP loopback), without credentials/query")
+        # Accessing port also rejects malformed/out-of-range port numbers.
+        _ = parsed.port
+        return value.rstrip("/")
+
+    def require_api_key(self) -> str:
+        if self.offline:
+            raise ValueError("FAKE offline mode cannot call the LLM gateway")
+        if self.api_key is None:
+            raise ValueError("LLM_API_KEY is required for API operations")
+        return self.api_key.get_secret_value()

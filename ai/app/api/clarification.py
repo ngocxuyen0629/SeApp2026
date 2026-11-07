@@ -1,0 +1,179 @@
+"""Internal HTTP API for SEApp M2, mounted into the AI service (`app.main`)."""
+
+import os
+import secrets
+from pathlib import Path
+from typing import Annotated
+from uuid import UUID
+
+from dotenv import dotenv_values
+from fastapi import APIRouter, Depends, FastAPI, Query, Security
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from fastapi.security import APIKeyHeader
+
+from ..clarification.schemas import (
+    ActionRequest,
+    CreateSession,
+    ErrorView,
+    MessagePage,
+    ProfilePage,
+    RetryRequest,
+    SessionView,
+    TurnRequest,
+    pending_view,
+    profile_view,
+)
+from ..clarification.runtime import ApiRuntime
+from ..clarification.config import load_settings
+from ..core.errors import ApiProblem
+
+
+def create_router(runtime: ApiRuntime) -> APIRouter:
+    service_key_header = APIKeyHeader(name="X-Service-Key", auto_error=False)
+
+    def authorize(x_service_key: Annotated[str | None, Security(service_key_header)]):
+        if not runtime.service_key:
+            raise ApiProblem(503, "SERVICE_NOT_CONFIGURED", "Chưa cấu hình khóa dịch vụ nội bộ.")
+        if not x_service_key or not secrets.compare_digest(
+            x_service_key.encode(), runtime.service_key.encode()
+        ):
+            raise ApiProblem(401, "UNAUTHORIZED", "Khóa dịch vụ không hợp lệ.")
+
+    router = APIRouter(
+        prefix="/api/v1/clarification/projects/{project_id}/sessions",
+        tags=["clarification"],
+        dependencies=[Depends(authorize)],
+        responses={
+            status: {"model": ErrorView} for status in (400, 401, 404, 409, 422, 502, 503, 504)
+        },
+    )
+
+    @router.post("", response_model=SessionView, status_code=201)
+    def create(project_id: UUID, request: CreateSession):
+        return runtime.create(project_id, request)
+
+    @router.get("/{session_id}", response_model=SessionView)
+    def get_session(project_id: UUID, session_id: UUID):
+        with runtime.locked(project_id, session_id) as (store, session):
+            return runtime.view(store, session)
+
+    @router.post("/{session_id}/turns", response_model=SessionView)
+    def turn(project_id: UUID, session_id: UUID, request: TurnRequest):
+        return runtime.turn(project_id, session_id, request)
+
+    @router.post("/{session_id}/actions", response_model=SessionView)
+    def action(project_id: UUID, session_id: UUID, request: ActionRequest):
+        return runtime.action(project_id, session_id, request)
+
+    @router.post("/{session_id}/retry", response_model=SessionView)
+    def retry(project_id: UUID, session_id: UUID, request: RetryRequest):
+        return runtime.retry(project_id, session_id, request)
+
+    @router.get("/{session_id}/messages", response_model=MessagePage)
+    def messages(
+        project_id: UUID,
+        session_id: UUID,
+        after_sequence: int = Query(0, alias="afterSequence", ge=0),
+        limit: int = Query(100, ge=1, le=100),
+    ):
+        with runtime.locked(project_id, session_id) as (store, _):
+            items = store.message_page(after_sequence=after_sequence, limit=limit)
+            return MessagePage(
+                items=items, next_after_sequence=items[-1].sequence if items else after_sequence
+            )
+
+    @router.get("/{session_id}/profiles", response_model=ProfilePage)
+    def profiles(
+        project_id: UUID,
+        session_id: UUID,
+        after_version: int = Query(0, alias="afterVersion", ge=0),
+        limit: int = Query(100, ge=1, le=100),
+    ):
+        with runtime.locked(project_id, session_id) as (store, _):
+            items = store.list_profiles(session_id, after_version=after_version, limit=limit)
+            return ProfilePage(
+                items=[profile_view(p) for p in items],
+                next_after_version=items[-1].version if items else after_version,
+            )
+
+    return router
+
+
+def install_error_handlers(app: FastAPI):
+    @app.exception_handler(ApiProblem)
+    async def problem_handler(_, error):
+        body = {"errorCode": error.code, "message": error.message}
+        if error.session is not None:
+            pending = pending_view(error.session)
+            body.update(
+                sessionId=str(error.session.id),
+                revision=error.session.revision,
+                pendingTurn=pending.model_dump(mode="json", by_alias=True) if pending else None,
+            )
+        return JSONResponse(body, status_code=error.status)
+
+    @app.exception_handler(RequestValidationError)
+    async def validation_handler(_, error):
+        # FastAPI's default includes the rejected input, which may contain credentials.
+        details = [{"location": list(item["loc"]), "type": item["type"]} for item in error.errors()]
+        return JSONResponse(
+            {
+                "errorCode": "VALIDATION_FAILED",
+                "message": "Dữ liệu không hợp lệ.",
+                "details": details,
+            },
+            status_code=422,
+        )
+
+
+def _default_env_file() -> Path | None:
+    """Reuse the repo-level .env when the service is started from `ai/` or repo root."""
+    for candidate in (Path(".env"), Path("../.env")):
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def create_runtime(
+    *,
+    settings=None,
+    data_dir=None,
+    service_key=None,
+    llm_factory=None,
+    env_file: Path | None = None,
+) -> ApiRuntime:
+    """Build the clarification runtime; environment variables win over the .env file."""
+    env_file = _default_env_file() if env_file is None else env_file
+    values = dotenv_values(env_file, encoding="utf-8-sig", interpolate=False) if env_file else {}
+
+    def setting(name, default=""):
+        return os.environ.get(name, values.get(name, default)) or ""
+
+    offline = setting("CLARIFICATION_OFFLINE", "false").lower()
+    if offline not in {"true", "false"}:
+        raise ValueError("CLARIFICATION_OFFLINE must be true or false")
+    settings = settings or load_settings(offline=offline == "true", env_file=env_file)
+    key = service_key if service_key is not None else setting("CLARIFICATION_SERVICE_KEY")
+    directory = Path(
+        data_dir if data_dir is not None else setting("CLARIFICATION_DATA_DIR", "data")
+    )
+    return ApiRuntime(settings, directory, key, llm_factory)
+
+
+def mount(
+    app: FastAPI,
+    *,
+    runtime: ApiRuntime | None = None,
+    env_file: Path | None = None,
+) -> ApiRuntime:
+    """Attach the clarification router and error handlers to an existing FastAPI app."""
+    runtime = runtime or create_runtime(env_file=env_file)
+    install_error_handlers(app)
+    app.include_router(create_router(runtime))
+
+    @app.get("/health/clarification", tags=["health"])
+    def health():
+        return {"status": "ok", "module": "clarification", "offline": runtime.settings.offline}
+
+    return runtime

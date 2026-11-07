@@ -1,0 +1,13 @@
+package com.seapp.enums;
+
+public enum EvidenceType {
+    AUTHOR_LIMITATION,
+    RESEARCH_FINDING,
+    METHODOLOGY,
+    DATASET,
+    FUTURE_WORK,
+    SUPPORTING_EVIDENCE,
+    CONTRADICTING_EVIDENCE,
+    CONTEXTUAL_EVIDENCE,
+    OTHER
+}

@@ -1,0 +1,205 @@
+package com.seapp.service;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.when;
+
+import java.util.List;
+import java.util.UUID;
+
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.transaction.annotation.Transactional;
+
+import com.seapp.client.AiScholarClient;
+import com.seapp.dto.LiteratureSearchRequest;
+import com.seapp.dto.LiteratureSearchResponse;
+import com.seapp.dto.LiteratureSearchSummary;
+import com.seapp.dto.PaperMetadata;
+import com.seapp.entity.ResearchProject;
+import com.seapp.entity.User;
+import com.seapp.enums.SearchStatus;
+import com.seapp.enums.UserRole;
+import com.seapp.exception.ResourceNotFoundException;
+import com.seapp.repository.LiteratureSearchRepository;
+import com.seapp.repository.LiteratureSearchResultRepository;
+import com.seapp.repository.PaperRepository;
+import com.seapp.repository.ResearchProjectRepository;
+import com.seapp.repository.UserRepository;
+
+/**
+ * Integration test cho LiteratureSearchService (dùng H2, AI service được mock).
+ * Trọng tâm: luồng tìm kiếm tài liệu và việc kiểm tra quyền sở hữu dự án.
+ */
+@SpringBootTest
+@Transactional
+class LiteratureSearchServiceTest {
+
+    @MockitoBean
+    private AiScholarClient aiScholarClient;
+
+    @Autowired
+    private LiteratureSearchService literatureSearchService;
+
+    @Autowired
+    private LiteratureSearchRepository searchRepository;
+
+    @Autowired
+    private LiteratureSearchResultRepository resultRepository;
+
+    @Autowired
+    private PaperRepository paperRepository;
+
+    @Autowired
+    private ResearchProjectRepository projectRepository;
+
+    @Autowired
+    private UserRepository userRepository;
+
+    private User owner;
+    private User stranger;
+    private ResearchProject project;
+
+    @BeforeEach
+    void setUp() {
+        owner = userRepository.save(User.builder()
+                .email("owner-" + UUID.randomUUID() + "@seapp.dev")
+                .password("secret-hash")
+                .displayName("Owner")
+                .role(UserRole.USER)
+                .build());
+        stranger = userRepository.save(User.builder()
+                .email("stranger-" + UUID.randomUUID() + "@seapp.dev")
+                .password("secret-hash")
+                .displayName("Stranger")
+                .role(UserRole.USER)
+                .build());
+        project = projectRepository.save(ResearchProject.builder()
+                .user(owner)
+                .title("Dự án kiểm thử")
+                .originalIdea("Kiểm thử tìm kiếm tài liệu")
+                .build());
+    }
+
+    private void mockProviderReturnsTwoPapers() {
+        when(aiScholarClient.search(anyString(), anyString(), anyInt(), anyInt())).thenReturn(List.of(
+                new PaperMetadata("openalex", "W1", "Paper thứ nhất", List.of("A"), 2023, "ICML",
+                        "10.1000/one", "https://example.org/1", "Tóm tắt 1", 5, "{\"cited_by_count\":5}"),
+                new PaperMetadata("openalex", "W2", "Paper thứ hai", List.of("B"), 2024, "NeurIPS",
+                        "10.1000/two", "https://example.org/2", "Tóm tắt 2", 9, "{\"cited_by_count\":9}")));
+    }
+
+    @Test
+    @DisplayName("search: tạo lượt tìm, lưu kết quả và trả về danh sách bài báo")
+    void search_persistsResults() {
+        mockProviderReturnsTwoPapers();
+        LiteratureSearchRequest request = new LiteratureSearchRequest("transformer", null, 25, 1, "openalex");
+
+        LiteratureSearchResponse response = literatureSearchService.search(owner.getId(), project.getId(), request);
+
+        assertThat(response.status()).isEqualTo(SearchStatus.COMPLETED);
+        assertThat(response.resultCount()).isEqualTo(2);
+        assertThat(response.results()).hasSize(2);
+        assertThat(response.results().get(0).paper().title()).isEqualTo("Paper thứ nhất");
+        assertThat(response.results().get(0).paper().citationCount()).isEqualTo(5);
+        assertThat(response.results().get(1).rankPosition()).isEqualTo(2);
+
+        assertThat(searchRepository.findByProjectIdOrderByCreatedAtDesc(project.getId())).hasSize(1);
+        assertThat(resultRepository.findAll()).hasSize(2);
+        assertThat(paperRepository.findAll()).hasSize(2);
+    }
+
+    @Test
+    @DisplayName("search: chạy lại với cùng DOI thì không tạo bản ghi papers trùng")
+    void search_reusesExistingPaper() {
+        mockProviderReturnsTwoPapers();
+        LiteratureSearchRequest request = new LiteratureSearchRequest("transformer", null, 25, 1, "openalex");
+
+        literatureSearchService.search(owner.getId(), project.getId(), request);
+        literatureSearchService.search(owner.getId(), project.getId(), request);
+
+        assertThat(paperRepository.findAll()).hasSize(2);
+        assertThat(resultRepository.findAll()).hasSize(4);
+    }
+
+    @Test
+    @DisplayName("search: người không sở hữu dự án bị chặn")
+    void search_rejectsForeignProject() {
+        mockProviderReturnsTwoPapers();
+        LiteratureSearchRequest request = new LiteratureSearchRequest("transformer", null, 25, 1, "openalex");
+
+        assertThatThrownBy(() -> literatureSearchService.search(stranger.getId(), project.getId(), request))
+                .isInstanceOf(ResourceNotFoundException.class);
+    }
+
+    @Test
+    @DisplayName("search: lỗi từ nhà cung cấp thì ghi nhận FAILED và báo lỗi")
+    void search_marksFailedWhenProviderFails() {
+        when(aiScholarClient.search(eq("openalex"), anyString(), anyInt(), anyInt()))
+                .thenThrow(new RuntimeException("OpenAlex timeout"));
+        LiteratureSearchRequest request = new LiteratureSearchRequest("transformer", null, 25, 1, "openalex");
+
+        assertThatThrownBy(() -> literatureSearchService.search(owner.getId(), project.getId(), request))
+                .isInstanceOf(RuntimeException.class)
+                .hasMessageContaining("Search failed");
+    }
+
+    @Test
+    @DisplayName("listByProject: chỉ trả về lượt tìm của dự án người dùng sở hữu")
+    void listByProject_scopedToOwner() {
+        mockProviderReturnsTwoPapers();
+        literatureSearchService.search(owner.getId(), project.getId(),
+                new LiteratureSearchRequest("transformer", null, 25, 1, "openalex"));
+
+        List<LiteratureSearchSummary> summaries = literatureSearchService.listByProject(owner.getId(), project.getId());
+
+        assertThat(summaries).hasSize(1);
+        assertThat(summaries.get(0).resultCount()).isEqualTo(2);
+        assertThat(summaries.get(0).provider()).isEqualTo("openalex");
+        assertThatThrownBy(() -> literatureSearchService.listByProject(stranger.getId(), project.getId()))
+                .isInstanceOf(ResourceNotFoundException.class);
+    }
+
+    @Test
+    @DisplayName("getById: người khác không đọc được lượt tìm của dự án này")
+    void getById_rejectsForeignUser() {
+        mockProviderReturnsTwoPapers();
+        LiteratureSearchResponse created = literatureSearchService.search(owner.getId(), project.getId(),
+                new LiteratureSearchRequest("transformer", null, 25, 1, "openalex"));
+        UUID searchId = created.id();
+
+        assertThat(literatureSearchService.getById(owner.getId(), searchId).id()).isEqualTo(searchId);
+        assertThatThrownBy(() -> literatureSearchService.getById(stranger.getId(), searchId))
+                .isInstanceOf(ResourceNotFoundException.class);
+    }
+
+    @Test
+    @DisplayName("search: khoảng trắng trong tham số bị chuẩn hoá")
+    void search_normalisesProviderAndQuery() {
+        mockProviderReturnsTwoPapers();
+        LiteratureSearchRequest request = new LiteratureSearchRequest("  transformer  ", null, 25, 1, "OpenAlex");
+
+        LiteratureSearchResponse response = literatureSearchService.search(owner.getId(), project.getId(), request);
+
+        assertThat(response.query()).isEqualTo("transformer");
+    }
+
+    @Test
+    @DisplayName("search: không truyền query thì lấy từ problem profile của dự án")
+    void search_fallsBackToProblemProfile() {
+        // Không có problem profile và không có query -> phai bao loi
+        LiteratureSearchRequest request = new LiteratureSearchRequest(null, null, 25, 1, "openalex");
+
+        assertThatThrownBy(() -> literatureSearchService.search(owner.getId(), project.getId(), request))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Query is required");
+    }
+}
