@@ -13,6 +13,7 @@ import { LoginPage } from '@/features/auth/LoginPage'
 import { RegisterPage } from '@/features/auth/RegisterPage'
 import { HomePage } from '@/features/workspace/HomePage'
 import { ProjectPage } from '@/features/workspace/ProjectPage'
+import { EvidencePage } from '@/features/workspace/EvidencePage'
 
 export default function App() {
   return (
@@ -36,6 +37,7 @@ export default function App() {
               <Route element={<Workspace />}>
                 <Route path="projects" element={<HomePage />} />
                 <Route path="projects/:projectId" element={<ProjectPage />} />
+                <Route path="projects/:projectId/evidence" element={<EvidencePage />} />
               </Route>
             </Route>
           </Routes>

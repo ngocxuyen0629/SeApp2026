@@ -50,3 +50,40 @@
 .theme-bright .btn-aurora { color: var(--color-ink); }
 .on-light .btn-aurora { background-color: var(--color-brand); color: #fff; }
 .on-light .btn-aurora:hover:not(:disabled) { background-color: var(--color-brand-hover); box-shadow: 0 8px 24px -6px rgb(75 91 200 / 0.5); }
+.on-light .on-dark .btn-aurora { background-color: var(--color-peach); color: var(--color-ink); }
+.on-light .on-dark .btn-aurora:hover:not(:disabled) { background-color: var(--color-pink); box-shadow: 0 8px 28px -6px rgb(251 162 208 / 0.7); }
+.on-dark .on-light .btn-aurora { background-color: var(--color-brand); color: #fff; }
+.on-dark .on-light .btn-aurora:hover:not(:disabled) { background-color: var(--color-brand-hover); box-shadow: 0 8px 24px -6px rgb(75 91 200 / 0.5); }
+
+/* ───────── Light workspace: make actions and progress stand out ───────── */
+:root { --grad-brand: linear-gradient(135deg, #4b5bc8 0%, #7b69e0 55%, #c688eb 100%); --grad-bar: linear-gradient(90deg, #6c7ee1, #c688eb 55%, #fba2d0); }
+.bg-grad { background-image: var(--grad-brand); color: #fff; }
+.bar-fill { background-image: var(--grad-bar); }
+
+.on-light .btn-aurora {
+  background-image: var(--grad-brand); background-color: var(--color-brand); color: #fff;
+  box-shadow: 0 6px 16px -6px rgb(75 91 200 / 0.65), inset 0 1px 0 rgb(255 255 255 / 0.25);
+  transition: transform 0.2s var(--ease-out), box-shadow 0.25s, filter 0.25s;
+}
+.on-light .btn-aurora:hover:not(:disabled) {
+  background-image: var(--grad-brand); filter: brightness(1.08) saturate(1.1); transform: translateY(-1px);
+  box-shadow: 0 10px 22px -6px rgb(123 105 224 / 0.7), inset 0 1px 0 rgb(255 255 255 / 0.3);
+}
+.on-light .btn-aurora:active:not(:disabled) { transform: translateY(0) scale(0.97); }
+
+/* Soft palette wash behind page headers */
+.hero-wash {
+  background:
+    radial-gradient(60% 140% at 0% 0%, rgb(108 126 225 / 0.16), transparent 70%),
+    radial-gradient(50% 140% at 100% 0%, rgb(251 162 208 / 0.2), transparent 70%),
+    radial-gradient(40% 120% at 60% 100%, rgb(255 196 164 / 0.22), transparent 70%),
+    var(--color-surface);
+}
+
+@keyframes step-pulse { 0% { box-shadow: 0 0 0 0 rgb(123 105 224 / 0.45); } 100% { box-shadow: 0 0 0 12px rgb(123 105 224 / 0); } }
+.step-pulse { animation: step-pulse 2s ease-out infinite; }
+.text-grad { background-image: var(--grad-brand); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.side-wash { background: linear-gradient(180deg, rgb(238 240 253) 0%, #fff 38%); }
+.top-line { position: relative; }
+.top-line::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 2px; background-image: var(--grad-bar); opacity: 0.8; }
+@media (prefers-reduced-motion: reduce) { .step-pulse { animation: none; } }

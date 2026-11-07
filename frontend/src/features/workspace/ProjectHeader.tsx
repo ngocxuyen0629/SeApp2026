@@ -1,10 +1,11 @@
 import { useState } from 'react'
 import { useNavigate, useOutletContext } from 'react-router-dom'
-import { Check, Pencil, Trash2, X } from 'lucide-react'
+import { Check, FileText, Pencil, Trash2, X } from 'lucide-react'
 import { deleteProject, describeError, renameProject } from '@/api/client'
 import type { WorkspaceContext } from '@/components/layout/Workspace'
 import { formatDate } from '@/lib/labels'
 import { useProject } from '@/store/project'
+import { OutlineModal } from './OutlineModal'
 
 /**
  * The project's name and idea, with rename and delete. Deleting asks first because it removes the papers, gaps and
@@ -17,6 +18,7 @@ export function ProjectHeader() {
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState('')
   const [error, setError] = useState<string | null>(null)
+  const [outline, setOutline] = useState(false)
   if (!bundle) return null
   const { id, title, originalIdea, domain, updatedAt } = bundle.project
 
@@ -41,39 +43,46 @@ export function ProjectHeader() {
   }
 
   return (
-    <header className="mx-3 mb-3 flex shrink-0 flex-wrap items-start gap-x-4 gap-y-2 lg:mx-5">
+    <>
+    <header className="hero-wash mx-3 mb-3 flex shrink-0 flex-wrap items-start gap-x-4 gap-y-2 rounded-2xl border border-line px-5 py-3 lg:mx-5">
       <div className="min-w-0 flex-1 basis-72">
         {editing ? (
           <div className="flex items-center gap-1.5">
             <label htmlFor="project-title" className="sr-only">Project title</label>
             <input id="project-title" value={draft} maxLength={255} autoFocus onChange={(e) => setDraft(e.target.value)}
               onKeyDown={(e) => { if (e.key === 'Enter') save(); if (e.key === 'Escape') setEditing(false) }}
-              className="min-w-0 flex-1 rounded-lg border border-white/25 bg-white/8 px-3 py-1.5 text-lg text-white outline-none focus:border-peach" />
-            <button type="button" onClick={save} aria-label="Save title" className="inline-flex size-9 items-center justify-center rounded-full text-peach hover:bg-white/10"><Check aria-hidden size={16} /></button>
-            <button type="button" onClick={() => setEditing(false)} aria-label="Cancel" className="inline-flex size-9 items-center justify-center rounded-full text-white/60 hover:bg-white/10"><X aria-hidden size={16} /></button>
+              className="min-w-0 flex-1 rounded-lg border border-line-strong bg-sunken px-3 py-1.5 text-lg text-ink outline-none focus:border-brand" />
+            <button type="button" onClick={save} aria-label="Save title" className="inline-flex size-9 items-center justify-center rounded-full text-brand hover:bg-sunken"><Check aria-hidden size={16} /></button>
+            <button type="button" onClick={() => setEditing(false)} aria-label="Cancel" className="inline-flex size-9 items-center justify-center rounded-full text-ink-soft hover:bg-sunken"><X aria-hidden size={16} /></button>
           </div>
         ) : (
-          <h1 className="truncate font-display text-[1.6rem] leading-tight tracking-[-0.01em] text-white lg:text-3xl" title={title}>{title}</h1>
+          <h1 className="truncate font-display text-[1.5rem] leading-tight tracking-[-0.01em] text-ink lg:text-[1.75rem]" title={title}>{title}</h1>
         )}
-        <p className="mt-1 flex flex-wrap items-center gap-x-2 text-[0.8rem] text-white/55">
+        <p className="mt-1 flex flex-wrap items-center gap-x-2 text-[0.8rem] text-ink-soft">
           {originalIdea && originalIdea !== title && <span className="line-clamp-1 max-w-[40rem]">{originalIdea}</span>}
-          {domain && <span className="rounded-full bg-white/10 px-2 py-px text-[0.7rem] text-white/70">{domain}</span>}
-          <span className="text-white/40">Updated {formatDate(updatedAt)}</span>
+          {domain && <span className="rounded-full bg-sunken px-2 py-px text-[0.7rem] text-ink-soft">{domain}</span>}
+          <span className="text-ink-faint">Updated {formatDate(updatedAt)}</span>
         </p>
-        {error && <p role="alert" className="mt-1 text-xs text-red-300">{error}</p>}
+        {error && <p role="alert" className="mt-1 text-xs text-bad">{error}</p>}
       </div>
       {!editing && (
         <div className="flex shrink-0 items-center gap-2">
+          <button type="button" onClick={() => setOutline(true)}
+            className="btn-aurora inline-flex h-9 items-center gap-1.5 rounded-lg px-3.5 text-[0.8rem] font-semibold">
+            <FileText aria-hidden size={14} /> Generate outline
+          </button>
           <button type="button" onClick={() => { setDraft(title); setEditing(true) }} aria-label="Rename project"
-            className="inline-flex h-9 items-center gap-1.5 rounded-full border border-white/15 px-3.5 text-[0.8rem] font-medium text-white/80 transition-colors hover:border-white/30 hover:bg-white/8 hover:text-white">
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-line-strong bg-surface px-3.5 text-[0.8rem] font-medium text-ink transition-colors hover:border-brand hover:bg-brand-soft hover:text-brand">
             <Pencil aria-hidden size={14} /> Rename
           </button>
           <button type="button" onClick={remove} aria-label="Delete project"
-            className="inline-flex h-9 items-center gap-1.5 rounded-full border border-white/15 px-3.5 text-[0.8rem] font-medium text-white/80 transition-colors hover:border-red-300/50 hover:bg-red-400/10 hover:text-red-300">
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-line-strong bg-surface px-3.5 text-[0.8rem] font-medium text-ink transition-colors hover:border-bad/40 hover:bg-bad-bg hover:text-bad">
             <Trash2 aria-hidden size={14} /> Delete
           </button>
         </div>
       )}
     </header>
+      {outline && <OutlineModal bundle={bundle} onClose={() => setOutline(false)} />}
+    </>
   )
 }

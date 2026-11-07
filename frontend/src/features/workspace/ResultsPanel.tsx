@@ -1,5 +1,5 @@
 import clsx from 'clsx'
-import { ClipboardList, FileText, History, Lightbulb, Maximize2, Minimize2, Search, Table2, Telescope } from 'lucide-react'
+import { ClipboardList, FileText, History, Lightbulb, Maximize2, Minimize2, Search, Table2, Telescope, X } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import type { ResultsTab } from '@/api/client'
 import { useProject } from '@/store/project'
@@ -25,8 +25,8 @@ export const TABS: { id: ResultsTab; label: string; icon: LucideIcon; ask?: stri
  * The right-hand sheet. `wide` hides the chat and gives this sheet the whole width, which is what lets the matrix and
  * the gap list show their details side by side instead of one under the other.
  */
-export function ResultsPanel({ tab, onTab, onAsk, wide = false, onToggleWide }: {
-  tab: ResultsTab; onTab: (t: ResultsTab) => void; onAsk: (text: string) => void; wide?: boolean; onToggleWide?: () => void
+export function ResultsPanel({ tab, onTab, onAsk, wide = false, onToggleWide, onClose }: {
+  tab: ResultsTab; onTab: (t: ResultsTab) => void; onAsk: (text: string) => void; wide?: boolean; onToggleWide?: () => void; onClose?: () => void
 }) {
   const { bundle } = useProject()
   if (!bundle) return null
@@ -40,13 +40,21 @@ export function ResultsPanel({ tab, onTab, onAsk, wide = false, onToggleWide }: 
     <div className="flex h-full min-h-0 flex-col">
       <div className="flex shrink-0 items-center justify-between gap-2 border-b border-line bg-surface/80 px-4 pt-2 backdrop-blur">
         <p className="font-mono text-[0.68rem] uppercase tracking-[0.1em] text-ink-faint">Results</p>
+        <div className="flex items-center gap-1 max-lg:hidden">
         {onToggleWide && (
           <button type="button" onClick={onToggleWide} aria-pressed={wide} title={wide ? 'Show the chat again' : 'Give the results the whole width'}
-            className="inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 text-xs font-medium text-ink-soft transition-colors hover:bg-sunken hover:text-brand max-lg:hidden">
+            className="inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 text-xs font-medium text-ink-soft transition-colors hover:bg-sunken hover:text-brand">
             {wide ? <Minimize2 aria-hidden size={13} /> : <Maximize2 aria-hidden size={13} />}
             {wide ? 'Show chat' : 'Expand'}
           </button>
         )}
+        {onClose && (
+          <button type="button" onClick={onClose} aria-label="Close results" title="Close results"
+            className="inline-flex size-7 items-center justify-center rounded-full text-ink-soft transition-colors hover:bg-sunken hover:text-ink">
+            <X aria-hidden size={14} />
+          </button>
+        )}
+        </div>
       </div>
       <div role="tablist" aria-label="Results" className="relative grid shrink-0 grid-cols-6 border-b border-line bg-surface/80 backdrop-blur">
         {TABS.map((t) => (
@@ -62,21 +70,21 @@ export function ResultsPanel({ tab, onTab, onAsk, wide = false, onToggleWide }: 
             </span>
           </button>
         ))}
-        <span aria-hidden className="bg-brand absolute bottom-0 left-0 h-[3px] w-1/6 rounded-full transition-transform duration-500 [transition-timing-function:var(--ease-out)]"
+        <span aria-hidden className="bar-fill absolute bottom-0 left-0 h-[3px] w-1/6 rounded-full transition-transform duration-500 [transition-timing-function:var(--ease-out)]"
           style={{ transform: `translateX(${index * 100}%)` }} />
       </div>
 
       <div id="results-body" role="tabpanel" aria-labelledby={`tab-${tab}`} className="min-h-0 flex-1 overflow-y-auto p-4 lg:p-6">
         {isEmpty ? (
           <div className="page-enter mx-auto mt-16 flex max-w-sm flex-col items-center text-center">
-            <span className="bg-brand flex size-16 items-center justify-center rounded-full text-white [animation:float_5s_ease-in-out_infinite]">
+            <span className="bg-grad flex size-16 items-center justify-center rounded-full text-white [animation:float_5s_ease-in-out_infinite]">
               <Telescope aria-hidden size={28} />
             </span>
             <p className="mt-5 font-display text-2xl">Nothing here yet</p>
             <p className="mt-1 text-sm text-ink-soft">Ask the AI in the chat and the results will show up here.</p>
             {current.ask && (
               <button type="button" onClick={() => onAsk(current.ask!)}
-                className="btn-aurora mt-5 inline-flex h-11 items-center rounded-full px-6 text-sm font-semibold text-night">
+                className="btn-aurora mt-5 inline-flex h-11 items-center rounded-full px-6 text-sm font-semibold">
                 {current.ask}
               </button>
             )}
