@@ -86,6 +86,8 @@ it.each([
   'find counter‑evidence for gap 2',
   'check gap 2 for counterevidence',
   'validate gap 2',
+  'recheck gap 2',
+  'gap verification',
   'tìm phản chứng cho gap 2',
   'Verify gap retention',
 ])('opens Gaps without starting a request for chat input "%s"', async (input) => {

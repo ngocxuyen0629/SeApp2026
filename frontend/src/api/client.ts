@@ -304,10 +304,11 @@ export async function askAgent(bundle: ProjectBundle, text: string, requestedGap
   if (!clarifying && !requestedGapId) {
     const plain = t.normalize('NFD').replace(/\p{M}/gu, '')
     const mentionsGap = /\b(gaps?|khoang\s+trong)\b/.test(plain)
-    const asksToVerify = /\b(verif\w*|verfy|kiem\s+chung|phan\s+bien)\b/.test(plain)
+    const asksToVerify = /\b(verify|verifying|verfy|kiem\s+chung|phan\s+bien)\b/.test(plain)
     const asksForCounterEvidence = /\b(counter[\p{Pd}\s]*(evidence|search)|phan\s+chung)\b/u.test(plain)
-    const asksToCheckGap = mentionsGap && /\b(check\w*|validat\w*)\b/.test(plain)
-    if (asksForCounterEvidence || asksToCheckGap || (asksToVerify && (mentionsGap || intent === 'help'))) {
+    const asksToCheckGap = mentionsGap && /\b((?:re)?check(?:ing)?|validat(?:e|ing))\b/.test(plain)
+    const namesVerification = (intent === 'gaps' || intent === 'help') && /\bverification\b/.test(plain)
+    if (asksForCounterEvidence || asksToCheckGap || namesVerification || (asksToVerify && (mentionsGap || intent === 'help'))) {
       return reply('Open the gap in Gaps and use Verify this gap when you want to run a check.', 'gaps')
     }
   }
