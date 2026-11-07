@@ -24,6 +24,7 @@ import tools.jackson.databind.ObjectMapper;
 import com.seapp.ai.AiGapGeneration;
 import com.seapp.client.AiServiceClient;
 import com.seapp.dto.gap.DirectionDto;
+import com.seapp.dto.verification.DirectionReportDto;
 import com.seapp.dto.gap.GapDto;
 import com.seapp.entity.AgentRun;
 import com.seapp.entity.AgentStepLog;
@@ -425,7 +426,7 @@ public class GapDiscoveryService {
         return new DirectionDto(d.getId(), d.getGap() == null ? null : d.getGap().getId(),
                 d.getResearchQuestion() == null ? null : d.getResearchQuestion().getId(), d.getTitle(),
                 d.getProblemStatement(), d.getRationale(), d.getProposedMethod(), d.getSelectionStatus(),
-                d.getSelectedAt(), d.getCreatedAt());
+                d.getSelectedAt(), d.getCreatedAt(), DirectionReportDto.of(d));
     }
 
     private static <T> Map<UUID, List<T>> group(Collection<T> items, Function<T, UUID> key) {

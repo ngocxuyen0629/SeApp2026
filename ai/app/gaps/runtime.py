@@ -8,7 +8,7 @@ import logging
 import math
 import random
 import time
-from anthropic import APITimeoutError
+from openai import APITimeoutError
 
 from ..core.config import settings
 
@@ -26,8 +26,10 @@ class ProviderFailure(Exception):
 
 def configuration_issues():
     issues = []
-    if not settings.anthropic_api_key.strip():
+    if not settings.llm_api_key or not settings.llm_api_key.get_secret_value().strip():
         issues.append("MISSING_API_KEY")
+    if not settings.llm_base_url.strip():
+        issues.append("MISSING_BASE_URL")
     if not (settings.m5_llm_model if settings.m5_llm_model is not None else settings.llm_model).strip():
         issues.append("MISSING_MODEL")
     for key in ("m5_llm_timeout_seconds", "m5_graph_timeout_seconds", "m5_llm_max_tokens", "m5_max_concurrent_runs"):
@@ -82,7 +84,9 @@ async def provider_call(runtime, deadline, node, kwargs):
         request_id = None
         try:
             async with asyncio.timeout(min(settings.m5_llm_timeout_seconds, remaining)):
-                message = await runtime["client"].messages.create(**kwargs)
+                message = await runtime["client"].bind_tools(
+                    kwargs["tools"], tool_choice=kwargs["tool_choice"]
+                ).ainvoke(kwargs["messages"])
             return message
         except APITimeoutError as exc:
             error = "GAP_AI_TIMEOUT"

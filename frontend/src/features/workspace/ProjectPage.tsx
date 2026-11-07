@@ -1,14 +1,15 @@
-import { useEffect, useMemo, useState } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { Link, useOutletContext, useParams, useSearchParams } from 'react-router-dom'
 import clsx from 'clsx'
-import { ArrowRight, FolderOpen, PanelRightOpen } from 'lucide-react'
+import { FolderOpen, PanelRightOpen } from 'lucide-react'
 import { ProjectProvider, useProject } from '@/store/project'
 import type { ResultsTab } from '@/api/client'
 import type { WorkspaceContext } from '@/components/layout/Workspace'
-import { ChatPanel } from './ChatPanel'
 import { JourneyBar } from './JourneyBar'
 import { ProjectHeader } from './ProjectHeader'
-import { ResultsPanel, TABS, countsOf } from './ResultsPanel'
+import { ResultsPanel, TABS } from './ResultsPanel'
+
+const ChatPanel = lazy(() => import('./ChatPanel').then((module) => ({ default: module.ChatPanel })))
 
 export function ProjectPage() {
   const { projectId = '' } = useParams()
@@ -31,33 +32,40 @@ function Frame() {
   // With no tab in the address, a project still being clarified opens on its profile, any other on its papers
   const fallback: ResultsTab = bundle && bundle.project.stages.find((s) => s.id === 'clarify')?.status !== 'completed' ? 'profile' : 'papers'
   const tab: ResultsTab = TAB_IDS.has(asked) ? (asked as ResultsTab) : fallback
-  // Small screens switch between the chat and the results; large screens show the chat alone until the results are asked for
   const [view, setView] = useState<'chat' | 'results'>('chat')
-  const [showResults, setShowResults] = useState(false)
-  // With the results open they can take the whole width (the matrix and the gap list then show details beside them)
-  const [wide, setWide] = useState(false)
-  const [stepsHidden, setStepsHidden] = useState(true)
-  // What the AI just produced, offered as one click instead of opening the panel uninvited
-  const [fresh, setFresh] = useState<ResultsTab | null>(null)
-  const openResults = (t?: ResultsTab) => { if (t) setTab(t); setView('results'); setShowResults(true); setFresh(null) }
+  // On a large screen the results can take the whole width (the matrix and the gap list then show details beside them)
+  const [layout, setLayout] = useState<'split' | 'chat' | 'results'>('split')
+  const wide = layout === 'results'
+  const [ratio, setRatio] = useState(45)
+  const [splitWidth, setSplitWidth] = useState(1024)
+  const split = useRef<HTMLDivElement>(null)
+  const showResults = useRef<HTMLButtonElement>(null)
+  const previousLayout = useRef(layout)
+  const dragging = useRef(false)
+  const availableWidth = Math.max(640, splitWidth) - 12
+  const minimum = Math.max(25, Math.ceil(280 / availableWidth * 100))
+  const maximum = Math.min(75, Math.floor((1 - 320 / availableWidth) * 100))
+  const share = Math.max(minimum, Math.min(maximum, ratio))
+  useEffect(() => {
+    if (!split.current) return
+    const observer = new ResizeObserver(([entry]) => setSplitWidth(entry.contentRect.width))
+    observer.observe(split.current)
+    return () => observer.disconnect()
+  }, [status])
+  useEffect(() => {
+    if (layout === 'chat') showResults.current?.focus()
+    else if (previousLayout.current === 'chat') split.current?.querySelector<HTMLButtonElement>('[aria-label="Hide results"]')?.focus()
+    previousLayout.current = layout
+  }, [layout])
 
   const setTab = useMemo(() => (t: ResultsTab) => setParams((p) => { const n = new URLSearchParams(p); n.set('tab', t); return n }, { replace: true }), [setParams])
 
-  // Offer this project's sections in the sidebar while the page is open
-  const counts = bundle ? countsOf(bundle) : null
   const title = bundle?.project.title
-  const setProjectNav = outlet?.setProjectNav
+  const setProjectTitle = outlet?.setProjectTitle
   useEffect(() => {
-    if (!setProjectNav || !counts || !title) return
-    setProjectNav({
-      title, current: tab,
-      items: TABS.map((t) => ({ id: t.id, label: t.label, icon: t.icon, count: counts[t.id] })),
-      onPick: (t) => openResults(t),
-    })
-    // counts is a new object each render; its numbers are what matter
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [setProjectNav, title, tab, setTab, counts?.profile, counts?.papers, counts?.matrix, counts?.gaps, counts?.directions, counts?.activity])
-  useEffect(() => () => setProjectNav?.(null), [setProjectNav])
+    setProjectTitle?.(title ?? null)
+    return () => setProjectTitle?.(null)
+  }, [setProjectTitle, title])
 
   if (status === 'missing') {
     return (
@@ -65,7 +73,7 @@ function Frame() {
         <FolderOpen aria-hidden size={32} className="text-ink-faint" />
         <h1 className="mt-4 font-display text-3xl text-ink">Project not found</h1>
         <p className="mt-1 text-sm text-ink-soft">It may have been deleted, or the link is wrong.</p>
-        <Link to="/projects" className="btn-aurora mt-6 inline-flex h-11 items-center rounded-lg px-6 text-sm font-semibold no-underline">
+        <Link to="/projects" className="btn-aurora mt-6 inline-flex h-11 items-center rounded-full px-6 text-sm font-semibold text-ink no-underline">
           Start a new project
         </Link>
       </div>
@@ -79,57 +87,67 @@ function Frame() {
     )
   }
 
-  const send = async (text: string) => {
-    const next = await sendMessage(text)
-    if (next) { setTab(next); setFresh(next); setView('results') }
+  const send = async (text: string, verificationGapId?: string) => {
+    const next = await sendMessage(text, verificationGapId)
+    if (next) { setTab(next); setView('results'); setLayout((current) => current === 'chat' ? 'split' : current) }
   }
   const resultCount = bundle.papers.length + bundle.gaps.length + bundle.directions.length
 
-  const freshLabel = fresh ? TABS.find((t) => t.id === fresh)?.label : null
-  const open = showResults
-
   return (
-    <div className="flex h-full flex-col pt-4">
+    <div className="flex h-full flex-col pt-1">
       <ProjectHeader />
-      <JourneyBar onNavigate={(t) => openResults(t)} collapsed={stepsHidden} onToggle={() => setStepsHidden((h) => !h)} />
-      <div className="mx-3 mb-2 hidden shrink-0 items-center justify-end gap-2 lg:mx-5 lg:flex">
-        {!open && (
-          <button type="button" onClick={() => openResults()}
-            className="inline-flex h-9 items-center gap-2 rounded-lg border border-line-strong bg-surface px-3.5 text-sm font-medium text-ink transition-colors hover:border-brand hover:bg-brand-soft hover:text-brand">
-            <PanelRightOpen aria-hidden size={15} /> Show results
-            {resultCount > 0 && <span className="tabular rounded-full bg-brand-soft px-1.5 text-[0.7rem] text-brand">{resultCount}</span>}
-          </button>
-        )}
-      </div>
-      <div className={clsx('flex min-h-0 flex-1 flex-col lg:grid lg:grid-rows-[minmax(0,1fr)]',
-        !open ? 'lg:grid-cols-[minmax(0,1fr)]' : wide ? 'lg:grid-cols-[minmax(0,1fr)]' : 'lg:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)]')}>
-      <div role="tablist" aria-label="View" className="relative mx-3 mb-2 grid shrink-0 grid-cols-2 rounded-lg bg-sunken p-1 lg:hidden">
-        <span aria-hidden className={clsx('absolute inset-y-1 left-1 w-[calc(50%-0.25rem)] rounded-md bg-brand transition-transform duration-300 [transition-timing-function:var(--ease-out)]',
+      <JourneyBar onNavigate={(t) => { setTab(t); setView('results'); setLayout((current) => current === 'chat' ? 'split' : current) }} />
+      {layout === 'chat' && <div className="mx-5 mb-2 hidden justify-end lg:flex">
+        <button ref={showResults} type="button" onClick={() => setLayout('split')} aria-controls="project-results" aria-expanded={false}
+          className="inline-flex h-8 items-center gap-2 rounded-full border border-line-strong px-3 text-xs text-ink transition-colors hover:bg-sunken">
+          <PanelRightOpen aria-hidden size={15} /> Show results
+        </button>
+      </div>}
+      <div ref={split} className={clsx('flex min-h-0 flex-1 flex-col lg:grid lg:grid-rows-[minmax(0,1fr)]',
+        layout === 'split' ? 'lg:grid-cols-[minmax(0,var(--chat-share))_12px_minmax(0,1fr)]' : 'lg:grid-cols-[minmax(0,1fr)]')}
+        style={{ '--chat-share': `calc((100% - 12px) * ${share / 100})` } as CSSProperties}>
+      <div role="tablist" aria-label="View" className="relative mx-3 mb-2 grid shrink-0 grid-cols-2 rounded-full bg-sunken p-1 lg:hidden">
+        <span aria-hidden className={clsx('bg-brand absolute inset-y-1 left-1 w-[calc(50%-0.25rem)] rounded-full transition-transform duration-300 [transition-timing-function:var(--ease-out)]',
           view === 'results' && 'translate-x-full')} />
         {(['chat', 'results'] as const).map((v) => (
           <button key={v} type="button" role="tab" aria-selected={view === v} onClick={() => setView(v)}
-            className={clsx('relative h-9 rounded-md text-sm font-medium capitalize transition-colors', view === v ? 'text-white' : 'text-ink-soft')}>
+            className={clsx('relative h-9 rounded-full text-sm font-medium capitalize transition-colors', view === v ? 'text-ink' : 'text-ink-soft')}>
             {v}{v === 'results' && resultCount > 0 && <span className="tabular ml-1.5 text-xs opacity-70">{resultCount}</span>}
           </button>
         ))}
       </div>
-      <section aria-label="Chat" className={clsx('relative flex min-h-0 flex-1 flex-col', view !== 'chat' && 'hidden lg:flex', open && wide && 'lg:hidden')}>
-        {fresh && !open && (
-          <div role="status" className="mx-3 mb-2 flex shrink-0 items-center gap-3 rounded-xl border border-brand/30 bg-brand-soft px-4 py-2.5 text-sm text-ink lg:mx-5">
-            <span className="min-w-0 flex-1">New results are ready in <strong>{freshLabel}</strong>.</span>
-            <button type="button" onClick={() => openResults(fresh)} className="btn-aurora inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-3 text-xs font-semibold">
-              View {freshLabel} <ArrowRight aria-hidden size={13} />
-            </button>
-          </div>
-        )}
-        <div className={clsx('min-h-0 w-full flex-1', !open && 'mx-auto max-w-4xl')}>
+      <section id="project-chat" aria-label="Chat" className={clsx('min-h-0 min-w-0 flex-1', view !== 'chat' && 'hidden lg:block', wide && 'lg:!hidden')}>
+        <Suspense fallback={<div aria-busy="true" aria-label="Loading conversation" className="skeleton mx-4 h-24" />}>
           <ChatPanel onSend={send} />
-        </div>
+        </Suspense>
       </section>
-      <section aria-label="Results"
-        className={clsx('min-h-0 flex-1 overflow-hidden border-t border-line bg-surface text-ink lg:border-t-0', !wide && 'lg:border-l',
-          view === 'results' ? 'block' : 'hidden', open ? 'lg:block' : 'lg:hidden')}>
-        <ResultsPanel tab={tab} onTab={setTab} onAsk={send} wide={wide} onToggleWide={() => setWide((w) => !w)} onClose={() => { setShowResults(false); setWide(false) }} />
+      <div role="separator" aria-label="Chat and results width" aria-orientation="vertical" aria-controls="project-chat project-results"
+        aria-valuemin={minimum} aria-valuemax={maximum} aria-valuenow={share} aria-valuetext={`Chat ${share}%, results ${100 - share}%`}
+        tabIndex={0} title="Drag to resize · Arrow keys to adjust · Double-click to reset"
+        className={clsx('workspace-divider hidden touch-none select-none items-center justify-center self-stretch', layout === 'split' && 'lg:flex')}
+        onPointerDown={(event) => { if (event.button !== 0) return; dragging.current = true; event.currentTarget.setPointerCapture(event.pointerId); event.currentTarget.focus(); event.preventDefault() }}
+        onPointerMove={(event) => {
+          if (!dragging.current || !split.current) return
+          const rect = split.current.getBoundingClientRect()
+          setRatio(Math.max(minimum, Math.min(maximum, Math.round((event.clientX - rect.left - 6) / (rect.width - 12) * 100))))
+        }}
+        onPointerUp={(event) => { dragging.current = false; if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId) }}
+        onPointerCancel={() => { dragging.current = false }} onLostPointerCapture={() => { dragging.current = false }}
+        onDoubleClick={() => setRatio(45)}
+        onKeyDown={(event) => {
+          const next = event.key === 'ArrowLeft' ? share - 2 : event.key === 'ArrowRight' ? share + 2 : event.key === 'Home' ? minimum : event.key === 'End' ? maximum : null
+          if (next === null) return
+          event.preventDefault()
+          setRatio(Math.max(minimum, Math.min(maximum, next)))
+        }}>
+        <span aria-hidden className="h-10 w-1 rounded-full bg-line-strong" />
+      </div>
+      <section id="project-results" aria-label="Results"
+        className={clsx('min-h-0 min-w-0 flex-1 overflow-hidden border-t border-line bg-surface text-ink lg:border-t-0', !wide && 'lg:border-l',
+          view !== 'results' && 'hidden lg:block', layout === 'chat' && 'lg:!hidden')}>
+        <ResultsPanel tab={tab} onTab={setTab} onAsk={send} wide={wide}
+          onResize={layout === 'split' ? (delta) => setRatio(Math.max(minimum, Math.min(maximum, share + delta))) : undefined}
+          onToggleWide={() => setLayout(wide ? 'split' : 'results')} onHide={() => setLayout('chat')} />
       </section>
       </div>
     </div>

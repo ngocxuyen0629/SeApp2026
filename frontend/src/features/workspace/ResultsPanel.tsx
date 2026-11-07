@@ -1,5 +1,6 @@
 import clsx from 'clsx'
-import { ClipboardList, FileText, History, Lightbulb, Maximize2, Minimize2, Search, Table2, Telescope, X } from 'lucide-react'
+import { useEffect, useRef } from 'react'
+import { ChevronDown, ChevronLeft, ChevronRight, ClipboardList, FileText, History, Lightbulb, Maximize2, Minimize2, PanelRightClose, Search, Table2, Telescope } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import type { ResultsTab } from '@/api/client'
 import { useProject } from '@/store/project'
@@ -25,35 +26,51 @@ export const TABS: { id: ResultsTab; label: string; icon: LucideIcon; ask?: stri
  * The right-hand sheet. `wide` hides the chat and gives this sheet the whole width, which is what lets the matrix and
  * the gap list show their details side by side instead of one under the other.
  */
-export function ResultsPanel({ tab, onTab, onAsk, wide = false, onToggleWide, onClose }: {
-  tab: ResultsTab; onTab: (t: ResultsTab) => void; onAsk: (text: string) => void; wide?: boolean; onToggleWide?: () => void; onClose?: () => void
+export function ResultsPanel({ tab, onTab, onAsk, wide = false, onToggleWide, onHide, onResize }: {
+  tab: ResultsTab; onTab: (t: ResultsTab) => void; onAsk: (text: string, verificationGapId?: string) => void; wide?: boolean; onToggleWide?: () => void; onHide?: () => void; onResize?: (delta: number) => void
 }) {
   const { bundle } = useProject()
+  const layoutMenu = useRef<HTMLDetailsElement>(null)
+  useEffect(() => {
+    const outside = (event: PointerEvent) => {
+      if (layoutMenu.current && !layoutMenu.current.contains(event.target as Node)) layoutMenu.current.open = false
+    }
+    document.addEventListener('pointerdown', outside)
+    return () => document.removeEventListener('pointerdown', outside)
+  }, [])
   if (!bundle) return null
   const counts = countsOf(bundle)
   // The profile always has its (possibly empty) fields to show once a session exists
-  const isEmpty = tab === 'profile' ? bundle.profile.length === 0 : counts[tab] === 0
+  const isEmpty = tab === 'matrix' || tab === 'gaps' ? false : tab === 'profile' ? bundle.profile.length === 0 : counts[tab] === 0
   const index = TABS.findIndex((t) => t.id === tab)
   const current = TABS[index]
 
   return (
-    <div className="flex h-full min-h-0 flex-col">
-      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-line bg-surface/80 px-4 pt-2 backdrop-blur">
+    <div className="research-results isolate flex h-full min-h-0 flex-col">
+      <div className="relative z-30 flex shrink-0 items-center justify-between gap-2 border-b border-line bg-surface/80 px-4 pt-2 backdrop-blur">
         <p className="font-mono text-[0.68rem] uppercase tracking-[0.1em] text-ink-faint">Results</p>
-        <div className="flex items-center gap-1 max-lg:hidden">
+        <div className="flex items-center gap-1">
+        {onResize && <details ref={layoutMenu} className="relative hidden lg:block"
+          onKeyDown={(event) => { if (event.key === 'Escape') { event.preventDefault(); event.currentTarget.open = false; event.currentTarget.querySelector('summary')?.focus() } }}>
+          <summary className="flex h-8 cursor-pointer list-none items-center gap-1 rounded-full px-2 text-xs font-medium text-ink-soft hover:bg-sunken hover:text-brand [&::-webkit-details-marker]:hidden">Layout<ChevronDown aria-hidden size={13} /></summary>
+          <div className="absolute right-0 top-full z-40 mt-1 w-48 rounded-xl border border-line bg-surface p-1 shadow-xl">
+          <button type="button" onClick={() => onResize(-2)} aria-label="More results space" title="More results space"
+            className="flex min-h-9 w-full items-center gap-2 rounded-lg px-2 text-left text-xs text-ink-soft hover:bg-sunken hover:text-brand"><ChevronLeft aria-hidden size={14} />More results space</button>
+          <button type="button" onClick={() => onResize(2)} aria-label="More chat space" title="More chat space"
+            className="flex min-h-9 w-full items-center gap-2 rounded-lg px-2 text-left text-xs text-ink-soft hover:bg-sunken hover:text-brand"><ChevronRight aria-hidden size={14} />More chat space</button>
+          </div>
+        </details>}
         {onToggleWide && (
           <button type="button" onClick={onToggleWide} aria-pressed={wide} title={wide ? 'Show the chat again' : 'Give the results the whole width'}
-            className="inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 text-xs font-medium text-ink-soft transition-colors hover:bg-sunken hover:text-brand">
+            className="inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 text-xs font-medium text-ink-soft transition-colors hover:bg-sunken hover:text-brand max-lg:hidden">
             {wide ? <Minimize2 aria-hidden size={13} /> : <Maximize2 aria-hidden size={13} />}
             {wide ? 'Show chat' : 'Expand'}
           </button>
         )}
-        {onClose && (
-          <button type="button" onClick={onClose} aria-label="Close results" title="Close results"
-            className="inline-flex size-7 items-center justify-center rounded-full text-ink-soft transition-colors hover:bg-sunken hover:text-ink">
-            <X aria-hidden size={14} />
-          </button>
-        )}
+        {onHide && <button type="button" onClick={onHide} aria-label="Hide results" title="Hide results" aria-controls="project-results" aria-expanded={true}
+          className="hidden size-8 items-center justify-center rounded-full text-ink-soft transition-colors hover:bg-sunken hover:text-brand lg:inline-flex">
+          <PanelRightClose aria-hidden size={15} />
+        </button>}
         </div>
       </div>
       <div role="tablist" aria-label="Results" className="relative grid shrink-0 grid-cols-6 border-b border-line bg-surface/80 backdrop-blur">
@@ -70,14 +87,14 @@ export function ResultsPanel({ tab, onTab, onAsk, wide = false, onToggleWide, on
             </span>
           </button>
         ))}
-        <span aria-hidden className="bar-fill absolute bottom-0 left-0 h-[3px] w-1/6 rounded-full transition-transform duration-500 [transition-timing-function:var(--ease-out)]"
+        <span aria-hidden className="bg-brand absolute bottom-0 left-0 h-[3px] w-1/6 rounded-full transition-transform duration-500 [transition-timing-function:var(--ease-out)]"
           style={{ transform: `translateX(${index * 100}%)` }} />
       </div>
 
       <div id="results-body" role="tabpanel" aria-labelledby={`tab-${tab}`} className="min-h-0 flex-1 overflow-y-auto p-4 lg:p-6">
         {isEmpty ? (
           <div className="page-enter mx-auto mt-16 flex max-w-sm flex-col items-center text-center">
-            <span className="bg-grad flex size-16 items-center justify-center rounded-full text-white [animation:float_5s_ease-in-out_infinite]">
+            <span className="bg-brand flex size-16 items-center justify-center rounded-full text-white [animation:float_5s_ease-in-out_infinite]">
               <Telescope aria-hidden size={28} />
             </span>
             <p className="mt-5 font-display text-2xl">Nothing here yet</p>
@@ -93,7 +110,7 @@ export function ResultsPanel({ tab, onTab, onAsk, wide = false, onToggleWide, on
           <div key={tab}>
             {tab === 'profile' && <><ProfileStats /><ProfilePanel onAsk={onAsk} /></>}
             {tab === 'papers' && <PapersPanel onAsk={onAsk} />}
-            {tab === 'matrix' && <MatrixPanel wide={wide} onAsk={onAsk} />}
+            {tab === 'matrix' && <MatrixPanel wide={wide} onAsk={onAsk} onNext={() => onTab('gaps')} />}
             {tab === 'gaps' && <GapsPanel wide={wide} onAsk={onAsk} />}
             {tab === 'directions' && <DirectionsPanel />}
             {tab === 'activity' && <><ActivityStats /><ActivityPanel /></>}

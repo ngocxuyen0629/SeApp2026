@@ -140,9 +140,9 @@ class ApiRuntime:
                 else:
                     if self.settings.api_key is None:
                         raise ApiProblem(503, "LLM_NOT_CONFIGURED", "Chưa cấu hình dịch vụ LLM.")
-                    from .llm import GeminiLlmClient
+                    from .llm import GatewayLlmClient
 
-                    llm = GeminiLlmClient(self.settings)
+                    llm = GatewayLlmClient(self.settings)
             service = ClarificationService(
                 build_graph(llm, store, self.settings), store, self.settings
             )

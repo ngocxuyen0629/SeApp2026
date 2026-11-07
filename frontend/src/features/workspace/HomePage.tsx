@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { Link, useLocation, useNavigate, useOutletContext } from 'react-router-dom'
 import clsx from 'clsx'
-import { ArrowRight, ArrowUp, FileText, FolderKanban, History, LayoutGrid, Lightbulb, List, Plus, Sparkles, TrendingUp } from 'lucide-react'
+import { ArrowRight, ArrowUp, FileText, FolderKanban, History, LayoutGrid, Lightbulb, List, Sparkles, TrendingUp } from 'lucide-react'
 import { createProject } from '@/api/client'
 import type { WorkspaceContext } from '@/components/layout/Workspace'
 import { StageStepper } from '@/components/StageStepper'
@@ -69,8 +69,7 @@ export function HomePage() {
   const latest = sorted[0]
   // What is waiting for the user, most recently touched first
   const next = sorted.filter((p) => !progressOf(p).finished).slice(0, 3)
-  const focusIdea = () => { window.scrollTo({ top: 0 }); document.getElementById('main')?.scrollTo({ top: 0, behavior: 'smooth' }); box.current?.focus() }
-
+  
   return (
     <div className="mx-auto w-full max-w-6xl px-4 py-8 lg:px-8 lg:py-10">
       <header className="hero-stagger hero-wash flex flex-wrap items-end justify-between gap-x-6 gap-y-2 rounded-2xl border border-line px-6 py-6">
@@ -167,14 +166,6 @@ export function HomePage() {
             {layout === 'grid' ? (
               <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
                 {shown.map((p, i) => <li key={p.id} className="card-in" style={{ '--i': i } as React.CSSProperties}><ProjectCard p={p} /></li>)}
-                <li className="card-in" style={{ '--i': shown.length } as React.CSSProperties}>
-                  <button type="button" onClick={focusIdea}
-                    className="group flex h-full min-h-52 w-full flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-line-strong p-4 text-center text-ink-soft transition-[border-color,background-color,color] duration-200 hover:border-brand hover:bg-brand-soft hover:text-brand">
-                    <span aria-hidden className="flex size-10 items-center justify-center rounded-lg bg-brand-soft text-brand transition-transform duration-300 group-hover:rotate-90"><Plus size={18} /></span>
-                    <span className="text-sm font-semibold text-ink">New research idea</span>
-                    <span className="text-xs text-ink-faint">Start from a question or a hypothesis</span>
-                  </button>
-                </li>
               </ul>
             ) : (
               <ul className={clsx(card, 'divide-y divide-line overflow-hidden')}>

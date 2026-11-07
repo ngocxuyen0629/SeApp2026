@@ -34,6 +34,7 @@ import org.springframework.web.context.WebApplicationContext;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 import com.seapp.ai.AiGapGeneration;
+import com.seapp.ai.AiGapVerification;
 import com.seapp.ai.AiPaperAnalysis;
 import com.seapp.client.AiServiceClient;
 import com.seapp.entity.User;
@@ -247,6 +248,41 @@ class ResearchFlowIntegrationTest {
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data.selectionStatus").value("SELECTED"));
         assertThat(stageStatus(journey(), "DIRECTION_SELECTION")).isEqualTo("COMPLETED");
         assertThat(journey().get("overallProgressPercentage").asInt()).isGreaterThan(50);
+    }
+
+    @Test
+    void verifiedDirectionKeepsItsScoresAndSelectionWhenListedAgain() throws Exception {
+        analyze(addPaper("Tutoring study"));
+        stubGaps();
+        var generated = mvc.perform(post("/api/projects/{p}/gaps/generate", projectId)
+                .header("Authorization", "Bearer " + token)).andExpect(status().isOk()).andReturn();
+        String gapId = body(generated).at("/data/0/id").asText();
+        var novelty = new AiGapVerification.Assessment(4, "New population");
+        var feasibility = new AiGapVerification.Assessment(3, "Recruitment");
+        var impact = new AiGapVerification.Assessment(5, "Long-term outcomes");
+        var direction = new AiGapVerification.Direction("Longer follow-up", "Does retention last six months?",
+                "Extends follow-up", "Cohort", List.of("Follow-up data"), "Long-term estimate",
+                List.of("Dropout"), novelty, feasibility, impact);
+        when(ai.verifyGap(any())).thenReturn(new AiGapVerification.Response(
+                List.of(), List.of(), "EVIDENCE_SUPPORTED", "Checked follow-up", List.of(), false,
+                novelty, feasibility, impact, List.of(direction), 1, "COMPLETED"));
+        var verified = mvc.perform(post("/api/projects/{p}/gaps/{g}/verification", projectId, gapId)
+                .header("Authorization", "Bearer " + token)).andExpect(status().isOk()).andReturn();
+        String directionId = body(verified).at("/data/directions/0/id").asText();
+        mvc.perform(patch("/api/projects/{p}/directions/{d}/select", projectId, directionId)
+                .header("Authorization", "Bearer " + token).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"selectionStatus\":\"SELECTED\"}")).andExpect(status().isOk());
+
+        mvc.perform(get("/api/projects/{p}/directions", projectId).header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[0].id").value(directionId))
+                .andExpect(jsonPath("$.data[0].selectionStatus").value("SELECTED"))
+                .andExpect(jsonPath("$.data[0].details.novelty").value(4))
+                .andExpect(jsonPath("$.data[0].details.noveltyRationale").value("New population"))
+                .andExpect(jsonPath("$.data[0].details.feasibility").value(3))
+                .andExpect(jsonPath("$.data[0].details.impact").value(5))
+                .andExpect(jsonPath("$.data[0].details.researchQuestion").value("Does retention last six months?"))
+                .andExpect(jsonPath("$.data[0].details.resources[0]").value("Follow-up data"));
     }
 
     @Test

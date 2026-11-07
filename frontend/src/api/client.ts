@@ -4,8 +4,8 @@
  * Only the agent's one-off notes about searching/comparing live in the browser session.
  */
 import type {
-  ChatMessage, Evidence, MatrixCell, MatrixFieldKey, Paper, PaperAnalysis, PaperRank, ProjectBundle, ProjectSummary,
-  StageId, StageState, StageStatus, Direction,
+  ChatMessage, Direction, Evidence, Gap, MatrixCell, MatrixFieldKey, Paper, PaperAnalysis, PaperRank, ProjectBundle, ProjectSummary,
+  StageId, StageState, StageStatus,
 } from '@/types'
 import { ApiError, apiRequest } from './http'
 import { demo, demoEnabled } from './demo'
@@ -137,12 +137,13 @@ export async function getProject(id: string): Promise<ProjectBundle | null> {
   let project: ProjectDto
   let details: PaperDetailDto[]
   let matrix: MatrixDto | null
+  const loadErrors: NonNullable<ProjectBundle['loadErrors']> = {}
   try {
     ;[project, details, matrix] = await Promise.all([
       apiRequest<ProjectDto>('GET', `/projects/${id}`),
       apiRequest<PaperDetailDto[]>('GET', `/projects/${id}/papers`),
       // Ranking is a nicety: the project still opens without it.
-      apiRequest<MatrixDto>('GET', `/projects/${id}/matrix`).catch(() => null),
+      apiRequest<MatrixDto>('GET', `/projects/${id}/matrix`).catch(() => { loadErrors.matrix = true; return null }),
     ])
   } catch (e) {
     if (e instanceof ApiError && (e.status === 403 || e.status === 404)) return null
@@ -150,7 +151,7 @@ export async function getProject(id: string): Promise<ProjectBundle | null> {
   }
   // Optional parts: a failing one must not stop the project from opening.
   const [gapDtos, directionDtos, historyPage, journey] = await Promise.all([
-    apiRequest<GapDto[]>('GET', `/projects/${id}/gaps`).catch(() => [] as GapDto[]),
+    apiRequest<GapDto[]>('GET', `/projects/${id}/gaps`).catch(() => { loadErrors.gaps = true; return [] as GapDto[] }),
     apiRequest<DirectionDto[]>('GET', `/projects/${id}/directions`).catch(() => [] as DirectionDto[]),
     apiRequest<{ content: HistoryEventDto[] }>('GET', `/projects/${id}/history`).catch(() => null),
     apiRequest<JourneyDto>('GET', `/projects/${id}/journey`).catch(() => null),
@@ -165,6 +166,7 @@ export async function getProject(id: string): Promise<ProjectBundle | null> {
   const analyses = details.flatMap((d) => (d.analysis ? [toAnalysis(d.paper.id, d.analysis, evidence)] : []))
   const items = messages?.items ?? []
   return {
+    loadErrors,
     project: summary,
     profile: toProfile(session),
     profileMeta: toProfileMeta(session),
@@ -292,17 +294,31 @@ export function intentOf(text: string): Intent {
  * The agent: routes a message to the matching backend action. While the idea is still being clarified, anything
  * that is not one of the quick commands is an answer to the clarifying question.
  */
-export async function askAgent(bundle: ProjectBundle, text: string): Promise<AgentReply> {
+export async function askAgent(bundle: ProjectBundle, text: string, requestedGapId?: string): Promise<AgentReply> {
   const t = text.toLowerCase().trim()
   const reply = (body: string, tab?: ResultsTab, options?: string[], reload?: boolean): AgentReply =>
     ({ message: { id: `a${Date.now()}`, role: 'agent', text: body, options }, tab, reload })
 
   const clarifying = bundle.project.stages.find((s) => s.id === 'clarify')?.status !== 'completed'
+  const intent = requestedGapId ? 'gaps' : intentOf(text)
+  if (!clarifying && !requestedGapId) {
+    const plain = t.normalize('NFD').replace(/\p{M}/gu, '')
+    const mentionsGap = /\b(gaps?|khoang\s+trong)\b/.test(plain)
+    const asksToVerify = /\b(verify|verifying|verfy|kiem\s+chung|phan\s+bien)\b/.test(plain)
+    const asksForCounterEvidence = /\b(counter[\p{Pd}\s]*(evidence|search)|phan\s+chung)\b/u.test(plain)
+    const asksToCheckGap = mentionsGap && /\b((?:re)?check(?:ing)?|validat(?:e|ing))\b/.test(plain)
+    const namesVerification = (intent === 'gaps' || intent === 'help') && /\bverification\b/.test(plain)
+    if (asksForCounterEvidence || asksToCheckGap || namesVerification || (asksToVerify && (mentionsGap || intent === 'help'))) {
+      return reply('Open the gap in Gaps and use Verify this gap when you want to run a check.', 'gaps')
+    }
+  }
+
   if (demoEnabled()) {
-    const r = await demo.askAgent(bundle, COMMANDS.has(t) || !clarifying ? intentOf(text) : 'help', clarifying && !COMMANDS.has(t))
+    if (requestedGapId) return reply('Sample mode: open a real project to verify a gap.', 'gaps')
+    const r = await demo.askAgent(bundle, COMMANDS.has(t) || !clarifying ? intent : 'help', clarifying && !COMMANDS.has(t))
     return { message: r.message, tab: r.tab as ResultsTab | undefined, reload: r.reload }
   }
-  if (clarifying && !COMMANDS.has(t)) {
+  if (clarifying && !COMMANDS.has(t) && !requestedGapId) {
     try {
       const view = await clarify(bundle.project.id, text)
       return { message: replyFromView(view, `a${Date.now()}`), reload: true }
@@ -311,7 +327,6 @@ export async function askAgent(bundle: ProjectBundle, text: string): Promise<Age
     }
   }
 
-  const intent = intentOf(text)
   if (intent === 'papers') {
     try {
       const added = await findPapers(bundle)
@@ -340,6 +355,23 @@ export async function askAgent(bundle: ProjectBundle, text: string): Promise<Age
       r.done > 0 ? 'matrix' : undefined, undefined, r.done > 0,
     )
   }
+  if (requestedGapId) {
+    try {
+      const gaps = await apiRequest<Pick<GapDto, 'id'>[]>('GET', `/projects/${bundle.project.id}/gaps`)
+      if (!gaps.some((g) => g.id === requestedGapId)) {
+        return reply('This gap is no longer available. Reload the project and choose another gap.', 'gaps', undefined, true)
+      }
+      const res = await verifyGap(bundle.project.id, requestedGapId)
+      const extra = res.directionCount
+        ? ` I also drafted ${res.directionCount} research direction${res.directionCount === 1 ? '' : 's'} — say "directions" to see them.`
+        : ' No research direction was proposed for this verdict.'
+      return reply(
+        `I checked “${res.gap.title}” against ${res.paperCount} papers: ${res.gap.status.replace(/_/g, ' ').toLowerCase()}.${extra}`,
+        'gaps', undefined, true)
+    } catch {
+      return reply('Gap verification failed (AI service or literature source). Please try again in a moment.')
+    }
+  }
   if (intent === 'gaps') {
     if (bundle.analyses.length === 0) {
       return reply('I need analysed papers before I can look for gaps. Want me to compare the included papers first?', undefined, ['Compare methods'])
@@ -357,7 +389,7 @@ export async function askAgent(bundle: ProjectBundle, text: string): Promise<Age
     }
   }
   if (intent === 'directions') {
-    if (bundle.directions.length > 0) return reply(`Here are ${bundle.directions.length} directions that came out of the gaps. They are not scored yet.`, 'directions')
+    if (bundle.directions.length > 0) return reply('Here are the research directions from your gaps.', 'directions')
     return bundle.gaps.length
       ? reply('No directions were proposed for these gaps.')
       : reply('Directions come from research gaps. Want me to look for gaps first?', undefined, ['Show research gaps'])
@@ -413,4 +445,28 @@ export async function renameProject(projectId: string, title: string): Promise<v
 export async function deleteProject(projectId: string): Promise<void> {
   if (demoEnabled()) return demo.deleteProject(projectId)
   await apiRequest('DELETE', `/projects/${projectId}`)
+}
+
+// ---- gap verification (M6) ------------------------------------------------------------------
+interface VerificationReportDto {
+  gapTitle: string; status: string; papers: unknown[]; directions: unknown[]
+}
+interface SelectDirectionResponse { selection: string }
+
+const GAP_STATUS: Record<string, Gap['status']> = {
+  PROPOSED: 'candidate', UNDER_VERIFICATION: 'needs_verification', EVIDENCE_SUPPORTED: 'evidence_supported',
+  UNSUPPORTED: 'refuted', CONTRADICTED: 'refuted', NEEDS_REVIEW: 'needs_verification',
+}
+async function verifyGap(projectId: string, gapId: string) {
+  const r = await apiRequest<VerificationReportDto>('POST', `/projects/${projectId}/gaps/${gapId}/verification`)
+  return {
+    gap: { title: r.gapTitle, status: GAP_STATUS[r.status] ?? 'needs_verification' },
+    directionCount: r.directions.length,
+    paperCount: r.papers.length,
+  }
+}
+
+/** Persists the user's direction choice; failures stay silent because the chat keeps its own state. */
+export async function persistDirection(projectId: string, directionId: string, selected: boolean) {
+  await apiRequest<SelectDirectionResponse>('POST', `/projects/${projectId}/directions/${directionId}/selection`, { selected })
 }

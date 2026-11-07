@@ -20,12 +20,12 @@ Cấu hình trong `.env` ở root repo, `ai/.env` hoặc biến môi trường. 
 |---|---|
 | `CLARIFICATION_SERVICE_KEY` | Khóa nội bộ, cấu hình cùng giá trị ở module và backend Java. Bắt buộc để gọi API nghiệp vụ |
 | `CLARIFICATION_DATA_DIR` | Thư mục lưu phiên, mặc định `data`; nên dùng đường dẫn tuyệt đối/volume khi triển khai |
-| `CLARIFICATION_OFFLINE` | `false` mặc định; đặt `true` để thử cơ chế bằng đầu vào `field=value` và không gọi Gemini |
-| `GEMINI_API_KEY` | Khóa Gemini dùng khi phân tích hội thoại thật |
-| `GEMINI_MODEL` | Model ID mà tài khoản/gateway hỗ trợ |
-| `GEMINI_TIMEOUT_SECONDS` | Tổng ngân sách mỗi phase, mặc định 60 giây, gồm retry/backoff |
-| `GEMINI_BASE_URL` | Gateway Gemini generateContent tùy chọn; để trống dùng endpoint mặc định |
-| `GEMINI_COMPOSE_QUESTIONS` | Cấu hình compose; trường bắt buộc và các chi tiết tìm kiếm vẫn được hỗ trợ khi giá trị là `false` |
+| `CLARIFICATION_OFFLINE` | `false` mặc định; đặt `true` để thử cơ chế bằng đầu vào `field=value` và không gọi LLM |
+| `LLM_BASE_URL` | Base URL OpenAI-compatible của 9Router, thường kết thúc bằng `/v1` |
+| `LLM_API_KEY` | Khóa 9Router dùng cho mọi module LLM |
+| `LLM_MODEL` | Model ID dùng chung, ví dụ `gpt-6-luna` |
+| `CLARIFICATION_TIMEOUT_SECONDS` | Tổng ngân sách mỗi phase, mặc định 60 giây, gồm retry/backoff |
+| `CLARIFICATION_COMPOSE_QUESTIONS` | Cấu hình compose; trường bắt buộc và các chi tiết tìm kiếm vẫn được hỗ trợ khi giá trị là `false` |
 
 Biến môi trường ưu tiên hơn `.env`. Service tự đọc `.env` ở thư mục làm việc hoặc thư mục cha. Thay đổi cấu hình cần khởi động lại tiến trình.
 
@@ -62,7 +62,7 @@ X-Service-Key: <CLARIFICATION_SERVICE_KEY>
 Content-Type: application/json
 ```
 
-GET không cần `Content-Type`. Khóa này khác với `GEMINI_API_KEY` và JWT của người dùng. Frontend gọi Java; Java giữ khóa nội bộ và kiểm tra project thuộc user trước mỗi lời gọi. Module kiểm tra liên kết session–project đã lưu, nhưng không truy vấn database của nhóm để xác nhận project tồn tại hoặc thuộc user nào.
+GET không cần `Content-Type`. Khóa này khác với `LLM_API_KEY` và JWT của người dùng. Frontend gọi Java; Java giữ khóa nội bộ và kiểm tra project thuộc user trước mỗi lời gọi. Module kiểm tra liên kết session–project đã lưu, nhưng không truy vấn database của nhóm để xác nhận project tồn tại hoặc thuộc user nào.
 
 Request dùng camelCase như `sessionId`, `expectedRevision`, `profileVersion`. Một số cấu trúc lõi lồng bên trong giữ snake_case, ví dụ `readiness.search_ready`, `profile.profileData.search_keywords`, `source_message_ids`. Giữ nguyên tên trường và enum được trả về.
 
@@ -161,7 +161,7 @@ Response 200, ví dụ server live:
 {"status": "ok", "module": "clarification", "offline": false}
 ```
 
-Health không gọi provider hoặc kiểm tra ổ đĩa; 200 không chứng minh Gemini key/model hợp lệ hay storage đã ghi được.
+Health không gọi provider hoặc kiểm tra ổ đĩa; 200 không chứng minh LLM key/model hợp lệ hay storage đã ghi được.
 
 ## 6. POST BASE — tạo phiên
 
@@ -491,7 +491,7 @@ Java map profile sang entity ProblemProfile, giữ UUID/version module cấp và
 | 409 | QUESTION_NOT_SKIPPABLE, ISSUE_CHANGED, ISSUE_ALREADY_RESOLVED | Đọc hồ sơ/issue hiện tại và điều chỉnh thao tác |
 | 422 | VALIDATION_FAILED, ACTION_TOO_LARGE | Sửa UUID, kiểu dữ liệu, thuộc tính thừa hoặc giới hạn kích thước |
 | 502 | LLM_ERROR, UPSTREAM_UNAVAILABLE | Đọc pending/revision; cân nhắc retry hoặc cancel |
-| 503 | SERVICE_NOT_CONFIGURED, LLM_NOT_CONFIGURED | Kiểm tra cấu hình khóa nội bộ hoặc Gemini ở server |
+| 503 | SERVICE_NOT_CONFIGURED, LLM_NOT_CONFIGURED | Kiểm tra cấu hình khóa nội bộ hoặc LLM gateway ở server |
 | 503 | STORAGE_UNAVAILABLE, INVALID_SESSION_DATA | Kiểm tra volume/quyền truy cập/dữ liệu; giữ DB để phục hồi |
 | 504 | LLM_TIMEOUT | Dùng revision và pendingTurn mới nhất để retry/cancel |
 
@@ -555,7 +555,7 @@ with httpx.Client(
     print("Profile versions:", [p["version"] for p in response.json()["items"]])
 ```
 
-Với hội thoại thật, để `CLARIFICATION_OFFLINE=false`, cấu hình Gemini và gửi ngôn ngữ tự nhiên. Nếu `can_confirm=false`, tiếp tục hỏi đáp hoặc chỉnh sửa; không dùng assert/confirm tự động như script dữ liệu thử.
+Với hội thoại thật, để `CLARIFICATION_OFFLINE=false`, cấu hình LLM gateway và gửi ngôn ngữ tự nhiên. Nếu `can_confirm=false`, tiếp tục hỏi đáp hoặc chỉnh sửa; không dùng assert/confirm tự động như script dữ liệu thử.
 
 ## 15. Các lưu ý khi tích hợp
 

@@ -26,7 +26,7 @@ Nền tảng hỗ trợ khám phá nghiên cứu: từ một vấn đề nghiên
 └──────────────┘              └──────┬───────┘           └──────┬───────┘
                                      │ JPA / Flyway             │ LLM API
                               ┌──────▼───────┐           ┌──────▼───────┐
-                              │ PostgreSQL 16│           │  Anthropic   │
+                               │ PostgreSQL 16│           │  9Router     │
                               │  + pgvector  │           └──────────────┘
                               └──────────────┘
 ```
@@ -79,8 +79,8 @@ Phiên bản chính xác được khoá trong `frontend/package-lock.json`.
 |---|---|---|
 | PostgreSQL + pgvector | 16 (`pgvector/pgvector:pg16`) | Lưu dữ liệu và vector embedding |
 | Docker Compose | v2 | Điều phối các service |
-| AI service | FastAPI (Python), xem `ai/requirements.txt` | Tìm bài (OpenAlex / Semantic Scholar), chuẩn hoá metadata, phân tích bài báo bằng LLM và làm rõ ý tưởng (M2, Gemini + SQLite) |
-| LLM | Cấu hình bằng `LLM_PROVIDER`, `LLM_MODEL` | Mặc định dùng Anthropic API |
+| AI service | FastAPI (Python), xem `ai/requirements.txt` | Tìm bài (OpenAlex / Semantic Scholar), chuẩn hoá metadata, phân tích bài báo bằng LLM và làm rõ ý tưởng (M2 + SQLite) |
+| LLM | 9Router, OpenAI-compatible | Một model chung cấu hình bằng `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL` |
 
 ## Mô hình dữ liệu
 
@@ -104,7 +104,7 @@ Không sửa file migration đã áp dụng; mọi thay đổi schema thêm bằ
 ## Bắt đầu nhanh
 
 ```bash
-cp .env.example .env      # rồi chỉnh POSTGRES_PASSWORD, JWT_SECRET, ANTHROPIC_API_KEY...
+cp .env.example .env      # rồi chỉnh POSTGRES_PASSWORD, JWT_SECRET, LLM_BASE_URL, LLM_API_KEY...
 docker compose up --build
 ```
 
@@ -114,9 +114,9 @@ Sau khi chạy:
 - Backend: http://localhost:8080 (health: `/actuator/health`)
 - AI service: http://localhost:8000
 
-> Frontend chưa có `frontend/Dockerfile`, nên chưa chạy toàn bộ stack bằng `docker compose up` được. Có thể chạy `postgres`, `ai`, `backend` bằng Docker và frontend bằng `npm run dev`.
+Nếu LLM gateway chạy trên máy host, đặt `DOCKER_LLM_BASE_URL` trong `.env` thành URL dùng `host.docker.internal` thay cho `localhost`. Khi đổi `BACKEND_PORT`, cập nhật `VITE_API_BASE_URL` theo cùng cổng rồi build lại frontend.
 
-Clarification (M2) chạy trong cùng service AI ở cổng 8000, dùng `X-Service-Key` nội bộ. Điền `CLARIFICATION_SERVICE_KEY` và các biến Gemini trong `.env` root. Swagger: <http://localhost:8000/docs>. Xem [hướng dẫn API](ai/docs/clarification-api.md) và [chạy local](ai/docs/clarification.md). Backend gọi cùng `AI_SERVICE_URL` (`http://ai:8000` trong Compose) qua `/api/projects/{id}/clarification/*` sau khi kiểm tra quyền project; frontend không bao giờ thấy khóa nội bộ. Khóa nội bộ chỉ lưu ở server, không gửi xuống frontend. Volume `clarification-data` giữ phiên sau restart; `/health/clarification` chỉ xác nhận HTTP còn hoạt động.
+Clarification (M2) chạy trong cùng service AI ở cổng 8000, dùng `X-Service-Key` nội bộ và cùng LLM gateway với các module AI khác. Điền `CLARIFICATION_SERVICE_KEY` cùng các biến `LLM_*` trong `.env` root. Swagger: <http://localhost:8000/docs>. Xem [hướng dẫn API](ai/docs/clarification-api.md) và [chạy local](ai/docs/clarification.md). Backend gọi cùng `AI_SERVICE_URL` (`http://ai:8000` trong Compose) qua `/api/projects/{id}/clarification/*` sau khi kiểm tra quyền project. Khóa nội bộ chỉ lưu ở server, không gửi xuống frontend. Volume `clarification-data` giữ phiên sau restart; `/health/clarification` chỉ xác nhận HTTP còn hoạt động.
 
 ## Chạy trong môi trường phát triển
 
@@ -208,8 +208,8 @@ Toàn bộ biến môi trường được mô tả trong [`.env.example`](.env.e
 - **Backend**: `BACKEND_PORT`, `JWT_SECRET` (≥ 32 ký tự), `JWT_EXPIRATION_MINUTES`, `AI_SERVICE_URL`
 - **Workflow**: `WORKFLOW_MAX_ITERATIONS`, `WORKFLOW_MAX_SEARCHES_PER_GAP`
 - **Nguồn học thuật**: `OPENALEX_BASE_URL`, `OPENALEX_MAILTO`, `SEMANTIC_SCHOLAR_API_KEY`
-- **AI service**: `LLM_PROVIDER`, `ANTHROPIC_API_KEY`, `LLM_MODEL`, `LLM_MAX_TOKENS`
-- **Clarification**: `CLARIFICATION_SERVICE_KEY`, `CLARIFICATION_DATA_DIR`, `CLARIFICATION_OFFLINE`, `GEMINI_API_KEY`, `GEMINI_MODEL`, `GEMINI_TIMEOUT_SECONDS`, `GEMINI_BASE_URL`, `GEMINI_COMPOSE_QUESTIONS`. Chạy trong service AI; Compose cố định data dir `/var/lib/clarification` cho volume, chạy local dùng `CLARIFICATION_DATA_DIR` trong `.env` root hoặc `ai/.env`.
+- **AI service**: `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL`, `LLM_MAX_TOKENS`, `LLM_TIMEOUT_SECONDS`
+- **Clarification**: `CLARIFICATION_SERVICE_KEY`, `CLARIFICATION_DATA_DIR`, `CLARIFICATION_OFFLINE`, `CLARIFICATION_TIMEOUT_SECONDS`, `CLARIFICATION_COMPOSE_QUESTIONS`. Chạy trong service AI; Compose cố định data dir `/var/lib/clarification` cho volume, chạy local dùng `CLARIFICATION_DATA_DIR` trong `.env` root hoặc `ai/.env`.
 - **Frontend**: `FRONTEND_PORT`, `VITE_API_BASE_URL`
 
 Khoá API của LLM chỉ nằm phía server (AI service), không đưa vào frontend. **Không commit file `.env`.**

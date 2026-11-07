@@ -1,0 +1,37 @@
+"""Creates LangChain chat models for the single configured LLM gateway."""
+
+from ..config import Settings, settings
+
+
+def create_chat_model(
+    *,
+    max_tokens: int | None = None,
+    config: Settings = settings,
+    base_url: str | None = None,
+    api_key: str | None = None,
+    model: str | None = None,
+    timeout: float | None = None,
+):
+    """Return a non-retrying ChatOpenAI client backed by the configured gateway.
+
+    Imports are local so offline clarification tests do not require a live LLM
+    integration. All production LLM calls still go through LangChain.
+    """
+    from langchain_openai import ChatOpenAI
+
+    base_url = base_url or config.llm_base_url
+    api_key = api_key or (config.llm_api_key.get_secret_value() if config.llm_api_key else None)
+    model = model or config.llm_model
+    timeout = timeout or config.llm_timeout_seconds
+    if not base_url:
+        raise ValueError("LLM_BASE_URL is required for live LLM operations")
+    if not api_key:
+        raise ValueError("LLM_API_KEY is required for live LLM operations")
+    return ChatOpenAI(
+        base_url=base_url,
+        api_key=api_key,
+        model=model,
+        timeout=timeout,
+        max_retries=0,
+        max_tokens=max_tokens or config.llm_max_tokens,
+    )

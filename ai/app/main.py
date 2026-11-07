@@ -3,6 +3,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from .api.analysis import router as analysis_router
 from .api.clarification import mount as mount_clarification
+from .api.verification import router as verification_router
 from .api.papers import router as papers_router
 from .api.gaps import router as gaps_router, preserve_validation_contract
 from .core.config import settings
@@ -22,6 +23,7 @@ def health():
 
 app.include_router(papers_router)
 app.include_router(analysis_router)
+app.include_router(verification_router)
 app.include_router(gaps_router)
 mount_clarification(app)
 preserve_validation_contract(app)

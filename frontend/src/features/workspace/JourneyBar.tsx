@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Check, ChevronDown, Loader2 } from 'lucide-react'
 import { advanceStage, describeError, type ResultsTab } from '@/api/client'
 import { StageStepper } from '@/components/StageStepper'
@@ -26,15 +26,39 @@ const STEP_TAB: Partial<Record<StageId, ResultsTab>> = {
  * Where the project stands on the research journey. A step is finished by what has actually been done (the server
  * checks), not by pressing continue: when the conditions are not met the button is replaced by what to do next.
  */
-export function JourneyBar({ onNavigate, collapsed = false, onToggle }: { onNavigate?: (tab: ResultsTab) => void; collapsed?: boolean; onToggle?: () => void }) {
+export function JourneyBar({ onNavigate }: { onNavigate?: (tab: ResultsTab) => void }) {
   const { bundle, refresh } = useProject()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const progress = useRef<HTMLDetailsElement>(null)
+  const closeProgress = () => {
+    if (!progress.current?.open) return
+    progress.current.open = false
+    progress.current.querySelector('summary')?.focus()
+  }
+  useEffect(() => {
+    const outside = (event: PointerEvent) => {
+      if (progress.current && !progress.current.contains(event.target as Node)) progress.current.open = false
+    }
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && progress.current?.open) {
+        event.preventDefault()
+        closeProgress()
+      }
+    }
+    document.addEventListener('pointerdown', outside)
+    document.addEventListener('keydown', escape)
+    return () => {
+      document.removeEventListener('pointerdown', outside)
+      document.removeEventListener('keydown', escape)
+    }
+  }, [])
   const journey = bundle?.journey
   if (!bundle || !journey) return null
 
   const current = journey.steps.find((s) => s.id === journey.current)
   const canFinish = !!current && current.status === 'in_progress' && current.canComplete
+  const completed = journey.steps.filter((s) => s.status === 'completed').length
 
   const finish = async () => {
     if (!current) return
@@ -50,63 +74,38 @@ export function JourneyBar({ onNavigate, collapsed = false, onToggle }: { onNavi
     }
   }
 
-  const index = current ? journey.steps.findIndex((s) => s.id === current.id) + 1 : 0
-  const finishButton = canFinish && (
-    <button type="button" onClick={finish} disabled={busy}
-      className="btn-aurora inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full px-3.5 text-xs font-semibold text-white disabled:opacity-50">
-      {busy ? <Loader2 aria-hidden size={13} className="animate-spin" /> : <Check aria-hidden size={13} strokeWidth={3} />}
-      Mark “{stageLabel(current!.id)}” done
-    </button>
-  )
-
   return (
-    <section aria-label="Research journey" className="mx-3 mb-2.5 shrink-0 rounded-2xl border border-line bg-surface px-3 py-2 shadow-sm lg:mx-5">
-      {collapsed && current ? (
-        <div className="flex items-center gap-3">
-          <p className="min-w-0 flex-1 truncate text-sm text-ink" aria-live="polite">
-            <span className="font-mono text-[0.68rem] uppercase tracking-[0.08em] text-brand">Step {index} of {journey.steps.length}</span>
-            <span className="mx-2 font-medium">{stageLabel(current.id)}</span>
-            <span className="text-ink-soft max-md:hidden">{error ?? (canFinish ? 'This step looks done.' : STEP_HINT[current.id])}</span>
-          </p>
-          <span aria-hidden className="hidden h-1.5 w-28 overflow-hidden rounded-full bg-sunken sm:block"><span className="bar-fill block h-full rounded-full" style={{ width: `${journey.percent}%` }} /></span>
-          <span className="tabular text-grad font-display text-lg leading-none" aria-label={`${journey.percent} percent complete`}>{journey.percent}%</span>
-          {finishButton}
-          {onToggle && <ToggleButton collapsed onToggle={onToggle} />}
-        </div>
-      ) : (
-        <>
-          <div className="flex items-start gap-3">
-            <div className="min-w-0 flex-1 overflow-x-auto">
-              <div className="min-w-[30rem]">
+    <section aria-label="Research journey" className="relative z-20 mx-3 mb-2.5 shrink-0 rounded-lg border border-line bg-sunken px-3 py-1 lg:mx-5">
+      <div className="flex flex-wrap items-start gap-x-3 gap-y-1">
+        <details ref={progress} className="group min-w-0 flex-1 basis-64">
+          <summary className="flex min-h-8 cursor-pointer list-none flex-wrap items-center gap-x-3 gap-y-1 rounded text-xs [&::-webkit-details-marker]:hidden">
+            <span className="flex min-w-0 items-center gap-2 text-ink" aria-live="polite">
+              <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-brand" />
+              {completed === journey.steps.length ? 'Research complete' : current ? `Current: ${stageLabel(current.id)}` : 'Research progress'}
+            </span>
+            <span className="tabular text-ink-soft" aria-label={`${journey.percent} percent complete`}>{completed}/{journey.steps.length} steps done</span>
+            <span className="ml-auto inline-flex items-center gap-1 whitespace-nowrap text-brand">View progress <ChevronDown aria-hidden size={13} className="transition-transform group-open:rotate-180" /></span>
+          </summary>
+          <div className="absolute right-0 top-full z-30 mt-2 max-h-[60dvh] w-full max-w-3xl overflow-y-auto rounded-xl border border-line bg-surface p-4 shadow-pop">
+            <div className="overflow-x-auto" role="region" aria-label="Journey steps" tabIndex={0}>
+              <div className="min-w-[30rem] p-2">
                 <StageStepper items={journey.steps.map((s) => ({ id: s.id, label: stageLabel(s.id), status: s.status }))}
-                  currentId={journey.current} compact tone="light"
-                  onSelect={onNavigate ? (id) => { const t = STEP_TAB[id]; if (t) onNavigate(t) } : undefined} />
+                  currentId={journey.current} compact
+                  onSelect={onNavigate ? (id) => { const t = STEP_TAB[id]; if (t) { onNavigate(t); closeProgress() } } : undefined} />
               </div>
             </div>
-            <div className="tabular shrink-0 pt-1 text-right max-sm:hidden" aria-label={`${journey.percent} percent complete`}>
-              <p className="text-grad font-display text-2xl leading-none">{journey.percent}<span className="text-sm">%</span></p>
-              <p className="mt-1 font-mono text-[0.6rem] uppercase tracking-[0.08em] text-ink-faint">Complete</p>
-            </div>
-            {onToggle && <ToggleButton collapsed={false} onToggle={onToggle} />}
+            <p className="mt-2 text-xs text-ink-soft">{completed === journey.steps.length ? 'All research steps are complete.' : current ? STEP_HINT[current.id] : journey.hint}</p>
           </div>
-          <span aria-hidden className="mt-1 block h-1 overflow-hidden rounded-full bg-sunken"><span className="bar-fill block h-full rounded-full transition-[width] duration-700" style={{ width: `${journey.percent}%` }} /></span>
-          <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1.5 border-t border-line pt-1.5 text-xs">
-            <p className="min-w-0 flex-1 text-[0.8rem] text-ink-soft" aria-live="polite">
-              {error ?? (canFinish ? 'This step looks done. Mark it when you are ready to move on.' : current ? STEP_HINT[current.id] : journey.hint)}
-            </p>
-            {finishButton}
-          </div>
-        </>
-      )}
+        </details>
+        {canFinish && (
+          <button type="button" onClick={finish} disabled={busy}
+            className="btn-aurora inline-flex h-8 items-center gap-1.5 rounded-full px-3.5 text-xs font-semibold disabled:opacity-50">
+            {busy ? <Loader2 aria-hidden size={13} className="animate-spin" /> : <Check aria-hidden size={13} strokeWidth={3} />}
+            Mark “{stageLabel(current!.id)}” done
+          </button>
+        )}
+      </div>
+      {error && <p role="alert" className="mt-1 pb-1 text-xs text-bad">{error}</p>}
     </section>
-  )
-}
-
-function ToggleButton({ collapsed, onToggle }: { collapsed: boolean; onToggle: () => void }) {
-  return (
-    <button type="button" onClick={onToggle} aria-expanded={!collapsed} aria-label={collapsed ? 'Show all steps' : 'Hide steps'} title={collapsed ? 'Show all steps' : 'Hide steps'}
-      className="inline-flex size-8 shrink-0 items-center justify-center rounded-full text-ink-soft transition-colors hover:bg-sunken hover:text-ink">
-      <ChevronDown aria-hidden size={16} className={collapsed ? '' : 'rotate-180'} />
-    </button>
   )
 }

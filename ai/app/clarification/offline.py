@@ -1,4 +1,4 @@
-"""A deliberately limited deterministic FAKE; never a substitute for Gemini quality."""
+"""A deliberately limited deterministic FAKE; never a substitute for live LLM quality."""
 
 import json
 import re
@@ -67,6 +67,6 @@ class OfflineLlmClient:
                 ][:count]
             )
         return Composition(
-            explanation="FAKE/OFFLINE — dữ liệu diễn tập, chưa gọi Gemini.",
+            explanation="FAKE/OFFLINE — dữ liệu diễn tập, chưa gọi LLM.",
             question=question_text(target, context.profile) if target else None,
         )
