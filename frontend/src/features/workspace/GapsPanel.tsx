@@ -102,19 +102,19 @@ export function GapsPanel({ wide, onAsk }: { wide: boolean; onAsk: (text: string
                   </span>
                   <ChevronRight aria-hidden size={16} className={clsx('mt-1 shrink-0 text-ink-faint transition-transform', on && (wide ? 'text-brand' : 'rotate-90 text-brand'))} />
                 </button>
-                {!wide && on && <div className="mt-2"><GapDetail key={g.id} gap={g} /></div>}
+                {!wide && on && <div className="mt-2"><GapDetail key={g.id} gap={g} onAsk={onAsk} /></div>}
               </li>
             )
           })}
         </ul>
-        {wide && picked && <div className="min-w-0 lg:sticky lg:top-0"><GapDetail key={picked.id} gap={picked} /></div>}
+        {wide && picked && <div className="min-w-0 lg:sticky lg:top-0"><GapDetail key={picked.id} gap={picked} onAsk={onAsk} /></div>}
       </div>
     </>
   )
 }
 
-function GapDetail({ gap: g }: { gap: Gap }) {
-  const { bundle, reviewGap } = useProject()
+function GapDetail({ gap: g, onAsk }: { gap: Gap; onAsk: (text: string) => void }) {
+  const { bundle, reviewGap, thinking } = useProject()
   const [busy, setBusy] = useState(false)
   const [feedback, setFeedback] = useState<{ error: boolean; text: string } | null>(null)
   const origin = g.claimOrigin ?? g.links[0]?.claimKind
@@ -192,6 +192,10 @@ function GapDetail({ gap: g }: { gap: Gap }) {
         ))}
       </div>
       {feedback && <p role={feedback.error ? 'alert' : 'status'} className={clsx('mt-3 text-sm', feedback.error ? 'text-bad' : 'text-ok')}>{feedback.text}</p>}
+      <div className="mt-4 border-t border-line pt-3">
+        <p className="mb-2 text-xs text-ink-faint">M6 searches for counter-evidence for this selected gap. It does not prove global novelty.</p>
+        <AskButton busy={thinking || busy} onClick={() => onAsk(`Verify gap ${g.id}`)}>Verify this gap (M6)</AskButton>
+      </div>
     </section>
   )
 }
