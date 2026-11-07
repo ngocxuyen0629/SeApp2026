@@ -300,15 +300,21 @@ export async function askAgent(bundle: ProjectBundle, text: string, requestedGap
     ({ message: { id: `a${Date.now()}`, role: 'agent', text: body, options }, tab, reload })
 
   const clarifying = bundle.project.stages.find((s) => s.id === 'clarify')?.status !== 'completed'
-  if (!clarifying && !requestedGapId && /\b(verif\w*|verfy|kiem chung|phan bien|counter[- ](evidence|search))\b/.test(
-    t.normalize('NFD').replace(/\p{M}/gu, ''),
-  )) {
-    return reply('Open the gap in Gaps and use Verify this gap when you want to run a check.', 'gaps')
+  const intent = requestedGapId ? 'gaps' : intentOf(text)
+  if (!clarifying && !requestedGapId) {
+    const plain = t.normalize('NFD').replace(/\p{M}/gu, '')
+    const mentionsGap = /\b(gaps?|khoang\s+trong)\b/.test(plain)
+    const asksToVerify = /\b(verif\w*|verfy|kiem\s+chung|phan\s+bien)\b/.test(plain)
+    const asksForCounterEvidence = /\b(counter[\p{Pd}\s]*(evidence|search)|phan\s+chung)\b/u.test(plain)
+    const asksToCheckGap = mentionsGap && /\b(check\w*|validat\w*)\b/.test(plain)
+    if (asksForCounterEvidence || asksToCheckGap || (asksToVerify && (mentionsGap || intent === 'help'))) {
+      return reply('Open the gap in Gaps and use Verify this gap when you want to run a check.', 'gaps')
+    }
   }
 
   if (demoEnabled()) {
     if (requestedGapId) return reply('Sample mode: open a real project to verify a gap.', 'gaps')
-    const r = await demo.askAgent(bundle, COMMANDS.has(t) || !clarifying ? intentOf(text) : 'help', clarifying && !COMMANDS.has(t))
+    const r = await demo.askAgent(bundle, COMMANDS.has(t) || !clarifying ? intent : 'help', clarifying && !COMMANDS.has(t))
     return { message: r.message, tab: r.tab as ResultsTab | undefined, reload: r.reload }
   }
   if (clarifying && !COMMANDS.has(t) && !requestedGapId) {
@@ -320,7 +326,6 @@ export async function askAgent(bundle: ProjectBundle, text: string, requestedGap
     }
   }
 
-  const intent = requestedGapId ? 'gaps' : intentOf(text)
   if (intent === 'papers') {
     try {
       const added = await findPapers(bundle)
