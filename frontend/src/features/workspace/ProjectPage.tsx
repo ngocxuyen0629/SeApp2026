@@ -70,10 +70,10 @@ function Frame() {
   if (status === 'missing') {
     return (
       <div className="mx-auto flex h-full max-w-sm flex-col items-center justify-center px-4 text-center">
-        <FolderOpen aria-hidden size={32} className="text-white/40" />
-        <h1 className="mt-4 font-display text-3xl text-white">Project not found</h1>
-        <p className="mt-1 text-sm text-white/60">It may have been deleted, or the link is wrong.</p>
-        <Link to="/projects" className="btn-aurora mt-6 inline-flex h-11 items-center rounded-full px-6 text-sm font-semibold text-night no-underline">
+        <FolderOpen aria-hidden size={32} className="text-ink-faint" />
+        <h1 className="mt-4 font-display text-3xl text-ink">Project not found</h1>
+        <p className="mt-1 text-sm text-ink-soft">It may have been deleted, or the link is wrong.</p>
+        <Link to="/projects" className="btn-aurora mt-6 inline-flex h-11 items-center rounded-full px-6 text-sm font-semibold text-ink no-underline">
           Start a new project
         </Link>
       </div>
@@ -82,7 +82,7 @@ function Frame() {
   if (!bundle) {
     return (
       <div aria-busy="true" aria-label="Loading project" className="mx-auto max-w-2xl space-y-3 p-6">
-        <div className="skeleton-dark h-6 w-1/2" /><div className="skeleton-dark h-16" /><div className="skeleton-dark h-16" />
+        <div className="skeleton h-6 w-1/2" /><div className="skeleton h-16" /><div className="skeleton h-16" />
       </div>
     )
   }
@@ -99,25 +99,25 @@ function Frame() {
       <JourneyBar onNavigate={(t) => { setTab(t); setView('results'); setLayout((current) => current === 'chat' ? 'split' : current) }} />
       {layout === 'chat' && <div className="mx-5 mb-2 hidden justify-end lg:flex">
         <button ref={showResults} type="button" onClick={() => setLayout('split')} aria-controls="project-results" aria-expanded={false}
-          className="inline-flex h-8 items-center gap-2 rounded-full border border-white/20 px-3 text-xs text-white/85 transition-colors hover:bg-white/10">
+          className="inline-flex h-8 items-center gap-2 rounded-full border border-line-strong px-3 text-xs text-ink transition-colors hover:bg-sunken">
           <PanelRightOpen aria-hidden size={15} /> Show results
         </button>
       </div>}
       <div ref={split} className={clsx('flex min-h-0 flex-1 flex-col lg:grid lg:grid-rows-[minmax(0,1fr)]',
         layout === 'split' ? 'lg:grid-cols-[minmax(0,var(--chat-share))_12px_minmax(0,1fr)]' : 'lg:grid-cols-[minmax(0,1fr)]')}
         style={{ '--chat-share': `calc((100% - 12px) * ${share / 100})` } as CSSProperties}>
-      <div role="tablist" aria-label="View" className="relative mx-3 mb-2 grid shrink-0 grid-cols-2 rounded-full bg-white/8 p-1 lg:hidden">
-        <span aria-hidden className={clsx('line-aurora absolute inset-y-1 left-1 w-[calc(50%-0.25rem)] rounded-full transition-transform duration-300 [transition-timing-function:var(--ease-out)]',
+      <div role="tablist" aria-label="View" className="relative mx-3 mb-2 grid shrink-0 grid-cols-2 rounded-full bg-sunken p-1 lg:hidden">
+        <span aria-hidden className={clsx('bg-brand absolute inset-y-1 left-1 w-[calc(50%-0.25rem)] rounded-full transition-transform duration-300 [transition-timing-function:var(--ease-out)]',
           view === 'results' && 'translate-x-full')} />
         {(['chat', 'results'] as const).map((v) => (
           <button key={v} type="button" role="tab" aria-selected={view === v} onClick={() => setView(v)}
-            className={clsx('relative h-9 rounded-full text-sm font-medium capitalize transition-colors', view === v ? 'text-night' : 'text-white/70')}>
+            className={clsx('relative h-9 rounded-full text-sm font-medium capitalize transition-colors', view === v ? 'text-ink' : 'text-ink-soft')}>
             {v}{v === 'results' && resultCount > 0 && <span className="tabular ml-1.5 text-xs opacity-70">{resultCount}</span>}
           </button>
         ))}
       </div>
       <section id="project-chat" aria-label="Chat" className={clsx('min-h-0 min-w-0 flex-1', view !== 'chat' && 'hidden lg:block', wide && 'lg:!hidden')}>
-        <Suspense fallback={<div aria-busy="true" aria-label="Loading conversation" className="skeleton-dark mx-4 h-24" />}>
+        <Suspense fallback={<div aria-busy="true" aria-label="Loading conversation" className="skeleton mx-4 h-24" />}>
           <ChatPanel onSend={send} />
         </Suspense>
       </section>
@@ -140,10 +140,10 @@ function Frame() {
           event.preventDefault()
           setRatio(Math.max(minimum, Math.min(maximum, next)))
         }}>
-        <span aria-hidden className="h-10 w-1 rounded-full bg-white/25" />
+        <span aria-hidden className="h-10 w-1 rounded-full bg-line-strong" />
       </div>
       <section id="project-results" aria-label="Results"
-        className={clsx('on-light min-h-0 min-w-0 flex-1 overflow-hidden bg-canvas text-ink shadow-[0_-20px_60px_-20px_rgb(20_24_90/0.45)] max-lg:rounded-t-3xl', wide ? 'lg:rounded-t-[2rem]' : 'lg:rounded-tl-[2rem]',
+        className={clsx('min-h-0 min-w-0 flex-1 overflow-hidden border-t border-line bg-surface text-ink lg:border-t-0', !wide && 'lg:border-l',
           view !== 'results' && 'hidden lg:block', layout === 'chat' && 'lg:!hidden')}>
         <ResultsPanel tab={tab} onTab={setTab} onAsk={send} wide={wide}
           onResize={layout === 'split' ? (delta) => setRatio(Math.max(minimum, Math.min(maximum, share + delta))) : undefined}

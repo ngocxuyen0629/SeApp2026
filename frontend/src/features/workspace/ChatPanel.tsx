@@ -7,7 +7,7 @@ import { AgentText } from './AgentText'
 
 function Avatar() {
   return (
-    <span aria-hidden className="line-aurora mr-2.5 mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-full text-night">
+    <span aria-hidden className="bg-brand mr-2.5 mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-full text-white">
       <Sparkles size={14} />
     </span>
   )
@@ -28,17 +28,17 @@ function Conversation({ onSend }: { onSend: (text: string) => void }) {
   return (
     <div className="flex h-full min-h-0 flex-col">
 
-      <div className="scroll-dark min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-4 lg:px-6" aria-live="polite">
+      <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-4 lg:px-6" aria-live="polite">
       <div className="mx-auto w-full max-w-3xl space-y-6">
         {messages.length === 0 && !thinking && (
           <div className="mx-auto mt-10 flex max-w-sm flex-col items-center text-center">
             <Avatar />
-            <p className="mt-3 font-display text-2xl text-white">Let’s sharpen your idea</p>
-            <p className="mt-1.5 text-sm text-white/60">
+            <p className="mt-3 font-display text-2xl text-ink">Let’s sharpen your idea</p>
+            <p className="mt-1.5 text-sm text-ink-soft">
               I will ask a few short questions so I can find the right papers. You can answer “I don’t know yet” to any of them.
             </p>
             <button type="button" onClick={() => send(bundle?.project.originalIdea ?? '')} disabled={!bundle?.project.originalIdea}
-              className="btn-aurora mt-5 inline-flex h-11 items-center rounded-full px-6 text-sm font-semibold text-night disabled:opacity-40">
+              className="btn-aurora mt-5 inline-flex h-11 items-center rounded-full px-6 text-sm font-semibold disabled:opacity-40">
               Start with my idea
             </button>
           </div>
@@ -46,16 +46,16 @@ function Conversation({ onSend }: { onSend: (text: string) => void }) {
         {messages.map((m) => (
           <div key={m.id} className={clsx('agent-turn flex', m.role === 'user' && 'justify-end')}>
             {m.role === 'agent' && <Avatar />}
-            <div className={m.role === 'user' ? 'line-aurora max-w-[85%] whitespace-pre-wrap rounded-2xl rounded-br-md px-4 py-2.5 text-sm font-medium leading-relaxed text-night' : 'min-w-0 flex-1 py-1 text-base text-white/90'}>
+            <div className={m.role === 'user' ? 'bg-brand max-w-[85%] whitespace-pre-wrap rounded-2xl rounded-br-md px-4 py-2.5 text-sm font-medium leading-relaxed text-white' : 'min-w-0 flex-1 py-1 text-base text-ink'}>
               {m.role === 'agent' ? <AgentText text={m.text} /> : m.text}
-              {m.explain && <div className="mt-3 text-sm text-white/75"><AgentText text={m.explain} /></div>}
+              {m.explain && <div className="mt-3 text-sm text-ink"><AgentText text={m.explain} /></div>}
             </div>
           </div>
         ))}
         {thinking && (
           <div className="msg-in flex items-center" role="status" aria-label="The AI is thinking">
             <Avatar />
-            <div className="glass flex gap-1 rounded-2xl rounded-tl-md px-4 py-3.5 text-peach">
+            <div className="border border-line bg-surface flex gap-1 rounded-2xl rounded-tl-md px-4 py-3.5 text-brand">
               <span className="typing-dot" /><span className="typing-dot" /><span className="typing-dot" />
             </div>
           </div>
@@ -65,7 +65,7 @@ function Conversation({ onSend }: { onSend: (text: string) => void }) {
             {options.map((o, i) => (
               <li key={o} className="card-in" style={{ '--i': i } as CSSProperties}>
                 <button type="button" onClick={() => send(o)}
-                  className="rounded-full border border-peach/40 bg-peach/10 px-3.5 py-1.5 text-sm text-peach transition-[transform,background-color,color] duration-200 hover:-translate-y-0.5 hover:bg-peach hover:text-night active:scale-95">
+                  className="rounded-full border border-brand/30 bg-brand-soft px-3.5 py-1.5 text-sm text-brand transition-[transform,background-color,color] duration-200 hover:-translate-y-0.5 hover:bg-brand hover:text-ink active:scale-95">
                   {o}
                 </button>
               </li>

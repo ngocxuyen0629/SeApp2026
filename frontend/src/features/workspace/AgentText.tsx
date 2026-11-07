@@ -14,7 +14,7 @@ export const AgentText = memo(function AgentText({ text }: { text: string }) {
         urlTransform={(url, key) => key === 'href' && /^(https?:|mailto:|#)/i.test(url) ? url : ''}
         components={{
           a: ({ href, children }) => href ? <a href={href} target={href.startsWith('#') ? undefined : '_blank'} rel="noopener noreferrer">{children}</a> : <span>{children}</span>,
-          img: ({ alt }) => <span className="text-white/65">{alt ? `[Image: ${alt}]` : '[Image omitted]'}</span>,
+          img: ({ alt }) => <span className="text-ink-soft">{alt ? `[Image: ${alt}]` : '[Image omitted]'}</span>,
           pre: ({ children }) => <pre tabIndex={0} aria-label="Code block">{children}</pre>,
           table: ({ children }) => <div role="region" aria-label="Scrollable table" tabIndex={0} className="agent-table"><table>{children}</table></div>,
         }}>{text}</Markdown>

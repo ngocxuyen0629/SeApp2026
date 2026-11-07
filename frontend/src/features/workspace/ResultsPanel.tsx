@@ -101,7 +101,7 @@ export function ResultsPanel({ tab, onTab, onAsk, wide = false, onToggleWide, on
             <p className="mt-1 text-sm text-ink-soft">Ask the AI in the chat and the results will show up here.</p>
             {current.ask && (
               <button type="button" onClick={() => onAsk(current.ask!)}
-                className="btn-aurora mt-5 inline-flex h-11 items-center rounded-full px-6 text-sm font-semibold text-night">
+                className="btn-aurora mt-5 inline-flex h-11 items-center rounded-full px-6 text-sm font-semibold">
                 {current.ask}
               </button>
             )}

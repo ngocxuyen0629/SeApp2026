@@ -75,37 +75,37 @@ export function JourneyBar({ onNavigate }: { onNavigate?: (tab: ResultsTab) => v
   }
 
   return (
-    <section aria-label="Research journey" className="relative z-20 mx-3 mb-2.5 shrink-0 rounded-lg border border-white/10 bg-white/[0.04] px-3 py-1 lg:mx-5">
+    <section aria-label="Research journey" className="relative z-20 mx-3 mb-2.5 shrink-0 rounded-lg border border-line bg-sunken px-3 py-1 lg:mx-5">
       <div className="flex flex-wrap items-start gap-x-3 gap-y-1">
         <details ref={progress} className="group min-w-0 flex-1 basis-64">
           <summary className="flex min-h-8 cursor-pointer list-none flex-wrap items-center gap-x-3 gap-y-1 rounded text-xs [&::-webkit-details-marker]:hidden">
-            <span className="flex min-w-0 items-center gap-2 text-white" aria-live="polite">
-              <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-peach" />
+            <span className="flex min-w-0 items-center gap-2 text-ink" aria-live="polite">
+              <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-brand" />
               {completed === journey.steps.length ? 'Research complete' : current ? `Current: ${stageLabel(current.id)}` : 'Research progress'}
             </span>
-            <span className="tabular text-white/65" aria-label={`${journey.percent} percent complete`}>{completed}/{journey.steps.length} steps done</span>
-            <span className="ml-auto inline-flex items-center gap-1 whitespace-nowrap text-peach">View progress <ChevronDown aria-hidden size={13} className="transition-transform group-open:rotate-180" /></span>
+            <span className="tabular text-ink-soft" aria-label={`${journey.percent} percent complete`}>{completed}/{journey.steps.length} steps done</span>
+            <span className="ml-auto inline-flex items-center gap-1 whitespace-nowrap text-brand">View progress <ChevronDown aria-hidden size={13} className="transition-transform group-open:rotate-180" /></span>
           </summary>
-          <div className="scroll-dark absolute right-0 top-full z-30 mt-2 max-h-[60dvh] w-full max-w-3xl overflow-y-auto rounded-xl border border-white/15 bg-night p-4 shadow-xl">
-            <div className="scroll-dark overflow-x-auto" role="region" aria-label="Journey steps" tabIndex={0}>
+          <div className="absolute right-0 top-full z-30 mt-2 max-h-[60dvh] w-full max-w-3xl overflow-y-auto rounded-xl border border-line bg-surface p-4 shadow-pop">
+            <div className="overflow-x-auto" role="region" aria-label="Journey steps" tabIndex={0}>
               <div className="min-w-[30rem] p-2">
                 <StageStepper items={journey.steps.map((s) => ({ id: s.id, label: stageLabel(s.id), status: s.status }))}
                   currentId={journey.current} compact
                   onSelect={onNavigate ? (id) => { const t = STEP_TAB[id]; if (t) { onNavigate(t); closeProgress() } } : undefined} />
               </div>
             </div>
-            <p className="mt-2 text-xs text-white/70">{completed === journey.steps.length ? 'All research steps are complete.' : current ? STEP_HINT[current.id] : journey.hint}</p>
+            <p className="mt-2 text-xs text-ink-soft">{completed === journey.steps.length ? 'All research steps are complete.' : current ? STEP_HINT[current.id] : journey.hint}</p>
           </div>
         </details>
         {canFinish && (
           <button type="button" onClick={finish} disabled={busy}
-            className="btn-aurora inline-flex h-8 items-center gap-1.5 rounded-full px-3.5 text-xs font-semibold text-night disabled:opacity-50">
+            className="btn-aurora inline-flex h-8 items-center gap-1.5 rounded-full px-3.5 text-xs font-semibold disabled:opacity-50">
             {busy ? <Loader2 aria-hidden size={13} className="animate-spin" /> : <Check aria-hidden size={13} strokeWidth={3} />}
             Mark “{stageLabel(current!.id)}” done
           </button>
         )}
       </div>
-      {error && <p role="alert" className="mt-1 pb-1 text-xs text-rose-200">{error}</p>}
+      {error && <p role="alert" className="mt-1 pb-1 text-xs text-bad">{error}</p>}
     </section>
   )
 }
