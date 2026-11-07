@@ -20,7 +20,7 @@ const RELATION: Record<string, { label: string; cls: string }> = {
  */
 type Which = 'all' | 'review' | 'supported' | 'refuted'
 
-export function GapsPanel({ wide, onAsk }: { wide: boolean; onAsk: (text: string) => void }) {
+export function GapsPanel({ wide, onAsk }: { wide: boolean; onAsk: (text: string, verificationGapId?: string) => void }) {
   const { bundle, thinking, refresh } = useProject()
   const all = bundle!.gaps
   const [which, setWhich] = useState<Which>('all')
@@ -113,7 +113,7 @@ export function GapsPanel({ wide, onAsk }: { wide: boolean; onAsk: (text: string
   )
 }
 
-function GapDetail({ gap: g, onAsk }: { gap: Gap; onAsk: (text: string) => void }) {
+function GapDetail({ gap: g, onAsk }: { gap: Gap; onAsk: (text: string, verificationGapId?: string) => void }) {
   const { bundle, reviewGap, thinking } = useProject()
   const [busy, setBusy] = useState(false)
   const [feedback, setFeedback] = useState<{ error: boolean; text: string } | null>(null)
@@ -194,7 +194,7 @@ function GapDetail({ gap: g, onAsk }: { gap: Gap; onAsk: (text: string) => void 
       {feedback && <p role={feedback.error ? 'alert' : 'status'} className={clsx('mt-3 text-sm', feedback.error ? 'text-bad' : 'text-ok')}>{feedback.text}</p>}
       <div className="mt-4 border-t border-line pt-3">
         <p className="mb-2 text-xs text-ink-faint">M6 searches for counter-evidence for this selected gap. It does not prove global novelty.</p>
-        <AskButton busy={thinking || busy} onClick={() => onAsk(`Verify gap ${g.id}`)}>Verify this gap (M6)</AskButton>
+        <AskButton busy={thinking || busy} onClick={() => onAsk(`Verify “${g.title}”`, g.id)}>Verify this gap (M6)</AskButton>
       </div>
     </section>
   )

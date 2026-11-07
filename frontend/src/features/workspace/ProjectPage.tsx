@@ -87,8 +87,8 @@ function Frame() {
     )
   }
 
-  const send = async (text: string) => {
-    const next = await sendMessage(text)
+  const send = async (text: string, verificationGapId?: string) => {
+    const next = await sendMessage(text, verificationGapId)
     if (next) { setTab(next); setView('results'); setLayout((current) => current === 'chat' ? 'split' : current) }
   }
   const resultCount = bundle.papers.length + bundle.gaps.length + bundle.directions.length

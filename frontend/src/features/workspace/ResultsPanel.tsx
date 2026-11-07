@@ -27,7 +27,7 @@ export const TABS: { id: ResultsTab; label: string; icon: LucideIcon; ask?: stri
  * the gap list show their details side by side instead of one under the other.
  */
 export function ResultsPanel({ tab, onTab, onAsk, wide = false, onToggleWide, onHide, onResize }: {
-  tab: ResultsTab; onTab: (t: ResultsTab) => void; onAsk: (text: string) => void; wide?: boolean; onToggleWide?: () => void; onHide?: () => void; onResize?: (delta: number) => void
+  tab: ResultsTab; onTab: (t: ResultsTab) => void; onAsk: (text: string, verificationGapId?: string) => void; wide?: boolean; onToggleWide?: () => void; onHide?: () => void; onResize?: (delta: number) => void
 }) {
   const { bundle } = useProject()
   const layoutMenu = useRef<HTMLDetailsElement>(null)

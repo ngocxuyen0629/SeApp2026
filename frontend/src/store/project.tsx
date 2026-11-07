@@ -50,7 +50,7 @@ interface ProjectApi {
   /** Records the user's verdict on a gap and refreshes the project (stage progress changes with it). */
   reviewGap: (id: string, verdict: keyof typeof GAP_VERDICT) => Promise<void>
   /** Adds the user's message, waits for the agent, and says which results tab the answer belongs to. */
-  sendMessage: (text: string) => Promise<ResultsTab | undefined>
+  sendMessage: (text: string, verificationGapId?: string) => Promise<ResultsTab | undefined>
 }
 
 const Ctx = createContext<ProjectApi | null>(null)
@@ -95,14 +95,14 @@ export function ProjectProvider({ projectId, children }: { projectId: string; ch
     await refresh()
   }, [projectId, refresh])
 
-  const sendMessage = useCallback<ProjectApi['sendMessage']>(async (text) => {
+  const sendMessage = useCallback<ProjectApi['sendMessage']>(async (text, verificationGapId) => {
     const b = bundleRef.current
     if (!b) return undefined
     const user: ChatMessage = { id: `u${Date.now()}`, role: 'user', text }
     dispatch({ type: 'message', message: user })
     dispatch({ type: 'thinking', value: true })
     try {
-      const reply = await askAgent(b, text)
+      const reply = await askAgent(b, text, verificationGapId)
       dispatch({ type: 'message', message: reply.message })
       if (reply.reload) await refresh()
       return reply.tab

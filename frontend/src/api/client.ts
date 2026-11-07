@@ -15,8 +15,6 @@ import {
   type ClarificationMessageDto, type ClarificationView, type DirectionDto, type GapDto, type HistoryEventDto, type JourneyDto,
 } from './mappers'
 
-const verifiedDirections = new Map<string, Direction[]>()
-
 export type ResultsTab = 'profile' | 'papers' | 'matrix' | 'gaps' | 'directions' | 'activity'
 export interface AgentReply { message: ChatMessage; tab?: ResultsTab; reload?: boolean }
 
@@ -177,7 +175,7 @@ export async function getProject(id: string): Promise<ProjectBundle | null> {
     messages: items.map((m, i) => toChatMessage(m, i === items.length - 1)),
     papers: details.map((d) => toPaper(d, ranks.get(d.paper.id))), analyses, evidence,
     gaps: gapDtos.map((g) => toGap(g, evidence)),
-    directions: directionDtos.map((d, i) => verifiedDirections.get(id)?.find((v) => v.id === d.id) ?? toDirection(d, i + 1)),
+    directions: directionDtos.map((d, i) => toDirection(d, i + 1)),
     history: (historyPage?.content ?? []).map(toHistory),
     searchScope: { sources: [], queries: [], ranAt: summary.updatedAt, totalRetrieved: details.length },
   }
@@ -296,16 +294,28 @@ export function intentOf(text: string): Intent {
  * The agent: routes a message to the matching backend action. While the idea is still being clarified, anything
  * that is not one of the quick commands is an answer to the clarifying question.
  */
-export async function askAgent(bundle: ProjectBundle, text: string): Promise<AgentReply> {
+export async function askAgent(bundle: ProjectBundle, text: string, requestedGapId?: string): Promise<AgentReply> {
   const t = text.toLowerCase().trim()
-  const requestedGapId = /^verify gap (\S+)$/i.exec(text.trim())?.[1]
   const reply = (body: string, tab?: ResultsTab, options?: string[], reload?: boolean): AgentReply =>
     ({ message: { id: `a${Date.now()}`, role: 'agent', text: body, options }, tab, reload })
 
   const clarifying = bundle.project.stages.find((s) => s.id === 'clarify')?.status !== 'completed'
+  const intent = requestedGapId ? 'gaps' : intentOf(text)
+  if (!clarifying && !requestedGapId) {
+    const plain = t.normalize('NFD').replace(/\p{M}/gu, '')
+    const mentionsGap = /\b(gaps?|khoang\s+trong)\b/.test(plain)
+    const asksToVerify = /\b(verify|verifying|verfy|kiem\s+chung|phan\s+bien)\b/.test(plain)
+    const asksForCounterEvidence = /\b(counter[\p{Pd}\s]*(evidence|search)|phan\s+chung)\b/u.test(plain)
+    const asksToCheckGap = mentionsGap && /\b((?:re)?check(?:ing)?|validat(?:e|ing))\b/.test(plain)
+    const namesVerification = (intent === 'gaps' || intent === 'help') && /\bverification\b/.test(plain)
+    if (asksForCounterEvidence || asksToCheckGap || namesVerification || (asksToVerify && (mentionsGap || intent === 'help'))) {
+      return reply('Open the gap in Gaps and use Verify this gap when you want to run a check.', 'gaps')
+    }
+  }
+
   if (demoEnabled()) {
     if (requestedGapId) return reply('Sample mode: open a real project to verify a gap.', 'gaps')
-    const r = await demo.askAgent(bundle, COMMANDS.has(t) || !clarifying ? intentOf(text) : 'help', clarifying && !COMMANDS.has(t))
+    const r = await demo.askAgent(bundle, COMMANDS.has(t) || !clarifying ? intent : 'help', clarifying && !COMMANDS.has(t))
     return { message: r.message, tab: r.tab as ResultsTab | undefined, reload: r.reload }
   }
   if (clarifying && !COMMANDS.has(t) && !requestedGapId) {
@@ -317,7 +327,6 @@ export async function askAgent(bundle: ProjectBundle, text: string): Promise<Age
     }
   }
 
-  const intent = requestedGapId ? 'gaps' : intentOf(text)
   if (intent === 'papers') {
     try {
       const added = await findPapers(bundle)
@@ -346,19 +355,15 @@ export async function askAgent(bundle: ProjectBundle, text: string): Promise<Age
       r.done > 0 ? 'matrix' : undefined, undefined, r.done > 0,
     )
   }
-  if (/verify|kiểm chứng|phản biện|counter-evidence|counter search/.test(t)) {
+  if (requestedGapId) {
     try {
       const gaps = await apiRequest<Pick<GapDto, 'id'>[]>('GET', `/projects/${bundle.project.id}/gaps`)
-      const target = requestedGapId ? gaps.find((g) => g.id === requestedGapId) : gaps[0]
-      if (requestedGapId && !target) {
+      if (!gaps.some((g) => g.id === requestedGapId)) {
         return reply('This gap is no longer available. Reload the project and choose another gap.', 'gaps', undefined, true)
       }
-      if (!target) {
-        return reply('No research gaps are recorded yet, so there is nothing to verify. Generate gaps first.', undefined, ['Suggest directions'])
-      }
-      const res = await verifyGap(bundle.project.id, target.id)
-      const extra = res.directions.length
-        ? ` I also drafted ${res.directions.length} research direction${res.directions.length === 1 ? '' : 's'} — say "directions" to see them.`
+      const res = await verifyGap(bundle.project.id, requestedGapId)
+      const extra = res.directionCount
+        ? ` I also drafted ${res.directionCount} research direction${res.directionCount === 1 ? '' : 's'} — say "directions" to see them.`
         : ' No research direction was proposed for this verdict.'
       return reply(
         `I checked “${res.gap.title}” against ${res.paperCount} papers: ${res.gap.status.replace(/_/g, ' ').toLowerCase()}.${extra}`,
@@ -384,7 +389,7 @@ export async function askAgent(bundle: ProjectBundle, text: string): Promise<Age
     }
   }
   if (intent === 'directions') {
-    if (bundle.directions.length > 0) return reply(`Here are ${bundle.directions.length} directions that came out of the gaps. They are not scored yet.`, 'directions')
+    if (bundle.directions.length > 0) return reply('Here are the research directions from your gaps.', 'directions')
     return bundle.gaps.length
       ? reply('No directions were proposed for these gaps.')
       : reply('Directions come from research gaps. Want me to look for gaps first?', undefined, ['Show research gaps'])
@@ -443,11 +448,8 @@ export async function deleteProject(projectId: string): Promise<void> {
 }
 
 // ---- gap verification (M6) ------------------------------------------------------------------
-// Verification updates the stored gap; the report also contains direction scores for the session.
-
-interface DirectionReportDto { id: string; title: string; researchQuestion: string; rationale: string; method: string; resources: string[]; contribution: string; uncertainties: string[]; novelty: number | null; noveltyRationale: string; feasibility: number | null; feasibilityRationale: string; impact: number | null; impactRationale: string; selection: string }
 interface VerificationReportDto {
-  gapId: string; gapTitle: string; status: string; papers: unknown[]; directions: DirectionReportDto[]
+  gapTitle: string; status: string; papers: unknown[]; directions: unknown[]
 }
 interface SelectDirectionResponse { selection: string }
 
@@ -455,22 +457,13 @@ const GAP_STATUS: Record<string, Gap['status']> = {
   PROPOSED: 'candidate', UNDER_VERIFICATION: 'needs_verification', EVIDENCE_SUPPORTED: 'evidence_supported',
   UNSUPPORTED: 'refuted', CONTRADICTED: 'refuted', NEEDS_REVIEW: 'needs_verification',
 }
-const DIRECTION_STATUS: Record<string, Direction['selection']> = { SELECTED: 'selected', PROPOSED: 'proposed', REJECTED: 'dismissed', ALTERNATIVE: 'proposed' }
-
-/** Runs M6 and keeps the report's direction scores for this session. */
-export async function verifyGap(projectId: string, gapId: string) {
+async function verifyGap(projectId: string, gapId: string) {
   const r = await apiRequest<VerificationReportDto>('POST', `/projects/${projectId}/gaps/${gapId}/verification`)
-  const directions: Direction[] = r.directions.map((d, i) => ({
-    id: d.id, gapId: r.gapId, rank: i + 1, title: d.title, problemStatement: d.rationale,
-    researchQuestion: d.researchQuestion, rationale: d.rationale, method: d.method,
-    resources: d.resources, contribution: d.contribution, counterEvidence: [], uncertainties: d.uncertainties,
-    novelty: { value: d.novelty ?? 3, rationale: d.noveltyRationale },
-    feasibility: { value: d.feasibility ?? 3, rationale: d.feasibilityRationale },
-    impact: { value: d.impact ?? 3, rationale: d.impactRationale },
-    feasibilityFactors: [], selection: DIRECTION_STATUS[d.selection] ?? 'proposed',
-  }))
-  verifiedDirections.set(projectId, directions)
-  return { gap: { title: r.gapTitle, status: GAP_STATUS[r.status] ?? 'needs_verification' }, directions, paperCount: r.papers.length }
+  return {
+    gap: { title: r.gapTitle, status: GAP_STATUS[r.status] ?? 'needs_verification' },
+    directionCount: r.directions.length,
+    paperCount: r.papers.length,
+  }
 }
 
 /** Persists the user's direction choice; failures stay silent because the chat keeps its own state. */

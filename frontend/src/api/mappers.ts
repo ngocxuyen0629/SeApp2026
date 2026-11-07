@@ -19,6 +19,11 @@ export interface GapDto {
 export interface DirectionDto {
   id: string; gapId: string | null; researchQuestionId: string | null; title: string; problemStatement: string | null
   rationale: string | null; proposedMethod: string | null; selectionStatus: string; selectedAt: string | null; createdAt: string
+  details?: {
+    researchQuestion: string | null; resources: string[]; contribution: string | null; uncertainties: string[]
+    novelty: number | null; noveltyRationale: string; feasibility: number | null; feasibilityRationale: string
+    impact: number | null; impactRationale: string
+  }
 }
 
 export interface ClarificationReply { kind?: string; question?: string | null; options?: string[]; explanation?: string | null }
@@ -91,14 +96,18 @@ export const DIRECTION_OUT: Record<Direction['selection'], string> = { proposed:
 
 const UNSCORED = { value: 0, rationale: 'Not assessed yet' }
 
-/** The backend has no scoring step yet, so directions are listed in creation order and flagged unassessed. */
 export function toDirection(d: DirectionDto, rank: number): Direction {
+  const details = d.details
+  const assessed = details?.novelty != null && details.feasibility != null && details.impact != null
   return {
     id: d.id, gapId: d.gapId ?? '', rank, title: d.title, problemStatement: d.problemStatement ?? '',
-    researchQuestion: d.problemStatement ?? '', rationale: d.rationale ?? '', method: d.proposedMethod ?? '',
-    resources: [], contribution: '', counterEvidence: [], uncertainties: [],
-    novelty: UNSCORED, feasibility: UNSCORED, impact: UNSCORED, feasibilityFactors: [],
-    selection: DIRECTION_STATUS[d.selectionStatus] ?? 'proposed', assessed: false,
+    researchQuestion: details?.researchQuestion ?? d.problemStatement ?? '', rationale: d.rationale ?? '', method: d.proposedMethod ?? '',
+    resources: details?.resources ?? [], contribution: details?.contribution ?? '', counterEvidence: [],
+    uncertainties: details?.uncertainties ?? [],
+    novelty: details?.novelty == null ? UNSCORED : { value: details.novelty, rationale: details.noveltyRationale },
+    feasibility: details?.feasibility == null ? UNSCORED : { value: details.feasibility, rationale: details.feasibilityRationale },
+    impact: details?.impact == null ? UNSCORED : { value: details.impact, rationale: details.impactRationale },
+    feasibilityFactors: [], selection: DIRECTION_STATUS[d.selectionStatus] ?? 'proposed', assessed,
   }
 }
 
