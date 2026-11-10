@@ -24,7 +24,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.web.client.RestClientException;
 
 import com.seapp.ai.AiGapVerification;
-import com.seapp.client.AiServiceClient;
+import com.seapp.client.GapVerificationClient;
 import com.seapp.entity.AgentRun;
 import com.seapp.entity.DirectionEvidence;
 import com.seapp.entity.Evidence;
@@ -68,7 +68,13 @@ class GapVerificationServiceTest {
     private com.seapp.repository.AgentRunRepository agentRunRepository;
 
     @Mock
-    private AiServiceClient aiClient;
+    private GapVerificationClient aiClient;
+    @Mock private com.seapp.repository.GapVerificationSnapshotRepository snapshots;
+    @Mock private org.springframework.transaction.support.TransactionTemplate transactions;
+    @Mock private jakarta.persistence.EntityManager entityManager;
+    @Mock private WorkflowEngineService workflow;
+    private final java.util.Map<UUID, com.seapp.entity.GapVerificationSnapshot> storedSnapshots = new java.util.LinkedHashMap<>();
+    private final java.util.Map<UUID, AgentRun> runs = new java.util.HashMap<>();
 
     @InjectMocks
     private GapVerificationService service;
@@ -83,6 +89,25 @@ class GapVerificationServiceTest {
 
     @BeforeEach
     void setUp() {
+        lenient().when(transactions.execute(any())).thenAnswer(i ->
+                ((org.springframework.transaction.support.TransactionCallback<?>) i.getArgument(0)).doInTransaction(null));
+        lenient().doAnswer(i -> {
+            ((java.util.function.Consumer<org.springframework.transaction.TransactionStatus>) i.getArgument(0)).accept(null);
+            return null;
+        }).when(transactions).executeWithoutResult(any());
+        lenient().when(snapshots.save(any())).thenAnswer(i -> {
+            com.seapp.entity.GapVerificationSnapshot snapshot = i.getArgument(0);
+            storedSnapshots.put(snapshot.getId(), snapshot); return snapshot;
+        });
+        lenient().when(snapshots.findById(any())).thenAnswer(i -> Optional.ofNullable(storedSnapshots.get(i.getArgument(0))));
+        lenient().when(snapshots.findFirstByGapIdAndStatusOrderByStartedAtDesc(any(), any())).thenAnswer(i ->
+                storedSnapshots.values().stream().filter(v -> "COMPLETED".equals(v.getStatus()))
+                    .max(java.util.Comparator.comparing(com.seapp.entity.GapVerificationSnapshot::getStartedAt)));
+        lenient().when(agentRunRepository.findById(any())).thenAnswer(i -> Optional.ofNullable(runs.get(i.getArgument(0))));
+        lenient().when(agentRunRepository.save(any())).thenAnswer(i -> {
+            AgentRun run = i.getArgument(0);
+            if (run.getId() == null) run.setId(UUID.randomUUID()); runs.put(run.getId(), run); return run;
+        });
         project = ResearchProject.builder().id(projectId).originalIdea("LLM literature screening").build();
         gap = ResearchGap.builder().id(gapId).project(project)
                 .title("No LLM screening")
@@ -130,10 +155,11 @@ class GapVerificationServiceTest {
         });
         when(questionRepository.save(any())).thenAnswer(i -> i.getArgument(0));
         when(directionRepository.save(any())).thenAnswer(i -> {
-            savedDirections.add(i.getArgument(0));
+            ResearchDirection d = i.getArgument(0);
+            if (d.getId() == null) d.setId(UUID.randomUUID());
+            savedDirections.add(d);
             return i.getArgument(0);
         });
-        when(agentRunRepository.save(any())).thenAnswer(i -> i.getArgument(0));
         lenient().when(gapRepository.save(any())).thenAnswer(i -> i.getArgument(0));
         lenient().when(directionRepository.findByGapId(gapId)).thenReturn(savedDirections);
     }
@@ -197,7 +223,6 @@ class GapVerificationServiceTest {
     @DisplayName("verify: lỗi AI service → AgentRun FAILED + AiServiceException")
     void verifyMarksFailedRun() {
         when(gapRepository.findById(gapId)).thenReturn(Optional.of(gap));
-        when(agentRunRepository.save(any())).thenAnswer(i -> i.getArgument(0));
         when(aiClient.verifyGap(any())).thenThrow(new RestClientException("boom"));
 
         assertThatThrownBy(() -> service.verify(userId, projectId, gapId))
@@ -206,6 +231,100 @@ class GapVerificationServiceTest {
         ArgumentCaptor<AgentRun> run = ArgumentCaptor.forClass(AgentRun.class);
         verify(agentRunRepository, times(2)).save(run.capture());
         assertThat(run.getValue().getStatus()).isEqualTo(AgentRunStatus.FAILED);
-        assertThat(run.getValue().getErrorSummary()).contains("boom");
+        assertThat(run.getValue().getErrorSummary()).contains("retry").doesNotContain("boom");
+    }
+
+    @Test
+    void reportRequiresProjectOwner() {
+        when(access.requireOwned(userId, projectId)).thenThrow(new ResourceNotFoundException("not owned"));
+        lenient().when(gapRepository.findById(gapId)).thenReturn(Optional.of(gap));
+        assertThatThrownBy(() -> service.getReport(userId, projectId, gapId))
+                .isInstanceOf(ResourceNotFoundException.class);
+    }
+
+    @Test
+    void selectingDirectionUnselectsPrevious() {
+        var old = com.seapp.entity.ResearchDirection.builder().id(UUID.randomUUID()).project(project)
+                .selectionStatus(com.seapp.enums.DirectionStatus.SELECTED).build();
+        var next = com.seapp.entity.ResearchDirection.builder().id(UUID.randomUUID()).project(project)
+                .selectionStatus(com.seapp.enums.DirectionStatus.PROPOSED).build();
+        when(directionRepository.findById(next.getId())).thenReturn(Optional.of(next));
+        lenient().when(directionRepository.findByProjectIdAndSelectionStatus(projectId,
+                com.seapp.enums.DirectionStatus.SELECTED)).thenReturn(List.of(old));
+        service.selectDirection(userId, projectId, next.getId(), true);
+        assertThat(old.getSelectionStatus()).isEqualTo(com.seapp.enums.DirectionStatus.PROPOSED);
+        assertThat(next.getSelectionStatus()).isEqualTo(com.seapp.enums.DirectionStatus.SELECTED);
+    }
+
+    @Test
+    void rerunPreservesDirectionsAndDoesNotReuseVerificationEvidence() {
+        when(gapRepository.findById(gapId)).thenReturn(Optional.of(gap));
+        savesReturnTheirArgument();
+        when(aiClient.verifyGap(any())).thenReturn(cannedResponse());
+        service.verify(userId, projectId, gapId);
+        var second = service.verify(userId, projectId, gapId);
+        verify(directionRepository, never()).deleteAll(any());
+        ArgumentCaptor<AiGapVerification.Request> requests = ArgumentCaptor.forClass(AiGapVerification.Request.class);
+        verify(aiClient, times(2)).verifyGap(requests.capture());
+        assertThat(requests.getAllValues().get(1).gapEvidence()).hasSize(1);
+        assertThat(second.papers()).hasSize(2);
+        assertThat(second.directions()).hasSize(1);
+    }
+
+    @Test
+    void duplicateTitlesHaveDistinctEvidenceIdsAndInsufficientSurvivesReload() {
+        when(gapRepository.findById(gapId)).thenReturn(Optional.of(gap));
+        savesReturnTheirArgument();
+        var c = cannedResponse();
+        var p = c.papers().get(0);
+        var duplicate = new AiGapVerification.FoundPaper(p.provider(), "different-id", p.title(), p.year(),
+                p.venue(), "different-doi", p.url(), p.stance(), p.claim(), p.quote(), p.confidence());
+        when(aiClient.verifyGap(any())).thenReturn(new AiGapVerification.Response(c.queries(), List.of(p, duplicate),
+                "NEEDS_REVIEW", c.reasoningSummary(), c.knownLimitations(), true, null, null, null,
+                c.directions(), 1, "COMPLETED"));
+        var report = service.verify(userId, projectId, gapId);
+        assertThat(report.papers().get(0).evidenceId()).isNotEqualTo(report.papers().get(1).evidenceId());
+        var reloaded = service.getReport(userId, projectId, gapId);
+        assertThat(reloaded.insufficientEvidence()).isTrue();
+        assertThat(reloaded.novelty()).isNull();
+        assertThat(reloaded.papers()).isEqualTo(report.papers());
+    }
+
+    @Test
+    void unknownScoreValueKeepsRationaleAcrossReportReload() {
+        when(gapRepository.findById(gapId)).thenReturn(Optional.of(gap));
+        savesReturnTheirArgument();
+        var c = cannedResponse();
+        var unknown = new AiGapVerification.Assessment(null, "Not enough evidence to assess novelty");
+        var d = c.directions().getFirst();
+        var direction = new AiGapVerification.Direction(d.title(), d.researchQuestion(), d.rationale(), d.method(),
+                d.resources(), d.contribution(), d.uncertainties(), unknown, d.feasibility(), d.impact());
+        when(aiClient.verifyGap(any())).thenReturn(new AiGapVerification.Response(c.queries(), c.papers(),
+                "NEEDS_REVIEW", c.reasoningSummary(), c.knownLimitations(), true, unknown, c.feasibility(), c.impact(),
+                List.of(direction), 1, "COMPLETED"));
+        var report = service.verify(userId, projectId, gapId);
+        assertThat(report.novelty()).isNotNull();
+        assertThat(report.novelty().value()).isNull();
+        assertThat(report.novelty().rationale()).isEqualTo(unknown.rationale());
+        assertThat(report.directions().getFirst().novelty()).isNull();
+        assertThat(savedDirections.getFirst().getTotalScore()).isNull();
+        assertThat(service.getReport(userId, projectId, gapId).novelty()).isEqualTo(report.novelty());
+    }
+
+    @Test
+    void rerunReloadPreservesSnapshotOrderWithPreviouslySelectedDirection() {
+        when(gapRepository.findById(gapId)).thenReturn(Optional.of(gap));
+        savesReturnTheirArgument();
+        when(aiClient.verifyGap(any())).thenReturn(cannedResponse());
+        service.verify(userId, projectId, gapId);
+        var old = savedDirections.getFirst();
+        old.setSelectionStatus(com.seapp.enums.DirectionStatus.SELECTED);
+        var rerun = service.verify(userId, projectId, gapId);
+        // This tests report order, independent of wall-clock ties in the mock repository.
+        when(snapshots.findFirstByGapIdAndStatusOrderByStartedAtDesc(gapId, "COMPLETED"))
+                .thenReturn(Optional.of(new java.util.ArrayList<>(storedSnapshots.values()).getLast()));
+        // Repository order differs from the snapshot's new-first, selected-old-last order.
+        when(directionRepository.findByGapId(gapId)).thenReturn(List.of(old, savedDirections.getLast()));
+        assertThat(service.getReport(userId, projectId, gapId).directions()).isEqualTo(rerun.directions());
     }
 }

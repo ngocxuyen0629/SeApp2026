@@ -22,7 +22,7 @@ def _error(status_code: int, code: str, message: str):
 @router.post(
     "/gaps/verify",
     response_model=VerifyGapResponse,
-    responses={401: {}, 422: {}, 502: {}, 503: {}},
+    responses={401: {}, 422: {}, 502: {}, 503: {}, 504: {}},
 )
 async def verify_gap_endpoint(
     req: VerifyGapRequest,
@@ -36,4 +36,4 @@ async def verify_gap_endpoint(
     try:
         return await verify_gap(req)
     except HTTPException as exc:
-        return _error(exc.status_code, "AI_ERROR", str(exc.detail))
+        return _error(exc.status_code, getattr(exc, "code", "M6_TIMEOUT" if exc.status_code == 504 else "M6_PROVIDER_UNAVAILABLE"), str(exc.detail))

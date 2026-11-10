@@ -55,7 +55,7 @@ class QueryItem(CamelModel):
 
 
 class ScoreItem(CamelModel):
-    value: int  # 1-5
+    value: int | None = PydField(ge=1, le=5, strict=True)
     rationale: str = ""
 
 
@@ -67,9 +67,9 @@ class DirectionItem(CamelModel):
     resources: list[str] = []
     contribution: str = ""
     uncertainties: list[str] = []
-    novelty: ScoreItem
-    feasibility: ScoreItem
-    impact: ScoreItem
+    novelty: ScoreItem | None = None
+    feasibility: ScoreItem | None = None
+    impact: ScoreItem | None = None
 
 
 class VerifyGapResponse(CamelModel):
@@ -79,9 +79,9 @@ class VerifyGapResponse(CamelModel):
     reasoning_summary: str = ""
     known_limitations: list[str] = []
     insufficient_evidence: bool = False
-    novelty: ScoreItem = ScoreItem(value=3)
-    feasibility: ScoreItem = ScoreItem(value=3)
-    impact: ScoreItem = ScoreItem(value=3)
+    novelty: ScoreItem | None = None
+    feasibility: ScoreItem | None = None
+    impact: ScoreItem | None = None
     directions: list[DirectionItem] = []
     iterations: int = 0
     stop_reason: str = ""
