@@ -1,15 +1,18 @@
 """HTTP endpoints for scholarly-paper discovery."""
 import os
+import time
 
 import httpx
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel
 
+from ..core.logging import get_logger
 from ..papers.models import PaperMetadata
 from ..papers.openalex import OpenAlexClient
 from ..papers.semanticscholar import SemanticScholarClient
 
 router = APIRouter(tags=["papers"])
+log = get_logger("seapp.paper-search")
 
 OPENALEX_BASE_URL = os.getenv("OPENALEX_BASE_URL", "https://api.openalex.org")
 OPENALEX_MAILTO = os.getenv("OPENALEX_MAILTO", "")
@@ -33,12 +36,19 @@ async def papers_search(
     page: int = Query(1, ge=1),
 ):
     """Search papers and return normalized metadata."""
+    started = time.perf_counter()
+    log.info("[paper-search] start provider=%s page=%s per_page=%s query=%r", provider, page, per_page, q[:120])
     try:
-        return await pick_client(provider).search(q, per_page, page)
+        results = await pick_client(provider).search(q, per_page, page)
     except HTTPException:
         raise
     except Exception as exc:  # upstream/network failure
+        log.error("[paper-search] failed provider=%s error=%s elapsed_ms=%d detail=%s", provider,
+                  type(exc).__name__, (time.perf_counter() - started) * 1000, str(exc)[:200])
         raise HTTPException(status_code=502, detail=f"scholarly search failed: {exc}") from exc
+    log.info("[paper-search] done provider=%s results=%d elapsed_ms=%d", provider, len(results),
+             (time.perf_counter() - started) * 1000)
+    return results
 
 
 @router.get("/api/v1/papers/{provider}/{external_id}", response_model=PaperMetadata)

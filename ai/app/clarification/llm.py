@@ -10,6 +10,7 @@ from urllib.parse import urlparse
 from langchain_core.messages import HumanMessage, SystemMessage
 
 from ..core.llm.factory import create_chat_model
+from ..core.logging import get_logger
 from .models import Analysis, Composition, LlmContext, QuestionTarget
 
 T = TypeVar("T")
@@ -215,6 +216,9 @@ class LlmClient(Protocol):
     async def compose(self, context: LlmContext, target: QuestionTarget | None) -> Composition: ...
 
 
+log = get_logger("seapp.m2.llm")
+
+
 async def call_with_retry[T](
     operation: Callable[[], Awaitable[T]],
     *,
@@ -235,10 +239,13 @@ async def call_with_retry[T](
             async with asyncio.timeout_at(deadline):
                 return await operation()
         except PermanentLlmError as error:
+            log.error("[m2] llm permanent error attempt=%d/%d error=%s", index + 1, attempts_remaining, str(error)[:200])
             if on_error:
                 on_error(error)
             raise
         except (ValueError, TimeoutError, ConnectionError, OSError) as error:
+            log.warning("[m2] llm attempt failed attempt=%d/%d type=%s detail=%s", index + 1,
+                        attempts_remaining, type(error).__name__, str(error)[:200])
             if on_error:
                 on_error(error)
             retry_after = getattr(error, "retry_after", None)

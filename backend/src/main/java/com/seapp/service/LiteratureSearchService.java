@@ -16,6 +16,7 @@ import com.seapp.enums.SearchStatus;
 import com.seapp.repository.LiteratureSearchRepository;
 import com.seapp.repository.LiteratureSearchResultRepository;
 import com.seapp.repository.ProblemProfileRepository;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -24,6 +25,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 
+@Slf4j
 @Service
 public class LiteratureSearchService {
 
@@ -69,6 +71,11 @@ public class LiteratureSearchService {
             }
         }
 
+        log.info("[paper-search] start project={} user={} provider={} source={} page={} perPage={} query='{}'",
+                projectId, userId, provider, profile != null ? "profile:" + profile.getId() : "user-query",
+                req.page(), req.perPage(), abbreviate(query));
+        long startedNanos = System.nanoTime();
+
         LiteratureSearch search = new LiteratureSearch();
         search.setProject(project);
         if (profile != null) search.setProblemProfile(profile);
@@ -102,7 +109,13 @@ public class LiteratureSearchService {
             }
             search.setStatus(SearchStatus.COMPLETED);
             search.setResultCount(results.size());
+            log.info("[paper-search] done project={} search={} provider={} results={} elapsedMs={}",
+                    projectId, search.getId(), provider, results.size(), (System.nanoTime() - startedNanos) / 1_000_000);
         } catch (Exception e) {
+            // Keep the cause in the log: the client only gets a generic message
+            log.error("[paper-search] failed project={} search={} provider={} elapsedMs={} error={}",
+                    projectId, search.getId(), provider, (System.nanoTime() - startedNanos) / 1_000_000,
+                    e.getClass().getSimpleName() + ": " + e.getMessage(), e);
             search.setStatus(SearchStatus.FAILED);
             search.setErrorMessage(e.getClass().getName() + ": " + e.getMessage());
         }
@@ -174,6 +187,10 @@ public class LiteratureSearchService {
                 search.getCreatedAt(),
                 search.getCompletedAt()
         );
+    }
+
+    private static String abbreviate(String text) {
+        return text.length() <= 120 ? text : text.substring(0, 120) + "...";
     }
 
     private String buildQueryFromProfile(ProblemProfile profile) {

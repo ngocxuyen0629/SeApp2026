@@ -47,6 +47,7 @@ public class ClarificationService {
 
     /** Opens (or re-opens) the project's session and returns its current state. */
     public JsonNode open(UUID userId, UUID projectId) {
+        log.info("[profile] open session project={} user={}", projectId, userId);
         ResearchProject project = tx.execute(s -> projectAccess.requireOwned(userId, projectId));
         ObjectNode body = objectMapper.createObjectNode();
         body.put("sessionId", projectId.toString());
@@ -63,6 +64,9 @@ public class ClarificationService {
     /** Sends a user message. {@code clientTurnId} and {@code expectedRevision} are filled in when absent. */
     public JsonNode turn(UUID userId, UUID projectId, String text, UUID clientTurnId, Integer expectedRevision) {
         owned(userId, projectId);
+        // Message text is user content: log its length only
+        log.info("[profile] turn project={} user={} turn={} revision={} textLen={}", projectId, userId, clientTurnId,
+                expectedRevision, text == null ? 0 : text.length());
         ObjectNode body = objectMapper.createObjectNode();
         body.put("clientTurnId", (clientTurnId == null ? UUID.randomUUID() : clientTurnId).toString());
         body.put("expectedRevision", revisionOr(projectId, expectedRevision));
@@ -73,6 +77,9 @@ public class ClarificationService {
     /** Profile action (set/skip/review/confirm/resolve/cancel); the body is validated by the AI service. */
     public JsonNode action(UUID userId, UUID projectId, JsonNode request) {
         owned(userId, projectId);
+        log.info("[profile] action project={} user={} action={} field={}", projectId, userId,
+                request == null ? null : request.path("action").asText(null),
+                request == null ? null : request.path("field").asText(null));
         if (request == null || !request.isObject()) {
             throw new ApiException(ErrorCode.INVALID_REQUEST, "Thiếu nội dung thao tác");
         }
@@ -88,6 +95,7 @@ public class ClarificationService {
 
     public JsonNode retry(UUID userId, UUID projectId, UUID clientTurnId, Integer expectedRevision) {
         owned(userId, projectId);
+        log.info("[profile] retry project={} user={} turn={} revision={}", projectId, userId, clientTurnId, expectedRevision);
         ObjectNode body = objectMapper.createObjectNode();
         body.put("clientTurnId", clientTurnId.toString());
         body.put("expectedRevision", revisionOr(projectId, expectedRevision));
@@ -126,6 +134,7 @@ public class ClarificationService {
         } catch (RestClientResponseException ex) {
             HttpStatusCode code = ex.getStatusCode();
             String message = errorMessage(ex);
+            log.warn("[profile] AI service responded {} message={}", code.value(), message);
             if (code.is4xxClientError() && code.value() != 401 && code.value() != 403) {
                 ErrorCode type = code.value() == 404 ? ErrorCode.RESOURCE_NOT_FOUND
                         : code.value() == 409 ? ErrorCode.CONFLICT : ErrorCode.INVALID_REQUEST;
@@ -134,6 +143,7 @@ public class ClarificationService {
             // 401/403 mean the backend itself is misconfigured (service key); the user cannot act on it
             throw new AiServiceException("Dịch vụ làm rõ ý tưởng lỗi: " + message, ex);
         } catch (RestClientException ex) {
+            log.error("[profile] AI service unreachable error={}", ex.getMessage());
             throw new AiServiceException("Không kết nối được dịch vụ làm rõ ý tưởng: " + ex.getMessage(), ex);
         }
     }
@@ -173,6 +183,7 @@ public class ClarificationService {
                 row.setProfileData(data == null ? new HashMap<>() : data);
                 row.setClarificationStatus(status);
                 profileRepository.save(row);
+                log.info("[profile] mirrored project={} version={} status={}", projectId, version, status);
                 // Only a confirmed profile completes the stage; a draft must not skip the conversation
                 if (status == ClarificationStatus.CLARIFIED) {
                     workflow.autoAdvanceIfEligible(projectId, JourneyStage.IDEA_CLARIFICATION);

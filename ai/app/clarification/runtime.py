@@ -10,6 +10,7 @@ from pathlib import Path
 from filelock import FileLock, Timeout
 
 from ..core.errors import ApiProblem
+from ..core.logging import get_logger
 from .schemas import (
     ActionRequest,
     QuestionView,
@@ -24,6 +25,8 @@ from .search import initial_search_query
 from .service import ClarificationService
 from .store import SqliteSessionStore
 from .workflow import build_graph
+
+log = get_logger("seapp.m2")
 
 
 class ApiRuntime:
@@ -152,18 +155,26 @@ class ApiRuntime:
                 if llm is not None and hasattr(llm, "aclose"):
                     await llm.aclose()
 
+        sid, rev = session.id, session.revision
+        log.info("[m2] execute start session=%s revision=%s llm=%s", sid, rev, model)
         try:
-            return asyncio.run(invoke())
-        except ApiProblem:
+            result = asyncio.run(invoke())
+            log.info("[m2] execute ok session=%s revision=%s->%s", sid, rev, getattr(getattr(result, "session", None), "revision", "?"))
+            return result
+        except ApiProblem as problem:
+            log.warning("[m2] execute rejected session=%s revision=%s code=%s status=%s", sid, rev,
+                        getattr(problem, "code", "?"), getattr(problem, "status", "?"))
             raise
         except TimeoutError:
+            log.error("[m2] llm timeout session=%s revision=%s", sid, rev)
             raise ApiProblem(
                 504,
                 "LLM_TIMEOUT",
                 "LLM hết thời gian; dùng retry hoặc cancel.",
                 store.load(session.id),
             ) from None
-        except (ConnectionError, OSError):
+        except (ConnectionError, OSError) as error:
+            log.error("[m2] upstream unavailable session=%s error=%s detail=%s", sid, type(error).__name__, str(error)[:200])
             raise ApiProblem(
                 502 if model else 503,
                 "UPSTREAM_UNAVAILABLE" if model else "STORAGE_UNAVAILABLE",
@@ -171,6 +182,7 @@ class ApiRuntime:
                 store.load(session.id),
             ) from None
         except ValueError as error:
+            log.error("[m2] llm output rejected session=%s revision=%s error=%s", sid, rev, str(error)[:200])
             # Provider errors can include sensitive bodies. Only local validation is displayed.
             message = (
                 "LLM chưa xử lý được yêu cầu; dùng retry hoặc cancel." if model else str(error)
@@ -183,6 +195,8 @@ class ApiRuntime:
             ) from None
 
     def turn(self, project_id, session_id, request):
+        log.info("[m2] turn project=%s session=%s turn=%s revision=%s text_len=%d", project_id, session_id,
+                 request.client_turn_id, request.expected_revision, len(request.text))
         self.reject_secrets(request.text)
         with self.locked(project_id, session_id) as (store, session):
             existing = store.get_turn(request.client_turn_id)
@@ -211,6 +225,8 @@ class ApiRuntime:
             return self.view(store, result.session, result)
 
     def retry(self, project_id, session_id, request):
+        log.info("[m2] retry project=%s session=%s turn=%s revision=%s", project_id, session_id,
+                 request.client_turn_id, request.expected_revision)
         with self.locked(project_id, session_id) as (store, session):
             existing = store.get_turn(request.client_turn_id)
             if existing and existing["kind"] == "LLM" and existing["status"] == "COMPLETED":
@@ -232,6 +248,8 @@ class ApiRuntime:
             return self.view(store, result.session, result)
 
     def action(self, project_id, session_id, request: ActionRequest):
+        log.info("[m2] action project=%s session=%s action=%s command=%s revision=%s", project_id, session_id,
+                 request.action, request.command_id, request.expected_revision)
         self.reject_secrets(request.model_dump_json())
         arguments = {}
         if request.action == "set":
