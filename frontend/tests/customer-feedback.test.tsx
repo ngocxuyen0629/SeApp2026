@@ -6,6 +6,7 @@ import { ApiError, apiRequest } from '../src/api/http'
 import { describeError } from '../src/api/client'
 import { ClarifyAgent } from '../src/features/workspace/ClarifyAgent'
 import { ChatPanel } from '../src/features/workspace/ChatPanel'
+import { withoutRepeatedOptions } from '../src/features/workspace/AgentText'
 const store = vi.hoisted(() => ({ bundle: null as any, thinking: false }))
 vi.mock('../src/store/project', () => ({ useProject: () => store }))
 afterEach(async () => { if (vi.isFakeTimers()) await vi.runOnlyPendingTimersAsync(); vi.useRealTimers(); vi.unstubAllGlobals(); localStorage.clear() })
@@ -149,9 +150,23 @@ it.each([false, true])('shows each suggestion once and sends the full choice (cl
     { id: 'u', role: 'user', text: 'Cho tôi 3 gợi ý' }, saved,
   ] }
   const onSend = vi.fn()
-  const { container } = render(<ChatPanel onSend={onSend} />)
+  const { container, rerender } = render(<ChatPanel onSend={onSend} />)
   for (const option of options) expect(container.textContent?.split(option).length).toBe(2)
   expect(screen.getByText('Đây là ví dụ, chưa phải thước đo đã chọn.')).toBeInTheDocument()
-  fireEvent.click(screen.getByRole('button', { name: 'Chọn gợi ý 2', exact: true }))
+  expect(container.querySelector('.agent-markdown ol')).toBeNull()
+  expect(container.textContent).toContain('Bạn có thể chọn một hướng, kết hợp hoặc yêu cầu điều chỉnh.')
+  fireEvent.click(screen.getByRole('button', { name: options[1], exact: true }))
   expect(onSend).toHaveBeenCalledWith(options[1])
+  store.bundle.messages = [...store.bundle.messages, { id: 'u2', role: 'user', text: 'Để sau' }, { id: 'a2', role: 'agent', text: 'Bạn muốn tìm tài liệu trước không?' }]
+  rerender(<ChatPanel onSend={onSend} />)
+  for (const option of options) expect(container.textContent?.split(option).length).toBe(2)
+  expect(container.querySelector('.agent-markdown ol')?.children).toHaveLength(3)
+  expect(screen.queryByRole('button', { name: options[1], exact: true })).toBeNull()
+})
+
+it('keeps prose and nonmatching numbered lists intact', () => {
+  const text = 'Gợi ý cần cân nhắc.\n1. Nhớ đúng một phần\n2. Nhớ đầy đủ\nChưa xác nhận.'
+  expect(withoutRepeatedOptions(text, ['Nhớ đúng', 'Nhớ đầy đủ'])).toBe(text)
+  expect(withoutRepeatedOptions(text, [])).toBe(text)
+  expect(withoutRepeatedOptions(text)).toBe(text)
 })

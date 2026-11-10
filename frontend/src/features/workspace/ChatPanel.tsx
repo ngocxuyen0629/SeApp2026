@@ -3,7 +3,7 @@ import clsx from 'clsx'
 import { Send, Sparkles } from 'lucide-react'
 import { useProject } from '@/store/project'
 import { ClarifyAgent, isClarifying } from './ClarifyAgent'
-import { AgentText, quickReplyLabel } from './AgentText'
+import { AgentText, withoutRepeatedOptions } from './AgentText'
 
 function Avatar() {
   return (
@@ -47,7 +47,7 @@ function Conversation({ onSend }: { onSend: (text: string) => void }) {
           <div key={m.id} className={clsx('agent-turn flex', m.role === 'user' && 'justify-end')}>
             {m.role === 'agent' && <Avatar />}
             <div className={m.role === 'user' ? 'bg-brand max-w-[85%] whitespace-pre-wrap rounded-2xl rounded-br-md px-4 py-2.5 text-sm font-medium leading-relaxed text-white' : 'min-w-0 flex-1 py-1 text-base text-ink'}>
-              {m.role === 'agent' ? <AgentText text={m.text} /> : m.text}
+              {m.role === 'agent' ? <AgentText text={withoutRepeatedOptions(m.text, m === last ? options : undefined)} /> : m.text}
               {m.explain && <div className="mt-3 text-sm text-ink"><AgentText text={m.explain} /></div>}
             </div>
           </div>
@@ -66,7 +66,7 @@ function Conversation({ onSend }: { onSend: (text: string) => void }) {
               <li key={o} className="card-in" style={{ '--i': i } as CSSProperties}>
                 <button type="button" onClick={() => send(o)}
                   className="rounded-full border border-brand/30 bg-brand-soft px-3.5 py-1.5 text-sm text-brand transition-[transform,background-color,color] duration-200 hover:-translate-y-0.5 hover:bg-brand hover:text-ink active:scale-95">
-                  {quickReplyLabel(last?.text ?? '', o, i)}
+                  {o}
                 </button>
               </li>
             ))}
