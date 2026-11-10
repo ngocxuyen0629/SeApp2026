@@ -4,6 +4,7 @@ import { Check, ChevronDown, CircleHelp, Quote, Save, Send, Sparkles } from 'luc
 import { fieldName } from '@/api/mappers'
 import { useProject } from '@/store/project'
 import type { ChatMessage, ProjectBundle } from '@/types'
+import { AgentText } from './AgentText'
 
 /** The clarifying step is open until the user has confirmed the problem profile. */
 export function isClarifying(bundle: ProjectBundle): boolean {
@@ -123,7 +124,8 @@ export function ClarifyAgent({ onSend }: { onSend: (text: string) => void }) {
                     <ChevronDown aria-hidden size={15} className="shrink-0 text-ink-faint transition-transform group-open:rotate-180" />
                   </summary>
                   <div className="space-y-2 border-t border-line px-3 py-2.5 text-[0.82rem]">
-                    <p className="text-ink-soft">{question.text}</p>
+                    <div className="text-ink-soft"><AgentText text={question.text} /></div>
+                    {question.explain && <div className="text-ink-soft"><AgentText text={question.explain} /></div>}
                     <p className="rounded-lg bg-brand-soft px-3 py-2 text-ink"><span className="mr-1.5 font-mono text-[0.65rem] uppercase tracking-[0.06em] text-brand">You</span>{answer.text}</p>
                   </div>
                 </details>
@@ -149,11 +151,11 @@ export function ClarifyAgent({ onSend }: { onSend: (text: string) => void }) {
                 </span>
               )}
             </div>
-            <p className="mt-2 text-[0.95rem] leading-relaxed text-ink">{open.text}</p>
+            <div className="mt-2 text-[0.95rem] leading-relaxed text-ink"><AgentText text={open.text} /></div>
             {open.explain && (
-              <p className="mt-2.5 flex gap-2 rounded-lg bg-sunken px-3 py-2 text-[0.8rem] text-ink-soft">
-                <CircleHelp aria-hidden size={14} className="mt-0.5 shrink-0 text-brand" />{open.explain}
-              </p>
+              <div className="mt-2.5 flex gap-2 rounded-lg bg-sunken px-3 py-2 text-[0.8rem] text-ink-soft">
+                <CircleHelp aria-hidden size={14} className="mt-0.5 shrink-0 text-brand" /><div className="min-w-0 flex-1"><AgentText text={open.explain} /></div>
+              </div>
             )}
             {open.options && open.options.length > 0 && (
               <div className="mt-3">

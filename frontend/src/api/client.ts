@@ -279,9 +279,11 @@ async function analysePapers(bundle: ProjectBundle): Promise<{ done: number; fai
 
 export function describeError(e: unknown): string {
   if (!(e instanceof ApiError)) return 'Something went wrong. Please try again.'
-  if (e.status === 503) return 'The gap engine is not available right now (not configured, or busy). Please try again later.'
-  if (e.status === 504) return 'The gap engine took too long to answer. Please try again.'
-  if (e.status === 502 || e.status === 0) return `The AI service could not be reached: ${e.message}`
+  if (e.status === 408) return e.message
+  if (e.status === 503) return `The service is temporarily unavailable: ${e.message}`
+  if (e.status === 504) return `The service took too long to answer: ${e.message}`
+  if (e.status === 502) return `The AI request failed: ${e.message}`
+  if (e.status === 0) return `The connection to the server failed: ${e.message}`
   return e.message
 }
 

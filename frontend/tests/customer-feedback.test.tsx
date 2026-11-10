@@ -1,0 +1,138 @@
+// @vitest-environment jsdom
+import { render, screen } from '@testing-library/react'
+import { afterEach, expect, it, vi } from 'vitest'
+import { toChatMessage, replyFromView, type ClarificationView } from '../src/api/mappers'
+import { ApiError, apiRequest } from '../src/api/http'
+import { describeError } from '../src/api/client'
+import { ClarifyAgent } from '../src/features/workspace/ClarifyAgent'
+const store = vi.hoisted(() => ({ bundle: null as any, thinking: false }))
+vi.mock('../src/store/project', () => ({ useProject: () => store }))
+afterEach(async () => { if (vi.isFakeTimers()) await vi.runOnlyPendingTimersAsync(); vi.useRealTimers(); vi.unstubAllGlobals(); localStorage.clear() })
+const question = 'Bạn muốn đo **trí nhớ** thế nào?\n\n1. Nhớ sai\n2. Bỏ sót\n\n$F_1$'
+const explanation = 'Cần làm rõ **cách đo**.'
+const full = `${explanation}\n${question}`
+const structured = { kind: 'QUESTION', question, explanation, options: ['Nhớ sai', 'Bỏ sót'] }
+
+it('renders Markdown and math in open and historical Clarify questions and explanations', () => {
+  store.bundle = { project: { id: 'diagnosis', originalIdea: 'Sleep and memory' }, messages: [
+    { id: 'u', role: 'user', text: 'Sleep and memory' },
+    { id: 'a1', role: 'agent', text: question, explain: explanation }, { id: 'u1', role: 'user', text: 'Nhớ sai' },
+    { id: 'a2', role: 'agent', text: question, explain: explanation },
+  ] }
+  const { container } = render(<ClarifyAgent onSend={() => {}} />)
+  const card = screen.getByRole('article', { name: 'Open question' })
+  expect(card.querySelector('strong')).toHaveTextContent('trí nhớ')
+  expect(card.querySelector('ol')?.children).toHaveLength(2)
+  expect(card.querySelector('.katex')).not.toBeNull()
+  expect(card.querySelectorAll('strong')).toHaveLength(2)
+  expect(container.querySelector('details .agent-markdown strong')).toHaveTextContent('trí nhớ')
+  expect(container.querySelectorAll('details .agent-markdown strong')).toHaveLength(2)
+})
+
+it('prefers structured questions on both live replies and reload without repeating explanation', () => {
+  const live = replyFromView({ displayText: full, reply: structured } as ClarificationView, 'a')
+  const saved = toChatMessage({ id: 'a', sequence: 1, role: 'ASSISTANT', text: full, reply: structured, timestamp: '' }, true)
+  for (const result of [live, saved]) {
+    expect(result.text).toBe(question)
+    expect(result.explain).toBe(explanation)
+  }
+})
+
+it('keeps review text and does not duplicate an explanation already inside it', () => {
+  const result = replyFromView({ displayText: full, reply: { ...structured, kind: 'REVIEW', question: null } } as ClarificationView, 'a')
+  expect(result.text).toBe(full)
+  expect(result.explain).toBeUndefined()
+})
+
+it('preserves the unknown option when replacing a composite QUESTION with structured text', () => {
+  const unknown = 'Chưa biết — hãy gợi ý thêm theo hồ sơ hiện có'
+  const result = replyFromView({ displayText: `${full}\n3. ${unknown}`, reply: structured } as ClarificationView, 'a')
+  expect(result.options).toContain(unknown)
+})
+
+it('distinguishes gateway failure from network failure and keeps the original error code', () => {
+  const error = describeError(new ApiError('GAP_AI_INVALID_OUTPUT', 502))
+  expect(error).not.toContain('could not be reached')
+  expect(error).toContain('GAP_AI_INVALID_OUTPUT')
+  expect(describeError(new ApiError('network unavailable', 0))).toContain('connection')
+})
+
+function hangUntilAborted(_url: unknown, init?: RequestInit): Promise<Response> {
+  return new Promise((_resolve, reject) => init?.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError'))))
+}
+
+it('releases a stalled read after 30 seconds with an explicit timeout, not a network error', async () => {
+  vi.useFakeTimers(); vi.stubGlobal('fetch', vi.fn(hangUntilAborted))
+  const result = apiRequest('GET', '/projects').catch(e => e)
+  await vi.advanceTimersByTimeAsync(30000)
+  const error = await Promise.race([result, Promise.resolve(null)])
+  expect(error).toBeInstanceOf(ApiError)
+  expect(error.status).toBe(408)
+})
+
+it('allows long AI work but never automatically replays a timed-out mutation', async () => {
+  vi.useFakeTimers(); const fetchMock = vi.fn(hangUntilAborted); vi.stubGlobal('fetch', fetchMock)
+  let finished = false
+  const result = apiRequest('POST', '/projects/p/gaps/generate', {}).catch(e => { finished = true; return e })
+  await vi.advanceTimersByTimeAsync(300000)
+  expect(finished).toBe(false)
+  await vi.advanceTimersByTimeAsync(30000)
+  const error = await Promise.race([result, Promise.resolve(null)])
+  expect(error?.status).toBe(408)
+  expect(fetchMock).toHaveBeenCalledTimes(1)
+})
+
+it('bounds response-body reading, not only response headers', async () => {
+  vi.useFakeTimers()
+  vi.stubGlobal('fetch', vi.fn((_url, init) => Promise.resolve({ status: 200, ok: true,
+    json: () => hangUntilAborted(_url, init),
+  })))
+  const result = apiRequest('GET', '/projects').catch(e => e)
+  await vi.advanceTimersByTimeAsync(30000)
+  expect((await Promise.race([result, Promise.resolve(null)]))?.status).toBe(408)
+})
+
+it('a stalled token refresh times out without emitting session-expired or replaying the turn', async () => {
+  vi.useFakeTimers()
+  localStorage.setItem('seapp.session', JSON.stringify({ token: 'old', refreshToken: 'refresh', email: 'test@example.test', name: 'Test' }))
+  const expired = vi.fn(); window.addEventListener('seapp:session-expired', expired)
+  const fetchMock = vi.fn().mockResolvedValueOnce(new Response('{}', { status: 401 })).mockImplementation(hangUntilAborted)
+  vi.stubGlobal('fetch', fetchMock)
+  const result = apiRequest('POST', '/projects/p/clarification/turns', { text: 'answer' }).catch(e => e)
+  await vi.advanceTimersByTimeAsync(30000)
+  expect((await Promise.race([result, Promise.resolve(null)]))?.status).toBe(408)
+  expect(expired).not.toHaveBeenCalled()
+  expect(fetchMock).toHaveBeenCalledTimes(2)
+  window.removeEventListener('seapp:session-expired', expired)
+})
+
+it('shares one token refresh between concurrent 401 responses and retries with the new token', async () => {
+  vi.useFakeTimers()
+  localStorage.setItem('seapp.session', JSON.stringify({ token: 'old', refreshToken: 'refresh', email: 'test@example.test', name: 'Test' }))
+  const fetchMock = vi.fn(async (url: string, init: RequestInit) => {
+    if (url.endsWith('/auth/refresh')) return new Response(JSON.stringify({ data: { accessToken: 'new', refreshToken: 'new-refresh' } }))
+    if ((init.headers as Record<string, string>).Authorization === 'Bearer old') return new Response('{}', { status: 401 })
+    return new Response(JSON.stringify({ data: { ok: true } }))
+  })
+  vi.stubGlobal('fetch', fetchMock)
+  expect(await Promise.all([apiRequest('GET', '/projects'), apiRequest('GET', '/projects/p')])).toEqual([{ ok: true }, { ok: true }])
+  expect(fetchMock.mock.calls.filter(([url]) => url.endsWith('/auth/refresh'))).toHaveLength(1)
+})
+
+it('only logs out after a definite refresh rejection, and preserves 204 responses', async () => {
+  vi.useFakeTimers()
+  localStorage.setItem('seapp.session', JSON.stringify({ token: 'old', refreshToken: 'refresh', email: 'test@example.test', name: 'Test' }))
+  const expired = vi.fn(); window.addEventListener('seapp:session-expired', expired)
+  vi.stubGlobal('fetch', vi.fn().mockImplementation(() => Promise.resolve(new Response('{}', { status: 401 }))))
+  await expect(apiRequest('GET', '/projects')).rejects.toMatchObject({ status: 401 })
+  expect(expired).toHaveBeenCalledTimes(1)
+  window.removeEventListener('seapp:session-expired', expired)
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(null, { status: 204 })))
+  expect(await apiRequest('DELETE', '/projects/test')).toBeUndefined()
+})
+
+it('keeps SUGGESTIONS display content even if an older reply includes a question field', () => {
+  const result = replyFromView({ displayText: full, reply: { ...structured, kind: 'SUGGESTIONS', question: 'older question' } } as ClarificationView, 'a')
+  expect(result.text).toBe(full)
+  expect(result.options).toEqual(structured.options)
+})
