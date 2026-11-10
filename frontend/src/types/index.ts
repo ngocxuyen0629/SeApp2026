@@ -147,9 +147,16 @@ export interface Gap {
   iterations: { used: number; max: number }
   stopReason?: string
   updatedAt: string
+  verification?: {
+    status: string
+    insufficientEvidence: boolean
+    novelty: ScoreItem | null; feasibility: ScoreItem | null; impact: ScoreItem | null
+    papers: { provider: string; externalId: string | null; title: string; url: string | null; doi: string | null
+      stance: string; claim: string; quote: string | null; evidenceId: string | null }[]
+  }
 }
 
-export interface ScoreItem { value: number; rationale: string } // 1–5
+export interface ScoreItem { value: number | null; rationale: string } // 1–5, or unknown
 export interface Direction {
   id: string
   gapId: string
@@ -170,6 +177,7 @@ export interface Direction {
   selection: 'proposed' | 'selected' | 'dismissed'
   /** false when the novelty/feasibility/impact scores are placeholders because nothing has scored this direction yet. */
   assessed?: boolean
+  source?: 'verification'
 }
 
 export interface HistoryEvent {
@@ -213,7 +221,7 @@ export interface Clarification {
 }
 
 export interface ProjectBundle {
-  loadErrors?: { matrix?: boolean; gaps?: boolean }
+  loadErrors?: { matrix?: boolean; gaps?: boolean; verification?: boolean }
   project: ProjectSummary
   profile: ProfileField[]
   profileMeta: ProfileMeta | null

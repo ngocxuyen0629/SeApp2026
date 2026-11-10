@@ -4,28 +4,36 @@ import { useProject } from '@/store/project'
 import type { Direction } from '@/types'
 import { CARD, H3, SECTION, Stat, StatRow, stagger } from './shared'
 
-function Score({ label, value, i }: { label: string; value: number; i: number }) {
+function Score({ label, value, i, rationale }: { label: string; value: number | null; i: number; rationale: string }) {
   return (
-    <span className="flex items-center justify-between gap-3 sm:justify-start" role="img" aria-label={`${label}: ${value} out of 5`}>
+    <span>
+    <span className="flex items-center justify-between gap-3 sm:justify-start" role="img" aria-label={`${label}: ${value === null ? 'Not assessed' : `${value} out of 5`}`}>
       <span aria-hidden className="w-20 text-xs text-ink-soft">{label}</span>
       <span aria-hidden className="flex gap-0.5">
         {[1, 2, 3, 4, 5].map((n) => (
-          <span key={n} className={clsx('pip-in h-2 w-4 rounded-[3px]', n <= value ? 'bg-brand' : 'bg-line')} style={stagger(i + n)} />
+          <span key={n} className={clsx('pip-in h-2 w-4 rounded-[3px]', value !== null && n <= value ? 'bg-brand' : 'bg-line')} style={stagger(i + n)} />
         ))}
       </span>
-      <span aria-hidden className="tabular text-sm font-semibold">{value}</span>
+      <span aria-hidden className="tabular text-sm font-semibold">{value ?? '—'}</span>
+    </span>
+    {value === null && <span className="mt-1 block text-xs text-ink-faint">Not assessed{rationale ? ` — ${rationale}` : ''}</span>}
+    {value !== null && rationale && <span className="mt-1 block text-xs text-ink-faint">{rationale}</span>}
     </span>
   )
 }
 
 export function DirectionsPanel() {
-  const { bundle, setDirection } = useProject()
+  const { bundle, setDirection, refresh } = useProject()
   const b = bundle!
   const list = [...b.directions].sort((a, c) => a.rank - c.rank)
   const chosen = list.filter((d) => d.selection === 'selected').length
   const gapTitle = new Map(b.gaps.map((g) => [g.id, g.title]))
   return (
     <>
+      {b.loadErrors?.verification && <p role="alert" className="mb-3 rounded-xl bg-bad-bg p-3 text-sm text-bad">
+        Saved verification could not be loaded. These are basic direction details.{' '}
+        <button type="button" onClick={() => void refresh()} className="font-semibold underline">Retry loading verification</button>
+      </p>}
       <StatRow>
         <Stat label="Directions" value={list.length} />
         <Stat label="Chosen" value={chosen} tone="brand" hint="You pick one" />
@@ -55,10 +63,10 @@ export function DirectionsPanel() {
               {d.assessed === false ? (
                 <p className="mt-3 text-xs text-ink-faint">Not scored yet. Novelty, feasibility and impact have not been assessed, so this list is not a ranking.</p>
               ) : (
-                <div className="mt-3 grid gap-1.5 sm:grid-cols-3 sm:gap-4">
-                  <Score label="Novelty" value={d.novelty.value} i={i} />
-                  <Score label="Feasibility" value={d.feasibility.value} i={i} />
-                  <Score label="Impact" value={d.impact.value} i={i} />
+                <div className="mt-3 grid gap-3 [grid-template-columns:repeat(auto-fit,minmax(min(100%,14rem),1fr))]">
+                  <Score label="Novelty" {...d.novelty} i={i} />
+                  <Score label="Feasibility" {...d.feasibility} i={i} />
+                  <Score label="Impact" {...d.impact} i={i} />
                 </div>
               )}
               {(d.rationale || d.method || d.uncertainties.length > 0) && (

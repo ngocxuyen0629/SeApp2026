@@ -1,0 +1,5 @@
+services:
+  ai:
+    command: ["uvicorn", "fixture_ai:app", "--host", "0.0.0.0", "--port", "8000"]
+    volumes:
+      - ./scripts/m6/fixture_ai.py:/app/fixture_ai.py:ro

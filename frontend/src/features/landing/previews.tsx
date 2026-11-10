@@ -153,7 +153,7 @@ export function DirectionPreview() {
       <div className="mt-4 space-y-3">
         {([['Novelty', d.novelty], ['Feasibility', d.feasibility], ['Impact', d.impact]] as const).map(([name, s]) => (
           <div key={name}>
-            <div className="flex items-center justify-between text-sm"><span className="font-semibold">{name}</span><ScorePips value={s.value} label={name} /></div>
+            <div className="flex items-center justify-between text-sm"><span className="font-semibold">{name}</span>{s.value === null ? <span>Not assessed</span> : <ScorePips value={s.value} label={name} />}</div>
             <p className="mt-0.5 text-xs text-ink-soft">{s.rationale}</p>
           </div>
         ))}

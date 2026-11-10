@@ -153,3 +153,278 @@ def test_dedupe():
     a = paper()
     b = paper(title="  LLM screening of reviews  ")  # same title, no doi
     assert len(svc._dedupe([a, b])) == 1
+
+
+def test_absent_scores_stay_unknown():
+    res = run([{'queries': [{'query': 'q'}]}], [])
+    assert res.novelty is None and res.feasibility is None and res.impact is None
+
+
+def test_all_search_failures_are_not_empty_success(caplog):
+    import pytest
+    from fastapi import HTTPException
+    class Broken:
+        async def search(self, *args, **kwargs):
+            raise ConnectionError('private-url-and-token')
+    it = iter([{'queries': [{'query': 'q'}]}])
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(svc.verify_gap(gap_req(), model_factory=lambda **kw: SeqModel(it), searcher=Broken()))
+    assert exc.value.status_code == 502
+    assert 'private-url' not in str(exc.value.detail)
+    assert 'stage=search' in caplog.text and 'type=ConnectionError' in caplog.text
+    assert 'private' not in caplog.text
+
+
+def test_all_classifications_fail_is_not_no_results():
+    import pytest
+    from fastapi import HTTPException
+    class BrokenModel:
+        def bind_tools(self, tools, tool_choice):
+            self.name = tools[0]['function']['name']
+            return self
+        async def ainvoke(self, messages):
+            if self.name == 'plan_verification_queries':
+                return FakeMessage({'queries': [{'query': 'q'}]})
+            raise ConnectionError('private-token')
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(svc.verify_gap(gap_req(), model_factory=lambda **kw: BrokenModel(), searcher=FakeOpenAlex([paper()])))
+    assert exc.value.status_code == 502
+    assert 'private-token' not in str(exc.value.detail)
+
+
+def test_fabricated_quote_cannot_support_verdict():
+    res = run([
+        {'queries': [{'query': 'q'}]},
+        {'stance': 'SUPPORTING', 'claim': 'c', 'quote': 'fabricated quote', 'confidence': .9},
+        {'verdict': 'EVIDENCE_SUPPORTED', 'reasoning_summary': 'supported'},
+        {'directions': []},
+    ], [paper()])
+    assert res.papers[0].stance == 'CONTEXTUAL'
+    assert res.insufficient_evidence and res.verdict == 'NEEDS_REVIEW'
+
+
+def test_deadline_cancels_hanging_provider():
+    import pytest
+    from fastapi import HTTPException
+    cancelled = []
+    class Hanging:
+        def bind_tools(self, *args, **kw): return self
+        async def ainvoke(self, *args):
+            try: await asyncio.sleep(10)
+            finally: cancelled.append(True)
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(svc.verify_gap(gap_req(), model_factory=lambda **kw: Hanging(),
+                                  searcher=FakeOpenAlex([]), timeout_seconds=.02))
+    assert exc.value.status_code == 504
+    assert cancelled
+
+
+def test_invalid_structured_types_are_rejected():
+    import pytest
+    from fastapi import HTTPException
+    with pytest.raises(HTTPException) as exc:
+        run([{'queries': 'not-an-array'}], [])
+    assert exc.value.status_code == 502
+
+def test_partial_classification_failure_is_visible():
+    responses = [
+        {'queries': [{'query': 'q'}]},
+        {'stance': 'CONTRADICTING', 'claim': 'c', 'quote': 'We automate literature screening with an LLM', 'confidence': .9},
+        {'stance': 'WRONG', 'claim': 'c', 'confidence': .9},
+        {'verdict': 'CONTRADICTED', 'reasoning_summary': 'ok'},
+        {'directions': []},
+    ]
+    res = run(responses, [paper(), paper(doi='10.2/other', external_id='W2')])
+    assert len(res.papers) == 1
+    assert any('classification' in s.lower() for s in res.known_limitations)
+
+
+def test_invalid_scores_and_truncation_are_provider_errors():
+    import pytest
+    from fastapi import HTTPException
+    with pytest.raises(HTTPException) as exc:
+        run([{'queries': [{'query': 'q'}]},
+             {'stance': 'CONTRADICTING', 'claim': 'c', 'quote': 'We automate literature screening with an LLM', 'confidence': .9},
+             {'verdict': 'CONTRADICTED', 'reasoning_summary': 'r', 'novelty': {'value': 99}}], [paper()])
+    assert exc.value.status_code == 502
+    class Truncated:
+        def bind_tools(self, *a, **kw): return self
+        async def ainvoke(self, *a):
+            msg = FakeMessage({'queries': [{'query': 'q'}]})
+            msg.response_metadata = {'finish_reason': 'length'}
+            return msg
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(svc.verify_gap(gap_req(), model_factory=lambda **kw: Truncated(), searcher=FakeOpenAlex([])))
+    assert exc.value.status_code == 502
+
+def test_unknown_direction_scores_can_be_omitted_or_null():
+    res = run([
+        {'queries': [{'query': 'q'}]},
+        {'stance': 'CONTEXTUAL', 'claim': 'context', 'quote': None, 'confidence': .1},
+        {'verdict': 'NEEDS_REVIEW', 'reasoning_summary': 'uncertain', 'novelty': None},
+        {'directions': [{'title': 'Candidate', 'research_question': 'Open question?', 'novelty': None}]},
+    ], [paper()])
+    assert res.novelty is None
+    assert res.directions[0].novelty is None
+    assert res.directions[0].feasibility is None
+    assert res.directions[0].impact is None
+
+def test_whitespace_quote_cannot_support_a_verdict():
+    res = run([
+        {'queries': [{'query': 'q'}]},
+        {'stance': 'SUPPORTING', 'claim': 'c', 'quote': '   ', 'confidence': .9},
+        {'verdict': 'EVIDENCE_SUPPORTED', 'reasoning_summary': 'r'},
+        {'directions': []},
+    ], [paper()])
+    assert res.papers[0].quote is None
+    assert res.papers[0].stance == 'CONTEXTUAL'
+    assert res.verdict == 'NEEDS_REVIEW' and res.insufficient_evidence
+
+
+def test_same_title_different_provider_ids_are_not_deduplicated():
+    a = paper(doi=None, external_id='W1')
+    b = paper(doi=None, external_id='W2')
+    assert len(svc._dedupe([a, b, a])) == 2
+
+def test_unknown_score_value_preserves_rationale_from_live_output():
+    unknown = {'value': None, 'rationale': 'Novelty cannot be established from abstracts alone.'}
+    result = run([
+        {'queries': [{'query': 'q'}]},
+        {'stance': 'CONTEXTUAL', 'claim': 'context', 'quote': None, 'confidence': .1},
+        {'verdict': 'NEEDS_REVIEW', 'reasoning_summary': 'uncertain', 'novelty': unknown},
+        {'directions': [{'title': 'Candidate', 'research_question': 'Open question?', 'novelty': unknown,
+                        'feasibility': {'value': 4}, 'impact': {'value': 3}}]},
+    ], [paper()])
+    assert result.novelty.value is None
+    assert result.novelty.rationale == unknown['rationale']
+    assert result.directions[0].novelty.value is None
+    assert result.directions[0].novelty.rationale == unknown['rationale']
+    assert result.directions[0].feasibility.value == 4
+    wire = result.model_dump(by_alias=True)
+    assert wire['novelty'] == unknown
+    assert wire['directions'][0]['novelty'] == unknown
+
+def test_invalid_output_logs_tool_and_field_without_payload(caplog):
+    import logging
+    import pytest
+    from fastapi import HTTPException
+    it = iter([{'novelty': {'value': 'private-provider-payload', 'rationale': 'private-rationale'}}])
+    with caplog.at_level(logging.WARNING), pytest.raises(HTTPException):
+        asyncio.run(svc._tool_call(lambda **kw: SeqModel(it), 'synthesize_verification',
+                    svc._schema({'novelty': svc.SCORE_SCHEMA}, ['novelty']), 'private prompt'))
+    assert 'synthesize_verification' in caplog.text
+    assert '$.novelty.value' in caplog.text
+    assert 'private' not in caplog.text
+
+def test_missing_or_truncated_tool_output_is_regenerated_once():
+    from types import SimpleNamespace
+    for first in [SimpleNamespace(tool_calls=[], response_metadata={}, content='private bad output'),
+                  SimpleNamespace(tool_calls=[{'args': {'queries': []}}], response_metadata={'finish_reason': 'length'}, content='')]:
+        calls = []
+        class Model:
+            def bind_tools(self, *a, **kw): return self
+            async def ainvoke(self, messages):
+                calls.append(messages)
+                return first if len(calls) == 1 else FakeMessage({'queries': [{'query': 'valid query'}]})
+        result = asyncio.run(svc.verify_gap(gap_req(), model_factory=lambda **kw: Model(), searcher=FakeOpenAlex([])))
+        assert result.queries[0].query == 'valid query'
+        assert len(calls) == 2
+        assert 'private bad output' not in str(calls[1])
+
+
+def test_missing_tool_retry_is_bounded_and_does_not_relax_validation():
+    import pytest
+    from types import SimpleNamespace
+    for second in [SimpleNamespace(tool_calls=[], response_metadata={}), FakeMessage({'queries': 'not-an-array'})]:
+        calls = []
+        class Model:
+            def bind_tools(self, *a, **kw): return self
+            async def ainvoke(self, messages):
+                calls.append(True)
+                return SimpleNamespace(tool_calls=[], response_metadata={}) if len(calls) == 1 else second
+        with pytest.raises(svc.VerificationError) as exc:
+            asyncio.run(svc.verify_gap(gap_req(), model_factory=lambda **kw: Model(), searcher=FakeOpenAlex([])))
+        assert exc.value.code == 'M6_INVALID_OUTPUT'
+        assert len(calls) == 2
+
+
+def test_total_deadline_also_cancels_the_recovery_call():
+    import pytest
+    from types import SimpleNamespace
+    calls, cancelled = [], []
+    class Model:
+        def bind_tools(self, *a, **kw): return self
+        async def ainvoke(self, messages):
+            calls.append(True)
+            if len(calls) == 1: return SimpleNamespace(tool_calls=[], response_metadata={})
+            try: await asyncio.sleep(10)
+            finally: cancelled.append(True)
+    with pytest.raises(svc.VerificationError) as exc:
+        asyncio.run(svc.verify_gap(gap_req(), model_factory=lambda **kw: Model(),
+                                  searcher=FakeOpenAlex([]), timeout_seconds=.05))
+    assert exc.value.code == 'M6_TIMEOUT'
+    assert len(calls) == 2 and cancelled
+
+def test_transient_connection_failure_recovers_within_same_two_attempt_budget():
+    import httpx
+    calls=[]
+    class Model:
+        def bind_tools(self,*a,**kw): return self
+        async def ainvoke(self,*a):
+            calls.append(True)
+            if len(calls)==1:
+                try: raise httpx.ConnectError('private gateway')
+                except httpx.ConnectError as e: raise RuntimeError('wrapped transport failure') from e
+            return FakeMessage({'queries':[{'query':'valid'}]})
+    result=asyncio.run(svc.verify_gap(gap_req(),model_factory=lambda **kw:Model(),searcher=FakeOpenAlex([])))
+    assert result.queries[0].query=='valid' and len(calls)==2
+
+
+def test_transport_retries_are_bounded_and_auth_failures_are_not_retried():
+    import httpx
+    import pytest
+    class Unauthorized(Exception): status_code=401
+    for error,expected in [(httpx.ConnectError('private gateway'),2),(Unauthorized('private token'),1)]:
+        calls=[]
+        class Model:
+            def bind_tools(self,*a,**kw): return self
+            async def ainvoke(self,*a): calls.append(True); raise error
+        with pytest.raises(svc.VerificationError) as exc:
+            asyncio.run(svc.verify_gap(gap_req(),model_factory=lambda **kw:Model(),searcher=FakeOpenAlex([])))
+        assert exc.value.code=='M6_PROVIDER_UNAVAILABLE'
+        assert len(calls)==expected
+        assert 'private' not in str(exc.value.detail)
+
+
+def test_transient_search_failure_recovers_without_restarting_verification():
+    import httpx
+    calls = []
+    class Search:
+        async def search(self, query, **kw):
+            calls.append(query)
+            if len(calls) == 1: raise httpx.ConnectError('private search URL')
+            return []
+    responses = iter([{'queries': [{'query': 'q'}]}])
+    result = asyncio.run(svc.verify_gap(gap_req(), model_factory=lambda **kw: SeqModel(responses), searcher=Search()))
+    assert result.stop_reason == 'NO_SEARCH_RESULTS'
+    assert calls == ['q', 'q']
+    assert not any('failed' in item for item in result.known_limitations)
+
+
+def test_search_recovery_is_bounded_and_permanent_http_errors_are_not_retried():
+    import httpx
+    import pytest
+    request = httpx.Request('GET', 'https://private.invalid/')
+    for status, expected in [(503, 2), (401, 1), (400, 1)]:
+        calls = []
+        class Search:
+            async def search(self, query, **kw):
+                calls.append(query)
+                raise httpx.HTTPStatusError('private body', request=request,
+                                            response=httpx.Response(status, request=request))
+        responses = iter([{'queries': [{'query': 'q'}]}])
+        with pytest.raises(svc.VerificationError) as exc:
+            asyncio.run(svc.verify_gap(gap_req(), model_factory=lambda **kw: SeqModel(responses), searcher=Search()))
+        assert exc.value.code == 'M6_PROVIDER_UNAVAILABLE'
+        assert len(calls) == expected
+        assert 'private' not in str(exc.value.detail)
