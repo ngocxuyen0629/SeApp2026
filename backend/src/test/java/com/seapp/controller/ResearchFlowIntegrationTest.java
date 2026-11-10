@@ -37,6 +37,7 @@ import com.seapp.ai.AiGapGeneration;
 import com.seapp.ai.AiGapVerification;
 import com.seapp.ai.AiPaperAnalysis;
 import com.seapp.client.AiServiceClient;
+import com.seapp.client.GapVerificationClient;
 import com.seapp.entity.User;
 import com.seapp.enums.AgentRunStatus;
 import com.seapp.enums.UserRole;
@@ -62,6 +63,7 @@ class ResearchFlowIntegrationTest {
     @Autowired private AgentStepLogRepository stepLogRepository;
 
     @MockitoBean private AiServiceClient ai;
+    @MockitoBean private GapVerificationClient verification;
 
     private MockMvc mvc;
     private String token;
@@ -263,7 +265,7 @@ class ResearchFlowIntegrationTest {
         var direction = new AiGapVerification.Direction("Longer follow-up", "Does retention last six months?",
                 "Extends follow-up", "Cohort", List.of("Follow-up data"), "Long-term estimate",
                 List.of("Dropout"), novelty, feasibility, impact);
-        when(ai.verifyGap(any())).thenReturn(new AiGapVerification.Response(
+        when(verification.verifyGap(any())).thenReturn(new AiGapVerification.Response(
                 List.of(), List.of(), "EVIDENCE_SUPPORTED", "Checked follow-up", List.of(), false,
                 novelty, feasibility, impact, List.of(direction), 1, "COMPLETED"));
         var verified = mvc.perform(post("/api/projects/{p}/gaps/{g}/verification", projectId, gapId)

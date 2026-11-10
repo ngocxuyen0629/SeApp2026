@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useReducer, useRef, type ReactNode } from 'react'
-import { askAgent, getProject, patchPaper, reviewGap as reviewGapApi, selectDirection, type ResultsTab } from '@/api/client'
+import { askAgent, getProject, patchPaper, reviewGap as reviewGapApi, selectDirection, persistDirection,
+  verifyGap as verifyGapApi, type ResultsTab } from '@/api/client'
 import type { GAP_VERDICT } from '@/api/mappers'
 import type { ChatMessage, Direction, Paper, ProjectBundle } from '@/types'
 
@@ -45,6 +46,7 @@ interface ProjectApi {
   thinking: boolean
   updatePaper: (id: string, patch: Partial<Pick<Paper, 'selection' | 'readStatus'>>) => void
   setDirection: (id: string, selection: Direction['selection']) => void
+  verifyGap: (id: string) => Promise<void>
   /** Re-reads the project from the server, keeping the conversation on screen. Call after any change made outside the store. */
   refresh: () => Promise<void>
   /** Records the user's verdict on a gap and refreshes the project (stage progress changes with it). */
@@ -85,9 +87,22 @@ export function ProjectProvider({ projectId, children }: { projectId: string; ch
     const before = bundleRef.current?.directions.find((d) => d.id === id)
     dispatch({ type: 'direction', id, selection })
     // Choosing one direction un-chooses another on the server, so take the server's view afterwards.
-    selectDirection(projectId, id, selection).then(refresh, () => {
+    const save = before?.source === 'verification'
+      ? persistDirection(projectId, id, selection === 'selected')
+      : selectDirection(projectId, id, selection)
+    save.then(refresh, () => {
       if (before) dispatch({ type: 'direction', id, selection: before.selection })
     })
+  }, [projectId, refresh])
+
+  const verifyGap = useCallback<ProjectApi['verifyGap']>(async (id) => {
+    dispatch({ type: 'thinking', value: true })
+    try {
+      const result = await verifyGapApi(projectId, id)
+      dispatch({ type: 'message', message: { id: `m6-${Date.now()}`, role: 'agent',
+        text: `Verified “${result.gap.title}” against ${result.paperCount} sources. The saved report is available in Gaps.` } })
+      await refresh()
+    } finally { dispatch({ type: 'thinking', value: false }) }
   }, [projectId, refresh])
 
   const reviewGap = useCallback<ProjectApi['reviewGap']>(async (id, verdict) => {
@@ -112,8 +127,8 @@ export function ProjectProvider({ projectId, children }: { projectId: string; ch
   }, [refresh])
 
   const api = useMemo<ProjectApi>(
-    () => ({ status, bundle: state.bundle, thinking: state.thinking, refresh, updatePaper, setDirection, reviewGap, sendMessage }),
-    [status, state.bundle, state.thinking, refresh, updatePaper, setDirection, reviewGap, sendMessage],
+    () => ({ status, bundle: state.bundle, thinking: state.thinking, refresh, updatePaper, setDirection, verifyGap, reviewGap, sendMessage }),
+    [status, state.bundle, state.thinking, refresh, updatePaper, setDirection, verifyGap, reviewGap, sendMessage],
   )
   return <Ctx.Provider value={api}>{children}</Ctx.Provider>
 }
