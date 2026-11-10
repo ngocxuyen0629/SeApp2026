@@ -28,7 +28,7 @@ it('renders Markdown and math in open and historical Clarify questions and expla
   expect(card.querySelector('.katex')).not.toBeNull()
   expect(card.querySelectorAll('strong')).toHaveLength(2)
   expect(container.querySelector('details .agent-markdown strong')).toHaveTextContent('trí nhớ')
-  expect(container.querySelectorAll('details .agent-markdown strong')).toHaveLength(2)
+  expect(container.querySelector('li details')?.querySelectorAll('.agent-markdown strong')).toHaveLength(2)
 })
 
 it('prefers structured questions on both live replies and reload without repeating explanation', () => {
@@ -152,7 +152,13 @@ it.each([false, true])('shows each suggestion once and sends the full choice (cl
   const onSend = vi.fn()
   const { container, rerender } = render(<ChatPanel onSend={onSend} />)
   for (const option of options) expect(container.textContent?.split(option).length).toBe(2)
-  expect(screen.getByText('Đây là ví dụ, chưa phải thước đo đã chọn.')).toBeInTheDocument()
+  const explanationText = screen.getByText('Đây là ví dụ, chưa phải thước đo đã chọn.')
+  expect(explanationText).not.toBeVisible()
+  const disclosure = screen.getByText('Giải thích thêm')
+  fireEvent.click(disclosure)
+  expect(explanationText).toBeVisible()
+  fireEvent.click(disclosure)
+  expect(explanationText).not.toBeVisible()
   expect(container.querySelector('.agent-markdown ol')).toBeNull()
   expect(container.textContent).toContain('Bạn có thể chọn một hướng, kết hợp hoặc yêu cầu điều chỉnh.')
   fireEvent.click(screen.getByRole('button', { name: options[1], exact: true }))
