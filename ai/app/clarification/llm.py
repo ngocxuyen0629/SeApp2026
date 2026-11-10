@@ -58,6 +58,22 @@ def generation_schema(model, *, suggestion_count=None, allow_question=True):
     return schema
 
 
+def _json_from_text(content: object) -> dict | None:
+    """Parses a JSON object from a text reply, tolerating a markdown code fence."""
+    if isinstance(content, list):
+        content = "".join(part.get("text", "") if isinstance(part, dict) else str(part) for part in content)
+    if not isinstance(content, str):
+        return None
+    text = content.strip()
+    if text.startswith("```"):
+        text = text.partition("\n")[2].rsplit("```", 1)[0].strip()
+    try:
+        value = json.loads(text)
+    except ValueError:
+        return None
+    return value if isinstance(value, dict) else None
+
+
 def validate_analysis(raw: object, context: LlmContext) -> Analysis:
     from .rules import apply_analysis
 
@@ -191,9 +207,13 @@ class GatewayLlmClient:
             raise PermanentLlmError("LLM gateway refused this request")
         if finish in {"length", "max_tokens"}:
             raise ValueError("LLM output was truncated")
-        if not raw.tool_calls:
-            raise ValueError("LLM did not return the required structured tool call")
-        data = raw.tool_calls[0]["args"]
+        if raw.tool_calls:
+            data = raw.tool_calls[0]["args"]
+        else:
+            # Some gateways ignore a forced tool_choice and answer with the JSON as plain text.
+            data = _json_from_text(raw.content)
+            if data is None:
+                raise ValueError("LLM did not return the required structured tool call")
         if context.phase == "analyze":
             return validate_analysis(data, context)
         return validate_composition(
