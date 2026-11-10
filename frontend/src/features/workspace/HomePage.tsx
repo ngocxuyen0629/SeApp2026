@@ -30,6 +30,7 @@ export function HomePage() {
   const navigate = useNavigate()
   const [idea, setIdea] = useState('')
   const [starting, setStarting] = useState(false)
+  const [startError, setStartError] = useState<string | null>(null)
   const [filter, setFilter] = useState<Filter>('all')
   const [sort, setSort] = useState<Sort>('recent')
   const [layout, setLayout] = useState<'grid' | 'list'>('grid')
@@ -59,11 +60,12 @@ export function HomePage() {
   const start = async (text: string) => {
     if (!text.trim() || starting) return
     setStarting(true)
+    setStartError(null)
     try {
       const p = await createProject(text)
       refresh()
       navigate(`/projects/${p.id}`)
-    } catch { /* stay on the page so the idea is not lost */ } finally { setStarting(false) }
+    } catch (e) { setStartError(e instanceof Error ? e.message : 'Could not start the project. Please try again.') /* stay on the page so the idea is not lost */ } finally { setStarting(false) }
   }
   const submit = (e: FormEvent) => { e.preventDefault(); start(idea) }
   const latest = sorted[0]
@@ -115,6 +117,7 @@ export function HomePage() {
             </button>
           </div>
         </form>
+        {startError && <p role="alert" className="mt-2 text-sm text-bad">{startError}</p>}
         <ul className="stagger mt-3 flex flex-wrap gap-2">
           {EXAMPLES.map((e) => (
             <li key={e}>

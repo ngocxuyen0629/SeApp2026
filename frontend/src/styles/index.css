@@ -189,3 +189,9 @@
   .mark { background-size: 100% 38%; }
   .drift { animation: none; }
 }
+
+/* The page draws its own show/hide button; hide the browser's built-in one so there is only one. */
+input[type="password"]::-ms-reveal,
+input[type="password"]::-ms-clear,
+input[type="password"]::-webkit-credentials-auto-fill-button,
+input[type="password"]::-webkit-contacts-auto-fill-button { display: none !important; visibility: hidden; pointer-events: none; }
