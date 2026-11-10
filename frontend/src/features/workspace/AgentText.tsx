@@ -5,6 +5,11 @@ import rehypeKatex from 'rehype-katex'
 import rehypeHighlight from 'rehype-highlight'
 import 'katex/dist/katex.min.css'
 
+/** Numbered suggestions are already readable in the message; buttons still submit their complete text. */
+export function quickReplyLabel(text: string, option: string, index: number): string {
+  return `\n${text}\n`.includes(`\n${index + 1}. ${option}\n`) ? `Chọn gợi ý ${index + 1}` : option
+}
+
 /** Model output is untrusted: render Markdown, never raw HTML or remote images. */
 export const AgentText = memo(function AgentText({ text }: { text: string }) {
   return (

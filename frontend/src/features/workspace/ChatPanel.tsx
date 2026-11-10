@@ -3,7 +3,7 @@ import clsx from 'clsx'
 import { Send, Sparkles } from 'lucide-react'
 import { useProject } from '@/store/project'
 import { ClarifyAgent, isClarifying } from './ClarifyAgent'
-import { AgentText } from './AgentText'
+import { AgentText, quickReplyLabel } from './AgentText'
 
 function Avatar() {
   return (
@@ -66,7 +66,7 @@ function Conversation({ onSend }: { onSend: (text: string) => void }) {
               <li key={o} className="card-in" style={{ '--i': i } as CSSProperties}>
                 <button type="button" onClick={() => send(o)}
                   className="rounded-full border border-brand/30 bg-brand-soft px-3.5 py-1.5 text-sm text-brand transition-[transform,background-color,color] duration-200 hover:-translate-y-0.5 hover:bg-brand hover:text-ink active:scale-95">
-                  {o}
+                  {quickReplyLabel(last?.text ?? '', o, i)}
                 </button>
               </li>
             ))}

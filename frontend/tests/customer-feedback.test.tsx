@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
-import { render, screen } from '@testing-library/react'
+import { render, screen, fireEvent } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { toChatMessage, replyFromView, type ClarificationView } from '../src/api/mappers'
 import { ApiError, apiRequest } from '../src/api/http'
 import { describeError } from '../src/api/client'
 import { ClarifyAgent } from '../src/features/workspace/ClarifyAgent'
+import { ChatPanel } from '../src/features/workspace/ChatPanel'
 const store = vi.hoisted(() => ({ bundle: null as any, thinking: false }))
 vi.mock('../src/store/project', () => ({ useProject: () => store }))
 afterEach(async () => { if (vi.isFakeTimers()) await vi.runOnlyPendingTimersAsync(); vi.useRealTimers(); vi.unstubAllGlobals(); localStorage.clear() })
@@ -135,4 +136,22 @@ it('keeps SUGGESTIONS display content even if an older reply includes a question
   const result = replyFromView({ displayText: full, reply: { ...structured, kind: 'SUGGESTIONS', question: 'older question' } } as ClarificationView, 'a')
   expect(result.text).toBe(full)
   expect(result.options).toEqual(structured.options)
+})
+
+it.each([false, true])('shows each suggestion once and sends the full choice (clarify complete: %s)', (completed) => {
+  const options = ['Chỉ tính ý trọn vẹn: thiếu vị trí được 0 điểm.', 'Cho điểm một phần: thiếu vị trí được 0,5 điểm.', 'Chấm riêng ai, làm gì và ở đâu.']
+  const displayText = `3 hướng gợi ý từ hồ sơ hiện có (chưa xác nhận):\n${options.map((o, i) => `${i + 1}. ${o}`).join('\n')}\nBạn có thể chọn một hướng, kết hợp hoặc yêu cầu điều chỉnh.`
+  const reply = { kind: 'SUGGESTIONS', options, explanation: 'Đây là ví dụ, chưa phải thước đo đã chọn.' }
+  const live = replyFromView({ displayText, reply } as ClarificationView, 'a')
+  const saved = toChatMessage({ id: 'a', sequence: 2, role: 'ASSISTANT', text: displayText, reply, timestamp: '' }, true)
+  expect(saved).toEqual(live)
+  store.bundle = { project: { id: 'p', originalIdea: 'Sleep and memory', stages: [{ id: 'clarify', status: completed ? 'completed' : 'in_progress' }] }, messages: [
+    { id: 'u', role: 'user', text: 'Cho tôi 3 gợi ý' }, saved,
+  ] }
+  const onSend = vi.fn()
+  const { container } = render(<ChatPanel onSend={onSend} />)
+  for (const option of options) expect(container.textContent?.split(option).length).toBe(2)
+  expect(screen.getByText('Đây là ví dụ, chưa phải thước đo đã chọn.')).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: 'Chọn gợi ý 2', exact: true }))
+  expect(onSend).toHaveBeenCalledWith(options[1])
 })

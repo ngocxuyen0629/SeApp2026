@@ -4,7 +4,7 @@ import { Check, ChevronDown, CircleHelp, Quote, Save, Send, Sparkles } from 'luc
 import { fieldName } from '@/api/mappers'
 import { useProject } from '@/store/project'
 import type { ChatMessage, ProjectBundle } from '@/types'
-import { AgentText } from './AgentText'
+import { AgentText, quickReplyLabel } from './AgentText'
 
 /** The clarifying step is open until the user has confirmed the problem profile. */
 export function isClarifying(bundle: ProjectBundle): boolean {
@@ -161,11 +161,11 @@ export function ClarifyAgent({ onSend }: { onSend: (text: string) => void }) {
               <div className="mt-3">
                 <p className="mb-1.5 font-mono text-[0.65rem] uppercase tracking-[0.08em] text-ink-faint">Quick replies</p>
                 <ul className="flex flex-col gap-1.5">
-                  {open.options.map((o) => (
+                  {open.options.map((o, i) => (
                     <li key={o}>
                       <button type="button" onClick={() => send(o)}
                         className="w-full rounded-xl border border-line bg-sunken px-3.5 py-2 text-left text-sm text-ink transition-[border-color,background-color,transform] duration-200 hover:border-brand/30 hover:bg-brand-soft active:scale-[0.99]">
-                        {o}
+                        {quickReplyLabel(open.text, o, i)}
                       </button>
                     </li>
                   ))}
