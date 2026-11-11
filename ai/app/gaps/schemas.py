@@ -137,9 +137,15 @@ class ComparisonDecision(Contract):
 class RetainedCandidate(Contract):
     action: Literal["KEEP", "NARROW", "MERGE", "SYNTHESIZED"]
     source_candidate_ids: list[str]
-    candidate: CandidateDraft
+    candidate: CandidateDraft | None = None
     counter_evidence_ids: list[UUID] = Field(default_factory=list)
     comparison_summary: str | None = None
+
+    @model_validator(mode="after")
+    def require_candidate_for_revisions(self):
+        if self.action != "KEEP" and self.candidate is None:
+            raise ValueError("A revised or synthesized candidate requires a draft")
+        return self
 
 
 class ComparisonOutput(Contract):
