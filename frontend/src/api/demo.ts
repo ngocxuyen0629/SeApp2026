@@ -127,6 +127,7 @@ function clarificationOf(b: ProjectBundle): Clarification {
   const core = topic ? topic.split(/[;,]| and /).map((t) => t.trim()).filter(Boolean).slice(0, 3) : []
   return {
     pending: meta.status === 'CLARIFIED' || !field ? null : { field, reason },
+    pendingTurn: null,
     searchQuery: core.length ? core.map((t) => `"${t}"`).join(' AND ') : null,
     keywords: { core, synonyms: core.length ? ['learning support', 'novice programmers'] : [], optional: core.length ? ['retention'] : [] },
   }

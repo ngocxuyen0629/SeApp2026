@@ -1,6 +1,9 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useReducer, useRef, type ReactNode } from 'react'
-import { askAgent, getProject, patchPaper, reviewGap as reviewGapApi, selectDirection, persistDirection,
-  verifyGap as verifyGapApi, type ResultsTab } from '@/api/client'
+import {
+  askAgent, cancelClarification as cancelClarificationApi, getProject, patchPaper, persistDirection,
+  retryClarification as retryClarificationApi, reviewGap as reviewGapApi, selectDirection,
+  verifyGap as verifyGapApi, type ResultsTab,
+} from '@/api/client'
 import type { GAP_VERDICT } from '@/api/mappers'
 import type { ChatMessage, Direction, Paper, ProjectBundle } from '@/types'
 
@@ -51,6 +54,8 @@ interface ProjectApi {
   refresh: () => Promise<void>
   /** Records the user's verdict on a gap and refreshes the project (stage progress changes with it). */
   reviewGap: (id: string, verdict: keyof typeof GAP_VERDICT) => Promise<void>
+  retryClarification: (clientTurnId: string) => Promise<void>
+  cancelClarification: () => Promise<void>
   /** Adds the user's message, waits for the agent, and says which results tab the answer belongs to. */
   sendMessage: (text: string, verificationGapId?: string) => Promise<ResultsTab | undefined>
 }
@@ -110,6 +115,30 @@ export function ProjectProvider({ projectId, children }: { projectId: string; ch
     await refresh()
   }, [projectId, refresh])
 
+  const reloadClarification = useCallback(async () => {
+    dispatch({ type: 'loaded', bundle: await getProject(projectId) })
+  }, [projectId])
+
+  const retryClarification = useCallback<ProjectApi['retryClarification']>(async (clientTurnId) => {
+    dispatch({ type: 'thinking', value: true })
+    try {
+      await retryClarificationApi(projectId, clientTurnId)
+      await reloadClarification()
+    } finally {
+      dispatch({ type: 'thinking', value: false })
+    }
+  }, [projectId, reloadClarification])
+
+  const cancelClarification = useCallback<ProjectApi['cancelClarification']>(async () => {
+    dispatch({ type: 'thinking', value: true })
+    try {
+      await cancelClarificationApi(projectId)
+      await reloadClarification()
+    } finally {
+      dispatch({ type: 'thinking', value: false })
+    }
+  }, [projectId, reloadClarification])
+
   const sendMessage = useCallback<ProjectApi['sendMessage']>(async (text, verificationGapId) => {
     const b = bundleRef.current
     if (!b) return undefined
@@ -127,8 +156,8 @@ export function ProjectProvider({ projectId, children }: { projectId: string; ch
   }, [refresh])
 
   const api = useMemo<ProjectApi>(
-    () => ({ status, bundle: state.bundle, thinking: state.thinking, refresh, updatePaper, setDirection, verifyGap, reviewGap, sendMessage }),
-    [status, state.bundle, state.thinking, refresh, updatePaper, setDirection, verifyGap, reviewGap, sendMessage],
+    () => ({ status, bundle: state.bundle, thinking: state.thinking, refresh, updatePaper, setDirection, verifyGap, reviewGap, retryClarification, cancelClarification, sendMessage }),
+    [status, state.bundle, state.thinking, refresh, updatePaper, setDirection, verifyGap, reviewGap, retryClarification, cancelClarification, sendMessage],
   )
   return <Ctx.Provider value={api}>{children}</Ctx.Provider>
 }

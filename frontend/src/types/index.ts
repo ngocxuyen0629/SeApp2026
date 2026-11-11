@@ -216,6 +216,7 @@ export interface ProfileMeta {
 export interface Clarification {
   /** The detail the open question is about, and why it is being asked (e.g. MISSING). */
   pending: { field: string; reason: string } | null
+  pendingTurn: { clientTurnId: string; phase: string } | null
   searchQuery: string | null
   keywords: { core: string[]; synonyms: string[]; optional: string[] }
 }

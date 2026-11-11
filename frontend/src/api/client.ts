@@ -237,14 +237,36 @@ export async function selectDirection(projectId: string, directionId: string, se
 
 /** Sends one user message to the clarifying agent, opening the project's session first when it does not exist. */
 async function clarify(projectId: string, text: string): Promise<ClarificationView> {
-  const turn = () => apiRequest<ClarificationView>('POST', `/projects/${projectId}/clarification/turns`, { text })
-  try {
-    return await turn()
-  } catch (e) {
-    if (!(e instanceof ApiError) || e.status !== 404) throw e
-    await apiRequest('POST', `/projects/${projectId}/clarification/session`)
-    return turn()
+  const base = `/projects/${projectId}/clarification`
+  const clientTurnId = globalThis.crypto?.randomUUID?.()
+  const turn = () => apiRequest<ClarificationView>('POST', `${base}/turns`, { text, clientTurnId })
+  const submit = async () => {
+    try {
+      return await turn()
+    } catch (error) {
+      if (!(error instanceof ApiError) || error.status !== 404) throw error
+      await apiRequest('POST', `${base}/session`)
+      return turn()
+    }
   }
+  try {
+    return await submit()
+  } catch (error) {
+    if (!clientTurnId || !(error instanceof ApiError) ||
+      (error.status !== 0 && !/\b(?:LLM_TIMEOUT|UPSTREAM_UNAVAILABLE):/.test(error.message))) throw error
+
+    const session = await retryBusy(() => apiRequest<ClarificationView>('GET', `${base}/session`)).catch(() => null)
+    if (session?.pendingTurn?.clientTurnId !== clientTurnId) throw error
+    return retryClarification(projectId, clientTurnId, session.revision)
+  }
+}
+
+export function retryClarification(projectId: string, clientTurnId: string, expectedRevision?: number): Promise<ClarificationView> {
+  return apiRequest('POST', `/projects/${projectId}/clarification/retry`, { clientTurnId, expectedRevision })
+}
+
+export async function cancelClarification(projectId: string): Promise<void> {
+  await apiRequest('POST', `/projects/${projectId}/clarification/actions`, { action: 'cancel' })
 }
 
 // ---- agent actions --------------------------------------------------------------------------
@@ -340,7 +362,7 @@ export async function askAgent(bundle: ProjectBundle, text: string, requestedGap
       const view = await clarify(bundle.project.id, text)
       return { message: replyFromView(view, `a${Date.now()}`), reload: true }
     } catch (e) {
-      return reply(describeError(e))
+      return reply(describeError(e), undefined, undefined, true)
     }
   }
 

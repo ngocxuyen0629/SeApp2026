@@ -7,6 +7,7 @@ from collections.abc import Awaitable, Callable
 from typing import Protocol, TypeVar
 from urllib.parse import urlparse
 
+import httpx
 from langchain_core.messages import HumanMessage, SystemMessage
 
 from ..core.llm.factory import create_chat_model
@@ -110,12 +111,16 @@ class GatewayLlmClient:
             if urlparse(_test_base_url).hostname not in {"127.0.0.1", "localhost", "::1"}:
                 raise ValueError("Test endpoint must be loopback")
         self.settings = settings
+        self.http_client = httpx.Client()
+        self.http_async_client = httpx.AsyncClient()
         self.model = create_chat_model(
             base_url=_test_base_url or settings.base_url,
             api_key=settings.require_api_key(),
             model=settings.model,
             timeout=settings.timeout_seconds,
             max_tokens=settings.analyze_output_tokens,
+            http_client=self.http_client,
+            http_async_client=self.http_async_client,
         )
         self.last_usage = {}
         self.last_error_info = {}
@@ -227,7 +232,8 @@ class GatewayLlmClient:
         return await self._invoke(context, target)
 
     async def aclose(self):
-        return None
+        await self.http_async_client.aclose()
+        self.http_client.close()
 
 
 class LlmClient(Protocol):
