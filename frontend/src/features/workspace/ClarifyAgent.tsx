@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import clsx from 'clsx'
-import { Check, ChevronDown, CircleHelp, Quote, Save, Send, Sparkles } from 'lucide-react'
+import { Check, CheckCircle2, ChevronDown, CircleHelp, Lightbulb, Plus, Save, Send, Sparkles } from 'lucide-react'
 import { fieldName } from '@/api/mappers'
 import { describeError } from '@/api/client'
 import { useProject } from '@/store/project'
@@ -88,6 +88,7 @@ export function ClarifyAgent({ onSend }: { onSend: (text: string) => void }) {
   return (
     <div className="flex h-full min-h-0 flex-col">
     <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-3 pb-3 lg:px-5">
+      <p className="-mb-1 shrink-0 font-mono text-[0.68rem] uppercase tracking-[0.08em] text-ink-faint">Inside this step</p>
       <ol aria-label="Clarifying steps" className="flex shrink-0 flex-wrap gap-2">
         {[
           { n: 1, label: 'Start', sub: 'Your idea' },
@@ -107,9 +108,8 @@ export function ClarifyAgent({ onSend }: { onSend: (text: string) => void }) {
       </ol>
 
       <section aria-label="Starting idea" className="border border-line bg-surface shrink-0 rounded-2xl p-4">
-        <p className="font-mono text-[0.68rem] uppercase tracking-[0.1em] text-ink-faint">Starting idea</p>
-        <blockquote className="mt-2 flex gap-2.5 text-[0.95rem] italic leading-relaxed text-ink">
-          <Quote aria-hidden size={16} className="mt-1 shrink-0 text-brand" />
+        <p className="flex items-center gap-2 text-sm font-semibold text-ink"><Lightbulb aria-hidden size={16} className="text-brand" />Starting idea<span className="ml-auto font-mono text-[0.68rem] font-normal uppercase tracking-[0.08em] text-ink-faint">Seed input</span></p>
+        <blockquote className="mt-3 rounded-lg bg-sunken px-4 py-3 text-[0.95rem] leading-relaxed text-ink">
           <span>{seed?.text ?? b.project.originalIdea}</span>
         </blockquote>
       </section>
@@ -130,7 +130,7 @@ export function ClarifyAgent({ onSend }: { onSend: (text: string) => void }) {
               <li key={question.id}>
                 <details className="group rounded-xl border border-line bg-sunken">
                   <summary className="flex cursor-pointer list-none items-center gap-2 px-3 py-2.5 text-[0.82rem] text-ink marker:hidden">
-                    <span aria-hidden className="flex size-5 shrink-0 items-center justify-center rounded-full bg-brand-soft text-brand"><Check size={11} strokeWidth={3} /></span>
+                    <span aria-hidden className="flex size-5 shrink-0 items-center justify-center rounded-full text-ok"><CheckCircle2 size={17} /></span>
                     <span className="min-w-0 flex-1 truncate"><span className="text-ink-faint">Question {i + 1}</span> · {short(question.text)}</span>
                     <ChevronDown aria-hidden size={15} className="shrink-0 text-ink-faint transition-transform group-open:rotate-180" />
                   </summary>
@@ -163,16 +163,16 @@ export function ClarifyAgent({ onSend }: { onSend: (text: string) => void }) {
         )}
 
         {open && !thinking && (
-          <article aria-label="Open question" className="mt-3 rounded-2xl border border-brand/30 bg-brand-soft p-4 shadow-[inset_4px_0_0_var(--color-brand)]">
+          <article aria-label="Open question" className="mt-3 rounded-xl border border-line-strong bg-surface p-4 shadow-[inset_4px_0_0_var(--color-brand)]">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <p className="font-mono text-[0.68rem] uppercase tracking-[0.1em] text-brand">Question {answered.length + 1}</p>
               {pending && (
-                <span className="rounded-full border border-warn/30 bg-warn-bg px-2.5 py-0.5 text-[0.68rem] font-medium text-warn">
+                <span className="rounded-md border border-bad/20 bg-bad-bg px-2.5 py-0.5 font-mono text-[0.68rem] font-medium text-bad">
                   {REASON[pending.reason] ?? 'Needs a closer look'} · {fieldName(pending.field)}
                 </span>
               )}
             </div>
-            <p className="mt-2 text-[0.95rem] leading-relaxed text-ink">{open.text}</p>
+            <p className="mt-2 text-base font-medium leading-relaxed text-ink">{open.text}</p>
             {open.explain && (
               <p className="mt-2.5 flex gap-2 rounded-lg bg-sunken px-3 py-2 text-[0.8rem] text-ink-soft">
                 <CircleHelp aria-hidden size={14} className="mt-0.5 shrink-0 text-brand" />{open.explain}
@@ -185,8 +185,8 @@ export function ClarifyAgent({ onSend }: { onSend: (text: string) => void }) {
                   {open.options.map((o) => (
                     <li key={o}>
                       <button type="button" onClick={() => send(o)} disabled={!!pendingTurn}
-                        className="w-full rounded-xl border border-line bg-sunken px-3.5 py-2 text-left text-sm text-ink transition-[border-color,background-color,transform] duration-200 hover:border-brand/30 hover:bg-brand-soft active:scale-[0.99]">
-                        {o}
+                        className="flex w-full items-center gap-2 rounded-md border border-line-strong bg-surface px-3.5 py-2 text-left text-sm text-ink transition-[border-color,background-color,transform] duration-200 hover:border-brand hover:bg-brand-soft active:scale-[0.99]">
+                        <Plus aria-hidden size={14} className="shrink-0 text-ink-faint" />{o}
                       </button>
                     </li>
                   ))}

@@ -134,8 +134,15 @@ export function OutlineModal({ bundle, onClose }: { bundle: ProjectBundle; onClo
             ) : (
               <>
                 <article className={clsx(card, 'p-4')}>
-                  <p className="font-mono text-[0.68rem] uppercase tracking-[0.1em] text-ink-faint">Title and abstract</p>
-                  <h4 className="mt-2 font-sans text-lg font-semibold leading-snug tracking-normal text-ink">{outline.title}</h4>
+                  <p className="flex items-center gap-2.5">
+                    <span aria-hidden className="flex size-6 shrink-0 items-center justify-center rounded-md bg-brand font-mono text-xs font-medium text-white">0</span>
+                    <span className="flex-1 font-sans text-[0.8rem] font-semibold uppercase tracking-[0.04em] text-brand">Title and abstract</span>
+                    {verified > 0 && <span className="rounded-md bg-ok-bg px-2 py-0.5 font-mono text-[0.7rem] text-ok">{verified} quotes verified</span>}
+                  </p>
+                  <div className="mt-3 rounded-lg border border-line bg-canvas px-3 py-2.5">
+                    <p className="font-mono text-[0.65rem] uppercase tracking-[0.08em] text-ink-faint">Proposed title</p>
+                    <h4 className="mt-1 font-sans text-lg font-semibold leading-snug tracking-normal text-ink">{outline.title}</h4>
+                  </div>
                   <p className={clsx('mt-2 rounded-lg border border-dashed border-line-strong p-3 text-sm leading-relaxed', outline.abstract.filled ? 'text-ink' : 'text-ink-faint')}>{outline.abstract.text}</p>
                   {outline.keywords.length > 0 && (
                     <p className="mt-3 flex flex-wrap items-center gap-1.5 text-xs text-ink-soft">
@@ -150,15 +157,15 @@ export function OutlineModal({ bundle, onClose }: { bundle: ProjectBundle; onClo
                   return (
                     <article key={s.id} className={card}>
                       <button type="button" aria-expanded={open} onClick={() => toggle(s.id)} className="flex w-full items-center gap-2.5 px-4 py-3 text-left">
-                        <span aria-hidden className="flex size-6 shrink-0 items-center justify-center rounded-md bg-brand-soft font-mono text-xs font-medium text-brand">{i + 1}</span>
-                        <span className="min-w-0 flex-1 font-sans text-sm font-semibold text-ink">{s.title}</span>
+                        <span aria-hidden className="flex size-6 shrink-0 items-center justify-center rounded-md bg-brand font-mono text-xs font-medium text-white">{i + 1}</span>
+                        <span className="min-w-0 flex-1 font-sans text-[0.8rem] font-semibold uppercase tracking-[0.04em] text-brand">{s.title}</span>
                         {s.target && <span className="hidden font-mono text-[0.7rem] text-ink-faint sm:inline">{s.target}</span>}
                         <ChevronDown aria-hidden size={16} className={clsx('shrink-0 text-ink-faint transition-transform', open && 'rotate-180')} />
                       </button>
                       {open && (
                         <div className="space-y-3 border-t border-line px-4 py-3">
                           {(deep ? s.subs : [{ id: s.id, title: '', text: s.subs.filter((x) => x.filled).map((x) => x.text).join('\n') || s.subs[0].text, filled: s.subs.some((x) => x.filled) }]).map((x) => (
-                            <div key={x.id} className={deep ? 'border-l-2 border-brand/40 pl-3' : ''}>
+                            <div key={x.id} className={deep ? 'border-l-[3px] border-brand pl-3' : ''}>
                               {deep && <h4 className="font-sans text-sm font-semibold tracking-normal text-ink">{x.id} {x.title}</h4>}
                               <p className={clsx('whitespace-pre-line text-sm leading-relaxed', x.filled ? 'text-ink-soft' : 'italic text-ink-faint')}>{x.text}</p>
                             </div>
@@ -179,6 +186,7 @@ export function OutlineModal({ bundle, onClose }: { bundle: ProjectBundle; onClo
           </section>
 
           <aside aria-label="Evidence" className="min-w-0 space-y-4">
+            <h3 className="font-sans text-base font-semibold tracking-normal text-ink">Evidence &amp; sources</h3>
             <section className={clsx(card, 'p-4')}>
               <div className="flex items-center justify-between gap-2">
                 <h3 className="flex items-center gap-2 font-sans text-base font-semibold tracking-normal text-ink"><Quote aria-hidden size={16} className="text-brand" /> Linked papers</h3>
@@ -211,7 +219,7 @@ export function OutlineModal({ bundle, onClose }: { bundle: ProjectBundle; onClo
                 {ready.items.map((it) => (
                   <li key={it.label}>
                     <p className="flex items-center justify-between text-sm text-ink"><span>{it.label}</span><span className="tabular font-medium">{it.percent}%</span></p>
-                    <span aria-hidden className="mt-1 block h-1.5 overflow-hidden rounded-full bg-sunken"><span className="block h-full rounded-full bg-brand" style={{ width: `${it.percent}%` }} /></span>
+                    <span aria-hidden className="mt-1 block h-1.5 overflow-hidden rounded-full bg-sunken"><span className={clsx('block h-full rounded-full', it.percent >= 70 ? 'bg-ok' : 'bg-brand')} style={{ width: `${it.percent}%` }} /></span>
                     <p className="mt-0.5 text-xs text-ink-faint">{it.detail}</p>
                   </li>
                 ))}

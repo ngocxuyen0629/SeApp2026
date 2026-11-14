@@ -86,7 +86,9 @@ export interface Evidence {
   quote: string
   /** Only set when the source gave us a real location. */
   location?: string
-  kind: 'limitation' | 'finding' | 'method' | 'future_work' | 'context'
+  kind: 'limitation' | 'finding' | 'method' | 'future_work' | 'context' | 'supporting' | 'counter'
+  /** Set when the quote comes from a paper outside the project (a literature check), not from one of its papers. */
+  external?: { title: string; provider: string; year?: number; venue?: string; doi?: string; url?: string; abstractOnly: boolean }
   verification: 'verified' | 'unchecked' | 'unverifiable' | 'rejected' | 'needs_review'
 }
 

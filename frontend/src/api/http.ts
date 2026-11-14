@@ -30,6 +30,20 @@ export async function authRequest<T>(path: string, body: object): Promise<T> {
   return json.data
 }
 
+/**
+ * A best-effort GET for things the app can live without (e.g. refreshing the shown name). Unlike `apiRequest` it never
+ * renews the token and never reports an expired session: any failure, including a 401, just resolves to null.
+ */
+export async function softGet<T>(path: string): Promise<T | null> {
+  const token = getToken()
+  if (!token) return null
+  try {
+    const res = await fetch(`${BASE}${path}`, { headers: { Authorization: `Bearer ${token}` } })
+    if (!res.ok) return null
+    return ((await res.json().catch(() => null)) as Envelope<T> | null)?.data ?? null
+  } catch { return null }
+}
+
 let refreshing: Promise<boolean> | null = null
 
 /** Exchanges the refresh token for a new pair. One request at a time; resolves false when the session is over. */

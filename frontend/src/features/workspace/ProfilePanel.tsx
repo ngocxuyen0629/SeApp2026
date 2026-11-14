@@ -100,6 +100,14 @@ export function ProfilePanel({ onAsk }: { onAsk?: (text: string) => void }) {
 
       {error && <p role="alert" className="rounded-lg bg-bad-bg px-3 py-2 text-sm text-bad">{error}</p>}
 
+      <ul aria-label="Profile field status" className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+        {(['confirmed', 'inferred', 'tentative', 'missing'] as const).map((k) => {
+          const n = profile.filter((f) => f.status === k).length
+          const tone = { confirmed: 'border-ok/25 bg-ok-bg text-ok', inferred: 'border-info/20 bg-info-bg text-info', tentative: 'border-warn/25 bg-warn-bg text-warn', missing: 'border-bad/20 bg-bad-bg text-bad' }[k]
+          return <li key={k} className={clsx('flex items-center justify-between gap-2 rounded-lg border px-3 py-2 text-xs font-medium', tone)}><span className="truncate">{`${FIELD_STATUS[k].label}: ${n}`}</span></li>
+        })}
+      </ul>
+
       <ol className="space-y-2" aria-label="Profile details">
         {profile.map((f, i) => {
           const st = FIELD_STATUS[f.status]

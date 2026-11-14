@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
-import { Check, ChevronDown, Loader2 } from 'lucide-react'
+import { Check, ChevronDown, Lock, Loader2 } from 'lucide-react'
+import clsx from 'clsx'
 import { advanceStage, describeError, type ResultsTab } from '@/api/client'
 import { StageStepper } from '@/components/StageStepper'
+import { STAGES } from '@/lib/labels'
 import { stageLabel } from '@/lib/progress'
 import { useProject } from '@/store/project'
 import type { StageId } from '@/types'
@@ -16,6 +18,16 @@ export const STEP_HINT: Record<StageId, string> = {
   validate: 'Check the evidence behind each gap and say whether it holds up.',
   direction: 'Choose the research direction you want to pursue.',
 }
+
+const STAGE_TITLE: Partial<Record<StageId, string>> = {
+  clarify: 'Clarify the problem & set up the profile',
+  literature: 'Find the literature',
+  understand: 'Understand & compare the papers',
+  gaps: 'Discover research gaps',
+  validate: 'Check the evidence behind each gap',
+  direction: 'Choose a research direction',
+}
+const STATUS_WORD = { completed: 'Done', in_progress: 'In progress', needs_review: 'Needs review', not_started: 'Waiting' } as const
 
 /** Where each step is worked on, so a click on a step takes you there. */
 const STEP_TAB: Partial<Record<StageId, ResultsTab>> = {
@@ -74,8 +86,57 @@ export function JourneyBar({ onNavigate }: { onNavigate?: (tab: ResultsTab) => v
     }
   }
 
+  const stageNo = Math.max(1, journey.steps.findIndex((s) => s.id === journey.current) + 1)
+  const allDone = completed === journey.steps.length
+
   return (
-    <section aria-label="Research journey" className="relative z-20 mx-3 mb-2.5 shrink-0 rounded-lg border border-line bg-sunken px-3 py-1 lg:mx-5">
+    <div className="mx-3 mb-3 shrink-0 space-y-2.5 lg:mx-5">
+      <div className="rounded-xl border border-line bg-surface p-4 shadow-[0_1px_2px_rgb(23_26_51/0.04)] lg:p-5">
+        <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
+          <div className="min-w-0 flex-1 basis-80">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <h2 className="font-sans text-xl font-semibold leading-snug tracking-normal text-ink lg:text-2xl">
+                {allDone ? 'Research journey complete' : (current && STAGE_TITLE[current.id]) ?? 'Research journey'}
+              </h2>
+              {!allDone && <span className="rounded-md bg-brand-soft px-2 py-0.5 font-mono text-[0.7rem] text-brand">Stage {stageNo}/{journey.steps.length}</span>}
+            </div>
+            <p className="mt-1.5 max-w-3xl text-sm text-ink-soft">{allDone ? 'Every step is done.' : current ? STAGES.find((x) => x.id === current.id)?.hint : journey.hint}</p>
+          </div>
+          <div className="shrink-0 rounded-lg border border-line bg-brand-soft px-4 py-2 text-right">
+            <p className="text-xs text-ink-soft">Completion</p>
+            <p className="tabular font-display text-3xl leading-none text-brand">{journey.percent}%</p>
+          </div>
+        </div>
+        <ol aria-label="Pipeline steps" className="mt-4 flex gap-2.5 overflow-x-auto border-t border-line pt-4">
+          {journey.steps.map((st, i) => {
+            const done = st.status === 'completed'
+            const active = st.id === journey.current && !done
+            const tab = STEP_TAB[st.id]
+            const body = (
+              <>
+                <span aria-hidden className={clsx('flex size-9 shrink-0 items-center justify-center rounded-lg text-sm font-semibold',
+                  done ? 'bg-ok text-white' : active ? 'bg-brand text-white' : 'bg-sunken text-ink-faint')}>
+                  {done ? <Check size={16} strokeWidth={3} /> : !st.unlocked ? <Lock size={14} /> : i + 1}
+                </span>
+                <span className="min-w-0 text-left">
+                  <span className={clsx('block truncate text-[0.8rem] font-semibold', done ? 'text-ok' : active ? 'text-ink' : 'text-ink-soft')}>Step {i + 1}: {stageLabel(st.id)}</span>
+                  <span className="block truncate text-xs text-ink-faint">{STATUS_WORD[st.status]}</span>
+                </span>
+              </>
+            )
+            const cls = clsx('flex min-w-[11.5rem] flex-1 items-center gap-3 rounded-lg border px-3 py-2.5 text-left transition-colors',
+              active ? 'border-brand bg-brand-soft shadow-[inset_3px_0_0_var(--color-brand)]' : done ? 'border-line bg-surface' : 'border-dashed border-line-strong bg-canvas')
+            return (
+              <li key={st.id} aria-current={active ? 'step' : undefined} className="flex flex-1">
+                {onNavigate && tab ? (
+                  <button type="button" onClick={() => onNavigate(tab)} aria-label={`Open ${stageLabel(st.id)}`} className={clsx(cls, 'w-full hover:border-brand/50')}>{body}</button>
+                ) : <div className={clsx(cls, 'w-full')}>{body}</div>}
+              </li>
+            )
+          })}
+        </ol>
+      </div>
+    <section aria-label="Research journey" className="relative z-20 rounded-lg border border-line bg-surface px-3 py-1">
       <div className="flex flex-wrap items-start gap-x-3 gap-y-1">
         <details ref={progress} className="group min-w-0 flex-1 basis-64">
           <summary className="flex min-h-8 cursor-pointer list-none flex-wrap items-center gap-x-3 gap-y-1 rounded text-xs [&::-webkit-details-marker]:hidden">
@@ -107,5 +168,6 @@ export function JourneyBar({ onNavigate }: { onNavigate?: (tab: ResultsTab) => v
       </div>
       {error && <p role="alert" className="mt-1 pb-1 text-xs text-bad">{error}</p>}
     </section>
+    </div>
   )
 }
