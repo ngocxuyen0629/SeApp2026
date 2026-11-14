@@ -6,7 +6,6 @@ import { ApiError, apiRequest } from '../src/api/http'
 import { describeError } from '../src/api/client'
 import { ClarifyAgent } from '../src/features/workspace/ClarifyAgent'
 import { ChatPanel } from '../src/features/workspace/ChatPanel'
-import { withoutRepeatedOptions } from '../src/features/workspace/AgentText'
 const store = vi.hoisted(() => ({ bundle: null as any, thinking: false }))
 vi.mock('../src/store/project', () => ({ useProject: () => store }))
 afterEach(async () => { if (vi.isFakeTimers()) await vi.runOnlyPendingTimersAsync(); vi.useRealTimers(); vi.unstubAllGlobals(); localStorage.clear() })
@@ -139,7 +138,7 @@ it('keeps SUGGESTIONS display content even if an older reply includes a question
   expect(result.options).toEqual(structured.options)
 })
 
-it.each([false, true])('shows each suggestion once and sends the full choice (clarify complete: %s)', (completed) => {
+it.each([false, true])('keeps the suggestion list and full-text buttons (clarify complete: %s)', (completed) => {
   const options = ['Chỉ tính ý trọn vẹn: thiếu vị trí được 0 điểm.', 'Cho điểm một phần: thiếu vị trí được 0,5 điểm.', 'Chấm riêng ai, làm gì và ở đâu.']
   const displayText = `3 hướng gợi ý từ hồ sơ hiện có (chưa xác nhận):\n${options.map((o, i) => `${i + 1}. ${o}`).join('\n')}\nBạn có thể chọn một hướng, kết hợp hoặc yêu cầu điều chỉnh.`
   const reply = { kind: 'SUGGESTIONS', options, explanation: 'Đây là ví dụ, chưa phải thước đo đã chọn.' }
@@ -151,7 +150,7 @@ it.each([false, true])('shows each suggestion once and sends the full choice (cl
   ] }
   const onSend = vi.fn()
   const { container, rerender } = render(<ChatPanel onSend={onSend} />)
-  for (const option of options) expect(container.textContent?.split(option).length).toBe(2)
+  for (const option of options) expect(container.textContent?.split(option).length).toBe(3)
   const explanationText = screen.getByText('Đây là ví dụ, chưa phải thước đo đã chọn.')
   expect(explanationText).not.toBeVisible()
   const disclosure = screen.getByText('Giải thích thêm')
@@ -159,7 +158,7 @@ it.each([false, true])('shows each suggestion once and sends the full choice (cl
   expect(explanationText).toBeVisible()
   fireEvent.click(disclosure)
   expect(explanationText).not.toBeVisible()
-  expect(container.querySelector('.agent-markdown ol')).toBeNull()
+  expect(container.querySelector('.agent-markdown ol')?.children).toHaveLength(3)
   expect(container.textContent).toContain('Bạn có thể chọn một hướng, kết hợp hoặc yêu cầu điều chỉnh.')
   fireEvent.click(screen.getByRole('button', { name: options[1], exact: true }))
   expect(onSend).toHaveBeenCalledWith(options[1])
@@ -168,11 +167,4 @@ it.each([false, true])('shows each suggestion once and sends the full choice (cl
   for (const option of options) expect(container.textContent?.split(option).length).toBe(2)
   expect(container.querySelector('.agent-markdown ol')?.children).toHaveLength(3)
   expect(screen.queryByRole('button', { name: options[1], exact: true })).toBeNull()
-})
-
-it('keeps prose and nonmatching numbered lists intact', () => {
-  const text = 'Gợi ý cần cân nhắc.\n1. Nhớ đúng một phần\n2. Nhớ đầy đủ\nChưa xác nhận.'
-  expect(withoutRepeatedOptions(text, ['Nhớ đúng', 'Nhớ đầy đủ'])).toBe(text)
-  expect(withoutRepeatedOptions(text, [])).toBe(text)
-  expect(withoutRepeatedOptions(text)).toBe(text)
 })
