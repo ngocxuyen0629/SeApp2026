@@ -105,7 +105,7 @@ export function ProjectProvider({ projectId, children }: { projectId: string; ch
     try {
       const result = await verifyGapApi(projectId, id)
       dispatch({ type: 'message', message: { id: `m6-${Date.now()}`, role: 'agent',
-        text: `Verified “${result.gap.title}” against ${result.paperCount} sources. The saved report is available in Gaps.` } })
+        text: `Đã đối chiếu “${result.gap.title}” với ${result.paperCount} nguồn tài liệu. Báo cáo đã lưu trong mục Gaps.` } })
       await refresh()
     } finally { dispatch({ type: 'thinking', value: false }) }
   }, [projectId, refresh])

@@ -272,20 +272,24 @@ export async function cancelClarification(projectId: string): Promise<void> {
 
 // ---- agent actions --------------------------------------------------------------------------
 
-/** Searches the literature for the project idea and links every new hit to the project. Returns how many were added. */
-async function findPapers(bundle: ProjectBundle): Promise<number> {
+interface SearchOptions { query?: string | null; published_after?: string | null; newest?: boolean; limit?: number }
+
+/** Searches literature and reports the number actually linked, not merely attempted. */
+async function findPapers(bundle: ProjectBundle, options?: SearchOptions): Promise<{ added: number; failed: number }> {
   const id = bundle.project.id
   // The confirmed profile's own search query is better than the raw idea; fall back to the idea when there is none
-  const query = bundle.clarification?.searchQuery?.trim() || bundle.project.originalIdea
-  let res = await apiRequest<SearchDto>('POST', `/projects/${id}/literature-searches`, { query })
+  const query = options?.query?.trim() || bundle.clarification?.searchQuery?.trim() || bundle.project.originalIdea
+  const filters = options ? { fromPublicationDate: options.published_after ?? undefined, newest: options.newest, perPage: options.limit } : {}
+  let res = await apiRequest<SearchDto>('POST', `/projects/${id}/literature-searches`, { query, ...filters })
   // A long boolean query can match nothing on some sources; the plain idea is a safe second try
-  if (res.results.length === 0 && query !== bundle.project.originalIdea) {
-    res = await apiRequest<SearchDto>('POST', `/projects/${id}/literature-searches`, { query: bundle.project.originalIdea })
+  if (res.results.length === 0 && !options?.query && query !== bundle.project.originalIdea) {
+    res = await apiRequest<SearchDto>('POST', `/projects/${id}/literature-searches`, { query: bundle.project.originalIdea, ...filters })
   }
   const known = new Set(bundle.papers.map((p) => p.id))
-  const fresh = res.results.map((r) => r.paper.id).filter((pid) => !known.has(pid))
-  await Promise.allSettled(fresh.map((pid) => apiRequest('POST', `/projects/${id}/papers/${pid}`)))
-  return fresh.length
+  const fresh = [...new Set(res.results.map((r) => r.paper.id))].filter((pid) => !known.has(pid))
+  const linked = await Promise.allSettled(fresh.map((pid) => apiRequest('POST', `/projects/${id}/papers/${pid}`)))
+  const added = linked.filter((r) => r.status === 'fulfilled').length
+  return { added, failed: fresh.length - added }
 }
 
 /** Extracts the matrix fields of every included paper that has not been analysed yet, one at a time. */
@@ -300,29 +304,75 @@ async function analysePapers(bundle: ProjectBundle): Promise<{ done: number; fai
       await apiRequest('POST', `/projects/${bundle.project.id}/papers/${p.id}/analyze`)
       done++
     } catch (e) {
-      failed.push(e instanceof ApiError ? e.message : 'unknown error')
+      failed.push(e instanceof ApiError ? e.message : 'lỗi chưa xác định')
     }
   }
   return { done, failed, skipped: false }
 }
 
 export function describeError(e: unknown): string {
-  if (!(e instanceof ApiError)) return 'Something went wrong. Please try again.'
+  if (!(e instanceof ApiError)) return 'Đã xảy ra lỗi. Vui lòng thử lại.'
   if (e.status === 408) return e.message
-  if (e.status === 503) return `The service is temporarily unavailable: ${e.message}`
-  if (e.status === 504) return `The service took too long to answer: ${e.message}`
-  if (e.status === 502) return `The AI request failed: ${e.message}`
-  if (e.status === 0) return `The connection to the server failed: ${e.message}`
+  if (e.status === 503) return `Dịch vụ tạm thời không khả dụng: ${e.message}`
+  if (e.status === 504) return `Dịch vụ phản hồi quá lâu: ${e.message}`
+  if (e.status === 502) return `Yêu cầu AI chưa thành công: ${e.message}`
+  if (e.status === 0) return `Không kết nối được máy chủ: ${e.message}`
   return e.message
 }
 
 /** The four quick replies the UI offers. They are matched exactly, before any keyword guessing. */
 const COMMAND_INTENT: Record<string, Intent> = {
   'find papers': 'papers', 'compare methods': 'compare', 'show research gaps': 'gaps', 'suggest directions': 'directions',
+  'tìm bài báo': 'papers', 'so sánh bài báo': 'compare', 'tìm khoảng trống nghiên cứu': 'gaps', 'gợi ý hướng nghiên cứu': 'directions',
 }
 const COMMANDS = new Set(Object.keys(COMMAND_INTENT))
 
 export type Intent = 'papers' | 'compare' | 'gaps' | 'directions' | 'help'
+
+type WorkspacePlan =
+  | ({ action: 'search_papers' } & SearchOptions)
+  | { action: 'compare_papers'; paper_ids: string[] | null }
+  | { action: 'find_gaps' | 'show_directions' }
+  | { action: 'respond'; message: string }
+
+async function searchReply(bundle: ProjectBundle, options?: SearchOptions): Promise<AgentReply> {
+  const { added, failed } = await findPapers(bundle, options)
+  const scope = options?.published_after ? ` từ ngày ${options.published_after}` : ''
+  const note = failed ? ` Chưa thêm được ${failed} bài báo; hãy tải lại dự án để kiểm tra trước khi thử lại.` : ''
+  const text = added > 0
+    ? `Tìm thấy và đã thêm ${added} bài báo mới${scope} cho “${options?.query || bundle.project.originalIdea}”. Bạn có thể chọn hoặc loại bài báo để chuẩn bị so sánh.${note}`
+    : failed > 0 ? `Tìm thấy ${failed} bài báo mới nhưng chưa thêm được vào dự án.${note}`
+      : `Đã tìm lại nhưng không tìm thấy bài báo mới${scope} cho ý tưởng này.`
+  return { message: { id: `a${Date.now()}`, role: 'agent', text }, tab: 'papers', reload: added > 0 }
+}
+
+async function runWorkspaceTool(bundle: ProjectBundle, text: string): Promise<AgentReply> {
+  const plan = await apiRequest<WorkspacePlan>('POST', `/projects/${bundle.project.id}/chat/plan`, { text })
+  switch (plan.action) {
+    case 'search_papers': return searchReply(bundle, plan)
+    case 'compare_papers': {
+      if (plan.paper_ids !== null) {
+        const ids = new Set(plan.paper_ids)
+        if (!ids.size || ids.size !== plan.paper_ids.length || [...ids].some((id) => !bundle.papers.some((p) => p.id === id))) {
+          throw new ApiError('Danh sách bài báo đã thay đổi. Hãy tải lại dự án trước khi so sánh.', 409)
+        }
+        const changes = bundle.papers.filter((p) => (p.selection === 'selected') !== ids.has(p.id))
+        const updates = await Promise.allSettled(changes.map((p) => patchPaper(bundle.project.id, p.id, { selection: ids.has(p.id) ? 'selected' : 'candidate' })))
+        if (updates.some((r) => r.status === 'rejected')) {
+          throw new ApiError('Chưa cập nhật được đầy đủ lựa chọn bài báo. Hãy tải lại dự án để kiểm tra trước khi thử lại.', 502)
+        }
+        bundle = { ...bundle, papers: bundle.papers.map((p) => ids.has(p.id) ? { ...p, selection: 'selected' } : p.selection === 'selected' ? { ...p, selection: 'candidate' } : p) }
+      }
+      const result = await askAgent(bundle, 'Compare methods')
+      return plan.paper_ids === null ? result : { ...result, reload: true }
+    }
+    case 'find_gaps': return askAgent(bundle, 'Show research gaps')
+    case 'show_directions': return askAgent(bundle, 'Suggest directions')
+    case 'respond': return { message: { id: `a${Date.now()}`, role: 'agent', text: plan.message,
+      options: ['Tìm bài báo', 'So sánh bài báo', 'Tìm khoảng trống nghiên cứu', 'Gợi ý hướng nghiên cứu'] } }
+    default: throw new ApiError('Chưa xác định được thao tác an toàn. Vui lòng nói rõ yêu cầu.', 502)
+  }
+}
 
 /**
  * Keywords are whole words: "research" must not count as "search", or "Show research gaps" would start a
@@ -357,12 +407,12 @@ export async function askAgent(bundle: ProjectBundle, text: string, requestedGap
     const asksToCheckGap = mentionsGap && /\b((?:re)?check(?:ing)?|validat(?:e|ing))\b/.test(plain)
     const namesVerification = (intent === 'gaps' || intent === 'help') && /\bverification\b/.test(plain)
     if (asksForCounterEvidence || asksToCheckGap || namesVerification || (asksToVerify && (mentionsGap || intent === 'help'))) {
-      return reply('Open the gap in Gaps and use Verify this gap when you want to run a check.', 'gaps')
+      return reply('Hãy mở khoảng trống trong mục Gaps và chọn “Verify this gap” để kiểm chứng.', 'gaps')
     }
   }
 
   if (demoEnabled()) {
-    if (requestedGapId) return reply('Sample mode: open a real project to verify a gap.', 'gaps')
+    if (requestedGapId) return reply('Dữ liệu mẫu: hãy mở một dự án thật để kiểm chứng khoảng trống.', 'gaps')
     const r = await demo.askAgent(bundle, COMMANDS.has(t) || !clarifying ? intent : 'help', clarifying && !COMMANDS.has(t))
     return { message: r.message, tab: r.tab as ResultsTab | undefined, reload: r.reload }
   }
@@ -375,31 +425,33 @@ export async function askAgent(bundle: ProjectBundle, text: string, requestedGap
     }
   }
 
+  if (!clarifying && !COMMANDS.has(t) && !requestedGapId) {
+    try {
+      return await runWorkspaceTool(bundle, text)
+    } catch (error) {
+      return reply(describeError(error), undefined, undefined, true)
+    }
+  }
+
   if (intent === 'papers') {
     try {
-      const added = await findPapers(bundle)
-      return reply(
-        added > 0
-          ? `I found ${added} new papers for “${bundle.project.originalIdea}”. Include or exclude any of them and I will keep that in mind.`
-          : 'I searched again but found nothing new for this idea.',
-        'papers', undefined, added > 0,
-      )
+      return await searchReply(bundle)
     } catch {
-      return reply('The literature search failed. Please try again in a moment.')
+      return reply('Tìm tài liệu chưa thành công. Vui lòng thử lại sau ít phút.')
     }
   }
   if (intent === 'compare') {
     const r = await analysePapers(bundle)
     if (r.skipped) {
       return bundle.analyses.length
-        ? reply('I compared the analysed papers side by side. Empty cells mean the paper did not report it.', 'matrix')
-        : reply('Include the papers you want compared first, then ask me again.', 'papers', ['Find papers'])
+        ? reply('Các bài báo đã phân tích được đặt cạnh nhau trong bảng so sánh. Ô trống nghĩa là bài báo không báo cáo thông tin đó.', 'matrix')
+        : reply('Hãy chọn các bài báo bạn muốn so sánh trước, rồi yêu cầu lại.', 'papers', ['Tìm bài báo'])
     }
-    const note = r.failed.length ? ` ${r.failed.length} could not be analysed (${r.failed[0]}).` : ''
+    const note = r.failed.length ? ` Chưa phân tích được ${r.failed.length} bài báo (${r.failed[0]}).` : ''
     return reply(
       r.done > 0
-        ? `I analysed ${r.done} paper${r.done > 1 ? 's' : ''}. Empty cells mean the paper did not report it.${note}`
-        : `I could not analyse the papers.${note}`,
+        ? `Đã phân tích ${r.done} bài báo. Ô trống nghĩa là bài báo không báo cáo thông tin đó.${note}`
+        : `Chưa phân tích được các bài báo.${note}`,
       r.done > 0 ? 'matrix' : undefined, undefined, r.done > 0,
     )
   }
@@ -407,29 +459,30 @@ export async function askAgent(bundle: ProjectBundle, text: string, requestedGap
     try {
       const gaps = await apiRequest<Pick<GapDto, 'id'>[]>('GET', `/projects/${bundle.project.id}/gaps`)
       if (!gaps.some((g) => g.id === requestedGapId)) {
-        return reply('This gap is no longer available. Reload the project and choose another gap.', 'gaps', undefined, true)
+        return reply('Khoảng trống này không còn khả dụng. Hãy tải lại dự án và chọn khoảng trống khác.', 'gaps', undefined, true)
       }
       const res = await verifyGap(bundle.project.id, requestedGapId)
       const extra = res.directions.length
-        ? ` I also drafted ${res.directions.length} research direction${res.directions.length === 1 ? '' : 's'} — say "directions" to see them.`
-        : ' No research direction was proposed for this verdict.'
+        ? ` Có ${res.directions.length} hướng nghiên cứu được đề xuất — nhập “Gợi ý hướng nghiên cứu” để xem.`
+        : ' Chưa có hướng nghiên cứu được đề xuất từ kết quả này.'
+      const status = { candidate: 'chưa kiểm chứng', needs_verification: 'cần kiểm chứng thêm', evidence_supported: 'được bằng chứng ủng hộ', refuted: 'không được bằng chứng ủng hộ' }[res.gap.status]
       return reply(
-        `I checked “${res.gap.title}” against ${res.paperCount} papers: ${res.gap.status.replace(/_/g, ' ').toLowerCase()}.${extra}`,
+        `Đã đối chiếu “${res.gap.title}” với ${res.paperCount} bài báo: ${status}.${extra}`,
         'gaps', undefined, true)
     } catch {
-      return reply('Gap verification failed (AI service or literature source). Please try again in a moment.')
+      return reply('Kiểm chứng khoảng trống chưa thành công do dịch vụ AI hoặc nguồn tài liệu. Vui lòng thử lại sau ít phút.')
     }
   }
   if (intent === 'gaps') {
     if (bundle.analyses.length === 0) {
-      return reply('I need analysed papers before I can look for gaps. Want me to compare the included papers first?', undefined, ['Compare methods'])
+      return reply('Cần có bài báo đã phân tích trước khi tìm khoảng trống nghiên cứu. Bạn muốn so sánh các bài báo đã chọn trước không?', undefined, ['So sánh bài báo'])
     }
     try {
       const gaps = await apiRequest<unknown[]>('POST', `/projects/${bundle.project.id}/gaps/generate`, {})
       return reply(
         gaps.length > 0
-          ? `I found ${gaps.length} candidate gap${gaps.length > 1 ? 's' : ''}. They are candidates, not confirmed gaps: check the quotes behind each one.`
-          : 'I did not find a gap I can support with the papers analysed so far. More or different papers may help.',
+          ? `Tìm thấy ${gaps.length} khoảng trống nghiên cứu tiềm năng. Đây mới là đề xuất, chưa được xác nhận: hãy kiểm tra trích dẫn làm căn cứ cho từng khoảng trống.`
+          : 'Chưa tìm thấy khoảng trống có đủ căn cứ từ các bài báo đã phân tích. Bạn có thể bổ sung tài liệu hoặc chọn bài báo khác.',
         'gaps', undefined, true,
       )
     } catch (e) {
@@ -437,14 +490,14 @@ export async function askAgent(bundle: ProjectBundle, text: string, requestedGap
     }
   }
   if (intent === 'directions') {
-    if (bundle.directions.length > 0) return reply('Here are the research directions from your gaps.', 'directions')
+    if (bundle.directions.length > 0) return reply('Đây là các hướng nghiên cứu từ những khoảng trống của bạn.', 'directions')
     return bundle.gaps.length
-      ? reply('No directions were proposed for these gaps.')
-      : reply('Directions come from research gaps. Want me to look for gaps first?', undefined, ['Show research gaps'])
+      ? reply('Chưa có hướng nghiên cứu được đề xuất cho các khoảng trống này.')
+      : reply('Hướng nghiên cứu được đề xuất từ khoảng trống nghiên cứu. Bạn muốn tìm khoảng trống trước không?', undefined, ['Tìm khoảng trống nghiên cứu'])
   }
   return reply(
-    'I can find papers, compare them, look for research gaps, or propose directions. What would you like?',
-    undefined, ['Find papers', 'Compare methods', 'Show research gaps', 'Suggest directions'],
+    'Tôi có thể tìm bài báo, so sánh, tìm khoảng trống hoặc gợi ý hướng nghiên cứu. Bạn muốn làm gì tiếp?',
+    undefined, ['Tìm bài báo', 'So sánh bài báo', 'Tìm khoảng trống nghiên cứu', 'Gợi ý hướng nghiên cứu'],
   )
 }
 

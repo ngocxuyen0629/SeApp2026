@@ -47,3 +47,13 @@ def test_router_owns_pools_for_the_app_lifespan(monkeypatch, tmp_path):
         assert client.get("/health/clarification").status_code == 200
     assert pool.is_closed
     assert runtime.http_async_client is None
+
+
+def test_workspace_planning_requires_internal_auth_and_never_uses_offline_model(monkeypatch, tmp_path):
+    with _client(monkeypatch, tmp_path) as client:
+        url = f"/api/v1/clarification/projects/{uuid4()}/sessions/plan"
+        body = {"message": "Chọn 10 bài rồi so sánh", "original_idea": "AI tutoring", "papers": []}
+        assert client.post(url, json=body).status_code == 401
+        response = client.post(url, json=body, headers={"X-Service-Key": "test-key"})
+        assert response.status_code == 503
+        assert response.json()["errorCode"] == "LLM_NOT_CONFIGURED"
