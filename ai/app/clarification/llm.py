@@ -106,13 +106,16 @@ def validate_composition(
 
 
 class GatewayLlmClient:
-    def __init__(self, settings, *, _test_base_url=None):
+    def __init__(self, settings, *, http_client=None, http_async_client=None,
+                 event_loop=None, _test_base_url=None):
         if _test_base_url:
             if urlparse(_test_base_url).hostname not in {"127.0.0.1", "localhost", "::1"}:
                 raise ValueError("Test endpoint must be loopback")
         self.settings = settings
-        self.http_client = httpx.Client()
-        self.http_async_client = httpx.AsyncClient()
+        self.owns_http_clients = http_client is None and http_async_client is None
+        self.http_client = http_client if http_client is not None else httpx.Client()
+        self.http_async_client = http_async_client if http_async_client is not None else httpx.AsyncClient()
+        self.event_loop = event_loop
         self.model = create_chat_model(
             base_url=_test_base_url or settings.base_url,
             api_key=settings.require_api_key(),
@@ -167,9 +170,16 @@ class GatewayLlmClient:
             )
             with tracing_context(enabled=False):
                 async with asyncio.timeout(self.settings.timeout_seconds):
-                    raw = await runnable.ainvoke(
+                    invocation = runnable.ainvoke(
                         [SystemMessage(context.system_prompt), HumanMessage(payload)],
                     )
+                    # Request loops are short-lived; pooled sockets stay on the app's loop.
+                    if self.event_loop is not None and self.event_loop is not asyncio.get_running_loop():
+                        raw = await asyncio.wrap_future(
+                            asyncio.run_coroutine_threadsafe(invocation, self.event_loop)
+                        )
+                    else:
+                        raw = await invocation
         except asyncio.CancelledError:
             raise
         except TimeoutError:
@@ -232,8 +242,9 @@ class GatewayLlmClient:
         return await self._invoke(context, target)
 
     async def aclose(self):
-        await self.http_async_client.aclose()
-        self.http_client.close()
+        if self.owns_http_clients:
+            await self.http_async_client.aclose()
+            self.http_client.close()
 
 
 class LlmClient(Protocol):

@@ -34,3 +34,16 @@ def test_clarification_is_mounted_in_the_ai_app(monkeypatch, tmp_path):
     )
     assert created.status_code == 201
     assert created.json()["offline"] is True
+
+
+def test_router_owns_pools_for_the_app_lifespan(monkeypatch, tmp_path):
+    monkeypatch.setenv("CLARIFICATION_OFFLINE", "true")
+    monkeypatch.setenv("CLARIFICATION_DATA_DIR", str(tmp_path))
+    app = FastAPI()
+    runtime = mount(app, env_file=None)
+    with TestClient(app) as client:
+        pool = runtime.http_async_client
+        assert pool is not None and not pool.is_closed
+        assert client.get("/health/clarification").status_code == 200
+    assert pool.is_closed
+    assert runtime.http_async_client is None

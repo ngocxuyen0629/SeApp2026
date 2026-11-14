@@ -43,6 +43,7 @@ def create_router(runtime: ApiRuntime) -> APIRouter:
     router = APIRouter(
         prefix="/api/v1/clarification/projects/{project_id}/sessions",
         tags=["clarification"],
+        lifespan=runtime.lifespan,
         dependencies=[Depends(authorize)],
         responses={
             status: {"model": ErrorView} for status in (400, 401, 404, 409, 422, 502, 503, 504)
