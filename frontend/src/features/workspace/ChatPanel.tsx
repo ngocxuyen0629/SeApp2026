@@ -3,7 +3,7 @@ import clsx from 'clsx'
 import { Send, Sparkles } from 'lucide-react'
 import { useProject } from '@/store/project'
 import { ClarifyAgent, isClarifying } from './ClarifyAgent'
-import { AgentExplanation, AgentText, withoutRepeatedOptions } from './AgentText'
+import { AgentExplanation, AgentText } from './AgentText'
 
 function Avatar() {
   return (
@@ -47,7 +47,7 @@ function Conversation({ onSend }: { onSend: (text: string) => void }) {
           <div key={m.id} className={clsx('agent-turn flex', m.role === 'user' && 'justify-end')}>
             {m.role === 'agent' && <Avatar />}
             <div className={m.role === 'user' ? 'bg-brand max-w-[85%] whitespace-pre-wrap rounded-2xl rounded-br-md px-4 py-2.5 text-sm font-medium leading-relaxed text-white' : 'min-w-0 flex-1 py-1 text-base text-ink'}>
-              {m.role === 'agent' ? <AgentText text={withoutRepeatedOptions(m.text, m === last ? options : undefined)} /> : m.text}
+              {m.role === 'agent' ? <AgentText text={m.text} /> : m.text}
               {m.explain && <AgentExplanation text={m.explain} />}
             </div>
           </div>

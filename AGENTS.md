@@ -35,7 +35,7 @@ Browser component → project store / API client → Spring controller/service �
 
 - Display problems: inspect `AgentText.tsx`, `ClarifyAgent.tsx`, `ChatPanel.tsx` and `api/mappers.ts` first.
 - Preserve both live response mapping and saved-message/reload behavior when changing chat rendering.
-- Keep all quick-reply button text and send the complete selected value. Remove a repeated numbered list only when it exactly matches the options and those buttons are visible. Historical messages retain the original content.
+- Keep all quick-reply button text and send the complete selected value. Render the original agent text, including numbered suggestions even when full-text buttons repeat them. Historical messages retain the original content.
 - Supplemental `explain` content is collapsed under **Giải thích thêm**, with click/keyboard open and close. Questions and choices remain visible. New questions start collapsed.
 - Reuse the Markdown/math renderer for agent text. Keep raw HTML disabled and existing URL/KaTeX protections. Presentation changes must not silently rewrite stored messages or alter AI prompts/contracts.
 - Check frontend and backend timeout budgets together. A request timeout does not prove the server cancelled work; do not blindly retry mutations. Keep transient refresh failures distinct from definite authentication rejection.

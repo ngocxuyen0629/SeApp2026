@@ -19,13 +19,6 @@ export function AgentExplanation({ text }: { text: string }) {
   )
 }
 
-/** Only remove an exact copy of the numbered options while their full-text buttons are visible. */
-export function withoutRepeatedOptions(text: string, options?: string[]): string {
-  if (!options?.length) return text
-  const list = options.map((option, index) => `${index + 1}. ${option}`).join('\n')
-  return `\n${text}\n`.replace(`\n${list}\n`, '\n').trim()
-}
-
 /** Model output is untrusted: render Markdown, never raw HTML or remote images. */
 export const AgentText = memo(function AgentText({ text }: { text: string }) {
   return (

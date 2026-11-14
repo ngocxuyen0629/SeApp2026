@@ -5,7 +5,7 @@ import { fieldName } from '@/api/mappers'
 import { describeError } from '@/api/client'
 import { useProject } from '@/store/project'
 import type { ChatMessage, ProjectBundle } from '@/types'
-import { AgentExplanation, AgentText, withoutRepeatedOptions } from './AgentText'
+import { AgentExplanation, AgentText } from './AgentText'
 
 /** The clarifying step is open until the user has confirmed the problem profile. */
 export function isClarifying(bundle: ProjectBundle): boolean {
@@ -174,7 +174,7 @@ export function ClarifyAgent({ onSend }: { onSend: (text: string) => void }) {
                 </span>
               )}
             </div>
-            <div className="mt-2 text-[0.95rem] leading-relaxed text-ink"><AgentText text={withoutRepeatedOptions(open.text, open.options)} /></div>
+            <div className="mt-2 text-[0.95rem] leading-relaxed text-ink"><AgentText text={open.text} /></div>
             {open.explain && <AgentExplanation key={open.id} text={open.explain} />}
             {open.options && open.options.length > 0 && (
               <div className="mt-3">
