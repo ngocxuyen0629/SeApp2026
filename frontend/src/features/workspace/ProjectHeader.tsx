@@ -5,6 +5,7 @@ import { Check, Ellipsis, FileText, Pencil, ShieldCheck, Trash2, X } from 'lucid
 import { deleteProject, describeError, renameProject } from '@/api/client'
 import type { WorkspaceContext } from '@/components/layout/Workspace'
 import { useProject } from '@/store/project'
+import { stageLabel } from '@/lib/progress'
 import { OutlineModal } from './OutlineModal'
 
 /**
@@ -31,6 +32,7 @@ export function ProjectHeader() {
   }, [])
   if (!bundle) return null
   const { id, title } = bundle.project
+  const stageNow = bundle.journey ? (bundle.journey.percent >= 100 ? 'Complete' : `In progress: ${stageLabel(bundle.journey.current)}`) : null
 
   const save = async () => {
     if (busy) return
@@ -63,6 +65,8 @@ export function ProjectHeader() {
     <>
       <h1 className="sr-only">{title}</h1>
       {target && createPortal(
+      <div className="flex items-center gap-1.5">
+      {stageNow && <span className="hidden items-center gap-1.5 whitespace-nowrap rounded-md border border-warn/25 bg-warn-bg px-2.5 py-1 text-xs font-medium text-warn md:inline-flex"><span aria-hidden className="size-1.5 rounded-full bg-warn" />{stageNow}</span>}
       <details ref={menu} className="relative" onToggle={(e) => { if (!e.currentTarget.open) { setEditing(false); setError(null) } }}
         onKeyDown={(e) => { if (e.key === 'Escape') { e.preventDefault(); e.currentTarget.open = false; e.currentTarget.querySelector('summary')?.focus() } }}>
         <summary aria-label="Project actions" title="Project actions" className="flex size-9 cursor-pointer list-none items-center justify-center rounded-full text-ink hover:bg-sunken hover:text-brand [&::-webkit-details-marker]:hidden">
@@ -99,7 +103,7 @@ export function ProjectHeader() {
         </>}
         {error && <p role="alert" className="px-2 pb-1 pt-2 text-xs text-bad">{error}</p>}
         </div>
-      </details>, target)}
+      </details></div>, target)}
       {outline && <OutlineModal bundle={bundle} onClose={() => setOutline(false)} />}
     </>
   )

@@ -275,6 +275,7 @@ export function toClarification(view: ClarificationView | null): Clarification |
   const k = view.profile?.profileData?.search_keywords
   return {
     pending: view.pendingQuestion ? { field: view.pendingQuestion.field, reason: view.pendingQuestion.reason } : null,
+    pendingTurn: view.pendingTurn ?? null,
     searchQuery: view.initialSearchQuery ?? null,
     keywords: { core: terms(k?.core_terms), synonyms: terms(k?.synonyms), optional: terms(k?.optional_terms) },
   }

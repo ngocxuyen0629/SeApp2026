@@ -11,8 +11,8 @@ const client = vi.hoisted(() => ({
 }))
 vi.mock('../src/api/client', () => client)
 
-const store = vi.hoisted(() => ({ bundle: null as unknown, thinking: false, refresh: vi.fn() }))
-vi.mock('../src/store/project', () => ({ useProject: () => ({ status: 'ready', bundle: store.bundle, thinking: store.thinking, refresh: store.refresh }) }))
+const store = vi.hoisted(() => ({ bundle: null as unknown, thinking: false, refresh: vi.fn(), retryClarification: vi.fn(), cancelClarification: vi.fn() }))
+vi.mock('../src/store/project', () => ({ useProject: () => ({ status: 'ready', bundle: store.bundle, thinking: store.thinking, ...store }) }))
 
 import { toClarification } from '../src/api/mappers'
 import { ChatPanel } from '../src/features/workspace/ChatPanel'
@@ -65,6 +65,7 @@ describe('toClarification', () => {
     expect(toClarification(view)).toEqual({
       pending: { field: 'research_problem', reason: 'MISSING' }, searchQuery: '"AI tutoring" AND retention',
       keywords: { core: ['AI tutoring', 'retention'], synonyms: ['learning gains'], optional: [] },
+      pendingTurn: null,
     })
   })
 
@@ -129,6 +130,20 @@ describe('ClarifyAgent', () => {
     expect(screen.getByRole('button', { name: /Send answer/ })).toBeDisabled()
     expect(screen.getByRole('status', { name: 'The AI is thinking' })).toBeInTheDocument()
     expect(screen.queryByRole('article', { name: 'Open question' })).toBeNull()
+  })
+
+  it('blocks new answers and lets the user retry or cancel a pending turn', async () => {
+    set(bundle({ messages: convo, clarification: {
+      pending: null, searchQuery: null, keywords: { core: [], synonyms: [], optional: [] },
+      pendingTurn: { clientTurnId: 'turn-1', phase: 'ANALYZE' },
+    } }))
+    render(<ClarifyAgent onSend={vi.fn()} />)
+
+    expect(screen.getByLabelText('Your answer')).toBeDisabled()
+    await userEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    expect(store.retryClarification).toHaveBeenCalledWith('turn-1')
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel turn' }))
+    expect(store.cancelClarification).toHaveBeenCalled()
   })
 
   it('disables sending and saving for an empty answer', () => {

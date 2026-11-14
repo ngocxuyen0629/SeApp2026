@@ -90,6 +90,7 @@ const ALL_KEYS: MatrixFieldKey[] = [
 ]
 const EVIDENCE_KIND: Record<string, Evidence['kind']> = {
   AUTHOR_LIMITATION: 'limitation', RESEARCH_FINDING: 'finding', METHODOLOGY: 'method', DATASET: 'method', FUTURE_WORK: 'future_work',
+  SUPPORTING_EVIDENCE: 'supporting', CONTRADICTING_EVIDENCE: 'counter',
 }
 const VERIFICATION: Record<string, Evidence['verification']> = {
   VERIFIED: 'verified', UNVERIFIED: 'unchecked', REJECTED: 'rejected', NEEDS_REVIEW: 'needs_review',
@@ -237,14 +238,36 @@ export async function selectDirection(projectId: string, directionId: string, se
 
 /** Sends one user message to the clarifying agent, opening the project's session first when it does not exist. */
 async function clarify(projectId: string, text: string): Promise<ClarificationView> {
-  const turn = () => apiRequest<ClarificationView>('POST', `/projects/${projectId}/clarification/turns`, { text })
-  try {
-    return await turn()
-  } catch (e) {
-    if (!(e instanceof ApiError) || e.status !== 404) throw e
-    await apiRequest('POST', `/projects/${projectId}/clarification/session`)
-    return turn()
+  const base = `/projects/${projectId}/clarification`
+  const clientTurnId = globalThis.crypto?.randomUUID?.()
+  const turn = () => apiRequest<ClarificationView>('POST', `${base}/turns`, { text, clientTurnId })
+  const submit = async () => {
+    try {
+      return await turn()
+    } catch (error) {
+      if (!(error instanceof ApiError) || error.status !== 404) throw error
+      await apiRequest('POST', `${base}/session`)
+      return turn()
+    }
   }
+  try {
+    return await submit()
+  } catch (error) {
+    if (!clientTurnId || !(error instanceof ApiError) ||
+      (error.status !== 0 && !/\b(?:LLM_TIMEOUT|UPSTREAM_UNAVAILABLE):/.test(error.message))) throw error
+
+    const session = await retryBusy(() => apiRequest<ClarificationView>('GET', `${base}/session`)).catch(() => null)
+    if (session?.pendingTurn?.clientTurnId !== clientTurnId) throw error
+    return retryClarification(projectId, clientTurnId, session.revision)
+  }
+}
+
+export function retryClarification(projectId: string, clientTurnId: string, expectedRevision?: number): Promise<ClarificationView> {
+  return apiRequest('POST', `/projects/${projectId}/clarification/retry`, { clientTurnId, expectedRevision })
+}
+
+export async function cancelClarification(projectId: string): Promise<void> {
+  await apiRequest('POST', `/projects/${projectId}/clarification/actions`, { action: 'cancel' })
 }
 
 // ---- agent actions --------------------------------------------------------------------------
@@ -252,7 +275,13 @@ async function clarify(projectId: string, text: string): Promise<ClarificationVi
 /** Searches the literature for the project idea and links every new hit to the project. Returns how many were added. */
 async function findPapers(bundle: ProjectBundle): Promise<number> {
   const id = bundle.project.id
-  const res = await apiRequest<SearchDto>('POST', `/projects/${id}/literature-searches`, { query: bundle.project.originalIdea })
+  // The confirmed profile's own search query is better than the raw idea; fall back to the idea when there is none
+  const query = bundle.clarification?.searchQuery?.trim() || bundle.project.originalIdea
+  let res = await apiRequest<SearchDto>('POST', `/projects/${id}/literature-searches`, { query })
+  // A long boolean query can match nothing on some sources; the plain idea is a safe second try
+  if (res.results.length === 0 && query !== bundle.project.originalIdea) {
+    res = await apiRequest<SearchDto>('POST', `/projects/${id}/literature-searches`, { query: bundle.project.originalIdea })
+  }
   const known = new Set(bundle.papers.map((p) => p.id))
   const fresh = res.results.map((r) => r.paper.id).filter((pid) => !known.has(pid))
   await Promise.allSettled(fresh.map((pid) => apiRequest('POST', `/projects/${id}/papers/${pid}`)))
@@ -342,7 +371,7 @@ export async function askAgent(bundle: ProjectBundle, text: string, requestedGap
       const view = await clarify(bundle.project.id, text)
       return { message: replyFromView(view, `a${Date.now()}`), reload: true }
     } catch (e) {
-      return reply(describeError(e))
+      return reply(describeError(e), undefined, undefined, true)
     }
   }
 
@@ -530,6 +559,112 @@ function mapReport(r: VerificationReportDto): { gap: Gap; directions: Direction[
 }
 
 /** Reads the gaps recorded for the project (read-only; richer views belong to M5). */
+/** Adds a paper the search did not find (typed in by the user). */
+interface EvidenceStatsDto { totalCount: number }
+interface EvidenceSummaryDto {
+  id: string; paperId: string | null; evidenceText: string; sourceLocation: Record<string, unknown> | null
+  evidenceType: string; verificationStatus: string
+}
+const str = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : undefined)
+const evidenceCache = new Map<string, { total: number; known: string; extras: Evidence[] }>()
+
+/** One server quote in the app's shape. A quote about an outside paper (a literature check) carries its source in `sourceLocation`. */
+function toExtraEvidence(e: EvidenceSummaryDto): Evidence {
+  const loc = e.sourceLocation ?? {}
+  const kind = EVIDENCE_KIND[e.evidenceType] ?? 'context'
+  const verification = VERIFICATION[e.verificationStatus] ?? 'unverifiable'
+  if (e.paperId) return { id: e.id, paperId: e.paperId, quote: e.evidenceText, location: str(loc.location), kind, verification }
+  const abstractOnly = loc.abstractOnly === true
+  const provider = str(loc.provider) ?? 'External source'
+  return {
+    id: e.id, paperId: '', kind, verification,
+    quote: str(loc.quote) ?? e.evidenceText,
+    location: `${provider} · ${abstractOnly ? 'abstract only' : 'quote from the source'}`,
+    external: {
+      title: str(loc.title) ?? 'Untitled source', provider, year: typeof loc.year === 'number' ? loc.year : undefined,
+      venue: str(loc.venue), doi: str(loc.doi), url: str(loc.url), abstractOnly,
+    },
+  }
+}
+
+/**
+ * Quotes the server holds that the loaded analyses did not bring with them: mostly the sources found by a gap's
+ * literature check. One small call (the count) per visit; the list is fetched only when something changed.
+ */
+export async function loadMissingEvidence(projectId: string, known: string[]): Promise<Evidence[]> {
+  if (demoEnabled()) return []
+  const stats = await apiRequest<EvidenceStatsDto>('GET', `/projects/${projectId}/evidence/stats`)
+  if (!stats || stats.totalCount <= known.length) return []
+  const key = known.join(',')
+  const hit = evidenceCache.get(projectId)
+  if (hit && hit.total === stats.totalCount && hit.known === key) return hit.extras
+  const have = new Set(known)
+  const extras: Evidence[] = []
+  for (let page = 0; page < 10; page++) {
+    const res = await apiRequest<{ content: EvidenceSummaryDto[]; last?: boolean }>('GET', `/projects/${projectId}/evidence?size=100&page=${page}`)
+    for (const e of res?.content ?? []) if (!have.has(e.id)) extras.push(toExtraEvidence(e))
+    if (res?.last !== false) break
+  }
+  evidenceCache.set(projectId, { total: stats.totalCount, known: key, extras })
+  return extras
+}
+
+export interface ManualPaper { title: string; doi?: string; year?: number; venue?: string; url?: string; authors?: string[]; abstract?: string }
+export async function addPaperManually(projectId: string, p: ManualPaper): Promise<void> {
+  if (demoEnabled()) throw new Error('Adding a paper by hand is not available in sample mode.')
+  await apiRequest('POST', `/projects/${projectId}/papers`, {
+    title: p.title.trim(), doi: p.doi?.trim() || null, abstractText: p.abstract?.trim() || null, publicationYear: p.year ?? null,
+    publicationVenue: p.venue?.trim() || null, sourceUrl: p.url?.trim() || null, sourceProvider: 'MANUAL', authors: p.authors ?? [],
+  })
+}
+
+export interface PastSearch { id: string; provider: string; query: string; status: string; resultCount: number; createdAt: string; error: string | null }
+interface PastSearchDto { id: string; provider: string; query: string; status: string; resultCount: number; errorMessage: string | null; createdAt: string }
+/** The literature searches run for this project, newest first. */
+export async function listSearches(projectId: string): Promise<PastSearch[]> {
+  if (demoEnabled()) return []
+  const rows = await apiRequest<PastSearchDto[]>('GET', `/projects/${projectId}/literature-searches`)
+  return (rows ?? []).map((r) => ({ id: r.id, provider: r.provider, query: r.query, status: r.status, resultCount: r.resultCount, createdAt: r.createdAt, error: r.errorMessage }))
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+}
+/** Links the papers of an earlier search that are not in the project yet. Returns how many were added. */
+export async function addSearchResults(projectId: string, searchId: string, known: string[]): Promise<number> {
+  if (demoEnabled()) return 0
+  const res = await apiRequest<SearchDto>('GET', `/literature-searches/${searchId}`)
+  const have = new Set(known)
+  const fresh = (res?.results ?? []).map((r) => r.paper.id).filter((id) => !have.has(id))
+  const done = await Promise.allSettled(fresh.map((pid) => apiRequest('POST', `/projects/${projectId}/papers/${pid}`)))
+  return done.filter((d) => d.status === 'fulfilled').length
+}
+
+export interface AgentStep { id: string; name: string; order: number; status: string; ms: number | null; error: string | null }
+/** The steps one AI run went through. */
+export async function getAgentSteps(projectId: string, runId: string): Promise<AgentStep[]> {
+  if (demoEnabled()) return []
+  const r = await apiRequest<{ steps: { id: string; stepName: string; stepOrder: number; status: string; executionTimeMs: number | null; errorMessage: string | null }[] }>('GET', `/projects/${projectId}/agent-runs/${runId}`)
+  return (r?.steps ?? []).map((s) => ({ id: s.id, name: s.stepName, order: s.stepOrder, status: s.status, ms: s.executionTimeMs, error: s.errorMessage })).sort((a, b) => a.order - b.order)
+}
+
+export interface AgentRun {
+  id: string; workflow: string; step: string | null; status: string
+  iterations: number; maxIterations: number; startedAt: string | null; completedAt: string | null
+  stopReason: string | null; error: string | null
+}
+interface AgentRunDto {
+  id: string; workflowType: string; currentStep: string | null; status: string; iterationCount: number; maxIterations: number
+  stopReason: string | null; errorSummary: string | null; startedAt: string | null; completedAt: string | null; createdAt: string
+}
+
+/** The AI's runs on this project, newest first. Not available in sample mode. */
+export async function listAgentRuns(projectId: string): Promise<AgentRun[]> {
+  if (demoEnabled()) return []
+  const page = await apiRequest<{ content: AgentRunDto[] }>('GET', `/projects/${projectId}/agent-runs`)
+  return (page?.content ?? []).map((r) => ({
+    id: r.id, workflow: r.workflowType, step: r.currentStep, status: r.status, iterations: r.iterationCount, maxIterations: r.maxIterations,
+    startedAt: r.startedAt ?? r.createdAt, completedAt: r.completedAt, stopReason: r.stopReason, error: r.errorSummary,
+  }))
+}
+
 export async function listGaps(projectId: string): Promise<Gap[]> {
   const fresh = await apiRequest<GapSummaryDto[]>('GET', `/projects/${projectId}/gaps`)
   return fresh.map(toGapListItem)

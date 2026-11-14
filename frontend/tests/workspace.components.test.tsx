@@ -8,6 +8,7 @@ import type { Evidence, Journey, Paper, ProfileField, ProfileMeta, ProjectBundle
 const client = vi.hoisted(() => ({
   advanceStage: vi.fn(), setProfileField: vi.fn(), reviewProfile: vi.fn(), confirmProfile: vi.fn(),
   verifyEvidence: vi.fn(), saveNote: vi.fn(), removePaper: vi.fn(), renameProject: vi.fn(), deleteProject: vi.fn(),
+  listAgentRuns: vi.fn(), listSearches: vi.fn(), addSearchResults: vi.fn(), addPaperManually: vi.fn(), getAgentSteps: vi.fn(),
   describeError: (e: unknown) => (e instanceof Error ? e.message : 'failed'),
 }))
 vi.mock('../src/api/client', () => client)
@@ -41,6 +42,9 @@ beforeEach(() => {
   vi.clearAllMocks()
   Object.values(client).forEach((f) => typeof f === 'function' && 'mockReset' in f && (f as ReturnType<typeof vi.fn>).mockResolvedValue(undefined))
   store.refresh.mockResolvedValue(undefined)
+  client.listAgentRuns.mockResolvedValue([])
+  client.listSearches.mockResolvedValue([])
+  client.getAgentSteps.mockResolvedValue([])
 })
 
 describe('JourneyBar', () => {
@@ -236,6 +240,26 @@ describe('ProfilePanel', () => {
 })
 
 describe('ActivityPanel', () => {
+  it('shows the steps of a run when asked', async () => {
+    client.listAgentRuns.mockResolvedValue([{ id: 'r1', workflow: 'GAP_DISCOVERY', step: null, status: 'FAILED', iterations: 1, maxIterations: 5, startedAt: '2026-11-04T10:00:00Z', completedAt: null, stopReason: null, error: 'model timeout' }])
+    client.getAgentSteps.mockResolvedValue([{ id: 'st1', name: 'LOAD_PAPERS', order: 1, status: 'COMPLETED', ms: 120, error: null }])
+    set(bundle({ history: [] }))
+    render(<ActivityPanel />)
+    await userEvent.click(await screen.findByText('Show steps'))
+    expect(await screen.findByText('load papers')).toBeInTheDocument()
+    expect(client.getAgentSteps).toHaveBeenCalledWith(expect.anything(), 'r1')
+  })
+
+  it('lists the AI runs above the timeline when the server has some', async () => {
+    client.listAgentRuns.mockResolvedValue([{ id: 'r1', workflow: 'GAP_DISCOVERY', step: 'SYNTHESIS', status: 'COMPLETED', iterations: 2, maxIterations: 5, startedAt: '2026-11-04T10:00:00Z', completedAt: null, stopReason: null, error: null }])
+    set(bundle({ history: [] }))
+    render(<ActivityPanel />)
+    const runs = await screen.findByRole('region', { name: 'AI runs' })
+    expect(runs).toHaveTextContent('gap discovery')
+    expect(runs).toHaveTextContent('completed')
+    expect(runs).toHaveTextContent('2/5 iterations')
+  })
+
   it('lists events newest first with who did it', () => {
     set(bundle({
       history: [
@@ -723,15 +747,60 @@ describe('filters and actions on the tabs', () => {
     set(bundle({ papers: [pp('a', 'Tutoring study', 'selected'), pp('b', 'Sleep and memory', 'excluded'), pp('c', 'Pair programming', 'candidate')] }))
     view('papers')
     await userEvent.click(screen.getByRole('button', { name: /^Excluded 1/ }))
-    expect(screen.getByText('Sleep and memory')).toBeInTheDocument()
-    expect(screen.queryByText('Tutoring study')).toBeNull()
+    const list = () => within(screen.getByRole('list', { name: 'Papers' }))
+    expect(list().getByText('Sleep and memory')).toBeInTheDocument()
+    expect(list().queryByText('Tutoring study')).toBeNull()
     await userEvent.click(screen.getByRole('button', { name: /^All 3/ }))
     await userEvent.type(screen.getByLabelText('Search papers'), 'pair')
-    expect(screen.getByText('Pair programming')).toBeInTheDocument()
-    expect(screen.queryByText('Tutoring study')).toBeNull()
+    expect(list().getByText('Pair programming')).toBeInTheDocument()
+    expect(list().queryByText('Tutoring study')).toBeNull()
     await userEvent.clear(screen.getByLabelText('Search papers'))
     await userEvent.type(screen.getByLabelText('Search papers'), 'zzz')
     expect(screen.getByText('No paper matches.')).toBeInTheDocument()
+  })
+
+  it('a keyword chip finds papers by their abstract and tags, not only the title', async () => {
+    const withText = { ...pp('a', 'Tutoring study', 'candidate'), abstract: 'We study hallucination in clinical notes.', tags: ['Clinical NLP'] }
+    set(bundle({ papers: [withText, pp('b', 'Sleep and memory', 'candidate')], clarification: { searchQuery: null, keywords: { core: ['hallucination'], synonyms: [], optional: [] }, pending: null, pendingTurn: null } as never }))
+    view('papers')
+    await userEvent.click(screen.getByRole('button', { name: /hallucination/ }))
+    const list = within(screen.getByRole('list', { name: 'Papers' }))
+    expect(list.getByText('Tutoring study')).toBeInTheDocument()
+    expect(list.queryByText('Sleep and memory')).toBeNull()
+  })
+
+  it('adds a paper by hand and refreshes', async () => {
+    set(bundle({ papers: [pp('a', 'Tutoring study', 'selected')] }))
+    view('papers')
+    await userEvent.click(screen.getByText('Add a paper by hand'))
+    await userEvent.type(screen.getByLabelText(/^Title/), 'My own paper')
+    await userEvent.type(screen.getByLabelText(/^Authors/), 'A. One; B. Two')
+    await userEvent.type(screen.getByLabelText('Year'), '2023')
+    await userEvent.click(screen.getByRole('button', { name: 'Add paper' }))
+    await waitFor(() => expect(client.addPaperManually).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ title: 'My own paper', year: 2023, authors: ['A. One', 'B. Two'] })))
+    expect(store.refresh).toHaveBeenCalled()
+  })
+
+  it('rejects a year that is not four digits before calling the server', async () => {
+    set(bundle({ papers: [pp('a', 'Tutoring study', 'selected')] }))
+    view('papers')
+    await userEvent.click(screen.getByText('Add a paper by hand'))
+    await userEvent.type(screen.getByLabelText(/^Title/), 'X')
+    await userEvent.type(screen.getByLabelText('Year'), '23')
+    await userEvent.click(screen.getByRole('button', { name: 'Add paper' }))
+    expect(screen.getByRole('alert')).toHaveTextContent('four-digit')
+    expect(client.addPaperManually).not.toHaveBeenCalled()
+  })
+
+  it('lists earlier searches and brings in the papers that are new', async () => {
+    client.listSearches.mockResolvedValue([{ id: 's1', provider: 'OPENALEX', query: 'ehr rag', status: 'COMPLETED', resultCount: 5, createdAt: '2026-11-04T10:00:00Z', error: null }])
+    client.addSearchResults.mockResolvedValue(3)
+    set(bundle({ papers: [pp('a', 'Tutoring study', 'selected')] }))
+    view('papers')
+    await userEvent.click(await screen.findByText(/Earlier searches/))
+    await userEvent.click(screen.getByRole('button', { name: 'Add its papers' }))
+    expect(client.addSearchResults).toHaveBeenCalledWith(expect.anything(), 's1', ['a'])
+    expect(await screen.findByText('Added 3 papers.')).toBeInTheDocument()
   })
 
   it('has one main action per tab that asks the assistant', async () => {

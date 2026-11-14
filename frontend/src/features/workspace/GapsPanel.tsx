@@ -6,7 +6,7 @@ import { Badge } from '@/components/ui'
 import { GapStatusBadge } from '@/components/badges'
 import { useProject } from '@/store/project'
 import type { Gap } from '@/types'
-import { AskButton, Chips, H3, SECTION, Toolbar, stagger } from './shared'
+import { AskButton, Chips, H3, SECTION, Stat, StatRow, Toolbar, stagger } from './shared'
 import { M6Report } from './M6Report'
 
 const RELATION: Record<string, { label: string; cls: string }> = {
@@ -42,11 +42,17 @@ export function GapsPanel({ wide, onAsk }: { wide: boolean; onAsk: (text: string
 
   return (
     <>
-      <header className="mb-4">
-        <p className={SECTION}>M5 · Research gap discovery</p>
-        <h2 className="mt-1 font-display text-2xl text-ink">Research gap explorer</h2>
-        <p className="mt-1 text-sm text-ink-soft">Explore scoped research opportunities, trace their evidence and identify what still needs checking.</p>
+      <header className="mb-4 rounded-xl border border-line bg-surface p-4">
+        <p className={SECTION}>Research gap discovery</p>
+        <h2 className="mt-1 font-sans text-xl font-semibold tracking-normal text-ink">Research gap explorer</h2>
+        <p className="mt-1.5 text-sm text-ink-soft">Explore scoped research opportunities, trace their evidence and identify what still needs checking.</p>
       </header>
+      <StatRow>
+        <Stat label="Total gaps" value={all.length} hint={`${all.filter((g) => (g.claimOrigin ?? g.links[0]?.claimKind) === 'system_inference').length} AI-inferred`} tone="brand" />
+        <Stat label="Linked quotes" value={all.reduce((n, g) => n + g.links.length, 0)} hint="From the compared papers" />
+        <Stat label="Needs verification" value={all.filter((g) => g.status === 'needs_verification').length} tone="warn" hint="Ask for an M6 check" />
+        <Stat label="Reviewed by you" value={supported + refuted} tone="ok" hint={`${supported} supported · ${refuted} not`} />
+      </StatRow>
       {bundle!.loadErrors?.gaps && <div role="alert" className="mb-3 rounded-xl border border-bad/30 bg-bad-bg p-3 text-sm text-bad">Research gaps could not be loaded. This does not mean the project has no gaps. <button type="button" onClick={() => void refresh()} className="font-semibold underline">Retry loading gaps</button></div>}
       {bundle!.loadErrors?.verification && <div role="alert" className="mb-3 rounded-xl border border-bad/30 bg-bad-bg p-3 text-sm text-bad">Saved verification could not be loaded. <button type="button" onClick={() => void refresh()} className="font-semibold underline">Retry loading verification</button></div>}
       <Toolbar action={<AskButton busy={thinking} onClick={() => onAsk('Show research gaps')}>Look for gaps again</AskButton>}>
@@ -93,9 +99,9 @@ export function GapsPanel({ wide, onAsk }: { wide: boolean; onAsk: (text: string
             return (
               <li key={g.id} style={stagger(i)} className="card-in">
                 <button type="button" aria-current={on} aria-expanded={!wide ? on : undefined} onClick={() => setPickedId(on && !wide ? null : g.id)}
-                  className={clsx('group relative flex w-full items-start gap-3 overflow-hidden rounded-2xl border bg-surface p-3.5 text-left transition-[border-color,box-shadow] duration-200',
-                    on ? 'border-brand/50 shadow-pop' : 'border-line hover:border-brand/40')}>
-                  <span aria-hidden className={clsx('absolute inset-y-0 left-0 w-1 transition-colors', on ? 'bg-brand' : 'bg-transparent group-hover:bg-lilac/60')} />
+                  className={clsx('group relative flex w-full items-start gap-3 overflow-hidden rounded-xl border bg-surface p-4 text-left transition-[border-color,box-shadow] duration-200',
+                    on ? 'border-brand shadow-pop' : 'border-line hover:border-brand/40')}>
+                  <span aria-hidden className={clsx('absolute inset-y-0 left-0 w-1 transition-colors', on ? 'bg-brand' : 'bg-transparent group-hover:bg-brand/40')} />
                   <span className="min-w-0 flex-1">
                     <span className="flex flex-wrap items-center gap-1.5">
                       <Badge tone="brand">{g.type}</Badge>
@@ -139,7 +145,7 @@ function GapDetail({ gap: g, onAsk }: { gap: Gap; onAsk: (text: string, verifica
     finally { setVerifying(false) }
   }
   return (
-    <section aria-label={`Details: ${g.title}`} className="card-in min-w-0 break-words rounded-2xl border border-line bg-surface p-4">
+    <section aria-label={`Details: ${g.title}`} className="card-in min-w-0 break-words rounded-xl border border-line bg-surface p-4">
       <h3 className={clsx(H3, 'text-base', g.status === 'refuted' && 'text-ink-faint line-through')}>{g.title}</h3>
       <p className="mt-1.5 text-sm text-ink-soft">{g.description}</p>
       {g.verification && <button type="button" disabled={busy || thinking || verifying} onClick={() => void verify()}
@@ -204,7 +210,7 @@ function GapDetail({ gap: g, onAsk }: { gap: Gap; onAsk: (text: string, verifica
         {([['evidence_supported', 'Evidence supports it'], ['refuted', 'Not supported']] as const).map(([v, label]) => (
           <button key={v} type="button" disabled={busy || thinking} aria-pressed={g.status === v} onClick={() => verdict(v)}
             className={clsx('inline-flex h-9 items-center gap-1.5 rounded-full px-4 text-sm font-medium transition-[background-color,color,transform] duration-200 active:scale-95 disabled:opacity-50',
-              g.status === v ? 'btn-aurora text-night' : 'border border-line-strong text-ink-soft hover:border-brand hover:text-brand')}>
+              g.status === v ? 'btn-aurora' : 'border border-line-strong text-ink-soft hover:border-brand hover:text-brand')}>
             {g.status === v && <Check aria-hidden size={14} strokeWidth={3} />}{label}
           </button>
         ))}

@@ -26,8 +26,8 @@ export function StageStepper({ items, currentId, onSelect, label = 'Research jou
             'relative z-10 flex items-center justify-center rounded-full border text-xs font-semibold transition-[background-color,border-color,box-shadow,transform] duration-300',
             compact ? 'size-7' : 'size-8',
             light ? [
-              done && 'border-ok bg-ok text-white',
-              active && 'bg-grad step-pulse border-transparent',
+              done && 'border-ok bg-surface text-ok',
+              active && 'step-pulse border-brand bg-brand text-white',
               !done && !active && 'border-line-strong bg-surface text-ink-faint',
             ] : [
               done && 'border-peach bg-peach text-night',

@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import clsx from 'clsx'
-import { Check, ChevronDown, Quote, Save, Send, Sparkles } from 'lucide-react'
+import { Check, CheckCircle2, ChevronDown, Lightbulb, Plus, Save, Send, Sparkles } from 'lucide-react'
 import { fieldName } from '@/api/mappers'
+import { describeError } from '@/api/client'
 import { useProject } from '@/store/project'
 import type { ChatMessage, ProjectBundle } from '@/types'
 import { AgentExplanation, AgentText, withoutRepeatedOptions } from './AgentText'
@@ -50,22 +51,24 @@ function storeDraft(projectId: string, text: string) {
  * that is open now and a box to answer it.
  */
 export function ClarifyAgent({ onSend }: { onSend: (text: string) => void }) {
-  const { bundle, thinking } = useProject()
+  const { bundle, thinking, retryClarification, cancelClarification } = useProject()
   const b = bundle!
   const projectId = b.project.id
   const { seed, answered, open } = splitConversation(b.messages)
   const [draft, setDraft] = useState(() => loadDraft(projectId))
   const [saved, setSaved] = useState(false)
+  const [recoveryError, setRecoveryError] = useState('')
   const end = useRef<HTMLDivElement>(null)
   useEffect(() => { end.current?.scrollIntoView({ block: 'end', behavior: 'smooth' }) }, [b.messages.length, thinking])
 
   const meta = b.profileMeta
   const pending = b.clarification?.pending
+  const pendingTurn = b.clarification?.pendingTurn
   const reviewing = !open && answered.length > 0
   const step = (!seed && !open) ? 1 : meta?.canConfirm ? 3 : 2
 
   const send = (text: string) => {
-    if (!text.trim() || thinking) return
+    if (!text.trim() || thinking || pendingTurn) return
     onSend(text.trim())
     setDraft('')
     storeDraft(projectId, '')
@@ -73,10 +76,20 @@ export function ClarifyAgent({ onSend }: { onSend: (text: string) => void }) {
   }
   const submit = (e: FormEvent) => { e.preventDefault(); send(draft) }
   const save = () => { storeDraft(projectId, draft); setSaved(true) }
+  const recover = async (action: 'retry' | 'cancel') => {
+    setRecoveryError('')
+    try {
+      if (action === 'retry') await retryClarification(pendingTurn!.clientTurnId)
+      else await cancelClarification()
+    } catch (error) {
+      setRecoveryError(describeError(error))
+    }
+  }
 
   return (
     <div className="flex h-full min-h-0 flex-col">
     <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-3 pb-3 lg:px-5">
+      <p className="-mb-1 shrink-0 font-mono text-[0.68rem] uppercase tracking-[0.08em] text-ink-faint">Inside this step</p>
       <ol aria-label="Clarifying steps" className="flex shrink-0 flex-wrap gap-2">
         {[
           { n: 1, label: 'Start', sub: 'Your idea' },
@@ -96,9 +109,8 @@ export function ClarifyAgent({ onSend }: { onSend: (text: string) => void }) {
       </ol>
 
       <section aria-label="Starting idea" className="border border-line bg-surface shrink-0 rounded-2xl p-4">
-        <p className="font-mono text-[0.68rem] uppercase tracking-[0.1em] text-ink-faint">Starting idea</p>
-        <blockquote className="mt-2 flex gap-2.5 text-[0.95rem] italic leading-relaxed text-ink">
-          <Quote aria-hidden size={16} className="mt-1 shrink-0 text-brand" />
+        <p className="flex items-center gap-2 text-sm font-semibold text-ink"><Lightbulb aria-hidden size={16} className="text-brand" />Starting idea<span className="ml-auto font-mono text-[0.68rem] font-normal uppercase tracking-[0.08em] text-ink-faint">Seed input</span></p>
+        <blockquote className="mt-3 rounded-lg bg-sunken px-4 py-3 text-[0.95rem] leading-relaxed text-ink">
           <span>{seed?.text ?? b.project.originalIdea}</span>
         </blockquote>
       </section>
@@ -119,7 +131,7 @@ export function ClarifyAgent({ onSend }: { onSend: (text: string) => void }) {
               <li key={question.id}>
                 <details className="group rounded-xl border border-line bg-sunken">
                   <summary className="flex cursor-pointer list-none items-center gap-2 px-3 py-2.5 text-[0.82rem] text-ink marker:hidden">
-                    <span aria-hidden className="flex size-5 shrink-0 items-center justify-center rounded-full bg-brand-soft text-brand"><Check size={11} strokeWidth={3} /></span>
+                    <span aria-hidden className="flex size-5 shrink-0 items-center justify-center rounded-full text-ok"><CheckCircle2 size={17} /></span>
                     <span className="min-w-0 flex-1 truncate"><span className="text-ink-faint">Question {i + 1}</span> · {short(question.text)}</span>
                     <ChevronDown aria-hidden size={15} className="shrink-0 text-ink-faint transition-transform group-open:rotate-180" />
                   </summary>
@@ -141,12 +153,23 @@ export function ClarifyAgent({ onSend }: { onSend: (text: string) => void }) {
           </div>
         )}
 
+        {pendingTurn && (
+          <div className="mt-3 rounded-xl border border-warn/30 bg-warn-bg px-3 py-3 text-sm text-ink" role="alert">
+            <p>The previous answer stopped during {pendingTurn.phase.toLowerCase()}. Retry it or cancel before sending another answer.</p>
+            {recoveryError && <p className="mt-1 text-warn">{recoveryError}</p>}
+            <div className="mt-2 flex gap-2">
+              <button type="button" onClick={() => recover('retry')} disabled={thinking} className="rounded-full bg-brand px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-40">Try again</button>
+              <button type="button" onClick={() => recover('cancel')} disabled={thinking} className="rounded-full border border-line px-3 py-1.5 text-xs font-medium disabled:opacity-40">Cancel turn</button>
+            </div>
+          </div>
+        )}
+
         {open && !thinking && (
-          <article aria-label="Open question" className="mt-3 rounded-2xl border border-brand/30 bg-brand-soft p-4 shadow-[inset_4px_0_0_var(--color-brand)]">
+          <article aria-label="Open question" className="mt-3 rounded-xl border border-line-strong bg-surface p-4 shadow-[inset_4px_0_0_var(--color-brand)]">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <p className="font-mono text-[0.68rem] uppercase tracking-[0.1em] text-brand">Question {answered.length + 1}</p>
               {pending && (
-                <span className="rounded-full border border-warn/30 bg-warn-bg px-2.5 py-0.5 text-[0.68rem] font-medium text-warn">
+                <span className="rounded-md border border-bad/20 bg-bad-bg px-2.5 py-0.5 font-mono text-[0.68rem] font-medium text-bad">
                   {REASON[pending.reason] ?? 'Needs a closer look'} · {fieldName(pending.field)}
                 </span>
               )}
@@ -159,9 +182,9 @@ export function ClarifyAgent({ onSend }: { onSend: (text: string) => void }) {
                 <ul className="flex flex-col gap-1.5">
                   {open.options.map((o) => (
                     <li key={o}>
-                      <button type="button" onClick={() => send(o)}
-                        className="w-full rounded-xl border border-line bg-sunken px-3.5 py-2 text-left text-sm text-ink transition-[border-color,background-color,transform] duration-200 hover:border-brand/30 hover:bg-brand-soft active:scale-[0.99]">
-                        {o}
+                      <button type="button" onClick={() => send(o)} disabled={!!pendingTurn}
+                        className="flex w-full items-center gap-2 rounded-md border border-line-strong bg-surface px-3.5 py-2 text-left text-sm text-ink transition-[border-color,background-color,transform] duration-200 hover:border-brand hover:bg-brand-soft active:scale-[0.99]">
+                        <Plus aria-hidden size={14} className="shrink-0 text-ink-faint" />{o}
                       </button>
                     </li>
                   ))}
@@ -195,7 +218,7 @@ export function ClarifyAgent({ onSend }: { onSend: (text: string) => void }) {
       <form onSubmit={submit} className="rounded-xl border border-line bg-surface transition-[border-color,box-shadow] focus-within:border-brand focus-within:shadow-[0_0_0_4px_rgb(75_91_200/0.12)] mx-3 mb-3 shrink-0 lg:mx-5 lg:mb-5">
         <div className="rounded-xl bg-surface p-2.5">
           <label htmlFor="answer" className="sr-only">Your answer</label>
-          <textarea id="answer" rows={3} value={draft} onChange={(e) => { setDraft(e.target.value); setSaved(false) }}
+          <textarea id="answer" rows={3} value={draft} disabled={!!pendingTurn} onChange={(e) => { setDraft(e.target.value); setSaved(false) }}
             onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(draft) } }}
             placeholder={open ? 'Type your answer, or pick a quick reply above…' : 'Tell me more, or ask: find papers, show gaps…'}
             className="w-full resize-none bg-transparent px-3 py-2 text-sm text-ink outline-none placeholder:text-ink-faint" />
@@ -206,7 +229,7 @@ export function ClarifyAgent({ onSend }: { onSend: (text: string) => void }) {
                 className="inline-flex h-9 items-center gap-1.5 rounded-full border border-line px-3.5 text-xs font-medium text-ink transition-colors hover:border-line-strong hover:text-ink disabled:opacity-35">
                 <Save aria-hidden size={13} /> Save draft
               </button>
-              <button type="submit" disabled={!draft.trim() || thinking}
+              <button type="submit" disabled={!draft.trim() || thinking || !!pendingTurn}
                 className="btn-aurora inline-flex h-9 items-center gap-1.5 rounded-full px-4 text-xs font-semibold text-white disabled:opacity-35">
                 Send answer <Send aria-hidden size={13} />
               </button>

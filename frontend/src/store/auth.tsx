@@ -4,7 +4,7 @@
  * success) so forms can show it; they never throw.
  */
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
-import { authRequest, ApiError } from '@/api/http'
+import { authRequest, softGet, ApiError } from '@/api/http'
 import { DEMO_USER, demoEnabled, setDemo } from '@/api/demo'
 
 export interface User { name: string; email: string }
@@ -88,7 +88,29 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     (email, password) => start('/auth/login', { email: email.trim(), password }), [start])
   const register = useCallback<AuthApi['register']>(
     (name, email, password) => start('/auth/register', { displayName: name.trim(), email: email.trim(), password }), [start])
-  const signOut = useCallback(() => { write(null); setDemo(false); setSample(false); setSession(null) }, [])
+  const signOut = useCallback(() => {
+    // End the session on the server too, so the refresh token stops working. Signing out locally never waits for it.
+    const refreshToken = session?.refreshToken
+    if (refreshToken) void authRequest('/auth/logout', { refreshToken }).catch(() => undefined)
+    write(null); setDemo(false); setSample(false); setSession(null)
+  }, [session])
+
+  // Keep the shown name and email in step with the account (it may have changed since sign-in).
+  const signedIn = !!session?.token
+  useEffect(() => {
+    if (!signedIn) return
+    let live = true
+    softGet<{ email: string; displayName: string | null }>('/auth/me').then((me) => {
+      if (!live || !me?.email) return
+      const cur = read()
+      if (!cur) return
+      const next = { ...cur, email: me.email, name: me.displayName ?? me.email }
+      if (next.email === cur.email && next.name === cur.name) return
+      write(next)
+      setSession(next)
+    })
+    return () => { live = false }
+  }, [signedIn])
 
   // Sample mode has no backend to sign in to, so it brings its own user
   const user = useMemo<User | null>(() => (session ? { name: session.name, email: session.email } : sample ? DEMO_USER : null), [session, sample])

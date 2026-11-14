@@ -1,3 +1,4 @@
+import clsx from 'clsx'
 import type { Gap } from '@/types'
 import { SECTION } from './shared'
 
@@ -16,7 +17,7 @@ export function M6Report({ report }: { report: NonNullable<Gap['verification']> 
     </dl>
     <p className={SECTION}>Sources checked · {report.papers.length}</p>
     <ul className="space-y-3">
-      {report.papers.map((paper, index) => <li key={paper.evidenceId ?? `${paper.externalId}-${index}`} className="rounded-xl border border-line bg-canvas p-3">
+      {report.papers.map((paper, index) => <li key={paper.evidenceId ?? `${paper.externalId}-${index}`} className={clsx('rounded-xl border border-l-[3px] border-line bg-canvas p-3', /contradict|refut|counter/i.test(paper.stance) ? 'border-l-bad' : /support/i.test(paper.stance) ? 'border-l-ok' : 'border-l-line-strong')}>
         {paper.url && /^https?:\/\//i.test(paper.url)
           ? <a href={paper.url} target="_blank" rel="noopener noreferrer" className="font-medium text-brand underline">{paper.title}</a>
           : <p className="font-medium text-ink">{paper.title}</p>}

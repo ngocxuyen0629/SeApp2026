@@ -11,7 +11,7 @@ class Settings(BaseSettings):
     llm_model: str = "gpt-6-luna"
     llm_max_tokens: int = 4096
     llm_timeout_seconds: float = 90
-    m5_llm_timeout_seconds: float = 60
+    m5_llm_timeout_seconds: float = 240
     m5_graph_timeout_seconds: float = 270
     m5_llm_max_tokens: int = 8192
     m5_prompt_version: str = "m5-gap-v2"
