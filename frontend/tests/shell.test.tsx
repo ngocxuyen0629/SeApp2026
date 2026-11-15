@@ -39,6 +39,10 @@ const bundleOf = (p: ProjectSummary): ProjectBundle => ({
 const P1 = summary('p1', 'Sleep and memory')
 const P2 = summary('p2', 'AI tutoring', 2)
 
+async function openTool(name: string) {
+  await userEvent.click(await screen.findByRole('button', { name: `Open ${name}` }))
+}
+
 function app(path: string) {
   render(
     <MemoryRouter initialEntries={[path]}>
@@ -153,9 +157,9 @@ describe('project page in the frame', () => {
     app('/projects/p1')
     const nav = await screen.findByRole('navigation', { name: 'Project views' })
     expect(within(nav).getByRole('button', { name: 'Chat' })).toHaveAttribute('aria-pressed', 'true')
-    expect(within(nav).getByRole('tab', { name: 'Open Understand' })).toBeInTheDocument()
+    expect(within(nav).getByRole('button', { name: 'Open Understand' })).toBeInTheDocument()
     expect(screen.queryByRole('complementary', { name: 'Research profile' })).toBeNull()
-    expect(screen.getByRole('tab', { name: 'Open Understand' })).toHaveAttribute('aria-selected', 'false')
+    expect(screen.queryByRole('tablist')).toBeNull()
     expect(screen.queryByRole('region', { name: 'Results', exact: true })).toBeNull()
     expect(screen.queryByRole('separator')).toBeNull()
   })
@@ -165,7 +169,7 @@ describe('project page in the frame', () => {
     const input = await screen.findByRole('textbox', { name: 'Message' })
     await userEvent.type(input, 'Keep this draft')
     const nav = screen.getByRole('navigation', { name: 'Project views' })
-    await userEvent.click(within(nav).getByRole('tab', { name: 'Open Papers' }))
+    await openTool('Papers')
     expect(screen.getByRole('region', { name: 'Papers', exact: true })).toBeVisible()
     expect(input).toBeVisible()
     expect(screen.getByRole('region', { name: 'Chat', exact: true })).toHaveClass('dock-chat')
@@ -186,7 +190,7 @@ describe('project page in the frame', () => {
 
   it('can reopen the profile in later stages without changing stages or sending a request', async () => {
     app('/projects/p1')
-    await userEvent.click(await screen.findByRole('tab', { name: 'Open Understand' }))
+    await openTool('Understand')
     expect(screen.getByRole('complementary', { name: 'Research profile' })).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'Close Understand' }))
     await waitFor(() => expect(screen.queryByRole('complementary', { name: 'Research profile' })).toBeNull())
@@ -204,7 +208,7 @@ describe('project page in the frame', () => {
     client.getProject.mockResolvedValueOnce(bundleOf(P1)).mockResolvedValueOnce(bundleOf({ ...P1, currentStage: 'understand' }))
     client.askAgent.mockResolvedValueOnce({ message: { id: 'advanced', role: 'agent', text: 'Stage updated.' }, reload: true })
     app('/projects/p1')
-    await userEvent.click(await screen.findByRole('tab', { name: 'Open Understand' }))
+    await openTool('Understand')
     expect(screen.getByRole('complementary', { name: 'Research profile' })).toBeInTheDocument()
     await userEvent.type(await screen.findByRole('textbox', { name: 'Message' }), 'Continue')
     await userEvent.click(screen.getByRole('button', { name: 'Send', exact: true }))
@@ -234,7 +238,7 @@ describe('project page in the frame', () => {
     finish({ message: { id: 'search-result', role: 'agent', text: 'Search completed.' }, tab: 'papers' })
     expect(await screen.findByText('Search completed.')).toBeVisible()
     expect(screen.queryByRole('region', { name: 'Papers', exact: true })).toBeNull()
-    await userEvent.click(screen.getByRole('tab', { name: 'Open Papers' }))
+    await openTool('Papers')
     expect(screen.getByRole('region', { name: 'Papers', exact: true })).toBeVisible()
     expect(client.askAgent).toHaveBeenCalledTimes(1)
   })

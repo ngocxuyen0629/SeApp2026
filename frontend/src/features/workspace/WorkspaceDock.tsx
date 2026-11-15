@@ -43,35 +43,38 @@ export function WorkspaceDock({ ref, projectId, requested, defaultUnderstand, on
     setHidden(false); setMobileTab(tab)
   }
   function close(tab: ResultsTab) {
-    setLayout((old) => {
-      const tabs = old.tabs.filter((t) => t !== tab)
-      return { tabs, active: old.active === tab ? tabs[0] ?? null : old.active }
-    })
-    if (requested === tab) onNavigate('chat')
-    setMobileTab('chat'); chatButton.current?.focus()
+    const tabs = layout.tabs.filter((t) => t !== tab)
+    const next = layout.active === tab ? tabs[Math.min(layout.tabs.indexOf(tab), tabs.length - 1)] ?? null : layout.active
+    setLayout({ tabs, active: next })
+    if (requested === tab) onNavigate(next ?? 'chat')
+    if (next) { setMobileTab(next); document.getElementById(`dock-tab-${next}`)?.focus() }
+    else { setMobileTab('chat'); chatButton.current?.focus() }
   }
 
   return <div className="flex min-h-0 flex-1 flex-col">
     <div className="workspace-toolbar mx-3 mb-3 flex shrink-0 flex-wrap items-center gap-1 rounded-xl border border-line bg-surface p-1 lg:mx-5">
     <nav aria-label="Project views" className="flex min-w-0 flex-1 basis-full items-center overflow-x-auto md:basis-0">
       <button ref={chatButton} type="button" aria-pressed={mobileTab === 'chat'} onClick={() => { setMobileTab('chat'); setHidden(true); onNavigate('chat') }} className="dock-launcher"><MessageSquare aria-hidden size={15} />Chat</button>
-      <div role="tablist" aria-label="Research tools" className="flex">
-      {DOCK_TABS.map((tab, index) => <button key={tab} type="button" role="tab" id={`dock-tab-${tab}`} aria-controls={visited.includes(tab) ? `dock-panel-${tab}` : undefined} aria-label={`Open ${DOCK_LABELS[tab]}`} aria-selected={visible && layout.active === tab} tabIndex={layout.active === tab || (!layout.active && index === 0) ? 0 : -1}
-        onKeyDown={(e) => {
-          const offset = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0
-          const next = e.key === 'Home' ? DOCK_TABS[0] : e.key === 'End' ? DOCK_TABS.at(-1) : offset ? DOCK_TABS[(index + offset + DOCK_TABS.length) % DOCK_TABS.length] : undefined
-          if (next) { e.preventDefault(); open(next); onNavigate(next); document.getElementById(`dock-tab-${next}`)?.focus() }
-        }} onClick={() => { open(tab); onNavigate(tab) }} className="dock-launcher">{DOCK_LABELS[tab]}</button>)}
-      </div>
+      {DOCK_TABS.map((tab) => <button key={tab} type="button" aria-label={`Open ${DOCK_LABELS[tab]}`} aria-pressed={visible && layout.active === tab} className="dock-launcher" onClick={() => { open(tab); onNavigate(tab) }}>{DOCK_LABELS[tab]}</button>)}
     </nav>
     <div className="ml-auto flex shrink-0 items-center gap-1">
       {toolbar}
-      {visible && layout.active && <button type="button" aria-label={`Close ${DOCK_LABELS[layout.active]}`} title={`Close ${DOCK_LABELS[layout.active]}`} onClick={() => close(layout.active!)} className="dock-launcher"><X aria-hidden size={16} /></button>}
       {layout.tabs.length > 0 && <button type="button" aria-label={hidden ? 'Show tools' : 'Hide tools'} title={hidden ? 'Show tools' : 'Hide tools'} onClick={() => { setHidden(!hidden); setMobileTab(hidden ? layout.active ?? layout.tabs[0] : 'chat') }} className="dock-launcher"><PanelLeftClose aria-hidden size={16} /></button>}
     </div>
     </div>
     <div className="workspace-dock" data-tools={visible} data-mobile={hidden || mobileTab === 'chat' ? 'chat' : 'tool'}>
       <section aria-label="Chat" className="dock-chat min-h-0 min-w-0 overflow-hidden rounded-xl border border-line bg-surface">{children}</section>
+      <div className="dock-tabbar" hidden={!visible} role="tablist" aria-label="Research tools">
+        {layout.tabs.map((tab, index, tabs) => <div key={tab} className="dock-tab" data-active={layout.active === tab}>
+          <button type="button" role="tab" id={`dock-tab-${tab}`} aria-controls={`dock-panel-${tab}`} aria-selected={layout.active === tab} tabIndex={layout.active === tab ? 0 : -1}
+            onKeyDown={(e) => {
+              const offset = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0
+              const next = e.key === 'Home' ? tabs[0] : e.key === 'End' ? tabs.at(-1) : offset ? tabs[(index + offset + tabs.length) % tabs.length] : undefined
+              if (next) { e.preventDefault(); open(next); onNavigate(next); document.getElementById(`dock-tab-${next}`)?.focus() }
+            }} onClick={() => { open(tab); onNavigate(tab) }}>{DOCK_LABELS[tab]}</button>
+          <button type="button" aria-label={`Close ${DOCK_LABELS[tab]}`} title={`Close ${DOCK_LABELS[tab]}`} onClick={() => close(tab)}><X aria-hidden size={13} /></button>
+        </div>)}
+      </div>
       {visited.map((tab) => <div key={tab} role="tabpanel" id={`dock-panel-${tab}`} aria-labelledby={`dock-tab-${tab}`} hidden={!visible || layout.active !== tab} tabIndex={0} className="dock-panel">
         {renderTool(tab)}
       </div>)}

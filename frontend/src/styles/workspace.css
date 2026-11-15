@@ -36,12 +36,18 @@
 .workspace-dock { isolation: isolate; display: grid; flex: 1; min-height: 0; overflow: hidden; margin: 0 1.25rem 1.25rem; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); grid-template-areas: "chat"; }
 .workspace-dock[data-tools="true"] { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); grid-template-areas: "chat tools"; gap: 0.5rem; }
 .dock-chat { grid-area: chat; }
-.dock-panel { grid-area: tools; min-width: 0; min-height: 0; padding: 1rem; overflow: auto; border: 1px solid var(--color-line); border-radius: 0.75rem; background: var(--color-surface); scrollbar-width: thin; }
+.dock-tabbar { grid-area: tools; z-index: 1; align-self: start; display: flex; min-width: 0; height: 2.75rem; overflow-x: auto; border: 1px solid var(--color-line); border-radius: 0.75rem 0.75rem 0 0; background: var(--color-sunken); scrollbar-width: thin; }
+.dock-tab { display: flex; flex-shrink: 0; border-bottom: 2px solid transparent; color: var(--color-ink-soft); }
+.dock-tab[data-active="true"] { border-color: var(--color-brand); background: var(--color-surface); color: var(--color-brand); }
+.dock-tab button { display: inline-flex; align-items: center; justify-content: center; min-width: 2rem; padding: 0.5rem; font-size: 0.8rem; }
+.dock-tab [role="tab"] { padding-inline: 0.75rem; }
+.dock-tab button:hover { background: var(--color-brand-soft); }
+.dock-panel { grid-area: tools; min-width: 0; min-height: 0; margin-top: 2.75rem; padding: 1rem; overflow: auto; border: 1px solid var(--color-line); border-radius: 0 0 0.75rem 0.75rem; background: var(--color-surface); scrollbar-width: thin; }
 .workspace-dock [hidden] { display: none !important; }
 @media (max-width: 1023px) {
   .workspace-dock, .workspace-dock[data-tools="true"] { margin: 0 0.75rem 0.75rem; grid-template-columns: minmax(0, 1fr); grid-template-areas: "chat"; gap: 0; }
-  .workspace-dock .dock-panel { grid-area: chat; }
-  .workspace-dock[data-mobile="chat"] .dock-panel,
+  .workspace-dock .dock-panel, .workspace-dock .dock-tabbar { grid-area: chat; }
+  .workspace-dock[data-mobile="chat"] .dock-panel, .workspace-dock[data-mobile="chat"] .dock-tabbar,
   .workspace-dock[data-mobile="tool"] .dock-chat { display: none; }
 }
 
