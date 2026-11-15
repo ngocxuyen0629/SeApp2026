@@ -154,7 +154,11 @@ export async function getProject(id: string): Promise<ProjectBundle | null> {
   }
   // Optional parts: a failing one must not stop the project from opening.
   const [gapDtos, directionDtos, historyPage, journey, turns] = await Promise.all([
-    apiRequest<GapDto[]>('GET', `/projects/${id}/gaps`).catch(() => { loadErrors.gaps = true; return [] as GapDto[] }),
+    apiRequest<GapDto[]>('GET', `/projects/${id}/gaps`).catch((e: unknown) => {
+      loadErrors.gaps = true
+      if (e instanceof ApiError) loadErrors.gapsReason = `${e.message} (HTTP ${e.status})`
+      return [] as GapDto[]
+    }),
     apiRequest<DirectionDto[]>('GET', `/projects/${id}/directions`).catch(() => [] as DirectionDto[]),
     apiRequest<{ content: HistoryEventDto[] }>('GET', `/projects/${id}/history`).catch(() => null),
     apiRequest<JourneyDto>('GET', `/projects/${id}/journey`).catch(() => null),
@@ -553,8 +557,9 @@ async function executeAgent(bundle: ProjectBundle, text: string, requestedGapId?
       return { ...reply(
         `Đã đối chiếu “${res.gap.title}” với ${res.paperCount} bài báo: ${status}.${extra}`,
         'gaps', undefined, true), report: true }
-    } catch {
-      return reply('Kiểm chứng khoảng trống chưa thành công do dịch vụ AI hoặc nguồn tài liệu. Vui lòng thử lại sau ít phút.')
+    } catch (e) {
+      const why = e instanceof ApiError && e.message ? ` (${e.message})` : ' do dịch vụ AI hoặc nguồn tài liệu'
+      return reply(`Kiểm chứng khoảng trống chưa thành công${why}. Vui lòng thử lại sau ít phút.`)
     }
   }
   if (intent === 'gaps') {

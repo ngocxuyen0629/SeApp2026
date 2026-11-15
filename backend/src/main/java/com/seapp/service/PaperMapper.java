@@ -44,6 +44,24 @@ public class PaperMapper {
         return objectMapper.readValue(json, STRING_LIST);
     }
 
+    /**
+     * Reads a text list column written either as a JSON array (the current format) or as plain lines
+     * (rows written by gap verification before it switched to JSON).
+     */
+    public List<String> readStringListLenient(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return List.of();
+        }
+        if (raw.stripLeading().startsWith("[")) {
+            try {
+                return objectMapper.readValue(raw, STRING_LIST);
+            } catch (RuntimeException ex) {
+                // plain text that merely starts with '[' - fall through to line splitting
+            }
+        }
+        return raw.lines().map(String::strip).filter(s -> !s.isEmpty()).toList();
+    }
+
     public PaperDto toDto(Paper p) {
         return new PaperDto(p.getId(), p.getTitle(), p.getDoi(), p.getAbstractText(), p.getPublicationYear(),
                 p.getPublicationVenue(), p.getSourceUrl(), p.getSourceProvider(), p.getExternalId(),
