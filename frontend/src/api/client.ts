@@ -386,8 +386,9 @@ export async function askAgent(bundle: ProjectBundle, text: string, requestedGap
       return reply(
         `I checked “${res.gap.title}” against ${res.paperCount} papers: ${res.gap.status.replace(/_/g, ' ').toLowerCase()}.${extra}`,
         'gaps', undefined, true)
-    } catch {
-      return reply('Gap verification failed (AI service or literature source). Please try again in a moment.')
+    } catch (e) {
+      const why = e instanceof ApiError && e.message ? ` (${e.message})` : ''
+      return reply(`Gap verification failed${why}. Please try again in a moment.`)
     }
   }
   if (intent === 'gaps') {

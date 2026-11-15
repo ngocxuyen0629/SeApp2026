@@ -294,7 +294,11 @@ async def verify_gap(
 ) -> VerifyGapResponse:
     model_factory = model_factory or (lambda **kw: create_chat_model(**kw))
     engine = VerificationEngine(model_factory, searcher or OpenAlexClient())
-    state = await engine.build_graph().ainvoke({"req": req})
+    try:
+        state = await asyncio.wait_for(engine.build_graph().ainvoke({"req": req}),
+                                       settings.verification_timeout_seconds)
+    except asyncio.TimeoutError as error:
+        raise HTTPException(504, "Kiểm chứng gap quá thời gian, vui lòng thử lại") from error
 
     queries = state.get("queries", [])
     papers = engine.ordered_papers(state)

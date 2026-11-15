@@ -22,7 +22,7 @@ def _error(status_code: int, code: str, message: str):
 @router.post(
     "/gaps/verify",
     response_model=VerifyGapResponse,
-    responses={401: {}, 422: {}, 502: {}, 503: {}},
+    responses={401: {}, 422: {}, 502: {}, 503: {}, 504: {}},
 )
 async def verify_gap_endpoint(
     req: VerifyGapRequest,

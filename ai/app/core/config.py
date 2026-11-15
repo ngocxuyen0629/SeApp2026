@@ -13,6 +13,8 @@ class Settings(BaseSettings):
     llm_timeout_seconds: float = 90
     m5_llm_timeout_seconds: float = 60
     m5_graph_timeout_seconds: float = 270
+    # Gap verification (M6) graph; stays below the backend's seapp.ai.gap-timeout-seconds (300).
+    verification_timeout_seconds: float = 270
     m5_llm_max_tokens: int = 8192
     m5_prompt_version: str = "m5-gap-v2"
     m5_llm_model: str | None = None
@@ -24,6 +26,10 @@ class Settings(BaseSettings):
     single_pass_chars: int = 60000
     chunk_chars: int = 40000
     max_chunks: int = 5
+    # Time budget of one paper analysis. The backend's read timeout (seapp.ai.analysis-timeout-seconds)
+    # must stay above fulltext_fetch + fulltext_analysis + llm_timeout (the abstract fallback).
+    fulltext_fetch_timeout_seconds: float = 40
+    fulltext_analysis_timeout_seconds: float = 150
 
 
 settings = Settings()

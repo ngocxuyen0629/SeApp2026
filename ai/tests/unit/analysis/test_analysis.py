@@ -78,3 +78,53 @@ def test_falls_back_to_abstract_then_metadata(monkeypatch):
     assert out.scope == "ABSTRACT"
     out = asyncio.run(an.analyze_paper(AnalyzeRequest(title="T", allow_full_text=True)))
     assert out.scope == "METADATA" and out.confidence == 0
+
+
+def test_slow_fulltext_fetch_falls_back_to_abstract(monkeypatch):
+    monkeypatch.setattr(an, "_call_tool", _fake_tool([]))
+    monkeypatch.setattr(settings, "fulltext_fetch_timeout_seconds", 0.05)
+
+    async def slow(doi, url):
+        await asyncio.sleep(5)
+        return "never"
+
+    monkeypatch.setattr(an, "fetch_full_text", slow)
+    out = asyncio.run(an.analyze_paper(AnalyzeRequest(title="T", abstract_text="Sentence about SQuAD.", allow_full_text=True)))
+    assert out.scope == "ABSTRACT"
+
+
+def test_slow_fulltext_analysis_falls_back_to_abstract(monkeypatch):
+    monkeypatch.setattr(settings, "fulltext_analysis_timeout_seconds", 0.05)
+    calls = []
+
+    async def tool(system, prompt):
+        calls.append(prompt)
+        if "Full text" in prompt:
+            await asyncio.sleep(5)
+        return await _fake_tool([])(system, prompt)
+
+    async def fetch(doi, url):
+        return "Sentence about SQuAD. " + "y" * 3000
+
+    monkeypatch.setattr(an, "_call_tool", tool)
+    monkeypatch.setattr(an, "fetch_full_text", fetch)
+    out = asyncio.run(an.analyze_paper(AnalyzeRequest(title="T", abstract_text="Sentence about SQuAD.", allow_full_text=True)))
+    assert out.scope == "ABSTRACT"
+    assert out.fields["methodology"].value == "BERT"
+    assert "Abstract:" in calls[-1]
+
+
+def test_fulltext_failure_without_abstract_is_reported(monkeypatch):
+    async def failing(system, prompt):
+        raise an.HTTPException(502, "LLM gateway error")
+
+    async def fetch(doi, url):
+        return "Sentence about SQuAD. " + "y" * 3000
+
+    monkeypatch.setattr(an, "_call_tool", failing)
+    monkeypatch.setattr(an, "fetch_full_text", fetch)
+    try:
+        asyncio.run(an.analyze_paper(AnalyzeRequest(title="T", allow_full_text=True)))
+        raise AssertionError("expected HTTPException")
+    except an.HTTPException as e:
+        assert e.status_code == 502

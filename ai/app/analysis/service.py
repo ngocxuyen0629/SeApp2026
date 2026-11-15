@@ -161,23 +161,48 @@ async def _extract_chunked(header: str, chunks: list[str]) -> dict:
     return merged
 
 
+async def _fetch_full_text_bounded(req: AnalyzeRequest) -> str:
+    """The PDF lookup and download are best effort, so a slow host only costs the fetch budget."""
+    try:
+        return await asyncio.wait_for(fetch_full_text(req.doi, req.source_url),
+                                      settings.fulltext_fetch_timeout_seconds) or ""
+    except asyncio.TimeoutError:
+        log.warning("full text fetch timed out for %r", req.title)
+        return ""
+
+
+async def _extract_full_text(header: str, full: str) -> dict:
+    chunks = _split_chunks(full)
+    if len(chunks) == 1:
+        return await _call_tool(SYSTEM_PROMPT, f"{header}\n\nFull text:\n{chunks[0]}")
+    return await _extract_chunked(header, chunks)
+
+
 async def analyze_paper(req: AnalyzeRequest) -> AnalyzeResponse:
     full = (req.full_text or "").strip()
     if not full and req.allow_full_text:
-        full = await fetch_full_text(req.doi, req.source_url) or ""
+        full = await _fetch_full_text_bounded(req)
     abstract = (req.abstract_text or "").strip()
-    scope = "FULL_TEXT" if full else "ABSTRACT" if abstract else "METADATA"
-    if scope == "METADATA":  # nothing to extract from, skip the LLM call
-        return AnalyzeResponse(fields={k: FieldResult() for k in FIELDS}, confidence=0.0, scope=scope)
-
     header = _header(req)
-    source = f"{req.title}\n{abstract}\n{full}"  # quotes are verified against everything we sent
-    chunks = _split_chunks(full) if full else [abstract]
-    if len(chunks) == 1:
-        label = "Full text" if full else "Abstract"
-        raw = await _call_tool(SYSTEM_PROMPT, f"{header}\n\n{label}:\n{chunks[0]}")
-    else:
-        raw = await _extract_chunked(header, chunks)
-    out = _clean(raw, source)
-    out.scope = scope
+
+    if full:
+        try:
+            raw = await asyncio.wait_for(_extract_full_text(header, full),
+                                         settings.fulltext_analysis_timeout_seconds)
+            out = _clean(raw, f"{req.title}\n{abstract}\n{full}")  # quotes are verified against all we sent
+            out.scope = "FULL_TEXT"
+            return out
+        except (asyncio.TimeoutError, HTTPException) as error:
+            if not abstract:
+                if isinstance(error, HTTPException):
+                    raise
+                raise HTTPException(504, "Phân tích toàn văn bài báo quá thời gian") from error
+            # A long or awkward full text must not lose the paper: the abstract still gives a usable row.
+            log.warning("full text analysis failed for %r, falling back to the abstract: %s", req.title, error)
+
+    if not abstract:  # nothing to extract from, skip the LLM call
+        return AnalyzeResponse(fields={k: FieldResult() for k in FIELDS}, confidence=0.0, scope="METADATA")
+    raw = await _call_tool(SYSTEM_PROMPT, f"{header}\n\nAbstract:\n{abstract}")
+    out = _clean(raw, f"{req.title}\n{abstract}")
+    out.scope = "ABSTRACT"
     return out
