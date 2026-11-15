@@ -14,7 +14,7 @@ vi.mock('../src/api/client', () => client)
 const store = vi.hoisted(() => ({ bundle: null as unknown, thinking: false, refresh: vi.fn() }))
 vi.mock('../src/store/project', () => ({ useProject: () => ({ status: 'ready', bundle: store.bundle, thinking: store.thinking, refresh: store.refresh }) }))
 
-import { toClarification } from '../src/api/mappers'
+import { toChatMessage, toClarification } from '../src/api/mappers'
 import { ChatPanel } from '../src/features/workspace/ChatPanel'
 import { ClarifyAgent, splitConversation } from '../src/features/workspace/ClarifyAgent'
 import { ProfilePanel } from '../src/features/workspace/ProfilePanel'
@@ -63,7 +63,7 @@ describe('toClarification', () => {
       profile: { version: 1, clarificationStatus: 'IN_PROGRESS', profileData: { search_keywords: { core_terms: ['AI tutoring', { term: 'retention' }], synonyms: [{ value: 'learning gains' }], optional_terms: [] } } },
     }
     expect(toClarification(view)).toEqual({
-      pending: { field: 'research_problem', reason: 'MISSING' }, searchQuery: '"AI tutoring" AND retention',
+      pending: { field: 'research_problem', reason: 'MISSING' }, stuckTurn: null, searchQuery: '"AI tutoring" AND retention',
       keywords: { core: ['AI tutoring', 'retention'], synonyms: ['learning gains'], optional: [] },
     })
   })
@@ -71,6 +71,19 @@ describe('toClarification', () => {
   it('is null without a session and has no pending question when none is open', () => {
     expect(toClarification(null)).toBeNull()
     expect(toClarification({ sessionId: 's', revision: 0, runStatus: 'X' })?.pending).toBeNull()
+  })
+
+  it('reports a turn the AI could not finish', () => {
+    const view = { sessionId: 's', revision: 4, runStatus: 'X', pendingTurn: { clientTurnId: 't1', phase: 'ANALYZE' } }
+    expect(toClarification(view)?.stuckTurn).toEqual({ clientTurnId: 't1', phase: 'ANALYZE' })
+  })
+})
+
+describe('splitConversation with failure notices', () => {
+  it('never shows a failure notice as a question', () => {
+    const r = splitConversation([user('u0', 'idea'), agent('a1', 'Q1'), user('u1', 'A1'), { ...agent('e1', 'TURN_PENDING'), error: true }])
+    expect(r.open).toBeNull()
+    expect(r.answered.map((x) => x.question.text)).toEqual(['Q1'])
   })
 })
 
@@ -174,6 +187,40 @@ describe('ChatPanel picks the right view', () => {
     render(<MemoryRouter><ChatPanel onSend={vi.fn()} /></MemoryRouter>)
     expect(screen.queryByRole('region', { name: 'AI clarification agent' })).toBeNull()
     expect(screen.getByLabelText('Message')).toBeInTheDocument()
+  })
+
+  it('drops the last clarifying question’s quick replies once the profile is confirmed, and marks the hand-over', async () => {
+    const onSend = vi.fn()
+    set(bundle({ messages: [user('u1', 'idea'), agent('a1', 'Which signs?', { clarify: true, options: ['Hand raising', 'Share of turns'] })] }, true))
+    render(<MemoryRouter><ChatPanel onSend={onSend} /></MemoryRouter>)
+    expect(screen.queryByRole('button', { name: 'Hand raising' })).toBeNull()
+    expect(screen.getByRole('note')).toHaveTextContent('Problem profile confirmed')
+    await userEvent.click(within(screen.getByRole('note')).getByRole('button', { name: 'Find papers' }))
+    expect(onSend).toHaveBeenCalledWith('Find papers')
+  })
+
+  it('keeps quick replies from the command agent and hides the Find papers shortcut once papers exist', () => {
+    set(bundle({
+      messages: [agent('a1', 'Q', { clarify: true }), agent('a2', 'What next?', { options: ['Compare methods'] })],
+      papers: [{ id: 'x' } as ProjectBundle['papers'][number]],
+    }, true))
+    render(<MemoryRouter><ChatPanel onSend={vi.fn()} /></MemoryRouter>)
+    expect(screen.getByRole('button', { name: 'Compare methods' })).toBeInTheDocument()
+    expect(within(screen.getByRole('note')).queryByRole('button', { name: 'Find papers' })).toBeNull()
+  })
+})
+
+describe('toChatMessage', () => {
+  it('does not repeat an explanation the reply text already contains', () => {
+    const m = toChatMessage({ id: 'm', sequence: 1, role: 'ASSISTANT', timestamp: '', text: 'Bạn muốn tập trung vào X.\n\nCâu hỏi?',
+      reply: { question: 'Câu hỏi?', explanation: 'Bạn muốn  tập trung vào X.' } }, true)
+    expect(m.explain).toBeUndefined()
+    expect(m.clarify).toBe(true)
+  })
+
+  it('keeps an explanation the text does not show', () => {
+    const m = toChatMessage({ id: 'm', sequence: 1, role: 'ASSISTANT', timestamp: '', text: 'Câu hỏi?', reply: { question: 'Câu hỏi?', explanation: 'Vì sao hỏi.' } }, true)
+    expect(m.explain).toBe('Vì sao hỏi.')
   })
 })
 

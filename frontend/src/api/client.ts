@@ -230,12 +230,30 @@ async function clarify(projectId: string, text: string): Promise<ClarificationVi
   }
 }
 
+/** Runs the AI again on the message it could not finish. */
+export async function retryClarification(projectId: string, clientTurnId: string): Promise<void> {
+  await apiRequest('POST', `/projects/${projectId}/clarification/retry`, { clientTurnId })
+}
+
+/** Drops the message the AI could not finish, so the user can write again. */
+export async function cancelClarification(projectId: string): Promise<void> {
+  await apiRequest('POST', `/projects/${projectId}/clarification/actions`, { action: 'cancel' })
+}
+
 // ---- agent actions --------------------------------------------------------------------------
 
-/** Searches the literature for the project idea and links every new hit to the project. Returns how many were added. */
+/**
+ * What to search for: the query built from the clarified problem profile, or the original idea while there is none
+ * (the idea alone is often too broad, e.g. "I want to research education").
+ */
+export function searchQueryOf(bundle: ProjectBundle): string {
+  return bundle.clarification?.searchQuery?.trim() || bundle.project.originalIdea
+}
+
+/** Searches the literature for the project and links every new hit to the project. Returns how many were added. */
 async function findPapers(bundle: ProjectBundle): Promise<number> {
   const id = bundle.project.id
-  const res = await apiRequest<SearchDto>('POST', `/projects/${id}/literature-searches`, { query: bundle.project.originalIdea })
+  const res = await apiRequest<SearchDto>('POST', `/projects/${id}/literature-searches`, { query: searchQueryOf(bundle) })
   const known = new Set(bundle.papers.map((p) => p.id))
   const fresh = res.results.map((r) => r.paper.id).filter((pid) => !known.has(pid))
   await Promise.allSettled(fresh.map((pid) => apiRequest('POST', `/projects/${id}/papers/${pid}`)))
@@ -323,7 +341,7 @@ export async function askAgent(bundle: ProjectBundle, text: string, requestedGap
       const view = await clarify(bundle.project.id, text)
       return { message: replyFromView(view, `a${Date.now()}`), reload: true }
     } catch (e) {
-      return reply(describeError(e))
+      return { message: { id: `a${Date.now()}`, role: 'agent', text: describeError(e), error: true }, reload: true }
     }
   }
 
@@ -332,7 +350,7 @@ export async function askAgent(bundle: ProjectBundle, text: string, requestedGap
       const added = await findPapers(bundle)
       return reply(
         added > 0
-          ? `I found ${added} new papers for “${bundle.project.originalIdea}”. Include or exclude any of them and I will keep that in mind.`
+          ? `I found ${added} new papers for “${searchQueryOf(bundle)}”. Include or exclude any of them and I will keep that in mind.`
           : 'I searched again but found nothing new for this idea.',
         'papers', undefined, added > 0,
       )

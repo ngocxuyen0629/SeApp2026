@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState, type CSSProperties, type FormEvent } from 'react'
+import { Fragment, useEffect, useRef, useState, type CSSProperties, type FormEvent } from 'react'
 import clsx from 'clsx'
-import { Send, Sparkles } from 'lucide-react'
+import { CircleCheck, Search, Send, Sparkles } from 'lucide-react'
 import { useProject } from '@/store/project'
 import { ClarifyAgent, isClarifying } from './ClarifyAgent'
 import { AgentText } from './AgentText'
@@ -21,7 +21,11 @@ function Conversation({ onSend }: { onSend: (text: string) => void }) {
   useEffect(() => { end.current?.scrollIntoView({ block: 'end', behavior: 'smooth' }) }, [messages.length, thinking])
 
   const last = messages[messages.length - 1]
-  const options = last?.role === 'agent' && !thinking ? last.options : undefined
+  // A clarifying question's quick replies no longer apply here: the profile is confirmed and edits go through it.
+  const options = last?.role === 'agent' && !last.clarify && !thinking ? last.options : undefined
+  // The confirmed profile closes the clarifying conversation; mark the hand-over right after it.
+  const lastClarify = messages.reduce((at, m, i) => (m.clarify ? i : at), -1)
+  const noPapers = (bundle?.papers.length ?? 0) === 0
   const send = (text: string) => { if (text.trim() && !thinking) { onSend(text.trim()); setDraft('') } }
   const submit = (e: FormEvent) => { e.preventDefault(); send(draft) }
 
@@ -43,14 +47,35 @@ function Conversation({ onSend }: { onSend: (text: string) => void }) {
             </button>
           </div>
         )}
-        {messages.map((m) => (
-          <div key={m.id} className={clsx('agent-turn flex', m.role === 'user' && 'justify-end')}>
-            {m.role === 'agent' && <Avatar />}
-            <div className={m.role === 'user' ? 'bg-brand max-w-[85%] whitespace-pre-wrap rounded-2xl rounded-br-md px-4 py-2.5 text-sm font-medium leading-relaxed text-white' : 'min-w-0 flex-1 py-1 text-base text-ink'}>
-              {m.role === 'agent' ? <AgentText text={m.text} /> : m.text}
-              {m.explain && <div className="mt-3 text-sm text-ink"><AgentText text={m.explain} /></div>}
+        {messages.map((m, i) => (
+          <Fragment key={m.id}>
+            <div className={clsx('agent-turn flex', m.role === 'user' && 'justify-end')}>
+              {m.role === 'agent' && <Avatar />}
+              <div className={m.role === 'user' ? 'bg-brand max-w-[85%] whitespace-pre-wrap rounded-2xl rounded-br-md px-4 py-2.5 text-sm font-medium leading-relaxed text-white' : 'min-w-0 flex-1 py-1 text-base text-ink'}>
+                {m.role === 'agent' ? <AgentText text={m.text} /> : m.text}
+                {m.explain && <div className="mt-3 text-sm text-ink"><AgentText text={m.explain} /></div>}
+              </div>
             </div>
-          </div>
+            {i === lastClarify && (
+              <div role="note" className="flex flex-col items-center gap-2 py-1 text-center">
+                <p className="flex w-full items-center gap-3 text-xs font-medium text-ok">
+                  <span aria-hidden className="h-px flex-1 bg-line" />
+                  <span className="flex items-center gap-1.5"><CircleCheck aria-hidden size={14} /> Problem profile confirmed</span>
+                  <span aria-hidden className="h-px flex-1 bg-line" />
+                </p>
+                <p className="text-sm text-ink-soft">
+                  The clarifying questions are done. To change the profile, edit it in the Profile tab.
+                  {noPapers && ' Next step: find papers for it.'}
+                </p>
+                {noPapers && (
+                  <button type="button" onClick={() => send('Find papers')} disabled={thinking}
+                    className="btn-aurora inline-flex h-9 items-center gap-1.5 rounded-full px-4 text-xs font-semibold text-white disabled:opacity-40">
+                    <Search aria-hidden size={13} /> Find papers
+                  </button>
+                )}
+              </div>
+            )}
+          </Fragment>
         ))}
         {thinking && (
           <div className="msg-in flex items-center" role="status" aria-label="The AI is thinking">

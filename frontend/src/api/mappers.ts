@@ -117,12 +117,21 @@ export function toDirection(d: DirectionDto, rank: number): Direction {
 export function toChatMessage(m: ClarificationMessageDto, isLast: boolean): ChatMessage {
   const agent = m.role !== 'USER'
   const text = (m.reply?.question ?? m.text ?? '').trim()
+  const shown = agent ? stripOfflineBanner(m.text ?? text) : (m.text ?? '')
   return {
-    id: m.id, role: agent ? 'agent' : 'user', text: agent ? stripOfflineBanner(m.text ?? text) : (m.text ?? ''),
+    id: m.id, role: agent ? 'agent' : 'user', text: shown, clarify: true,
     // Quick replies only make sense on the newest question
     options: agent && isLast && m.reply?.options?.length ? m.reply.options : undefined,
-    explain: agent ? m.reply?.explanation ?? undefined : undefined,
+    explain: agent ? extraExplanation(shown, m.reply?.explanation) : undefined,
   }
+}
+
+/** The explanation, unless the reply text already contains it (the composed text usually does). */
+function extraExplanation(text: string, explanation: string | null | undefined): string | undefined {
+  const e = explanation?.trim()
+  if (!e) return undefined
+  const flat = (s: string) => s.replace(/\s+/g, ' ').trim()
+  return flat(text).includes(flat(e)) ? undefined : e
 }
 
 /** Offline mode prefixes replies with a rehearsal notice; the notice belongs in the log, not the chat. */
@@ -133,10 +142,10 @@ function stripOfflineBanner(text: string): string {
 /** The agent's answer to the turn that was just sent. */
 export function replyFromView(view: ClarificationView, id: string): ChatMessage {
   const r = view.reply
-  const text = (view.displayText ?? r?.question ?? '').trim()
+  const text = stripOfflineBanner((view.displayText ?? r?.question ?? '').trim()) || 'I updated the problem profile.'
   return {
-    id, role: 'agent', text: stripOfflineBanner(text) || 'I updated the problem profile.',
-    options: r?.options?.length ? r.options : undefined, explain: r?.explanation ?? undefined,
+    id, role: 'agent', text, clarify: true,
+    options: r?.options?.length ? r.options : undefined, explain: extraExplanation(text, r?.explanation),
   }
 }
 
@@ -265,6 +274,7 @@ export function toClarification(view: ClarificationView | null): Clarification |
   const k = view.profile?.profileData?.search_keywords
   return {
     pending: view.pendingQuestion ? { field: view.pendingQuestion.field, reason: view.pendingQuestion.reason } : null,
+    stuckTurn: view.pendingTurn ? { clientTurnId: view.pendingTurn.clientTurnId, phase: view.pendingTurn.phase } : null,
     searchQuery: view.initialSearchQuery ?? null,
     keywords: { core: terms(k?.core_terms), synonyms: terms(k?.synonyms), optional: terms(k?.optional_terms) },
   }

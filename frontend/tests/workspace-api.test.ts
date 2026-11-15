@@ -18,3 +18,11 @@ it('keeps M4/M5 load failures distinct from legitimately empty data', async () =
   expect(bundle?.loadErrors).toEqual({ matrix: true, gaps: true })
   expect(bundle?.gaps).toEqual([])
 })
+
+it('searches for papers with the clarified profile’s query, falling back to the original idea', async () => {
+  const { searchQueryOf } = await import('../src/api/client')
+  const base = { project: { originalIdea: 'Tôi muốn nghiên cứu về giáo dục' } } as Parameters<typeof searchQueryOf>[0]
+  expect(searchQueryOf(base)).toBe('Tôi muốn nghiên cứu về giáo dục')
+  expect(searchQueryOf({ ...base, clarification: { pending: null, stuckTurn: null, searchQuery: ' classroom participation ', keywords: { core: [], synonyms: [], optional: [] } } }))
+    .toBe('classroom participation')
+})

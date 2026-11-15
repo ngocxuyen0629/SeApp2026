@@ -1,5 +1,8 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useReducer, useRef, type ReactNode } from 'react'
-import { askAgent, getProject, patchPaper, reviewGap as reviewGapApi, selectDirection, type ResultsTab } from '@/api/client'
+import {
+  askAgent, cancelClarification, describeError, getProject, patchPaper, retryClarification, reviewGap as reviewGapApi,
+  selectDirection, type ResultsTab,
+} from '@/api/client'
 import type { GAP_VERDICT } from '@/api/mappers'
 import type { ChatMessage, Direction, Paper, ProjectBundle } from '@/types'
 
@@ -51,6 +54,8 @@ interface ProjectApi {
   reviewGap: (id: string, verdict: keyof typeof GAP_VERDICT) => Promise<void>
   /** Adds the user's message, waits for the agent, and says which results tab the answer belongs to. */
   sendMessage: (text: string, verificationGapId?: string) => Promise<ResultsTab | undefined>
+  /** Retries or discards the clarifying message the AI could not finish; resolves to an error text when that fails. */
+  resolveStuckTurn: (how: 'retry' | 'cancel') => Promise<string | null>
 }
 
 const Ctx = createContext<ProjectApi | null>(null)
@@ -111,9 +116,25 @@ export function ProjectProvider({ projectId, children }: { projectId: string; ch
     }
   }, [refresh])
 
+  const resolveStuckTurn = useCallback<ProjectApi['resolveStuckTurn']>(async (how) => {
+    const turn = bundleRef.current?.clarification?.stuckTurn
+    if (!turn) return null
+    dispatch({ type: 'thinking', value: true })
+    let failure: string | null = null
+    try {
+      if (how === 'retry') await retryClarification(projectId, turn.clientTurnId)
+      else await cancelClarification(projectId)
+    } catch (e) {
+      failure = describeError(e)
+    }
+    // Take the server's conversation: it drops failure notices shown on screen and adds the new question.
+    try { dispatch({ type: 'loaded', bundle: await getProject(projectId) }) } catch { dispatch({ type: 'thinking', value: false }) }
+    return failure
+  }, [projectId])
+
   const api = useMemo<ProjectApi>(
-    () => ({ status, bundle: state.bundle, thinking: state.thinking, refresh, updatePaper, setDirection, reviewGap, sendMessage }),
-    [status, state.bundle, state.thinking, refresh, updatePaper, setDirection, reviewGap, sendMessage],
+    () => ({ status, bundle: state.bundle, thinking: state.thinking, refresh, updatePaper, setDirection, reviewGap, sendMessage, resolveStuckTurn }),
+    [status, state.bundle, state.thinking, refresh, updatePaper, setDirection, reviewGap, sendMessage, resolveStuckTurn],
   )
   return <Ctx.Provider value={api}>{children}</Ctx.Provider>
 }

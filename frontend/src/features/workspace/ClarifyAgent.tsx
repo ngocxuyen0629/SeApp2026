@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import clsx from 'clsx'
-import { Check, ChevronDown, CircleHelp, Quote, Save, Send, Sparkles } from 'lucide-react'
+import { Check, ChevronDown, CircleAlert, CircleHelp, Quote, RotateCcw, Save, Send, Sparkles, X } from 'lucide-react'
 import { fieldName } from '@/api/mappers'
 import { useProject } from '@/store/project'
 import type { ChatMessage, ProjectBundle } from '@/types'
@@ -17,7 +17,7 @@ interface Answered { question: ChatMessage; answer: ChatMessage }
  * the reason it is being asked and quick replies. [seed, [q1, a1], [q2, a2], ..., open question]
  */
 export function splitConversation(messages: ChatMessage[]): { seed: ChatMessage | null; answered: Answered[]; open: ChatMessage | null } {
-  const list = [...messages]
+  const list = messages.filter((m) => !m.error)
   const seed = list[0]?.role === 'user' ? list.shift()! : null
   const answered: Answered[] = []
   let open: ChatMessage | null = null
@@ -49,12 +49,20 @@ function storeDraft(projectId: string, text: string) {
  * that is open now and a box to answer it.
  */
 export function ClarifyAgent({ onSend }: { onSend: (text: string) => void }) {
-  const { bundle, thinking } = useProject()
+  const { bundle, thinking, resolveStuckTurn } = useProject()
   const b = bundle!
   const projectId = b.project.id
   const { seed, answered, open } = splitConversation(b.messages)
   const [draft, setDraft] = useState(() => loadDraft(projectId))
   const [saved, setSaved] = useState(false)
+  const [resolveError, setResolveError] = useState<string | null>(null)
+  const last = b.messages.at(-1)
+  const notice = last?.error ? last.text : null
+  const stuck = b.clarification?.stuckTurn ?? null
+  const resolve = async (how: 'retry' | 'cancel') => {
+    setResolveError(null)
+    setResolveError(await resolveStuckTurn(how))
+  }
   const end = useRef<HTMLDivElement>(null)
   useEffect(() => { end.current?.scrollIntoView({ block: 'end', behavior: 'smooth' }) }, [b.messages.length, thinking])
 
@@ -64,7 +72,7 @@ export function ClarifyAgent({ onSend }: { onSend: (text: string) => void }) {
   const step = (!seed && !open) ? 1 : meta?.canConfirm ? 3 : 2
 
   const send = (text: string) => {
-    if (!text.trim() || thinking) return
+    if (!text.trim() || thinking || stuck) return
     onSend(text.trim())
     setDraft('')
     storeDraft(projectId, '')
@@ -139,6 +147,33 @@ export function ClarifyAgent({ onSend }: { onSend: (text: string) => void }) {
           </div>
         )}
 
+        {(stuck || notice) && !thinking && (
+          <div role="alert" className="mt-3 rounded-xl border border-warn/30 bg-warn-bg px-3.5 py-3 text-sm text-ink">
+            <p className="flex gap-2 font-medium">
+              <CircleAlert aria-hidden size={16} className="mt-0.5 shrink-0 text-warn" />
+              {stuck ? 'The AI could not finish working on your last message.' : notice}
+            </p>
+            {stuck && (
+              <>
+                <p className="mt-1 pl-6 text-xs text-ink-soft">
+                  Try it again, or discard that message and write a new one.{notice ? ` (${notice})` : ''}
+                </p>
+                <div className="mt-2.5 flex flex-wrap gap-2 pl-6">
+                  <button type="button" onClick={() => resolve('retry')}
+                    className="btn-aurora inline-flex h-8 items-center gap-1.5 rounded-full px-3.5 text-xs font-semibold text-white">
+                    <RotateCcw aria-hidden size={13} /> Try again
+                  </button>
+                  <button type="button" onClick={() => resolve('cancel')}
+                    className="inline-flex h-8 items-center gap-1.5 rounded-full border border-line bg-surface px-3.5 text-xs font-medium text-ink hover:border-line-strong">
+                    <X aria-hidden size={13} /> Discard message
+                  </button>
+                </div>
+              </>
+            )}
+            {resolveError && <p className="mt-2 pl-6 text-xs text-warn">{resolveError}</p>}
+          </div>
+        )}
+
         {open && !thinking && (
           <article aria-label="Open question" className="mt-3 rounded-2xl border border-brand/30 bg-brand-soft p-4 shadow-[inset_4px_0_0_var(--color-brand)]">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -173,7 +208,7 @@ export function ClarifyAgent({ onSend }: { onSend: (text: string) => void }) {
           </article>
         )}
 
-        {!open && !thinking && answered.length === 0 && (
+        {!open && !thinking && !stuck && answered.length === 0 && (
           <div className="mt-3 flex flex-col items-center rounded-xl border border-dashed border-line-strong px-4 py-6 text-center">
             <p className="font-display text-xl text-ink">Let’s sharpen your idea</p>
             <p className="mt-1 max-w-xs text-sm text-ink-soft">I will ask a few short questions so I can find the right papers.</p>
@@ -184,7 +219,7 @@ export function ClarifyAgent({ onSend }: { onSend: (text: string) => void }) {
           </div>
         )}
 
-        {reviewing && !thinking && (
+        {reviewing && !thinking && !stuck && (
           <p className="mt-3 rounded-xl border border-line px-3 py-3 text-sm text-ink-soft">
             No question is open. Check the profile on the right: fix anything the AI got wrong, then confirm it. You can still tell me more below.
           </p>
@@ -208,7 +243,7 @@ export function ClarifyAgent({ onSend }: { onSend: (text: string) => void }) {
                 className="inline-flex h-9 items-center gap-1.5 rounded-full border border-line px-3.5 text-xs font-medium text-ink transition-colors hover:border-line-strong hover:text-ink disabled:opacity-35">
                 <Save aria-hidden size={13} /> Save draft
               </button>
-              <button type="submit" disabled={!draft.trim() || thinking}
+              <button type="submit" disabled={!draft.trim() || thinking || !!stuck}
                 className="btn-aurora inline-flex h-9 items-center gap-1.5 rounded-full px-4 text-xs font-semibold text-white disabled:opacity-35">
                 Send answer <Send aria-hidden size={13} />
               </button>

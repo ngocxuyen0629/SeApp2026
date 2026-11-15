@@ -37,6 +37,10 @@ export interface ChatMessage {
   /** Quick-reply suggestions, always including an explicit "I don't know yet". */
   options?: string[]
   explain?: string
+  /** A failure notice from the app, not a question from the agent. */
+  error?: boolean
+  /** Part of the clarifying conversation; its quick replies stop applying once the profile is confirmed. */
+  clarify?: boolean
 }
 
 export type ExtractionLevel = 'full_text' | 'abstract_only' | 'metadata_only'
@@ -208,12 +212,14 @@ export interface ProfileMeta {
 export interface Clarification {
   /** The detail the open question is about, and why it is being asked (e.g. MISSING). */
   pending: { field: string; reason: string } | null
+  /** A message the AI started on but could not finish; it blocks new answers until retried or discarded. */
+  stuckTurn: { clientTurnId: string; phase: string } | null
   searchQuery: string | null
   keywords: { core: string[]; synonyms: string[]; optional: string[] }
 }
 
 export interface ProjectBundle {
-  loadErrors?: { matrix?: boolean; gaps?: boolean }
+  loadErrors?: { matrix?: boolean; gaps?: boolean; gapsReason?: string }
   project: ProjectSummary
   profile: ProfileField[]
   profileMeta: ProfileMeta | null
