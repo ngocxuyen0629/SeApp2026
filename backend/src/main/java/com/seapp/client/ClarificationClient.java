@@ -3,6 +3,8 @@ package com.seapp.client;
 import java.net.http.HttpClient;
 import java.time.Duration;
 import java.util.UUID;
+import java.util.List;
+import com.seapp.dto.PaperMetadata;
 
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.MediaType;
@@ -13,7 +15,7 @@ import org.springframework.web.client.RestClient;
 import tools.jackson.databind.JsonNode;
 
 /**
- * Thin client for the M2 clarification API of the AI service. The internal service key stays on the server:
+ * Thin client for clarification and workspace tools. The internal service key stays on the server:
  * the frontend only ever talks to the backend, which checks project ownership before every call.
  */
 @Component
@@ -52,6 +54,12 @@ public class ClarificationClient {
     public JsonNode report(UUID projectId, JsonNode body) {
         return restClient.post().uri(sessions(projectId) + "/report").contentType(MediaType.APPLICATION_JSON)
                 .body(body).retrieve().body(JsonNode.class);
+    }
+
+    public List<PaperMetadata> sources(UUID projectId, JsonNode body) {
+        var result = restClient.post().uri(sessions(projectId) + "/sources").contentType(MediaType.APPLICATION_JSON)
+                .body(body).retrieve().body(PaperMetadata[].class);
+        return result == null ? List.of() : List.of(result);
     }
 
     public JsonNode getSession(UUID projectId, UUID sessionId) {

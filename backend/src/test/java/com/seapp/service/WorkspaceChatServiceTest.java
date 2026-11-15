@@ -18,6 +18,27 @@ import com.seapp.repository.ProjectPaperRepository;
 import tools.jackson.databind.ObjectMapper;
 
 class WorkspaceChatServiceTest {
+    @Test void includesSelectedAndRejectedFlagsForRecommendationSeeds() {
+        var access=mock(ProjectAccessService.class);
+        var papers=mock(ProjectPaperRepository.class);
+        var paperService=mock(PaperService.class);
+        var client=mock(ClarificationClient.class);
+        var tx=mock(TransactionTemplate.class);
+        when(tx.execute(any())).thenAnswer(i -> ((org.springframework.transaction.support.TransactionCallback<?>)i.getArgument(0)).doInTransaction(mock(TransactionStatus.class)));
+        var service=new WorkspaceChatService(access,papers,paperService,client,new ObjectMapper(),tx);
+        var user=UUID.randomUUID(); var project=UUID.randomUUID(); var id=UUID.randomUUID();
+        when(access.requireOwned(user,project)).thenReturn(ResearchProject.builder().originalIdea("Stored idea").build());
+        var paper=com.seapp.entity.Paper.builder().id(id).build();
+        when(papers.findAllByProject(project)).thenReturn(List.of(com.seapp.entity.ProjectPaper.builder().paper(paper)
+                .relevanceStatus(com.seapp.enums.RelevanceStatus.REJECTED).build()));
+        var dto=mock(com.seapp.dto.paper.PaperDto.class);
+        when(dto.id()).thenReturn(id); when(dto.title()).thenReturn("Rejected seed");
+        when(paperService.matrix(user,project,null)).thenReturn(new ResearchMatrixDto(List.of(),List.of(new ResearchMatrixDto.Row(dto,false,null,java.util.Map.of()))));
+        service.plan(user,project,"Recommend papers avoiding rejected ones");
+        verify(client).plan(eq(project),argThat(body->body.path("papers").get(0).path("excluded").asBoolean()
+                && !body.path("papers").get(0).path("selected").asBoolean()));
+    }
+
     @Test void checksOwnershipBeforeSendingAnyContextToTheModel() {
         var access=mock(ProjectAccessService.class);
         var papers=mock(ProjectPaperRepository.class);
