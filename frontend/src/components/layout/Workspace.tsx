@@ -135,7 +135,7 @@ export function Workspace() {
             </Link>
           </div>
 
-          <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-2 pb-4">
+          <div className="sidebar-scroll min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-2 pb-4">
             <nav aria-label="Workspace">
               <ul className="space-y-0.5">
                 {[
@@ -148,11 +148,11 @@ export function Workspace() {
                 ].map((l) => (
                   <li key={l.label}>
                     {l.off ? (
-                      <span title="Start a project first" aria-disabled="true" className="flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm text-ink-faint/70">
+                      <span title="Start a project first" aria-label={l.label} aria-disabled="true" className="flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm text-ink-faint/70">
                         <l.icon aria-hidden size={17} className="shrink-0" /><span className="sidebar-label flex-1 truncate">{l.label}</span>
                       </span>
                     ) : (
-                    <Link to={l.to} title={l.label} aria-current={l.current ? 'page' : undefined}
+                    <Link to={l.to} title={l.label} aria-label={l.label} aria-current={l.current ? 'page' : undefined}
                       className={clsx('flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm no-underline transition-colors',
                         l.current ? 'bg-brand-soft font-semibold text-brand' : 'text-ink-soft hover:bg-sunken hover:text-ink')}>
                       <l.icon aria-hidden size={17} className="shrink-0" />
