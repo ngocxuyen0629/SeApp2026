@@ -1,7 +1,7 @@
 /**
  * Data access for the UI. Everything goes to the backend (`/api/projects/**`): projects, papers, analyses,
  * literature search, the clarifying conversation (M2), gaps and directions (M5) and the journey history.
- * Only the agent's one-off notes about searching/comparing live in the browser session.
+ * Research-report responses are stored as immutable message snapshots on the backend.
  */
 import type {
   ChatMessage, Direction, Evidence, Gap, MatrixCell, MatrixFieldKey, Paper, PaperAnalysis, PaperRank, ProjectBundle, ProjectSummary,
@@ -9,6 +9,7 @@ import type {
 } from '@/types'
 import { ApiError, apiRequest } from './http'
 import { demo, demoEnabled } from './demo'
+import { parseChatCommand } from '@/lib/chatCommands'
 import {
   DIRECTION_OUT, GAP_VERDICT, JOURNEY_STAGE_OUT, replyFromView, toChatMessage, toDirection, toGap, toHistory, toJourney, toProfile,
   toProfileMeta, toClarification,
@@ -16,7 +17,8 @@ import {
 } from './mappers'
 
 export type ResultsTab = 'profile' | 'papers' | 'matrix' | 'gaps' | 'directions' | 'activity'
-export interface AgentReply { message: ChatMessage; tab?: ResultsTab; reload?: boolean }
+export interface AgentReply { message: ChatMessage; tab?: ResultsTab; reload?: boolean; report?: boolean }
+interface WorkspaceTurnDto { id: string; userText: string; text: string; section: 'matrix' | 'gaps' | 'directions'; createdAt: string }
 
 // ---- backend shapes -------------------------------------------------------------------------
 
@@ -151,11 +153,12 @@ export async function getProject(id: string): Promise<ProjectBundle | null> {
     throw e
   }
   // Optional parts: a failing one must not stop the project from opening.
-  const [gapDtos, directionDtos, historyPage, journey] = await Promise.all([
+  const [gapDtos, directionDtos, historyPage, journey, turns] = await Promise.all([
     apiRequest<GapDto[]>('GET', `/projects/${id}/gaps`).catch(() => { loadErrors.gaps = true; return [] as GapDto[] }),
     apiRequest<DirectionDto[]>('GET', `/projects/${id}/directions`).catch(() => [] as DirectionDto[]),
     apiRequest<{ content: HistoryEventDto[] }>('GET', `/projects/${id}/history`).catch(() => null),
     apiRequest<JourneyDto>('GET', `/projects/${id}/journey`).catch(() => null),
+    apiRequest<WorkspaceTurnDto[]>('GET', `/projects/${id}/chat/messages`).catch(() => { loadErrors.chat = true; return [] }),
   ])
   const reports = await Promise.all(gapDtos.map(async (g) => {
     try {
@@ -183,7 +186,13 @@ export async function getProject(id: string): Promise<ProjectBundle | null> {
     profileMeta: toProfileMeta(session),
     clarification: toClarification(session),
     journey: journey ? toJourney(journey) : null,
-    messages: items.map((m, i) => toChatMessage(m, i === items.length - 1)),
+    messages: [
+      ...items.map((m, i) => ({ ...toChatMessage(m, i === items.length - 1), timestamp: m.timestamp })),
+      ...(turns ?? []).flatMap((t): ChatMessage[] => [
+        { id: `${t.id}-user`, role: 'user', text: t.userText, timestamp: t.createdAt },
+        { id: t.id, role: 'agent', text: t.text, resultTab: t.section, timestamp: t.createdAt },
+      ]),
+    ].sort((a, b) => (a.timestamp ?? '').localeCompare(b.timestamp ?? '')),
     papers: details.map((d) => toPaper(d, ranks.get(d.paper.id))), analyses, evidence,
     gaps: gapDtos.map((g) => {
       const base = toGap(g, evidence)
@@ -346,8 +355,9 @@ async function searchReply(bundle: ProjectBundle, options?: SearchOptions): Prom
   return { message: { id: `a${Date.now()}`, role: 'agent', text }, tab: 'papers', reload: added > 0 }
 }
 
-async function runWorkspaceTool(bundle: ProjectBundle, text: string): Promise<AgentReply> {
+async function runWorkspaceTool(bundle: ProjectBundle, text: string, expected?: WorkspacePlan['action']): Promise<AgentReply> {
   const plan = await apiRequest<WorkspacePlan>('POST', `/projects/${bundle.project.id}/chat/plan`, { text })
+  if (expected && plan.action !== expected && plan.action !== 'respond') throw new ApiError('Yêu cầu phía sau không khớp với command đã chọn. Chưa thực hiện thao tác.', 400)
   switch (plan.action) {
     case 'search_papers': return searchReply(bundle, plan)
     case 'compare_papers': {
@@ -363,11 +373,11 @@ async function runWorkspaceTool(bundle: ProjectBundle, text: string): Promise<Ag
         }
         bundle = { ...bundle, papers: bundle.papers.map((p) => ids.has(p.id) ? { ...p, selection: 'selected' } : p.selection === 'selected' ? { ...p, selection: 'candidate' } : p) }
       }
-      const result = await askAgent(bundle, 'Compare methods')
+      const result = await executeAgent(bundle, 'Compare methods')
       return plan.paper_ids === null ? result : { ...result, reload: true }
     }
-    case 'find_gaps': return askAgent(bundle, 'Show research gaps')
-    case 'show_directions': return askAgent(bundle, 'Suggest directions')
+    case 'find_gaps': return executeAgent(bundle, 'Show research gaps')
+    case 'show_directions': return executeAgent(bundle, 'Suggest directions')
     case 'respond': return { message: { id: `a${Date.now()}`, role: 'agent', text: plan.message,
       options: ['Tìm bài báo', 'So sánh bài báo', 'Tìm khoảng trống nghiên cứu', 'Gợi ý hướng nghiên cứu'] } }
     default: throw new ApiError('Chưa xác định được thao tác an toàn. Vui lòng nói rõ yêu cầu.', 502)
@@ -393,6 +403,31 @@ export function intentOf(text: string): Intent {
  * that is not one of the quick commands is an answer to the clarifying question.
  */
 export async function askAgent(bundle: ProjectBundle, text: string, requestedGapId?: string): Promise<AgentReply> {
+  const command = parseChatCommand(text)
+  if (text.trimStart().startsWith('/') && !command) throw new ApiError('Lệnh không hợp lệ. Gõ / để xem các lệnh có sẵn.', 400)
+  if (command && !command.request) return { message: { id: `a${Date.now()}`, role: 'agent', text: 'Đã mở mục bạn chọn.' }, tab: command.tab }
+  const instruction = command?.request ? `${command.request}${command.args ? `. ${command.args}` : ''}` : text
+  const action = { papers: 'search_papers', matrix: 'compare_papers', gaps: 'find_gaps', directions: 'show_directions' } as const
+  const result = command?.args && command.request && !demoEnabled()
+    ? await runWorkspaceTool(bundle, instruction, action[command.tab as keyof typeof action])
+    : command?.request ? await executeAgent(bundle, command.request, requestedGapId) : await executeAgent(bundle, instruction, requestedGapId)
+  if (!result.report || !result.tab || !['matrix', 'gaps', 'directions'].includes(result.tab)) return result
+  const section = result.tab as WorkspaceTurnDto['section']
+  try {
+    const turn = demoEnabled()
+      ? await demo.researchReport(bundle.project.id, text, section, result.message.text)
+      : await apiRequest<WorkspaceTurnDto>('POST', `/projects/${bundle.project.id}/chat/report`, {
+        requestId: crypto.randomUUID(), text, section, executionNote: result.message.text,
+      })
+    return { ...result, reload: true, message: { id: turn.id, role: 'agent', text: turn.text, resultTab: section, timestamp: turn.createdAt } }
+  } catch (error) {
+    return { ...result, tab: undefined, message: { ...result.message,
+      text: `${result.message.text}\n\nChưa tạo/lưu được tin nhắn có bảng. ${describeError(error)} Không tự chạy lại thao tác; hãy tải lại dự án để kiểm tra.`,
+    } }
+  }
+}
+
+async function executeAgent(bundle: ProjectBundle, text: string, requestedGapId?: string): Promise<AgentReply> {
   const t = text.toLowerCase().trim()
   const reply = (body: string, tab?: ResultsTab, options?: string[], reload?: boolean): AgentReply =>
     ({ message: { id: `a${Date.now()}`, role: 'agent', text: body, options }, tab, reload })
@@ -414,7 +449,7 @@ export async function askAgent(bundle: ProjectBundle, text: string, requestedGap
   if (demoEnabled()) {
     if (requestedGapId) return reply('Dữ liệu mẫu: hãy mở một dự án thật để kiểm chứng khoảng trống.', 'gaps')
     const r = await demo.askAgent(bundle, COMMANDS.has(t) || !clarifying ? intent : 'help', clarifying && !COMMANDS.has(t))
-    return { message: r.message, tab: r.tab as ResultsTab | undefined, reload: r.reload }
+    return { message: r.message, tab: r.tab as ResultsTab | undefined, reload: r.reload, report: !!r.tab && ['matrix', 'gaps', 'directions'].includes(r.tab) }
   }
   if (clarifying && !COMMANDS.has(t) && !requestedGapId) {
     try {
@@ -444,16 +479,16 @@ export async function askAgent(bundle: ProjectBundle, text: string, requestedGap
     const r = await analysePapers(bundle)
     if (r.skipped) {
       return bundle.analyses.length
-        ? reply('Các bài báo đã phân tích được đặt cạnh nhau trong bảng so sánh. Ô trống nghĩa là bài báo không báo cáo thông tin đó.', 'matrix')
+        ? { ...reply('Các bài báo đã phân tích được đặt cạnh nhau trong bảng so sánh. Ô trống nghĩa là bài báo không báo cáo thông tin đó.', 'matrix'), report: true }
         : reply('Hãy chọn các bài báo bạn muốn so sánh trước, rồi yêu cầu lại.', 'papers', ['Tìm bài báo'])
     }
     const note = r.failed.length ? ` Chưa phân tích được ${r.failed.length} bài báo (${r.failed[0]}).` : ''
-    return reply(
+    return { ...reply(
       r.done > 0
         ? `Đã phân tích ${r.done} bài báo. Ô trống nghĩa là bài báo không báo cáo thông tin đó.${note}`
         : `Chưa phân tích được các bài báo.${note}`,
       r.done > 0 ? 'matrix' : undefined, undefined, r.done > 0,
-    )
+    ), report: r.done > 0 }
   }
   if (requestedGapId) {
     try {
@@ -466,9 +501,9 @@ export async function askAgent(bundle: ProjectBundle, text: string, requestedGap
         ? ` Có ${res.directions.length} hướng nghiên cứu được đề xuất — nhập “Gợi ý hướng nghiên cứu” để xem.`
         : ' Chưa có hướng nghiên cứu được đề xuất từ kết quả này.'
       const status = { candidate: 'chưa kiểm chứng', needs_verification: 'cần kiểm chứng thêm', evidence_supported: 'được bằng chứng ủng hộ', refuted: 'không được bằng chứng ủng hộ' }[res.gap.status]
-      return reply(
+      return { ...reply(
         `Đã đối chiếu “${res.gap.title}” với ${res.paperCount} bài báo: ${status}.${extra}`,
-        'gaps', undefined, true)
+        'gaps', undefined, true), report: true }
     } catch {
       return reply('Kiểm chứng khoảng trống chưa thành công do dịch vụ AI hoặc nguồn tài liệu. Vui lòng thử lại sau ít phút.')
     }
@@ -479,18 +514,18 @@ export async function askAgent(bundle: ProjectBundle, text: string, requestedGap
     }
     try {
       const gaps = await apiRequest<unknown[]>('POST', `/projects/${bundle.project.id}/gaps/generate`, {})
-      return reply(
+      return { ...reply(
         gaps.length > 0
           ? `Tìm thấy ${gaps.length} khoảng trống nghiên cứu tiềm năng. Đây mới là đề xuất, chưa được xác nhận: hãy kiểm tra trích dẫn làm căn cứ cho từng khoảng trống.`
           : 'Chưa tìm thấy khoảng trống có đủ căn cứ từ các bài báo đã phân tích. Bạn có thể bổ sung tài liệu hoặc chọn bài báo khác.',
         'gaps', undefined, true,
-      )
+      ), report: true }
     } catch (e) {
       return reply(describeError(e))
     }
   }
   if (intent === 'directions') {
-    if (bundle.directions.length > 0) return reply('Đây là các hướng nghiên cứu từ những khoảng trống của bạn.', 'directions')
+    if (bundle.directions.length > 0) return { ...reply('Đây là các hướng nghiên cứu từ những khoảng trống của bạn.', 'directions'), report: true }
     return bundle.gaps.length
       ? reply('Chưa có hướng nghiên cứu được đề xuất cho các khoảng trống này.')
       : reply('Hướng nghiên cứu được đề xuất từ khoảng trống nghiên cứu. Bạn muốn tìm khoảng trống trước không?', undefined, ['Tìm khoảng trống nghiên cứu'])

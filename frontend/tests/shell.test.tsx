@@ -10,6 +10,7 @@ const client = vi.hoisted(() => ({
   advanceStage: vi.fn(), reviewGap: vi.fn(), selectDirection: vi.fn(), setProfileField: vi.fn(), reviewProfile: vi.fn(),
   confirmProfile: vi.fn(), verifyEvidence: vi.fn(), saveNote: vi.fn(), removePaper: vi.fn(), renameProject: vi.fn(), deleteProject: vi.fn(),
   createProject: vi.fn(), describeError: (e: unknown) => (e instanceof Error ? e.message : 'failed'),
+  listSearches: vi.fn(), listAgentRuns: vi.fn(), getAgentSteps: vi.fn(),
 }))
 vi.mock('../src/api/client', () => client)
 vi.mock('../src/store/auth', () => ({ useAuth: () => ({ user: { name: 'Bob Tran', email: 'bob@x.dev' }, signOut: vi.fn() }) }))
@@ -52,6 +53,7 @@ function app(path: string) {
 }
 
 beforeEach(() => {
+  localStorage.clear()
   vi.clearAllMocks()
   vi.stubGlobal('ResizeObserver', class {
     observe() {}
@@ -62,6 +64,8 @@ beforeEach(() => {
   Element.prototype.releasePointerCapture = vi.fn()
   Element.prototype.scrollIntoView = () => undefined
   client.listProjects.mockResolvedValue([P1, P2])
+  client.listSearches.mockResolvedValue([])
+  client.listAgentRuns.mockResolvedValue([])
   client.getProject.mockImplementation(async (id: string) => bundleOf(id === 'p2' ? P2 : P1))
 })
 
@@ -106,7 +110,7 @@ describe('workspace frame', () => {
 
   it('collapses and expands the sidebar without losing project navigation or keyboard focus', async () => {
     app('/projects/p1?tab=gaps')
-    const nav = await screen.findByRole('tablist', { name: 'Results', exact: true })
+    await screen.findByRole('region', { name: 'Gaps tools' })
     const toggle = screen.getByRole('button', { name: 'Collapse sidebar' })
     expect(toggle.closest('#workspace-sidebar')).not.toBeNull()
     expect(toggle.closest('header')).toBeNull()
@@ -120,8 +124,9 @@ describe('workspace frame', () => {
     for (const link of within(workspaceNav).getAllByRole('link')) {
       expect(link).toHaveAttribute('aria-label', link.getAttribute('title'))
     }
-    await userEvent.click(within(nav).getByRole('tab', { name: /^Compare/ }))
-    expect(within(nav).getByRole('tab', { name: /^Compare/ })).toHaveAttribute('aria-selected', 'true')
+    await userEvent.type(await screen.findByRole('textbox', { name: 'Message' }), '/activity')
+    await userEvent.keyboard('{Enter}')
+    expect(await screen.findByRole('region', { name: 'Activity tools' })).toBeInTheDocument()
     const projects = screen.getByRole('navigation', { name: 'Your projects' })
     await userEvent.click(within(projects).getByRole('link', { name: P2.title }))
     await waitFor(() => expect(within(screen.getByRole('navigation', { name: 'Breadcrumb' })).getByText(P2.title)).toBeInTheDocument())
@@ -144,91 +149,249 @@ describe('workspace frame', () => {
 })
 
 describe('project page in the frame', () => {
-  it('hides and restores results without unmounting its content, restoring keyboard focus', async () => {
-    app('/projects/p1?tab=gaps')
-    const hide = await screen.findByRole('button', { name: 'Hide results' })
-    const gaps = screen.getByRole('list', { name: 'Candidate gaps' })
-    await userEvent.click(hide)
-    expect(screen.getByRole('button', { name: 'Show results' })).toHaveFocus()
-    expect(gaps).toBeInTheDocument()
-    expect(gaps.closest('#project-results')).toHaveClass('lg:!hidden')
-    await userEvent.click(screen.getByRole('button', { name: 'Show results' }))
-    expect(gaps.closest('#project-results')).not.toHaveClass('lg:!hidden')
-    expect(hide).toHaveFocus()
-    await userEvent.click(screen.getByRole('button', { name: 'Expand', exact: true }))
-    expect(screen.getByRole('region', { name: 'Chat', exact: true })).toHaveClass('lg:!hidden')
-    await userEvent.click(screen.getByRole('button', { name: 'Show chat', exact: true }))
-    expect(screen.getByRole('region', { name: 'Chat', exact: true })).not.toHaveClass('lg:!hidden')
-  })
-
-  it('resizes with keyboard controls, clamps both limits and resets on double click', async () => {
+  it('starts later stages with full-width chat and no permanent profile or results pane', async () => {
     app('/projects/p1')
-    const divider = await screen.findByRole('separator', { name: 'Chat and results width' })
-    expect(divider).toHaveAttribute('aria-valuenow', '45')
-    expect(screen.getByRole('button', { name: 'More chat space' })).not.toBeVisible()
-    await userEvent.click(screen.getByText('Layout', { exact: true }))
-    await userEvent.click(screen.getByRole('button', { name: 'More chat space' }))
-    expect(divider).toHaveAttribute('aria-valuenow', '47')
-    await userEvent.click(screen.getByRole('button', { name: 'More results space' }))
-    expect(divider).toHaveAttribute('aria-valuenow', '45')
-    await userEvent.keyboard('{Escape}')
-    expect(screen.getByText('Layout', { exact: true }).closest('summary')).toHaveFocus()
-    expect(screen.getByRole('button', { name: 'More chat space' })).not.toBeVisible()
-    divider.focus()
-    await userEvent.keyboard('{ArrowRight}')
-    expect(divider).toHaveAttribute('aria-valuenow', '47')
-    await userEvent.keyboard('{ArrowLeft}')
-    expect(divider).toHaveAttribute('aria-valuenow', '45')
-    await userEvent.keyboard('{Home}{ArrowLeft}')
-    expect(divider.getAttribute('aria-valuenow')).toBe(divider.getAttribute('aria-valuemin'))
-    await userEvent.keyboard('{End}{ArrowRight}')
-    expect(divider.getAttribute('aria-valuenow')).toBe(divider.getAttribute('aria-valuemax'))
-    await userEvent.dblClick(divider)
-    expect(divider).toHaveAttribute('aria-valuenow', '45')
+    const nav = await screen.findByRole('navigation', { name: 'Project views' })
+    expect(within(nav).getByRole('button', { name: 'Chat' })).toHaveAttribute('aria-pressed', 'true')
+    expect(within(nav).getByRole('tab', { name: 'Open Understand' })).toBeInTheDocument()
+    expect(screen.queryByRole('complementary', { name: 'Research profile' })).toBeNull()
+    expect(screen.getByRole('tab', { name: 'Open Understand' })).toHaveAttribute('aria-selected', 'false')
+    expect(screen.queryByRole('region', { name: 'Results', exact: true })).toBeNull()
+    expect(screen.queryByRole('separator')).toBeNull()
   })
 
-  it('keeps the selected results tab when hidden and restored', async () => {
-    app('/projects/p1?tab=gaps')
-    await userEvent.click(await screen.findByRole('button', { name: 'Hide results' }))
-    await userEvent.click(screen.getByRole('button', { name: 'Show results' }))
-    expect(screen.queryByRole('button', { name: 'Show results' })).toBeNull()
-    expect(screen.getByRole('list', { name: 'Candidate gaps' }).closest('#project-results')).not.toHaveClass('lg:!hidden')
-  })
-  it('keeps one set of research tabs, with counts, and no duplicate sidebar sections', async () => {
+  it('opens Papers beside chat inside the app and preserves the chat draft on return', async () => {
     app('/projects/p1')
-    const nav = await screen.findByRole('tablist', { name: 'Results', exact: true })
-    const names = within(nav).getAllByRole('tab').map((b) => b.textContent)
-    expect(names.map((n) => n?.replace(/\d+$/, ''))).toEqual(['Profile', 'Papers', 'Compare', 'Gaps', 'Directions', 'Activity'])
-    expect(within(nav).getByRole('tab', { name: /Gaps/ })).toHaveTextContent('2')
-    expect(screen.queryByRole('navigation', { name: 'This project' })).toBeNull()
+    const input = await screen.findByRole('textbox', { name: 'Message' })
+    await userEvent.type(input, 'Keep this draft')
+    const nav = screen.getByRole('navigation', { name: 'Project views' })
+    await userEvent.click(within(nav).getByRole('tab', { name: 'Open Papers' }))
+    expect(screen.getByRole('region', { name: 'Papers', exact: true })).toBeVisible()
+    expect(input).toBeVisible()
+    expect(screen.getByRole('region', { name: 'Chat', exact: true })).toHaveClass('dock-chat')
+    expect(screen.queryByRole('complementary', { name: 'Research profile' })).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: 'Close Papers' }))
+    expect(input).toBeVisible()
+    expect(input).toHaveValue('Keep this draft')
+    expect(within(nav).getByRole('button', { name: 'Chat' })).toHaveFocus()
   })
 
-  it('opens the tab named in the address and marks the results tab', async () => {
+  it('shows the profile by default only during clarification and allows closing it', async () => {
+    client.getProject.mockResolvedValueOnce(bundleOf({ ...P1, currentStage: 'clarify', stages: stages(0) }))
+    app('/projects/p1')
+    expect(await screen.findByRole('complementary', { name: 'Research profile' })).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Close Understand' }))
+    await waitFor(() => expect(screen.queryByRole('complementary', { name: 'Research profile' })).toBeNull())
+  })
+
+  it('can reopen the profile in later stages without changing stages or sending a request', async () => {
+    app('/projects/p1')
+    await userEvent.click(await screen.findByRole('tab', { name: 'Open Understand' }))
+    expect(screen.getByRole('complementary', { name: 'Research profile' })).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Close Understand' }))
+    await waitFor(() => expect(screen.queryByRole('complementary', { name: 'Research profile' })).toBeNull())
+    expect(client.askAgent).not.toHaveBeenCalled()
+  })
+
+  it('keeps profile deep links working after clarification', async () => {
+    app('/projects/p1?tab=profile')
+    expect(await screen.findByRole('complementary', { name: 'Research profile' })).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Close Understand' }))
+    await waitFor(() => expect(screen.queryByRole('complementary', { name: 'Research profile' })).toBeNull())
+  })
+
+  it('retains an explicitly opened Understand tab when the server advances to another stage', async () => {
+    client.getProject.mockResolvedValueOnce(bundleOf(P1)).mockResolvedValueOnce(bundleOf({ ...P1, currentStage: 'understand' }))
+    client.askAgent.mockResolvedValueOnce({ message: { id: 'advanced', role: 'agent', text: 'Stage updated.' }, reload: true })
+    app('/projects/p1')
+    await userEvent.click(await screen.findByRole('tab', { name: 'Open Understand' }))
+    expect(screen.getByRole('complementary', { name: 'Research profile' })).toBeInTheDocument()
+    await userEvent.type(await screen.findByRole('textbox', { name: 'Message' }), 'Continue')
+    await userEvent.click(screen.getByRole('button', { name: 'Send', exact: true }))
+    await screen.findByText('Stage updated.')
+    expect(screen.getByRole('complementary', { name: 'Research profile' })).toBeInTheDocument()
+  })
+
+  it('opens Papers on the right after a search response while retaining the conversation', async () => {
+    client.askAgent.mockResolvedValueOnce({ message: { id: 'papers-answer', role: 'agent', text: 'Here are the papers.' }, tab: 'papers' })
+    app('/projects/p1')
+    await userEvent.type(await screen.findByRole('textbox', { name: 'Message' }), 'Find papers')
+    await userEvent.click(screen.getByRole('button', { name: 'Send', exact: true }))
+    expect(await screen.findByRole('region', { name: 'Papers', exact: true })).toBeVisible()
+    expect(screen.getByText('Here are the papers.')).toBeVisible()
+    expect(screen.getByRole('textbox', { name: 'Message' })).toBeVisible()
+  })
+
+  it('opens Papers while a slash search is pending and hiding it never repeats or cancels the request', async () => {
+    let finish!: (value: unknown) => void
+    client.askAgent.mockReturnValueOnce(new Promise((resolve) => { finish = resolve }))
+    app('/projects/p1')
+    await userEvent.type(await screen.findByRole('textbox', { name: 'Message' }), '/papers AI tutoring')
+    await userEvent.click(screen.getByRole('button', { name: 'Send', exact: true }))
+    expect(await screen.findByRole('region', { name: 'Papers', exact: true })).toBeVisible()
+    await userEvent.click(screen.getByRole('button', { name: 'Hide tools', exact: true }))
+    expect(screen.queryByRole('region', { name: 'Papers', exact: true })).toBeNull()
+    finish({ message: { id: 'search-result', role: 'agent', text: 'Search completed.' }, tab: 'papers' })
+    expect(await screen.findByText('Search completed.')).toBeVisible()
+    expect(screen.queryByRole('region', { name: 'Papers', exact: true })).toBeNull()
+    await userEvent.click(screen.getByRole('tab', { name: 'Open Papers' }))
+    expect(screen.getByRole('region', { name: 'Papers', exact: true })).toBeVisible()
+    expect(client.askAgent).toHaveBeenCalledTimes(1)
+  })
+
+  it('opens saved gaps as a table in chat from a deep link and expands details on demand', async () => {
     app('/projects/p1?tab=gaps')
-    const nav = await screen.findByRole('tablist', { name: 'Results', exact: true })
-    expect(within(nav).getByRole('tab', { name: /Gaps/ })).toHaveAttribute('aria-selected', 'true')
-    expect(await screen.findByRole('list', { name: 'Candidate gaps' })).toBeInTheDocument()
+    const inline = await screen.findByRole('region', { name: 'Gaps tools' })
+    expect(within(inline).getByRole('table')).toBeInTheDocument()
+    expect(within(inline).queryByRole('region', { name: 'Details: No long-term data' })).toBeNull()
+    await userEvent.click(within(inline).getByRole('button', { name: 'No long-term data' }))
+    expect(within(inline).getByRole('region', { name: 'Details: No long-term data' })).toBeInTheDocument()
+    await userEvent.click(within(inline).getByRole('button', { name: 'No long-term data' }))
+    expect(within(inline).queryByRole('region', { name: 'Details: No long-term data' })).toBeNull()
   })
 
-  it('switches the tab in results', async () => {
+  it('closes the inline table and returns keyboard focus to Chat', async () => {
     app('/projects/p1?tab=gaps')
-    const nav = await screen.findByRole('tablist', { name: 'Results', exact: true })
-    await userEvent.click(within(nav).getByRole('tab', { name: /Activity/ }))
-    expect(within(nav).getByRole('tab', { name: /Activity/ })).toHaveAttribute('aria-selected', 'true')
-    expect(within(nav).getByRole('tab', { name: /Gaps/ })).toHaveAttribute('aria-selected', 'false')
+    await userEvent.click(await screen.findByRole('button', { name: 'Close Gaps' }))
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'Gaps tools' })).toBeNull())
+    expect(within(screen.getByRole('navigation', { name: 'Project views' })).getByRole('button', { name: 'Chat' })).toHaveFocus()
   })
 
-  it('falls back to Papers for an unknown tab', async () => {
+  it('fills a comparison command without running it and allows trailing instructions', async () => {
+    app('/projects/p1')
+    const input = await screen.findByRole('textbox', { name: 'Message' })
+    await userEvent.type(input, '/compare')
+    await userEvent.click(screen.getByRole('option', { name: /\/compare/ }))
+    expect(screen.queryByRole('region', { name: 'Compare tools' })).toBeNull()
+    expect(input).toHaveValue('/compare ')
+    expect(input).toHaveFocus()
+    expect(screen.queryByText('Research tools')).toBeNull()
+    expect(client.askAgent).not.toHaveBeenCalled()
+    client.askAgent.mockResolvedValueOnce({ message: { id: 'comparison', role: 'agent', resultTab: 'matrix', text: 'Nhận xét.\n\n| Bài | Phương pháp |\n| --- | --- |\n| A | RCT |' }, tab: 'matrix' })
+    await userEvent.type(input, 'so sánh về phương pháp')
+    expect(screen.queryByRole('listbox')).toBeNull()
+    await userEvent.keyboard('{Enter}')
+    expect(client.askAgent).toHaveBeenCalledWith(expect.anything(), '/compare so sánh về phương pháp', undefined)
+    expect(await screen.findByRole('table')).toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'Compare tools' })).toBeNull()
+  })
+
+  it('lists every available slash shortcut and supports arrow keys and Enter', async () => {
+    app('/projects/p1')
+    const input = await screen.findByRole('textbox', { name: 'Message' })
+    await userEvent.type(input, '/')
+    const menu = screen.getByRole('listbox', { name: 'Chat commands' })
+    expect(within(menu).getAllByRole('option')).toHaveLength(6)
+    expect(within(menu).getByRole('option', { name: /\/papers/ })).toHaveAttribute('aria-selected', 'true')
+    await userEvent.keyboard('{ArrowDown}{ArrowDown}{Enter}')
+    expect(input).toHaveValue('/gaps ')
+    expect(screen.queryByRole('listbox', { name: 'Chat commands' })).toBeNull()
+    expect(client.askAgent).not.toHaveBeenCalled()
+  })
+
+  it('accepts an exact command from the open menu before a second Enter sends it', async () => {
+    client.askAgent.mockResolvedValueOnce({ message: { id: 'compare', role: 'agent', text: 'Done', resultTab: 'matrix' }, tab: 'matrix' })
+    app('/projects/p1')
+    const input = await screen.findByRole('textbox', { name: 'Message' })
+    await userEvent.type(input, '/compare')
+    await userEvent.keyboard('{Enter}')
+    expect(input).toHaveValue('/compare ')
+    expect(client.askAgent).not.toHaveBeenCalled()
+    await userEvent.keyboard('{Enter}')
+    expect(client.askAgent).toHaveBeenCalledTimes(1)
+    expect(client.askAgent).toHaveBeenCalledWith(expect.anything(), '/compare', undefined)
+  })
+
+  it('dismisses slash suggestions on Escape without sending text, and can reopen them', async () => {
+    app('/projects/p1')
+    const input = await screen.findByRole('textbox', { name: 'Message' })
+    await userEvent.type(input, '/')
+    await userEvent.keyboard('{Escape}{Enter}')
+    expect(input).toHaveFocus()
+    expect(input).toHaveValue('/')
+    expect(screen.queryByRole('listbox')).toBeNull()
+    expect(client.askAgent).not.toHaveBeenCalled()
+    await userEvent.type(input, 'directions')
+    expect(screen.getAllByRole('option')).toHaveLength(1)
+    await userEvent.click(screen.getByRole('option', { name: /\/directions/ }))
+    expect(input).toHaveValue('/directions ')
+  })
+
+  it('does not submit an unknown slash command or treat a slash inside normal text as a command', async () => {
+    app('/projects/p1')
+    const input = await screen.findByRole('textbox', { name: 'Message' })
+    await userEvent.type(input, '/unknown')
+    expect(screen.getByText('Không có lệnh phù hợp. Gõ / để xem tất cả.')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Send', exact: true }))
+    expect(client.askAgent).not.toHaveBeenCalled()
+    await userEvent.clear(input)
+    await userEvent.type(input, 'compare A/B')
+    expect(screen.queryByRole('listbox')).toBeNull()
+    expect(input).toHaveValue('compare A/B')
+  })
+
+  it('offers the same slash commands during clarification without advancing the conversation', async () => {
+    client.getProject.mockResolvedValueOnce(bundleOf({ ...P1, currentStage: 'clarify', stages: stages(0) }))
+    app('/projects/p1')
+    const input = await screen.findByRole('textbox', { name: 'Your answer' })
+    await userEvent.type(input, '/profile')
+    await userEvent.keyboard('{Enter}')
+    expect(screen.getByRole('complementary', { name: 'Research profile' })).toBeInTheDocument()
+    expect(input).toHaveValue('')
+    expect(input).toHaveFocus()
+    expect(client.askAgent).not.toHaveBeenCalled()
+  })
+
+  it('sends a complete Papers command with the Send button', async () => {
+    client.askAgent.mockResolvedValueOnce({ message: { id: 'papers', role: 'agent', text: 'Đã tìm bài.' }, tab: 'papers' })
+    app('/projects/p1')
+    await userEvent.type(await screen.findByRole('textbox', { name: 'Message' }), '/papers')
+    await userEvent.click(screen.getByRole('button', { name: 'Send', exact: true }))
+    expect(await screen.findByRole('region', { name: 'Papers', exact: true })).toBeVisible()
+    expect(client.askAgent).toHaveBeenCalledWith(expect.anything(), '/papers', undefined)
+  })
+
+  it('falls back to Chat for an unknown tab', async () => {
     app('/projects/p1?tab=nonsense')
-    const nav = await screen.findByRole('tablist', { name: 'Results', exact: true })
-    expect(within(nav).getByRole('tab', { name: /Papers/ })).toHaveAttribute('aria-selected', 'true')
+    const nav = await screen.findByRole('navigation', { name: 'Project views' })
+    expect(within(nav).getByRole('button', { name: 'Chat' })).toHaveAttribute('aria-pressed', 'true')
+  })
+
+  it('renders the saved report as agent Markdown and opens current review controls only on demand', async () => {
+    client.askAgent.mockResolvedValueOnce({ message: { id: 'answer', role: 'agent', resultTab: 'gaps', text: 'Here are the saved gaps.\n\n| Gap | Status |\n| --- | --- |\n| Retention | Candidate |' }, tab: 'gaps' })
+    app('/projects/p1')
+    await userEvent.type(await screen.findByRole('textbox', { name: 'Message' }), 'Show research gaps')
+    await userEvent.click(screen.getByRole('button', { name: 'Send', exact: true }))
+    expect(await screen.findByRole('table')).toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'Gaps tools' })).toBeNull()
+    expect(screen.getByText('Here are the saved gaps.')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Xem chi tiết hiện tại / kiểm chứng' }))
+    expect(await screen.findByRole('region', { name: 'Gaps tools' })).toBeInTheDocument()
+  })
+
+  it('still honors explicit navigation to gap review when the reply is not a generated report', async () => {
+    client.askAgent.mockResolvedValueOnce({ message: { id: 'review-help', role: 'agent', text: 'Chọn gap để kiểm chứng.' }, tab: 'gaps' })
+    app('/projects/p1')
+    await userEvent.type(await screen.findByRole('textbox', { name: 'Message' }), 'verify gap')
+    await userEvent.click(screen.getByRole('button', { name: 'Send', exact: true }))
+    expect(await screen.findByRole('region', { name: 'Gaps tools' })).toBeInTheDocument()
+  })
+
+  it('keeps failures visible without retrying the request or opening a result', async () => {
+    client.askAgent.mockRejectedValueOnce(new Error('Service unavailable'))
+    app('/projects/p1')
+    await userEvent.type(await screen.findByRole('textbox', { name: 'Message' }), 'Show research gaps')
+    await userEvent.click(screen.getByRole('button', { name: 'Send', exact: true }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Service unavailable')
+    expect(screen.queryByRole('region', { name: 'Gaps tools' })).toBeNull()
+    expect(client.askAgent).toHaveBeenCalledTimes(1)
   })
 
   it('takes the project sections away when the user goes back to the dashboard', async () => {
     app('/projects/p1')
-    await screen.findByRole('tablist', { name: 'Results', exact: true })
+    await screen.findByRole('navigation', { name: 'Project views' })
     await userEvent.click(screen.getByRole('link', { name: 'Workspace' }))
-    await waitFor(() => expect(screen.queryByRole('tablist', { name: 'Results', exact: true })).toBeNull())
+    await waitFor(() => expect(screen.queryByRole('navigation', { name: 'Project views' })).toBeNull())
   })
 
   it('keeps the project heading for screen readers and actions next to the breadcrumb instead of a large header', async () => {

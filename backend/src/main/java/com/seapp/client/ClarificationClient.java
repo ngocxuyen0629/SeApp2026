@@ -49,6 +49,11 @@ public class ClarificationClient {
                 .body(body).retrieve().body(JsonNode.class);
     }
 
+    public JsonNode report(UUID projectId, JsonNode body) {
+        return restClient.post().uri(sessions(projectId) + "/report").contentType(MediaType.APPLICATION_JSON)
+                .body(body).retrieve().body(JsonNode.class);
+    }
+
     public JsonNode getSession(UUID projectId, UUID sessionId) {
         return restClient.get().uri(sessions(projectId) + "/" + sessionId).retrieve().body(JsonNode.class);
     }

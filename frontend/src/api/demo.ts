@@ -171,6 +171,27 @@ function view(b: ProjectBundle): ProjectBundle {
 // ---- the calls the UI makes -----------------------------------------------------------------
 
 export const demo = {
+  researchReport: async (id: string, question: string, section: 'matrix' | 'gaps' | 'directions', note: string) => {
+    const b = find(id)!
+    const cell = (value: string | null | undefined) => (value || 'Chưa được báo cáo').replace(/\\/g, '\\\\').replace(/\|/g, '\\|').replace(/[\r\n]+/g, ' / ')
+    let table: string
+    if (section === 'matrix') {
+      table = '| Bài báo | Phương pháp | Kết quả | Hạn chế |\n| --- | --- | --- | --- |\n'
+        + b.analyses.map((a) => `| ${cell(b.papers.find((p) => p.id === a.paperId)?.title)} | ${cell(a.cells.methodology?.value)} | ${cell(a.cells.findings?.value)} | ${cell(a.cells.limitations?.value)} |`).join('\n')
+    } else if (section === 'gaps') {
+      table = '| Khoảng trống | Loại | Trạng thái | Căn cứ |\n| --- | --- | --- | --- |\n'
+        + b.gaps.map((g) => `| ${cell(g.title)} | ${cell(g.type)} | ${cell(g.status)} | ${cell(g.reasoning)} |`).join('\n')
+    } else {
+      table = '| Hướng nghiên cứu | Câu hỏi | Phương pháp |\n| --- | --- | --- |\n'
+        + b.directions.map((d) => `| ${cell(d.title)} | ${cell(d.researchQuestion)} | ${cell(d.method)} |`).join('\n')
+    }
+    const createdAt = new Date().toISOString()
+    const turn = { id: crypto.randomUUID(), userText: question, section, createdAt,
+      text: `Đây là **dữ liệu mẫu**, không phải nhận xét AI live.\n\n${table}\n\n${note}` }
+    b.messages.push({ id: `${turn.id}-user`, role: 'user', text: question, timestamp: createdAt },
+      { id: turn.id, role: 'agent', text: turn.text, resultTab: section, timestamp: createdAt })
+    return turn
+  },
   listProjects: async (): Promise<ProjectSummary[]> =>
     pause([...store().values()].map((b) => view(b).project).sort((a, c) => c.updatedAt.localeCompare(a.updatedAt))),
 

@@ -57,3 +57,13 @@ def test_workspace_planning_requires_internal_auth_and_never_uses_offline_model(
         response = client.post(url, json=body, headers={"X-Service-Key": "test-key"})
         assert response.status_code == 503
         assert response.json()["errorCode"] == "LLM_NOT_CONFIGURED"
+
+
+def test_workspace_report_requires_internal_auth_and_an_available_model(monkeypatch, tmp_path):
+    with _client(monkeypatch, tmp_path) as client:
+        url = f"/api/v1/clarification/projects/{uuid4()}/sessions/report"
+        body = {"question": "/compare", "section": "matrix", "snapshot": "No data", "execution_note": "No papers"}
+        assert client.post(url, json=body).status_code == 401
+        response = client.post(url, json=body, headers={"X-Service-Key": "test-key"})
+        assert response.status_code == 503
+        assert response.json()["errorCode"] == "LLM_NOT_CONFIGURED"

@@ -80,7 +80,8 @@ it('offers Vietnamese commands and keeps the clarification response unchanged', 
 it('uses the model-selected IDs to select ten existing papers and compare instead of searching again', async () => {
   const papers = Array.from({ length: 12 }, (_, i) => ({ id: `paper-${i}`, selection: 'candidate' }))
   const ids = papers.slice(0, 10).map((p) => p.id)
-  vi.mocked(apiRequest).mockResolvedValueOnce({ action: 'compare_papers', paper_ids: ids }).mockResolvedValue(undefined)
+  vi.mocked(apiRequest).mockResolvedValueOnce({ action: 'compare_papers', paper_ids: ids }).mockImplementation(async (_m, path, body) => path.endsWith('/chat/report')
+    ? { id: 'saved', text: `Đã phân tích 10 bài báo\n\n| Bài | Kết quả |\n| --- | --- |\n| A | B |`, section: 'matrix', createdAt: '2026-11-15' } : undefined)
   const result = await askAgent({ ...bundle, papers } as ProjectBundle, 'bạn tự chọn 10 bài đầu cho tôi rồi qua compare đồ đi')
   expect(result).toMatchObject({ tab: 'matrix', reload: true })
   expect(result.message.text).toContain('Đã phân tích 10 bài báo')
@@ -121,4 +122,61 @@ it('stops before analysis and reloads if selecting the requested papers only par
   const result = await askAgent({ ...bundle, papers: [{ id: 'one', selection: 'candidate' }, { id: 'two', selection: 'candidate' }] } as ProjectBundle, 'chọn hai bài rồi so sánh')
   expect(result.reload).toBe(true)
   expect(vi.mocked(apiRequest).mock.calls.some(([, path]) => path.endsWith('/analyze'))).toBe(false)
+})
+
+it('preserves slash arguments through planning and the persisted report without generating twice', async () => {
+  vi.mocked(apiRequest).mockImplementation(async (_method, path, body) => {
+    if (path.endsWith('/chat/plan')) return { action: 'compare_papers', paper_ids: null }
+    if (path.endsWith('/chat/report')) return { id: 'report-id', userText: '/compare tập trung vào phương pháp', section: 'matrix', createdAt: '2026-11-15', text: 'Nhận xét\n\n| Paper | Method |\n|---|---|\n| A | RCT |' }
+    return undefined
+  })
+  const b = { ...bundle, papers: [], analyses: [{ paperId: 'A' }] } as unknown as ProjectBundle
+  const result = await askAgent(b, '/compare tập trung vào phương pháp')
+  expect(apiRequest).toHaveBeenCalledWith('POST', '/projects/p/chat/plan', { text: 'Compare methods. tập trung vào phương pháp' })
+  expect(apiRequest).toHaveBeenCalledWith('POST', '/projects/p/chat/report', expect.objectContaining({ text: '/compare tập trung vào phương pháp', section: 'matrix' }))
+  expect(vi.mocked(apiRequest).mock.calls.filter(([, path]) => path.endsWith('/chat/report'))).toHaveLength(1)
+  expect(result.message).toMatchObject({ id: 'report-id', resultTab: 'matrix' })
+  expect(result.message.text).toContain('| A | RCT |')
+})
+
+it('rejects a different planned tool behind an explicit slash command before any mutation', async () => {
+  vi.mocked(apiRequest).mockResolvedValueOnce({ action: 'search_papers', query: 'wrong action' })
+  await expect(askAgent(bundle, '/compare phương pháp')).rejects.toThrow('không khớp')
+  expect(apiRequest).toHaveBeenCalledTimes(1)
+})
+
+it('keeps failed report persistence separate from completed analysis and never repeats mutations', async () => {
+  vi.mocked(apiRequest).mockImplementation(async (_m, path) => {
+    if (path.endsWith('/chat/report')) throw new Error('write failed')
+    return undefined
+  })
+  const result = await askAgent({ ...bundle, papers: [{ id: 'A', selection: 'selected' }], analyses: [] } as unknown as ProjectBundle, '/compare')
+  expect(result.message.text).toContain('Chưa tạo/lưu được tin nhắn có bảng')
+  expect(result.message.text).toContain('Đã phân tích 1 bài báo')
+  expect(vi.mocked(apiRequest).mock.calls.filter(([, path]) => path.endsWith('/analyze'))).toHaveLength(1)
+})
+
+it('reloads immutable report messages instead of rebuilding them from the current matrix', async () => {
+  vi.mocked(apiRequest).mockImplementation(async (_m, path) => {
+    if (path === '/projects/project') return { id: 'project', title: 'Test', domain: null, originalIdea: 'Idea', currentStage: 'PAPER_ANALYSIS', stages: [], updatedAt: '2026-11-15' }
+    if (path.endsWith('/chat/messages')) return [{ id: 'saved', userText: '/compare phương pháp', section: 'matrix', createdAt: '2026-11-15', text: '| A | Original value |' }]
+    if (path.endsWith('/papers') || path.endsWith('/gaps') || path.endsWith('/directions')) return []
+    return null
+  })
+  const reloaded = await getProject('project')
+  expect(reloaded!.analyses).toEqual([])
+  expect(reloaded!.messages).toEqual([
+    expect.objectContaining({ role: 'user', text: '/compare phương pháp' }),
+    expect.objectContaining({ id: 'saved', text: '| A | Original value |', resultTab: 'matrix' }),
+  ])
+})
+
+it('marks unavailable report history separately from an empty conversation', async () => {
+  vi.mocked(apiRequest).mockImplementation(async (_m, path) => {
+    if (path === '/projects/project') return { id: 'project', title: 'Test', domain: null, originalIdea: 'Idea', currentStage: 'PAPER_ANALYSIS', stages: [], updatedAt: '2026-11-15' }
+    if (path.endsWith('/chat/messages')) throw new Error('history unavailable')
+    if (path.endsWith('/papers') || path.endsWith('/gaps') || path.endsWith('/directions')) return []
+    return null
+  })
+  expect((await getProject('project'))!.loadErrors?.chat).toBe(true)
 })

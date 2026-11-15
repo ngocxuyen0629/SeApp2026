@@ -44,6 +44,7 @@ it('keeps the full gap, original evidence and the latest server verdict after ve
       verified = true
       return report
     }
+    if (path.endsWith('/chat/report')) return { id: 'saved', text: 'Báo cáo đã lưu.', section: 'gaps', createdAt: '2026-11-15' }
     return null
   })
 
@@ -60,9 +61,10 @@ it('keeps the full gap, original evidence and the latest server verdict after ve
 
 it('verifies the selected gap instead of the first one, even during clarification', async () => {
   request.mockResolvedValueOnce([{ id: 'other' }, gap]).mockResolvedValueOnce(report)
+    .mockResolvedValueOnce({ id: 'saved', text: 'Báo cáo đã lưu.', section: 'gaps', createdAt: '2026-11-15' })
   const bundle = { project } as ProjectBundle
   const result = await askAgent(bundle, 'Verify gap retention', gap.id)
-  expect(request).toHaveBeenLastCalledWith('POST', '/projects/project/gaps/retention/verification')
+  expect(request).toHaveBeenCalledWith('POST', '/projects/project/gaps/retention/verification')
   expect(result.reload).toBe(true)
 })
 

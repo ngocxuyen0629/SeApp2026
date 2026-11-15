@@ -56,8 +56,8 @@ interface ProjectApi {
   reviewGap: (id: string, verdict: keyof typeof GAP_VERDICT) => Promise<void>
   retryClarification: (clientTurnId: string) => Promise<void>
   cancelClarification: () => Promise<void>
-  /** Adds the user's message, waits for the agent, and says which results tab the answer belongs to. */
-  sendMessage: (text: string, verificationGapId?: string) => Promise<ResultsTab | undefined>
+  /** Saved report replies stay in chat; explicit navigation replies can still open review controls. */
+  sendMessage: (text: string, verificationGapId?: string) => Promise<ResultsTab | 'chat' | undefined>
 }
 
 const Ctx = createContext<ProjectApi | null>(null)
@@ -149,7 +149,7 @@ export function ProjectProvider({ projectId, children }: { projectId: string; ch
       const reply = await askAgent(b, text, verificationGapId)
       dispatch({ type: 'message', message: reply.message })
       if (reply.reload) await refresh()
-      return reply.tab
+      return reply.message.resultTab ? 'chat' : reply.tab
     } finally {
       dispatch({ type: 'thinking', value: false })
     }

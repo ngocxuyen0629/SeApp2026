@@ -21,7 +21,7 @@ const RELATION: Record<string, { label: string; cls: string }> = {
  */
 type Which = 'all' | 'review' | 'supported' | 'refuted'
 
-export function GapsPanel({ wide, onAsk }: { wide: boolean; onAsk: (text: string, verificationGapId?: string) => void }) {
+export function GapsPanel({ wide, onAsk, compact = false }: { wide: boolean; onAsk: (text: string, verificationGapId?: string) => void; compact?: boolean }) {
   const { bundle, thinking, refresh } = useProject()
   const all = bundle!.gaps
   const [which, setWhich] = useState<Which>('all')
@@ -32,7 +32,7 @@ export function GapsPanel({ wide, onAsk }: { wide: boolean; onAsk: (text: string
   const gaps = all.filter((g) => (which === 'all' || of(g) === which) && (type === 'all' || g.type === type)
     && `${g.title} ${g.description}`.toLowerCase().includes(query.trim().toLowerCase()))
     .sort((a, b) => (newestFirst ? b.updatedAt.localeCompare(a.updatedAt) : a.title.localeCompare(b.title)))
-  const [pickedId, setPickedId] = useState<string | null>(all[0]?.id ?? null)
+  const [pickedId, setPickedId] = useState<string | null>(compact ? null : all[0]?.id ?? null)
   // null means the user collapsed the open gap (only possible in the stacked layout, where the detail sits under it)
   const picked = pickedId === null && !wide ? undefined : (gaps.find((g) => g.id === pickedId) ?? gaps[0])
 
@@ -42,7 +42,7 @@ export function GapsPanel({ wide, onAsk }: { wide: boolean; onAsk: (text: string
 
   return (
     <>
-      <header className="mb-4 rounded-xl border border-line bg-surface p-4">
+      {!compact && <><header className="mb-4 rounded-xl border border-line bg-surface p-4">
         <p className={SECTION}>Research gap discovery</p>
         <h2 className="mt-1 font-sans text-xl font-semibold tracking-normal text-ink">Research gap explorer</h2>
         <p className="mt-1.5 text-sm text-ink-soft">Explore scoped research opportunities, trace their evidence and identify what still needs checking.</p>
@@ -52,7 +52,7 @@ export function GapsPanel({ wide, onAsk }: { wide: boolean; onAsk: (text: string
         <Stat label="Linked quotes" value={all.reduce((n, g) => n + g.links.length, 0)} hint="From the compared papers" />
         <Stat label="Needs verification" value={all.filter((g) => g.status === 'needs_verification').length} tone="warn" hint="Ask for an M6 check" />
         <Stat label="Reviewed by you" value={supported + refuted} tone="ok" hint={`${supported} supported · ${refuted} not`} />
-      </StatRow>
+      </StatRow></>}
       {bundle!.loadErrors?.gaps && <div role="alert" className="mb-3 rounded-xl border border-bad/30 bg-bad-bg p-3 text-sm text-bad">Research gaps could not be loaded. This does not mean the project has no gaps. <button type="button" onClick={() => void refresh()} className="font-semibold underline">Retry loading gaps</button></div>}
       {bundle!.loadErrors?.verification && <div role="alert" className="mb-3 rounded-xl border border-bad/30 bg-bad-bg p-3 text-sm text-bad">Saved verification could not be loaded. <button type="button" onClick={() => void refresh()} className="font-semibold underline">Retry loading verification</button></div>}
       <Toolbar action={<AskButton busy={thinking} onClick={() => onAsk('Show research gaps')}>Look for gaps again</AskButton>}>
@@ -90,7 +90,19 @@ export function GapsPanel({ wide, onAsk }: { wide: boolean; onAsk: (text: string
         {all.length > 0 && <button type="button" onClick={() => { setQuery(''); setType('all'); setWhich('all') }} className="mt-2 font-medium text-brand underline">Clear filters</button>}
       </div>}
 
-      <div className={clsx(wide ? 'grid items-start gap-4 lg:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]' : 'space-y-2')}>
+      {compact ? <>
+        <div role="region" aria-label="Research gaps table" tabIndex={0} className="overflow-x-auto rounded-xl border border-line">
+          <table className="w-full min-w-[32rem] text-left text-sm">
+            <caption className="sr-only">Candidate research gaps. Open a gap to inspect evidence and review it.</caption>
+            <thead className="bg-sunken text-xs text-ink-soft"><tr><th scope="col" className="p-3">Research gap</th><th scope="col" className="p-3">Type</th><th scope="col" className="p-3">Status</th><th scope="col" className="p-3">Sources</th></tr></thead>
+            <tbody>{gaps.map((g) => <tr key={g.id} className="border-t border-line align-top">
+              <th scope="row" className="p-3 font-medium"><button type="button" aria-expanded={picked?.id === g.id} onClick={() => setPickedId(picked?.id === g.id ? null : g.id)} className="min-h-10 text-left text-brand underline-offset-4 hover:underline">{g.title}</button></th>
+              <td className="p-3 text-ink-soft">{g.type}</td><td className="p-3"><GapStatusBadge status={g.status} /></td><td className="p-3 text-ink-soft">{g.verification?.papers.length ?? g.relatedPaperIds.length}</td>
+            </tr>)}</tbody>
+          </table>
+        </div>
+        {picked && <div className="mt-3"><GapDetail key={picked.id} gap={picked} onAsk={onAsk} /></div>}
+      </> : <div className={clsx(wide ? 'grid items-start gap-4 lg:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]' : 'space-y-2')}>
         <ul className="space-y-2" aria-label="Candidate gaps">
           {gaps.map((g, i) => {
             const on = picked?.id === g.id
@@ -118,7 +130,7 @@ export function GapsPanel({ wide, onAsk }: { wide: boolean; onAsk: (text: string
           })}
         </ul>
         {wide && picked && <div className="min-w-0 lg:sticky lg:top-0"><GapDetail key={picked.id} gap={picked} onAsk={onAsk} /></div>}
-      </div>
+      </div>}
     </>
   )
 }

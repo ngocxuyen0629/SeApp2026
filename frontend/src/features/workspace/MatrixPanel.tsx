@@ -14,7 +14,7 @@ interface Picked { paperId: string; field: MatrixFieldKey }
  * The comparison table. A cell that came with a quote is a button; picking it opens the quote, where it came from and
  * the user's own check of it, beside the table when there is room and under it otherwise.
  */
-export function MatrixPanel({ wide, onAsk, onNext }: { wide: boolean; onAsk: (text: string) => void; onNext?: () => void }) {
+export function MatrixPanel({ wide, onAsk, onNext, compact = false }: { wide: boolean; onAsk: (text: string) => void; onNext?: () => void; compact?: boolean }) {
   const { bundle, thinking, refresh } = useProject()
   const b = bundle!
   const [picked, setPicked] = useState<Picked | null>(null)
@@ -46,7 +46,7 @@ export function MatrixPanel({ wide, onAsk, onNext }: { wide: boolean; onAsk: (te
 
   return (
     <>
-      <header className="mb-4 rounded-xl border border-line bg-surface p-4">
+      {!compact && <header className="mb-4 rounded-xl border border-line bg-surface p-4">
         <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
           <div className="min-w-0 flex-1 basis-72">
             <p className={SECTION}>Paper understanding</p>
@@ -59,9 +59,9 @@ export function MatrixPanel({ wide, onAsk, onNext }: { wide: boolean; onAsk: (te
           )}
         </div>
         <p className="mt-1.5 text-sm text-ink-soft">Compare what the papers report, then click a value to see the quote behind it and check it yourself.</p>
-      </header>
+      </header>}
       {b.loadErrors?.matrix && <div role="alert" className="mb-3 rounded-xl border border-bad/30 bg-bad-bg p-3 text-sm text-bad">Matrix ranking could not be loaded. Available paper analyses are still shown. <button type="button" onClick={() => void refresh()} className="font-semibold underline">Retry loading matrix</button></div>}
-      <div aria-label="Comparison summary" className="mb-4">
+      {!compact && <div aria-label="Comparison summary" className="mb-4">
         <div className="grid grid-cols-3 gap-2.5">
           <SummaryTile label="papers compared" value={allRows.length} />
           <SummaryTile label="fields reported" value={`${pct}%`} bar={pct} />
@@ -71,7 +71,7 @@ export function MatrixPanel({ wide, onAsk, onNext }: { wide: boolean; onAsk: (te
           <summary className="inline-block cursor-pointer rounded font-medium text-brand">Missing fields details</summary>
           <p className="mt-1">{reported} of {cells.length} cells reported · {cells.length - reported} not reported. Empty cells mean the paper does not say.</p>
         </details>
-      </div>
+      </div>}
       <Toolbar action={<AskButton busy={thinking} onClick={() => onAsk('Compare methods')}>Compare included papers</AskButton>}>
         <p className="flex items-center gap-1.5 text-sm text-ink-soft"><Quote aria-hidden size={14} className="shrink-0 text-brand" />Pick a value to see the quote behind it.</p>
       </Toolbar>

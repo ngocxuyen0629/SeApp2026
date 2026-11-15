@@ -29,6 +29,7 @@ from ..clarification.config import load_settings
 from ..core.errors import ApiProblem
 from ..core.llm.factory import create_chat_model
 from ..workspace import WorkspaceRequest, WorkspacePlan, plan_action
+from ..workspace_report import ReportRequest, ReportResponse, write_report
 
 
 def create_router(runtime: ApiRuntime) -> APIRouter:
@@ -62,6 +63,17 @@ def create_router(runtime: ApiRuntime) -> APIRouter:
             http_client=runtime.http_client, http_async_client=runtime.http_async_client,
         )
         return await plan_action(request, model)
+
+    @router.post("/report", response_model=ReportResponse)
+    async def report(project_id: UUID, request: ReportRequest):
+        if runtime.settings.offline or runtime.settings.api_key is None:
+            raise ApiProblem(503, "LLM_NOT_CONFIGURED", "Chưa cấu hình model cho nhận xét workspace.")
+        model = create_chat_model(
+            base_url=runtime.settings.base_url, api_key=runtime.settings.require_api_key(),
+            model=runtime.settings.model, max_tokens=4096, timeout=60,
+            http_client=runtime.http_client, http_async_client=runtime.http_async_client,
+        )
+        return await write_report(request, model)
 
     @router.post("", response_model=SessionView, status_code=201)
     def create(project_id: UUID, request: CreateSession):
