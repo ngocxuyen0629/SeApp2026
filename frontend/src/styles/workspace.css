@@ -90,16 +90,18 @@
 
 /* from develop: sidebar, resizable split, composer, agent prose (light skin) */
 .workspace-sidebar { transition: transform 220ms var(--ease-out), width 220ms var(--ease-out), visibility 220ms; }
+.sidebar-scroll { scrollbar-width: thin; scrollbar-color: var(--color-line-strong) transparent; }
 .workspace-divider { cursor: col-resize; }
 .workspace-divider > span { transition: background-color 140ms; }
 .workspace-divider:hover > span, .workspace-divider:focus-visible > span { background: var(--color-brand); }
 @media (min-width: 1024px) {
   .workspace-sidebar { width: 16rem; }
   .workspace-sidebar .sidebar-new { justify-content: flex-start; padding-inline: 0.75rem; overflow: hidden; }
-  .workspace-sidebar nav button, .workspace-sidebar nav a { height: 2.75rem; padding-inline: 1.25rem; overflow: hidden; }
+  .workspace-sidebar nav button, .workspace-sidebar nav a, .workspace-sidebar nav [aria-disabled] { height: 2.75rem; padding-inline: 1.25rem; overflow: hidden; }
   .workspace-sidebar.sidebar-compact { width: 4.5rem; }
+  .sidebar-compact .sidebar-new, .sidebar-compact nav a, .sidebar-compact nav [aria-disabled], .sidebar-compact button { justify-content: center; padding-inline: 0; }
   .sidebar-compact .sidebar-label { display: none; }
-  .sidebar-compact .sidebar-heading { visibility: hidden; }
+  .sidebar-compact .sidebar-heading { display: none; }
 }
 
 .chat-composer {

@@ -116,6 +116,10 @@ describe('workspace frame', () => {
     expect(toggle).toHaveAccessibleName('Expand sidebar')
     expect(toggle).toHaveAttribute('aria-expanded', 'false')
     expect(screen.getByRole('complementary', { name: 'Workspace sidebar' })).toHaveAttribute('data-collapsed', 'true')
+    const workspaceNav = screen.getByRole('navigation', { name: 'Workspace', exact: true })
+    for (const link of within(workspaceNav).getAllByRole('link')) {
+      expect(link).toHaveAttribute('aria-label', link.getAttribute('title'))
+    }
     await userEvent.click(within(nav).getByRole('tab', { name: /^Compare/ }))
     expect(within(nav).getByRole('tab', { name: /^Compare/ })).toHaveAttribute('aria-selected', 'true')
     const projects = screen.getByRole('navigation', { name: 'Your projects' })
