@@ -70,6 +70,9 @@ class GapVerificationServiceTest {
     @Mock
     private AiServiceClient aiClient;
 
+    @org.mockito.Spy
+    private PaperMapper paperMapper = new PaperMapper(new tools.jackson.databind.ObjectMapper());
+
     @InjectMocks
     private GapVerificationService service;
 

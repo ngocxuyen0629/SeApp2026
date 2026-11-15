@@ -46,7 +46,7 @@ export function GapsPanel({ wide, onAsk }: { wide: boolean; onAsk: (text: string
         <h2 className="mt-1 font-display text-2xl text-ink">Research gap explorer</h2>
         <p className="mt-1 text-sm text-ink-soft">Explore scoped research opportunities, trace their evidence and identify what still needs checking.</p>
       </header>
-      {bundle!.loadErrors?.gaps && <div role="alert" className="mb-3 rounded-xl border border-bad/30 bg-bad-bg p-3 text-sm text-bad">Research gaps could not be loaded. This does not mean the project has no gaps. <button type="button" onClick={() => void refresh()} className="font-semibold underline">Retry loading gaps</button></div>}
+      {bundle!.loadErrors?.gaps && <div role="alert" className="mb-3 rounded-xl border border-bad/30 bg-bad-bg p-3 text-sm text-bad">Research gaps could not be loaded{bundle!.loadErrors.gapsReason ? `: ${bundle!.loadErrors.gapsReason}` : ''}. This does not mean the project has no gaps. <button type="button" onClick={() => void refresh()} className="font-semibold underline">Retry loading gaps</button></div>}
       <Toolbar action={<AskButton busy={thinking} onClick={() => onAsk('Show research gaps')}>Look for gaps again</AskButton>}>
         <Chips<Which> label="Show gaps" value={which} onChange={setWhich} options={[
           { id: 'all', label: 'All', count: all.length },

@@ -86,4 +86,13 @@ class PaperMapperTest {
 
         assertThat(mapper.toDto(paper).evidenceLevel()).isEqualTo("metadata_only");
     }
+
+    @Test
+    @DisplayName("readStringListLenient đọc cả mảng JSON lẫn văn bản nhiều dòng (dữ liệu verify cũ)")
+    void readStringListLenientAcceptsJsonAndPlainLines() {
+        assertThat(mapper.readStringListLenient("[\"a\",\"b\"]")).containsExactly("a", "b");
+        assertThat(mapper.readStringListLenient("Bằng chứng còn ít\n\n  Chỉ có abstract ")).containsExactly("Bằng chứng còn ít", "Chỉ có abstract");
+        assertThat(mapper.readStringListLenient("[draft] not json")).containsExactly("[draft] not json");
+        assertThat(mapper.readStringListLenient(null)).isEmpty();
+    }
 }

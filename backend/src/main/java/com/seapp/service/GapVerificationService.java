@@ -81,6 +81,7 @@ public class GapVerificationService {
     private final DirectionEvidenceRepository directionEvidenceRepository;
     private final AgentRunRepository agentRunRepository;
     private final AiServiceClient aiClient;
+    private final PaperMapper paperMapper;
 
     @Transactional
     public GapVerificationReportResponse verify(UUID userId, UUID projectId, UUID gapId) {
@@ -190,7 +191,8 @@ public class GapVerificationService {
 
         gap.setVerificationStatus(GapVerificationStatus.valueOf(ai.verdict()));
         gap.setReasoningSummary(ai.reasoningSummary());
-        gap.setKnownLimitations(String.join("\n", ai.knownLimitations()));
+        // JSON array, the format gap generation writes and GET /gaps reads.
+        gap.setKnownLimitations(json(ai.knownLimitations() == null ? List.of() : ai.knownLimitations()));
         gap.setNoveltyAssessment(assessmentJson(ai.novelty()));
         gap.setFeasibilityAssessment(assessmentJson(ai.feasibility()));
         gap.setImpactAssessment(assessmentJson(ai.impact()));
@@ -261,7 +263,7 @@ public class GapVerificationService {
         return new GapVerificationReportResponse(
                 gap.getId(), gap.getTitle(), gap.getDescription(),
                 gap.getVerificationStatus().name(),
-                gap.getReasoningSummary(), splitLines(gap.getKnownLimitations()),
+                gap.getReasoningSummary(), paperMapper.readStringListLenient(gap.getKnownLimitations()),
                 papers.isEmpty(),
                 scoreOf(gap.getNoveltyAssessment()), scoreOf(gap.getFeasibilityAssessment()),
                 scoreOf(gap.getImpactAssessment()),
@@ -324,10 +326,6 @@ public class GapVerificationService {
         } catch (Exception ex) {
             return null;
         }
-    }
-
-    private List<String> splitLines(String text) {
-        return text == null || text.isBlank() ? List.of() : List.of(text.split("\\r?\\n"));
     }
 
     private String join(List<String> items) {
