@@ -27,12 +27,12 @@ public class WorkspaceChatService {
     public JsonNode plan(UUID userId, UUID projectId, String text) {
         JsonNode input = tx.execute(status -> {
             var project = access.requireOwned(userId, projectId);
-            var selected = papers.findAllByProject(projectId).stream()
-                    .filter(p -> p.getRelevanceStatus() == RelevanceStatus.SELECTED)
-                    .map(p -> p.getPaper().getId()).collect(Collectors.toSet());
+            var selections = papers.findAllByProject(projectId).stream()
+                    .collect(Collectors.toMap(p -> p.getPaper().getId(), p -> p.getRelevanceStatus()));
             var ordered = paperService.matrix(userId, projectId, null).rows().stream()
                     .map(row -> Map.of("id", row.paper().id(), "title", row.paper().title(),
-                            "selected", selected.contains(row.paper().id()))).toList();
+                            "selected", selections.get(row.paper().id()) == RelevanceStatus.SELECTED,
+                            "excluded", selections.get(row.paper().id()) == RelevanceStatus.REJECTED)).toList();
             return json.valueToTree(Map.of("message", text, "original_idea", project.getOriginalIdea(), "papers", ordered));
         });
         try {

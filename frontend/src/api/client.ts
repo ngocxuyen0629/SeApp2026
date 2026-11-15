@@ -294,8 +294,13 @@ async function findPapers(bundle: ProjectBundle, options?: SearchOptions): Promi
   if (res.results.length === 0 && !options?.query && query !== bundle.project.originalIdea) {
     res = await apiRequest<SearchDto>('POST', `/projects/${id}/literature-searches`, { query: bundle.project.originalIdea, ...filters })
   }
+  return linkCandidates(bundle, res.results.map((r) => r.paper.id))
+}
+
+async function linkCandidates(bundle: ProjectBundle, ids: string[]): Promise<{ added: number; failed: number }> {
   const known = new Set(bundle.papers.map((p) => p.id))
-  const fresh = [...new Set(res.results.map((r) => r.paper.id))].filter((pid) => !known.has(pid))
+  const fresh = [...new Set(ids)].filter((pid) => !known.has(pid))
+  const id = bundle.project.id
   const linked = await Promise.allSettled(fresh.map((pid) => apiRequest('POST', `/projects/${id}/papers/${pid}`)))
   const added = linked.filter((r) => r.status === 'fulfilled').length
   return { added, failed: fresh.length - added }
@@ -341,6 +346,9 @@ export type Intent = 'papers' | 'compare' | 'gaps' | 'directions' | 'help'
 type WorkspacePlan =
   | ({ action: 'search_papers' } & SearchOptions)
   | { action: 'compare_papers'; paper_ids: string[] | null }
+  | { action: 'get_paper_details'; paper_id: string | null; doi: string | null }
+  | { action: 'explore_citations'; paper_id: string; relation: 'citations' | 'references'; limit: number }
+  | { action: 'recommend_papers'; paper_ids: string[]; exclude_paper_ids: string[]; limit: number }
   | { action: 'find_gaps' | 'show_directions' }
   | { action: 'respond'; message: string }
 
@@ -360,6 +368,9 @@ async function runWorkspaceTool(bundle: ProjectBundle, text: string, expected?: 
   if (expected && plan.action !== expected && plan.action !== 'respond') throw new ApiError('Yêu cầu phía sau không khớp với command đã chọn. Chưa thực hiện thao tác.', 400)
   switch (plan.action) {
     case 'search_papers': return searchReply(bundle, plan)
+    case 'get_paper_details':
+    case 'explore_citations':
+    case 'recommend_papers': return sourceReply(bundle, plan)
     case 'compare_papers': {
       if (plan.paper_ids !== null) {
         const ids = new Set(plan.paper_ids)
@@ -382,6 +393,44 @@ async function runWorkspaceTool(bundle: ProjectBundle, text: string, expected?: 
       options: ['Tìm bài báo', 'So sánh bài báo', 'Tìm khoảng trống nghiên cứu', 'Gợi ý hướng nghiên cứu'] } }
     default: throw new ApiError('Chưa xác định được thao tác an toàn. Vui lòng nói rõ yêu cầu.', 502)
   }
+}
+
+interface SourcePaper {
+  id: string | null
+  metadata: {
+    sourceProvider: string; externalId: string | null; title: string | null; authors: string[]
+    publicationYear: number | null; venue: string | null; doi: string | null; sourceUrl: string | null
+    abstractText: string | null; citationCount: number | null
+  }
+}
+
+const markdownText = (text: string) => text.replace(/[\\`*_{}[\]()<>#$|~]/g, '\\$&')
+
+async function sourceReply(bundle: ProjectBundle, plan: Extract<WorkspacePlan, { action: 'get_paper_details' | 'explore_citations' | 'recommend_papers' }>): Promise<AgentReply> {
+  const results = await apiRequest<SourcePaper[]>('POST', `/projects/${bundle.project.id}/chat/sources`, plan)
+  const detail = plan.action === 'get_paper_details'
+  const heading = detail ? 'Chi tiết từ nguồn tài liệu'
+    : plan.action === 'recommend_papers' ? 'Bài báo liên quan từ Semantic Scholar'
+      : plan.relation === 'citations' ? 'Những bài trích dẫn bài gốc' : 'Tài liệu được bài gốc trích dẫn'
+  const linked = detail ? { added: 0, failed: 0 } : await linkCandidates(bundle, results.flatMap((p) => p.id ? [p.id] : []))
+  const rows = results.map(({ metadata: p }, i) => {
+    let link = ''
+    try {
+      const url = new URL(p.sourceUrl || (p.doi ? `https://doi.org/${p.doi}` : ''))
+      if (/^https?:$/.test(url.protocol)) link = ` · [Mở nguồn](<${url.href.replace(/[<>()]/g, (c) => encodeURIComponent(c))}>)`
+    } catch { /* A missing/invalid source URL is not a paper lookup failure. */ }
+    const info = [p.authors?.join(', '), p.publicationYear, p.venue, p.doi ? `DOI: ${p.doi}` : null,
+      p.citationCount == null ? null : `${p.citationCount} trích dẫn`, `Nguồn: ${p.sourceProvider}`]
+      .filter((v) => v != null && v !== '').map((v) => markdownText(String(v))).join(' · ')
+    return `${i + 1}. **${markdownText(p.title || 'Nguồn chưa có tiêu đề')}**${link}\n\n   ${info}` +
+      (detail ? `\n\n${p.abstractText ? markdownText(p.abstractText) : 'Nguồn chưa cung cấp abstract.'}` : '')
+  })
+  const note = detail ? 'Chỉ hiển thị metadata/abstract do nguồn cung cấp, không phải phân tích toàn văn. Không thay đổi lựa chọn bài báo.'
+    : `Đã thêm ${linked.added} bài ứng viên mới; giữ nguyên các lựa chọn trước đó.` +
+      (linked.failed ? ` Chưa thêm được ${linked.failed} bài; hãy tải lại dự án để kiểm tra trước khi thử lại.` : '') +
+      (plan.action === 'explore_citations' ? ' Quan hệ trích dẫn không chứng minh đồng ý hay bác bỏ.' : ' Gợi ý tương tự không phải đánh giá chất lượng bài báo.')
+  return { message: { id: `a${Date.now()}`, role: 'agent', text: `### ${heading}\n\n${rows.length ? rows.join('\n\n') : 'Nguồn chưa trả về bài báo nào phù hợp.'}\n\n${note}` },
+    tab: detail ? undefined : 'papers', reload: linked.added > 0 || linked.failed > 0 }
 }
 
 /**

@@ -82,3 +82,31 @@ def test_openalex_applies_date_filter_and_newest_order(monkeypatch):
     asyncio.run(OpenAlexClient().search("AI tutoring", from_publication_date=date(2024, 11, 15), newest=True))
     assert set(seen[0]["filter"].split(",")) == {"from_publication_date:2024-11-15", f"to_publication_date:{date.today().isoformat()}"}
     assert seen[0]["sort"] == "publication_date:desc"
+
+
+@pytest.mark.parametrize("name,args,action", [
+    ("GetPaperDetails", {"paper_id": str(UUID(int=1))}, "get_paper_details"),
+    ("GetPaperDetails", {"doi": "10.1234/test"}, "get_paper_details"),
+    ("ExploreCitations", {"paper_id": str(UUID(int=1)), "relation": "references", "limit": 5}, "explore_citations"),
+    ("RecommendPapers", {"paper_ids": [str(UUID(int=1))], "exclude_paper_ids": [str(UUID(int=2))]}, "recommend_papers"),
+])
+def test_source_tools_preserve_identifiers_and_arguments(name, args, action):
+    req = request().model_copy(update={"message": "Xem DOI 10.1234/test"})
+    result = asyncio.run(plan_action(req, model(name, args)))
+    assert result.action == action
+    assert result.model_dump(mode="json").items() >= args.items()
+
+
+@pytest.mark.parametrize("name,args", [
+    ("GetPaperDetails", {"doi": "10.1234/invented"}),
+    ("GetPaperDetails", {"paper_id": str(UUID(int=999))}),
+    ("GetPaperDetails", {"paper_id": str(UUID(int=1)), "doi": "10.1234/test"}),
+    ("ExploreCitations", {"paper_id": str(UUID(int=999)), "relation": "citations"}),
+    ("ExploreCitations", {"paper_id": str(UUID(int=1)), "relation": "citations", "limit": 51}),
+    ("RecommendPapers", {"paper_ids": [str(UUID(int=1))], "exclude_paper_ids": [str(UUID(int=1))]}),
+    ("RecommendPapers", {"paper_ids": [str(UUID(int=1)), str(UUID(int=1))]}),
+    ("RecommendPapers", {"paper_ids": [str(UUID(int=1))], "exclude_paper_ids": [str(UUID(int=999))]}),
+])
+def test_source_tool_rejects_unsafe_or_invented_arguments(name, args):
+    with pytest.raises(ApiProblem):
+        asyncio.run(plan_action(request(), model(name, args)))

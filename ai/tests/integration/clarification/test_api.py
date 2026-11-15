@@ -67,3 +67,43 @@ def test_workspace_report_requires_internal_auth_and_an_available_model(monkeypa
         response = client.post(url, json=body, headers={"X-Service-Key": "test-key"})
         assert response.status_code == 503
         assert response.json()["errorCode"] == "LLM_NOT_CONFIGURED"
+
+
+def test_source_tools_require_internal_auth_and_validate_before_fetch(monkeypatch, tmp_path):
+    from unittest.mock import AsyncMock
+    call = AsyncMock(return_value=[])
+    monkeypatch.setattr("app.api.clarification.discover", call)
+    with _client(monkeypatch, tmp_path) as client:
+        url = f"/api/v1/clarification/projects/{uuid4()}/sessions/sources"
+        body = {"action": "get_paper_details", "external_id": "W1"}
+        assert client.post(url, json=body).status_code == 401
+        headers = {"X-Service-Key": "test-key"}
+        assert client.post(url, json={**body, "external_id": "http://localhost/private"}, headers=headers).status_code == 422
+        call.assert_not_called()
+        assert client.post(url, json=body, headers=headers).json() == []
+        call.assert_awaited_once()
+
+
+def test_source_rate_limit_does_not_leak_provider_response(monkeypatch, tmp_path):
+    import httpx
+    from unittest.mock import AsyncMock
+    response = httpx.Response(429, request=httpx.Request("GET", "https://source.test/?api_key=private"))
+    monkeypatch.setattr("app.api.clarification.discover", AsyncMock(side_effect=httpx.HTTPStatusError("private response", request=response.request, response=response)))
+    with _client(monkeypatch, tmp_path) as client:
+        result = client.post(f"/api/v1/clarification/projects/{uuid4()}/sessions/sources",
+            json={"action": "get_paper_details", "external_id": "W1"}, headers={"X-Service-Key": "test-key"})
+        assert result.status_code == 502
+        assert result.json()["errorCode"] == "SOURCE_UNAVAILABLE"
+        assert "private" not in result.text
+
+
+def test_unindexed_seed_is_reported_without_inventing_recommendations(monkeypatch, tmp_path):
+    from unittest.mock import AsyncMock
+    monkeypatch.setattr("app.api.clarification.discover", AsyncMock(side_effect=LookupError("private detail")))
+    with _client(monkeypatch, tmp_path) as client:
+        result = client.post(f"/api/v1/clarification/projects/{uuid4()}/sessions/sources",
+            json={"action": "recommend_papers", "provider": "semanticscholar", "positive_ids": ["a" * 40]},
+            headers={"X-Service-Key": "test-key"})
+        assert result.status_code == 422
+        assert result.json()["errorCode"] == "SOURCE_SEED_NOT_FOUND"
+        assert "private" not in result.text

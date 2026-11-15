@@ -7,7 +7,7 @@ from uuid import UUID
 from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_core.output_parsers import JsonOutputParser
 from langsmith import tracing_context
-from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, field_validator
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, field_validator, model_validator
 
 from .core.errors import ApiProblem
 
@@ -20,6 +20,7 @@ class Paper(Contract):
     id: UUID
     title: str = Field(max_length=2000)
     selected: bool
+    excluded: bool = False
 
 
 class WorkspaceRequest(Contract):
@@ -55,6 +56,35 @@ class FindGaps(Contract):
     action: Literal["find_gaps"] = "find_gaps"
 
 
+class GetPaperDetails(Contract):
+    """Read source metadata/abstract for a project paper or an explicit DOI; does not select or analyze it."""
+    action: Literal["get_paper_details"] = "get_paper_details"
+    paper_id: UUID | None = None
+    doi: str | None = Field(default=None, pattern=r"^10\.\d{4,9}/[^\s?#]+$", max_length=255)
+
+    @model_validator(mode="after")
+    def one_identifier(self):
+        if (self.paper_id is None) == (self.doi is None):
+            raise ValueError("Supply either paper_id or doi")
+        return self
+
+
+class ExploreCitations(Contract):
+    """Find papers citing a project paper, or references cited by it; adds new candidates only."""
+    action: Literal["explore_citations"] = "explore_citations"
+    paper_id: UUID
+    relation: Literal["citations", "references"]
+    limit: int = Field(default=20, ge=1, le=50)
+
+
+class RecommendPapers(Contract):
+    """Find related papers from explicit positive project papers, optionally avoiding negative examples."""
+    action: Literal["recommend_papers"] = "recommend_papers"
+    paper_ids: list[UUID] = Field(min_length=1, max_length=10)
+    exclude_paper_ids: list[UUID] = Field(default_factory=list, max_length=10)
+    limit: int = Field(default=20, ge=1, le=50)
+
+
 class ShowDirections(Contract):
     """Show the research directions already saved for this project."""
     action: Literal["show_directions"] = "show_directions"
@@ -66,8 +96,8 @@ class Respond(Contract):
     message: str = Field(min_length=1, max_length=2000)
 
 
-TOOLS = [SearchPapers, ComparePapers, FindGaps, ShowDirections, Respond]
-WorkspacePlan = Annotated[SearchPapers | ComparePapers | FindGaps | ShowDirections | Respond,
+TOOLS = [SearchPapers, ComparePapers, GetPaperDetails, ExploreCitations, RecommendPapers, FindGaps, ShowDirections, Respond]
+WorkspacePlan = Annotated[SearchPapers | ComparePapers | GetPaperDetails | ExploreCitations | RecommendPapers | FindGaps | ShowDirections | Respond,
                           Field(discriminator="action")]
 
 
@@ -81,6 +111,13 @@ Nếu yêu cầu N lớn hơn số bài hiện có hoặc chưa rõ bài nào, d
 ComparePapers.paper_ids=null nếu chỉ so sánh các bài đang được chọn; danh sách ID là lựa chọn thay thế chính xác.
 Tìm bài mới nhất/trong N năm gần đây: SearchPapers, newest=true và published_after theo ngày hôm nay trừ N năm.
 Giữ query=null để dùng truy vấn từ hồ sơ; chỉ đặt query khi user nêu chủ đề tìm kiếm mới rõ ràng.
+GetPaperDetails để xem metadata/abstract của một bài trong papers hoặc tra DOI user đưa (bỏ tiền tố https://doi.org/).
+ExploreCitations: citations là những bài trích dẫn bài gốc; references là tài liệu mà bài gốc trích dẫn. Không đảo hai chiều.
+RecommendPapers để tìm bài tương tự những ID user chỉ định; exclude_paper_ids chỉ dùng cho bài user muốn tránh.
+Nếu user yêu cầu tránh các bài đã loại, lấy ID có excluded=true; không tự dùng chúng khi user chưa yêu cầu.
+Nếu user nói 'các bài đã chọn', lấy ID có selected=true. Không tự lấy 10 bài khi có nhiều hơn giới hạn; hỏi lại.
+Nếu 'bài này' không rõ là bài nào, dùng Respond hỏi lại. Không suy đoán paper ID hay DOI từ kiến thức của model.
+Hai tool khám phá chỉ thêm ứng viên mới, giữ lựa chọn cũ. Quan hệ trích dẫn không chứng minh đồng ý hay bác bỏ.
 FindGaps để tìm khoảng trống; ShowDirections để xem hướng nghiên cứu. Không tự kiểm chứng một gap chưa được chọn.
 Mọi lời giải thích trong Respond phải bằng tiếng Việt. Không thay tên bài báo, không thực hiện yêu cầu xóa dữ liệu.
 Nếu chỉ hỏi kiến thức, yêu cầu không được hỗ trợ hoặc ý định mơ hồ: Respond trả lời ngắn/hỏi lại bằng tiếng Việt.
@@ -103,10 +140,21 @@ Nếu chỉ hỏi kiến thức, yêu cầu không được hỗ trợ hoặc ý
         else:
             # This gateway sometimes returns tool arguments as JSON text instead of a tool call.
             plan = TypeAdapter(WorkspacePlan).validate_python(JsonOutputParser().parse(reply.text))
+        known = {paper.id for paper in request.papers}
+        groups = []
         if isinstance(plan, ComparePapers) and plan.paper_ids is not None:
-            known = {paper.id for paper in request.papers}
-            if len(set(plan.paper_ids)) != len(plan.paper_ids) or not set(plan.paper_ids) <= known:
+            groups = [plan.paper_ids]
+        elif isinstance(plan, (GetPaperDetails, ExploreCitations)) and plan.paper_id is not None:
+            groups = [[plan.paper_id]]
+        elif isinstance(plan, RecommendPapers):
+            groups = [plan.paper_ids, plan.exclude_paper_ids]
+            if set(plan.paper_ids) & set(plan.exclude_paper_ids):
+                raise ValueError("Conflicting recommendation seeds")
+        for ids in groups:
+            if len(set(ids)) != len(ids) or not set(ids) <= known:
                 raise ValueError("Unknown or duplicate paper IDs")
+        if isinstance(plan, GetPaperDetails) and plan.doi is not None and plan.doi.casefold() not in request.message.casefold():
+            raise ValueError("DOI must be supplied by the user")
         return plan
     except TimeoutError:
         raise ApiProblem(504, "CHAT_PLAN_TIMEOUT", "Chưa xác định được thao tác trong thời gian cho phép. Vui lòng thử lại.") from None

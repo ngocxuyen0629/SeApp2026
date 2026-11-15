@@ -2,6 +2,7 @@
 
 import os
 import secrets
+import httpx
 from pathlib import Path
 from typing import Annotated
 from uuid import UUID
@@ -30,6 +31,8 @@ from ..core.errors import ApiProblem
 from ..core.llm.factory import create_chat_model
 from ..workspace import WorkspaceRequest, WorkspacePlan, plan_action
 from ..workspace_report import ReportRequest, ReportResponse, write_report
+from ..papers.discovery import SourceRequest, discover
+from ..papers.models import PaperMetadata
 
 
 def create_router(runtime: ApiRuntime) -> APIRouter:
@@ -74,6 +77,20 @@ def create_router(runtime: ApiRuntime) -> APIRouter:
             http_client=runtime.http_client, http_async_client=runtime.http_async_client,
         )
         return await write_report(request, model)
+
+    @router.post("/sources", response_model=list[PaperMetadata])
+    async def sources(project_id: UUID, request: SourceRequest):
+        try:
+            return await discover(request)
+        except httpx.HTTPStatusError as error:
+            message = "Nguồn tài liệu đang giới hạn lượt gọi. Vui lòng thử lại sau." if error.response.status_code == 429 else "Nguồn tài liệu chưa trả được kết quả."
+            raise ApiProblem(502, "SOURCE_UNAVAILABLE", message) from None
+        except httpx.RequestError:
+            raise ApiProblem(502, "SOURCE_UNAVAILABLE", "Chưa kết nối được nguồn tài liệu.") from None
+        except (ValueError, KeyError, TypeError):
+            raise ApiProblem(502, "SOURCE_INVALID_RESPONSE", "Nguồn tài liệu trả về dữ liệu không hợp lệ.") from None
+        except LookupError:
+            raise ApiProblem(422, "SOURCE_SEED_NOT_FOUND", "Semantic Scholar chưa có bài mẫu hoặc các bài mẫu bị trùng giữa nhóm giữ và nhóm tránh. Hãy chọn bài khác.") from None
 
     @router.post("", response_model=SessionView, status_code=201)
     def create(project_id: UUID, request: CreateSession):

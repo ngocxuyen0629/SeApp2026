@@ -2,10 +2,12 @@
 import json
 import os
 from datetime import date
+from urllib.parse import quote
 
 import httpx
 
 from .models import PaperMetadata
+from .identifiers import source_identifier
 
 DEFAULT_BASE_URL = "https://api.openalex.org"
 
@@ -52,10 +54,31 @@ class OpenAlexClient:
         if self.mailto:
             params["mailto"] = self.mailto
         async with httpx.AsyncClient(timeout=self.timeout) as client:
-            r = await client.get(f"{self.base_url}/works/{external_id}", params=params)
+            r = await client.get(f"{self.base_url}/works/{quote(external_id, safe='')}", params=params)
+            if r.status_code == 404:
+                return None
             r.raise_for_status()
             work = r.json()
         return self._to_metadata(work) if work else None
+
+    async def related(self, external_id: str, relation: str, limit: int) -> list[PaperMetadata]:
+        paper = await self.get(external_id)
+        if paper is None:
+            return []
+        if relation == "citations":
+            params = {"filter": f"cites:{paper.external_id}", "per-page": limit}
+        else:
+            refs = json.loads(paper.metadata_json).get("referenced_works", [])[:limit]
+            if not refs:
+                return []
+            ids = [source_identifier("openalex", ref.rsplit("/", 1)[-1]) for ref in refs]
+            params = {"filter": "openalex_id:" + "|".join(ids), "per-page": limit}
+        if self.mailto:
+            params["mailto"] = self.mailto
+        async with httpx.AsyncClient(timeout=self.timeout) as client:
+            r = await client.get(f"{self.base_url}/works", params=params)
+            r.raise_for_status()
+        return [self._to_metadata(w) for w in r.json().get("results", [])[:limit]]
 
     def _to_metadata(self, w: dict) -> PaperMetadata:
         openalex_id = w.get("id")
