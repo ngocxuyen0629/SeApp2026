@@ -75,7 +75,7 @@ export function JourneyBar({ onNavigate }: { onNavigate?: (tab: ResultsTab) => v
   }
 
   return (
-    <section aria-label="Research journey" className="relative z-20">
+    <section aria-label="Research journey" className="relative z-20 flex min-w-0 max-w-full flex-wrap items-center justify-end gap-2">
         <details ref={progress} className="group">
           <summary aria-label="View progress" className="flex min-h-10 cursor-pointer list-none items-center gap-2 whitespace-nowrap rounded-lg px-3 text-xs text-ink-soft hover:bg-sunken [&::-webkit-details-marker]:hidden">
             <span className="flex min-w-0 items-center gap-2 text-ink" aria-live="polite">
@@ -88,21 +88,21 @@ export function JourneyBar({ onNavigate }: { onNavigate?: (tab: ResultsTab) => v
             <div className="overflow-x-auto" role="region" aria-label="Journey steps" tabIndex={0}>
               <div className="min-w-[30rem] p-2">
                 <StageStepper items={journey.steps.map((s) => ({ id: s.id, label: stageLabel(s.id), status: s.status }))}
-                  currentId={journey.current} compact
+                  currentId={journey.current} compact tone="light"
                   onSelect={onNavigate ? (id) => { const t = STEP_TAB[id]; if (t) { onNavigate(t); closeProgress() } } : undefined} />
               </div>
             </div>
             <p className="mt-2 text-xs text-ink-soft">{completed === journey.steps.length ? 'All research steps are complete.' : current ? STEP_HINT[current.id] : journey.hint}</p>
+          </div>
+        </details>
         {canFinish && (
           <button type="button" onClick={finish} disabled={busy}
-            className="btn-aurora inline-flex h-8 items-center gap-1.5 rounded-full px-3.5 text-xs font-semibold disabled:opacity-50">
+            className="btn-aurora inline-flex min-h-10 items-center gap-1.5 whitespace-nowrap rounded-full px-3.5 text-xs font-semibold text-white disabled:opacity-50">
             {busy ? <Loader2 aria-hidden size={13} className="animate-spin" /> : <Check aria-hidden size={13} strokeWidth={3} />}
             Mark “{stageLabel(current!.id)}” done
           </button>
         )}
-      {error && <p role="alert" className="mt-1 pb-1 text-xs text-bad">{error}</p>}
-          </div>
-        </details>
+      {error && <p role="alert" className="w-full max-w-sm break-words text-xs text-bad">{error}</p>}
     </section>
   )
 }
