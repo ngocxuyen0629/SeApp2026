@@ -10,6 +10,7 @@ from urllib.parse import urlparse
 from langchain_core.messages import HumanMessage, SystemMessage
 
 from ..core.llm.factory import create_chat_model
+from ..core.llm.structured import json_object_from_text, tool_arguments  # noqa: F401 (re-exported)
 from .models import Analysis, Composition, LlmContext, QuestionTarget
 
 T = TypeVar("T")
@@ -93,13 +94,19 @@ class GatewayLlmClient:
         if _test_base_url:
             if urlparse(_test_base_url).hostname not in {"127.0.0.1", "localhost", "::1"}:
                 raise ValueError("Test endpoint must be loopback")
+        import httpx
+
         self.settings = settings
+        # Each request runs in its own asyncio.run loop, so it gets its own HTTP client (closed in aclose)
+        # instead of the process-wide cached one that other modules use from the server's loop.
+        self._http = httpx.AsyncClient(timeout=settings.timeout_seconds)
         self.model = create_chat_model(
             base_url=_test_base_url or settings.base_url,
             api_key=settings.require_api_key(),
             model=settings.model,
             timeout=settings.timeout_seconds,
             max_tokens=settings.analyze_output_tokens,
+            http_async_client=self._http,
         )
         self.last_usage = {}
         self.last_error_info = {}
@@ -191,9 +198,9 @@ class GatewayLlmClient:
             raise PermanentLlmError("LLM gateway refused this request")
         if finish in {"length", "max_tokens"}:
             raise ValueError("LLM output was truncated")
-        if not raw.tool_calls:
+        data = tool_arguments(raw, tool["function"]["name"])
+        if data is None:
             raise ValueError("LLM did not return the required structured tool call")
-        data = raw.tool_calls[0]["args"]
         if context.phase == "analyze":
             return validate_analysis(data, context)
         return validate_composition(
@@ -207,7 +214,7 @@ class GatewayLlmClient:
         return await self._invoke(context, target)
 
     async def aclose(self):
-        return None
+        await self._http.aclose()
 
 
 class LlmClient(Protocol):

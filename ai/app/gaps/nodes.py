@@ -5,9 +5,11 @@ import time
 from typing import TYPE_CHECKING
 
 from ..core.llm.factory import create_chat_model
+from ..core.llm.structured import tool_arguments
 from ..core.config import settings
 from .runtime import ProviderFailure, provider_call
-from .schemas import (Candidate, CandidateGeneration, ComparisonOutput, ComparisonResult, BriefAnnotationsOutput)
+from .schemas import (Candidate, CandidateDraft, CandidateGeneration, ComparisonOutput, ComparisonResult,
+                      BriefAnnotationsOutput)
 from .validation import (GapValidationError, validate_candidate, validate_comparison, validate_source_references)
 
 if TYPE_CHECKING:
@@ -79,10 +81,9 @@ async def _call_tool(node: str, schema, state: "GapWorkflowState", previous: dic
         raise NodeFailure(exc.error_code) from exc
     if message.response_metadata.get("finish_reason") == "length":
         raise NodeFailure("GAP_AI_INVALID_OUTPUT")
-    blocks = [b for b in message.tool_calls if b["name"] == node]
-    if len(blocks) != 1 or not isinstance(blocks[0]["args"], dict):
+    raw = tool_arguments(message, node)
+    if raw is None:
         raise NodeFailure("GAP_AI_INVALID_OUTPUT")
-    raw = blocks[0]["args"]
     validate_source_references(raw, state["request"])
     return raw
 
@@ -98,10 +99,25 @@ async def generate_candidates(state: "GapWorkflowState") -> dict:
     return {"candidates": candidates, "llmCallCount": state["runtime"]["llmCallCount"]}
 
 
+def keep_original_candidates(parsed: ComparisonOutput, candidates: list[Candidate]) -> None:
+    """A KEEP retains its one source candidate unchanged, so take that candidate from our own copy.
+
+    Models rarely echo a long candidate byte for byte (punctuation, spacing, a reworded clause), which used to fail
+    the whole run with KEEP_CHANGED_CANDIDATE. A model that really changed the claim should have said NARROW.
+    """
+    originals = {c.candidate_id: c for c in candidates}
+    for retained in parsed.retained_candidates:
+        sources = retained.source_candidate_ids
+        if retained.action == "KEEP" and len(sources) == 1 and sources[0] in originals:
+            retained.candidate = CandidateDraft.model_validate(
+                originals[sources[0]].model_dump(exclude={"candidate_id", "counter_evidence_ids", "comparison_summary"}))
+
+
 async def compare_candidates(state: "GapWorkflowState") -> dict:
     raw = await _call_tool("compare_candidates", ComparisonOutput, state,
                            {"candidates": [c.model_dump(mode="json", by_alias=True) for c in state["candidates"]]})
     parsed = ComparisonOutput.model_validate(raw)
+    keep_original_candidates(parsed, state["candidates"])
     validate_comparison(parsed, state["candidates"], state["request"])
     decisions = {d.candidate_id: d for d in parsed.decisions}
     candidates = []

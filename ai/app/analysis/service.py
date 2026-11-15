@@ -1,6 +1,7 @@
 """Paper analysis: extracts the unified research schema with Claude via forced tool use."""
 import asyncio
 import json
+import logging
 import re
 
 from fastapi import HTTPException
@@ -8,9 +9,12 @@ from langchain_core.messages import HumanMessage, SystemMessage
 
 from ..core.config import settings
 from ..core.llm.factory import create_chat_model
+from ..core.llm.structured import tool_arguments
 from .fulltext import fetch_full_text
 from .prompts import MERGE_PROMPT, SYSTEM_PROMPT
 from .schemas import FIELDS, AnalyzeRequest, AnalyzeResponse, FieldResult
+
+log = logging.getLogger(__name__)
 
 
 def _tool_schema() -> dict:
@@ -119,9 +123,10 @@ async def _call_tool(system: str, prompt: str) -> dict:
         raise HTTPException(503, str(error)) from error
     except Exception as error:
         raise HTTPException(502, f"LLM gateway error: {error}") from error
-    if not message.tool_calls:
+    args = tool_arguments(message, "record_analysis")
+    if args is None:
         raise HTTPException(502, "LLM không trả về kết quả có cấu trúc")
-    return message.tool_calls[0]["args"]
+    return args
 
 
 async def _extract_chunked(header: str, chunks: list[str]) -> dict:

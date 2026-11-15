@@ -16,6 +16,7 @@ from langgraph.graph import END, START, StateGraph
 
 from ..core.config import settings
 from ..core.llm.factory import create_chat_model
+from ..core.llm.structured import tool_arguments
 from ..papers.models import PaperMetadata
 from ..papers.openalex import OpenAlexClient
 from .prompts import (
@@ -76,9 +77,10 @@ async def _tool_call(model_factory, name: str, schema: dict, prompt: str) -> dic
         raise HTTPException(503, str(error)) from error
     except Exception as error:
         raise HTTPException(502, f"LLM gateway error: {error}") from error
-    if not message.tool_calls:
+    args = tool_arguments(message, name)
+    if args is None:
         raise HTTPException(502, "LLM không trả về kết quả có cấu trúc")
-    return message.tool_calls[0]["args"]
+    return args
 
 
 def _schema(properties: dict, required: list[str]) -> dict:
