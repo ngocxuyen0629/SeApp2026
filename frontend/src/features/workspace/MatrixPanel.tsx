@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import clsx from 'clsx'
-import { ArrowRight, Quote, X } from 'lucide-react'
+import { ArrowRight, CheckCircle2, FileText, Quote, X } from 'lucide-react'
 import { describeError, verifyEvidence } from '@/api/client'
 import { VerificationBadge } from '@/components/badges'
 import { FIELDS, authorsShort } from '@/lib/labels'
@@ -14,7 +14,7 @@ interface Picked { paperId: string; field: MatrixFieldKey }
  * The comparison table. A cell that came with a quote is a button; picking it opens the quote, where it came from and
  * the user's own check of it, beside the table when there is room and under it otherwise.
  */
-export function MatrixPanel({ wide, onAsk, onNext }: { wide: boolean; onAsk: (text: string) => void; onNext?: () => void }) {
+export function MatrixPanel({ wide, onAsk, onNext, compact = false }: { wide: boolean; onAsk: (text: string) => void; onNext?: () => void; compact?: boolean }) {
   const { bundle, thinking, refresh } = useProject()
   const b = bundle!
   const [picked, setPicked] = useState<Picked | null>(null)
@@ -33,7 +33,10 @@ export function MatrixPanel({ wide, onAsk, onNext }: { wide: boolean; onAsk: (te
 
   const cells = allRows.flatMap((r) => FIELDS.map((f) => r.a.cells[f.key]))
   const reported = cells.filter((c) => c?.value).length
+  const pct = cells.length ? Math.round((reported / cells.length) * 100) : 0
   const checked = b.evidence.filter((e) => e.verification === 'verified').length
+  const includedTotal = b.papers.filter((p) => p.selection === 'selected').length
+  const includedDone = b.papers.filter((p) => p.selection === 'selected' && b.analyses.some((a) => a.paperId === p.id)).length
 
   const current = picked && columns.includes(picked.field) ? rows.find((r) => r.a.paperId === picked.paperId) : undefined
   const evidence = current && picked ? quotes.get(current.a.cells[picked.field]?.evidenceId ?? '') : undefined
@@ -43,22 +46,34 @@ export function MatrixPanel({ wide, onAsk, onNext }: { wide: boolean; onAsk: (te
 
   return (
     <>
-      <header className="mb-4">
-        <p className={SECTION}>M4 · Paper understanding</p>
-        <h2 className="mt-1 font-display text-2xl text-ink">Research synthesis matrix</h2>
-        <p className="mt-1 text-sm text-ink-soft">Compare what the papers report, then inspect the evidence behind each finding.</p>
-      </header>
+      {!compact && <header className="mb-4 rounded-xl border border-line bg-surface p-4">
+        <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
+          <div className="min-w-0 flex-1 basis-72">
+            <p className={SECTION}>Paper understanding</p>
+            <h2 className="mt-1 font-sans text-xl font-semibold tracking-normal text-ink">Research synthesis matrix</h2>
+          </div>
+          {includedTotal > 0 && (
+            <span className="inline-flex items-center gap-1.5 rounded-lg border border-ok/25 bg-ok-bg px-3 py-1.5 font-mono text-xs text-ok">
+              <CheckCircle2 aria-hidden size={14} />{includedDone}/{includedTotal} papers analysed
+            </span>
+          )}
+        </div>
+        <p className="mt-1.5 text-sm text-ink-soft">Compare what the papers report, then click a value to see the quote behind it and check it yourself.</p>
+      </header>}
       {b.loadErrors?.matrix && <div role="alert" className="mb-3 rounded-xl border border-bad/30 bg-bad-bg p-3 text-sm text-bad">Matrix ranking could not be loaded. Available paper analyses are still shown. <button type="button" onClick={() => void refresh()} className="font-semibold underline">Retry loading matrix</button></div>}
-      <div aria-label="Comparison summary" className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-ink-soft">
-        <span>{allRows.length} papers compared</span><span>{cells.length ? Math.round((reported / cells.length) * 100) : 0}% fields reported</span>
-        <span>{checked}/{b.evidence.length} quotes checked</span>
-        <details className="relative">
-          <summary className="cursor-pointer rounded font-medium text-brand">Missing fields details</summary>
+      {!compact && <div aria-label="Comparison summary" className="mb-4">
+        <div className="grid grid-cols-3 gap-2.5">
+          <SummaryTile label="papers compared" value={allRows.length} />
+          <SummaryTile label="fields reported" value={`${pct}%`} bar={pct} />
+          <SummaryTile label="quotes checked" value={`${checked}/${b.evidence.length}`} bar={b.evidence.length ? Math.round((checked / b.evidence.length) * 100) : 0} tone="ok" />
+        </div>
+        <details className="mt-2 text-xs text-ink-soft">
+          <summary className="inline-block cursor-pointer rounded font-medium text-brand">Missing fields details</summary>
           <p className="mt-1">{reported} of {cells.length} cells reported · {cells.length - reported} not reported. Empty cells mean the paper does not say.</p>
         </details>
-      </div>
+      </div>}
       <Toolbar action={<AskButton busy={thinking} onClick={() => onAsk('Compare methods')}>Compare included papers</AskButton>}>
-        <p className="text-sm text-ink-soft">Empty cells mean the paper does not say. Pick a value to see the quote behind it.</p>
+        <p className="flex items-center gap-1.5 text-sm text-ink-soft"><Quote aria-hidden size={14} className="shrink-0 text-brand" />Pick a value to see the quote behind it.</p>
       </Toolbar>
       {pending > 0 && <p className="mb-3 rounded-xl border border-line bg-sunken px-3 py-2 text-sm text-ink-soft">{pending} included {pending === 1 ? 'paper has' : 'papers have'} not been analysed yet. Use “Compare included papers” to analyse them.</p>}
       {thinking && <p role="status" className="mb-3 text-sm text-brand">The AI is working. Results will update when it finishes; details appear in the chat.</p>}
@@ -77,7 +92,7 @@ export function MatrixPanel({ wide, onAsk, onNext }: { wide: boolean; onAsk: (te
         <summary className="cursor-pointer text-sm font-medium text-ink-soft">Visible columns · {fields.length}/{FIELDS.length}</summary>
         <fieldset className="mt-3 flex flex-wrap gap-x-4 gap-y-2">
           <legend className="sr-only">Matrix columns</legend>
-          {FIELDS.map((f) => <label key={f.key} className="flex items-center gap-2 text-xs text-ink-soft">
+          {FIELDS.map((f) => <label key={f.key} className={clsx('flex items-center gap-2 rounded-md border px-2.5 py-1.5 text-xs transition-colors', columns.includes(f.key) ? 'border-brand/40 bg-brand-soft text-ink' : 'border-line-strong text-ink-soft')}>
             <input type="checkbox" checked={columns.includes(f.key)} disabled={columns.length === 1 && columns.includes(f.key)}
               onChange={() => setColumns((v) => v.includes(f.key) ? v.filter((k) => k !== f.key) : [...v, f.key])} className="accent-brand" />{f.label}
           </label>)}
@@ -89,21 +104,27 @@ export function MatrixPanel({ wide, onAsk, onNext }: { wide: boolean; onAsk: (te
       </div>}
 
       <div className={clsx('min-w-0', wide ? 'xl:flex xl:items-start xl:gap-4' : 'space-y-3')}>
-        <div role="region" aria-label="Scrollable research matrix" tabIndex={0} className="card-in max-h-[65vh] min-w-0 flex-1 overflow-auto rounded-2xl border border-line bg-surface focus-visible:outline-2 focus-visible:outline-brand">
+        <div role="region" aria-label="Scrollable research matrix" tabIndex={0} className="card-in max-h-[70vh] min-w-0 flex-1 overflow-auto rounded-2xl border border-line-strong/60 bg-surface shadow-[0_1px_3px_rgb(40_30_90/0.08)] focus-visible:outline-2 focus-visible:outline-brand">
           <table className="w-max min-w-full border-collapse text-left text-sm">
             <caption className="sr-only">Papers compared across research fields. “Not reported” means the paper does not say.</caption>
-            <thead className="sticky top-0 z-20">
-              <tr className="border-b border-line bg-sunken text-xs">
-                <th scope="col" className="sticky left-0 z-10 w-56 min-w-56 max-w-56 border-r border-line bg-sunken px-3 py-2.5 font-semibold">Paper</th>
-                {fields.map((f) => <th key={f.key} scope="col" className="w-60 px-3 py-2.5 font-semibold" title={f.hint}>{f.label}</th>)}
+            <thead className="sticky top-0 z-20 shadow-[0_1px_0_var(--color-line)]">
+              <tr className="border-b-2 border-brand/25 bg-brand-soft font-mono text-[0.68rem] uppercase tracking-[0.07em] text-brand">
+                <th scope="col" className="sticky left-0 z-30 w-60 min-w-60 max-w-60 border-r border-line bg-brand-soft px-4 py-3 font-semibold">Paper</th>
+                {fields.map((f) => <th key={f.key} scope="col" className="w-64 min-w-64 px-4 py-3 font-semibold" title={f.hint}>{f.label}</th>)}
               </tr>
             </thead>
             <tbody>
               {rows.map(({ a, paper }) => (
-                <tr key={a.paperId} className="group border-b border-line align-top transition-colors last:border-0 hover:bg-brand-soft/50">
-                  <th scope="row" className="sticky left-0 z-10 w-56 min-w-56 max-w-56 border-r border-line bg-surface px-3 py-2.5 text-left text-xs font-medium transition-colors group-hover:bg-brand-soft">
-                    {paper.rank && <RankBadge rank={paper.rank} />} {paper.title}
-                    <span className="mt-1 block font-normal text-ink-faint">{authorsShort(paper.authors)}, {paper.year}</span>
+                <tr key={a.paperId} className="group border-b border-line align-top transition-colors even:bg-sunken/50 last:border-0 hover:bg-brand-soft/60">
+                  <th scope="row" className="sticky left-0 z-10 w-60 min-w-60 max-w-60 border-r border-line bg-surface px-4 py-3.5 text-left transition-colors group-even:bg-[#f8f7fd] group-hover:bg-brand-soft">
+                    <span className="mb-1.5 flex flex-wrap items-center gap-1.5">
+                      {paper.rank && <RankBadge rank={paper.rank} />}
+                      {paper.relevance > 0 && <span className="tabular rounded bg-ok-bg px-1.5 py-0.5 font-mono text-[0.68rem] font-semibold text-ok">{paper.relevance}% match</span>}
+                      {paper.venue && <span className="truncate rounded bg-sunken px-1.5 py-0.5 font-mono text-[0.68rem] font-normal text-ink-faint">{paper.venue} {paper.year}</span>}
+                    </span>
+                    <span className="block text-[13px] font-semibold leading-snug text-brand">{paper.title}</span>
+                    <span className="mt-1.5 block text-xs font-normal text-ink-soft">{authorsShort(paper.authors)}, {paper.year}</span>
+                    {paper.doi && <span className="mt-1 block truncate font-mono text-[0.68rem] font-normal text-ink-faint">DOI: {paper.doi}</span>}
                   </th>
                   {fields.map((f) => {
                     const cell = a.cells[f.key]
@@ -111,13 +132,21 @@ export function MatrixPanel({ wide, onAsk, onNext }: { wide: boolean; onAsk: (te
                     const ev = cell?.evidenceId ? quotes.get(cell.evidenceId) : undefined
                     const on = picked?.paperId === a.paperId && picked.field === f.key
                     return (
-                      <td key={f.key} className={clsx('px-3 py-2.5 text-xs leading-relaxed', on && 'bg-brand-soft')}>
-                        {!v ? <span className="text-ink-faint">Not reported</span> : (
+                      <td key={f.key} className={clsx('px-3 py-3 text-[13px] leading-6 text-ink', on && 'bg-brand-soft')}>
+                        {!v ? <span className="inline-block rounded-md border border-dashed border-line-strong px-2 py-0.5 text-[11px] leading-5 text-ink-faint">Not reported</span> : (
                           <button type="button" aria-pressed={on} aria-label={`${v} (${ev ? 'show source quote' : 'show extracted detail'})`}
                             onClick={() => setPicked(on ? null : { paperId: a.paperId, field: f.key })}
-                            className="group/cell -mx-1.5 flex w-full items-start gap-1.5 rounded-md px-1.5 py-1 text-left transition-colors hover:bg-brand-soft focus-visible:bg-brand-soft">
-                            <span className="min-w-0 flex-1">{v}</span>
-                            <Quote aria-hidden size={12} className={clsx('mt-0.5 shrink-0 transition-colors', ev?.verification === 'verified' ? 'text-ok' : ev?.verification === 'rejected' ? 'text-bad' : 'text-ink-faint group-hover/cell:text-brand')} />
+                            className={clsx('group/cell -mx-1.5 flex w-full items-start gap-2 rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-brand-soft focus-visible:bg-brand-soft', on && 'ring-2 ring-brand/50')}>
+                            <span className="min-w-0 flex-1">
+                              <span className="line-clamp-6 block">{v}</span>
+                              {ev && (
+                                <span className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                                  {ev.location && <span className="inline-flex items-center gap-1 rounded bg-brand-soft px-1.5 py-0.5 font-mono text-[0.68rem] text-brand"><FileText aria-hidden size={11} />{ev.location}</span>}
+                                  {ev.verification === 'verified' && <span className="rounded bg-ok-bg px-1.5 py-0.5 font-mono text-[0.68rem] text-ok">Verified</span>}
+                                </span>
+                              )}
+                            </span>
+                            <Quote aria-hidden size={14} className={clsx('mt-1 shrink-0 transition-colors', ev?.verification === 'verified' ? 'text-ok' : ev?.verification === 'rejected' ? 'text-bad' : 'text-ink-faint group-hover/cell:text-brand')} />
                           </button>
                         )}
                       </td>
@@ -152,9 +181,12 @@ function EvidencePanel({ evidence, value, paper, field, onClose }: { evidence?: 
     <aside aria-label="Source quote" className="card-in rounded-2xl border border-brand/30 bg-surface p-4 shadow-pop">
       <div className="flex items-start gap-2">
         <div className="min-w-0 flex-1">
-          <p className={SECTION}>Source quote · {label}</p>
-          <p className="mt-1 text-sm font-medium leading-snug">{paper.title}</p>
-          <p className="text-xs text-ink-faint">{authorsShort(paper.authors)}, {paper.year}</p>
+          <p className={SECTION}>Evidence extract · {label}</p>
+          <div className="mt-2 rounded-lg border border-brand/20 bg-brand-soft px-3 py-2">
+            <p className="font-mono text-[0.65rem] uppercase tracking-[0.08em] text-ink-faint">Paper in focus</p>
+            <p className="mt-0.5 text-sm font-semibold leading-snug text-ink">{paper.title}</p>
+            <p className="text-xs text-ink-soft">{authorsShort(paper.authors)}, {paper.year}</p>
+          </div>
         </div>
         <button type="button" onClick={onClose} aria-label="Close quote" className="inline-flex size-8 items-center justify-center rounded-full text-ink-faint hover:bg-sunken hover:text-ink">
           <X aria-hidden size={15} />
@@ -162,7 +194,8 @@ function EvidencePanel({ evidence, value, paper, field, onClose }: { evidence?: 
       </div>
       <p className="mt-3 text-sm text-ink">{value}</p>
       {!evidence ? <p className="mt-3 text-sm text-warn">No source quote is attached to this value. Check the original paper before relying on it.</p> : <>
-      <blockquote className="mt-3 rounded-lg border-l-2 border-brand bg-canvas px-3 py-2.5 font-serif text-sm leading-relaxed text-ink-soft">“{evidence.quote}”</blockquote>
+      <p className="mt-3 font-mono text-[0.65rem] uppercase tracking-[0.08em] text-ink-faint">Verbatim excerpt</p>
+      <blockquote className="mt-1 rounded-lg border border-line border-l-[3px] border-l-brand bg-canvas px-3 py-2.5 font-serif text-sm italic leading-relaxed text-ink">“{evidence.quote}”</blockquote>
       <p className="mt-2 text-xs text-ink-faint">{evidence.location ? `Location: ${evidence.location}` : 'No location was reported for this quote.'}</p>
       <div className="mt-3 flex flex-wrap items-center gap-1.5">
         <VerificationBadge status={evidence.verification} />
@@ -180,5 +213,18 @@ function EvidencePanel({ evidence, value, paper, field, onClose }: { evidence?: 
       </>}
       {feedback && <p role={feedback.error ? 'alert' : 'status'} className={clsx('mt-3 text-sm', feedback.error ? 'text-bad' : 'text-ok')}>{feedback.text}</p>}
     </aside>
+  )
+}
+
+function SummaryTile({ label, value, bar, tone = 'brand' }: { label: string; value: string | number; bar?: number; tone?: 'brand' | 'ok' }) {
+  return (
+    <div className="min-w-0 rounded-xl border border-line bg-surface px-3.5 py-3">
+      <p className="truncate text-xs text-ink-soft"><span className={clsx('font-display text-xl leading-none', tone === 'ok' ? 'text-ok' : 'text-brand')}>{value}</span>{' '}<span>{label}</span></p>
+      {bar !== undefined && (
+        <div aria-hidden className="mt-2 h-1.5 overflow-hidden rounded-full bg-sunken">
+          <div className={clsx('h-full rounded-full', tone === 'ok' ? 'bg-ok' : 'bg-brand')} style={{ width: `${bar}%` }} />
+        </div>
+      )}
+    </div>
   )
 }

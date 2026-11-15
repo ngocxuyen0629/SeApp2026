@@ -20,10 +20,7 @@ public class AiServiceClient {
 
     private static final ObjectMapper JSON = new ObjectMapper();
     private final RestClient restClient;
-    /**
-     * Gap generation and gap verification run multi-step LLM graphs (the AI side caps each at ~270 s),
-     * so they need a longer read timeout.
-     */
+    /** Gap generation runs a multi-step LLM graph (up to ~270 s), so it needs a longer read timeout. */
     private final RestClient gapRestClient;
     /** Paper analysis may fetch an open-access PDF and run a chunked map-reduce over it (up to ~280 s). */
     private final RestClient analysisRestClient;
@@ -62,7 +59,7 @@ public class AiServiceClient {
     }
 
     public AiGapVerification.Response verifyGap(AiGapVerification.Request request) {
-        return gapRestClient.post()
+        return restClient.post()
                 .uri("/api/v1/verification/gaps/verify")
                 .contentType(MediaType.APPLICATION_JSON)
                 .body(json(request))

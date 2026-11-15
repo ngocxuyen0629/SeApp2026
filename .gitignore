@@ -64,3 +64,6 @@ docker-compose.override.yml
 ai/.venv-m5/
 ai/.temp-m5/
 _run/
+
+# Local notes, repair reports and plans
+/docs/

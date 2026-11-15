@@ -91,11 +91,13 @@ describe('HomePage', () => {
     project('p3', 'Pair programming', 6, { updatedAt: '2026-11-01T10:00:00Z', paperCount: 31, gapCount: 5 }),
   ]
 
-  it('with no projects it is just the idea box', () => {
+  it('with no projects it still shows the overview, with zeros, and the new-idea card', () => {
     renderHome([])
     expect(screen.getByLabelText('Your research idea')).toBeInTheDocument()
-    expect(screen.queryByText('Your projects')).toBeNull()
-    expect(screen.queryByText('Papers found')).toBeNull()
+    expect(screen.getByText('Your projects')).toBeInTheDocument()
+    expect(screen.getByText('Papers found').closest('div')!.parentElement!).toHaveTextContent('0')
+    expect(screen.getByRole('button', { name: /Start a new idea/ })).toBeInTheDocument()
+    expect(screen.queryByText('No projects match this filter.')).toBeNull()
   })
 
   it('adds up the real numbers across projects', () => {

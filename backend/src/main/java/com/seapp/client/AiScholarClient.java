@@ -8,6 +8,7 @@ import org.springframework.web.client.RestClient;
 
 import java.time.Duration;
 import java.util.List;
+import java.time.LocalDate;
 
 /**
  * Calls the Python AI service for scholarly source integration
@@ -31,13 +32,22 @@ public class AiScholarClient {
     }
 
     public List<PaperMetadata> search(String provider, String query, int perPage, int page) {
+        return search(provider, query, perPage, page, null, false);
+    }
+
+    public List<PaperMetadata> search(String provider, String query, int perPage, int page,
+                                     LocalDate fromPublicationDate, boolean newest) {
         PaperMetadata[] arr = restClient.get()
-                .uri(b -> b.path("/api/v1/papers/search")
+                .uri(b -> {
+                    b.path("/api/v1/papers/search")
                         .queryParam("q", query)
                         .queryParam("provider", normalizeProvider(provider))
                         .queryParam("per_page", perPage > 0 ? perPage : 100)
-                        .queryParam("page", page > 0 ? page : 1)
-                        .build())
+                        .queryParam("page", page > 0 ? page : 1);
+                    if (fromPublicationDate != null) b.queryParam("from_publication_date", fromPublicationDate);
+                    if (newest) b.queryParam("newest", true);
+                    return b.build();
+                })
                 .retrieve()
                 .body(PaperMetadata[].class);
         return arr == null ? List.of() : List.of(arr);

@@ -1,4 +1,4 @@
-import { getToken } from '@/store/auth'
+import { getRefreshToken, getToken, saveTokens, SESSION_EXPIRED_EVENT } from '@/store/auth'
 
 /** Minimal client for the backend's `ApiResponse<T>` envelope. */
 const BASE = (import.meta.env.VITE_API_BASE_URL as string | undefined) ?? 'http://localhost:8080/api'
@@ -11,40 +11,92 @@ export class ApiError extends Error {
 
 interface Envelope<T> { status: string; message: string; data: T; errorCode: string | null }
 
-export async function authRequest<T>(path: string, body: object): Promise<T> {
-  let res: Response
+/** Keep the deadline active through body reading; AI mutations may take the backend's full 300-second budget. */
+async function fetchEnvelope<T>(path: string, init: RequestInit, timeoutMs: number) {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), timeoutMs)
   try {
-    res = await fetch(`${BASE}${path}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-    })
+    const res = await fetch(`${BASE}${path}`, { ...init, signal: controller.signal })
+    const json = res.status === 204 ? null : await res.json().catch(error => {
+      if (controller.signal.aborted) throw error
+      return null
+    }) as Envelope<T> | null
+    return { res, json }
   } catch {
-    throw new ApiError('Cannot reach the server. Is the backend running?', 0)
-  }
-  const json = (await res.json().catch(() => null)) as Envelope<T> | null
+    if (controller.signal.aborted) throw new ApiError('Yêu cầu mất quá nhiều thời gian. Máy chủ có thể vẫn đang xử lý; hãy tải lại dự án trước khi gửi lại.', 408)
+    throw new ApiError('Không kết nối được máy chủ. Vui lòng kiểm tra kết nối và trạng thái backend.', 0)
+  } finally { clearTimeout(timer) }
+}
+
+export async function authRequest<T>(path: string, body: object): Promise<T> {
+  const { res, json } = await fetchEnvelope<T>(path, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  }, 30000)
   if (!res.ok || !json) {
     const fields = json && typeof json.data === 'object' && json.data ? (json.data as Record<string, string>) : {}
-    throw new ApiError(Object.values(fields)[0] ?? json?.message ?? `Request failed (${res.status})`, res.status, fields)
+    throw new ApiError(Object.values(fields)[0] ?? json?.message ?? `Yêu cầu chưa thành công (${res.status})`, res.status, fields)
   }
   return json.data
 }
 
-/** Authenticated call (Bearer JWT). Resolves to `data`; 204 resolves to undefined. */
-export async function apiRequest<T>(method: string, path: string, body?: object): Promise<T> {
+/**
+ * A best-effort GET for things the app can live without (e.g. refreshing the shown name). Unlike `apiRequest` it never
+ * renews the token and never reports an expired session: any failure, including a 401, just resolves to null.
+ */
+export async function softGet<T>(path: string): Promise<T | null> {
   const token = getToken()
-  let res: Response
+  if (!token) return null
   try {
-    res = await fetch(`${BASE}${path}`, {
-      method,
-      headers: { ...(body ? { 'Content-Type': 'application/json' } : {}), ...(token ? { Authorization: `Bearer ${token}` } : {}) },
-      body: body ? JSON.stringify(body) : undefined,
-    })
-  } catch {
-    throw new ApiError('Cannot reach the server. Is the backend running?', 0)
+    const res = await fetch(`${BASE}${path}`, { headers: { Authorization: `Bearer ${token}` } })
+    if (!res.ok) return null
+    return ((await res.json().catch(() => null)) as Envelope<T> | null)?.data ?? null
+  } catch { return null }
+}
+
+let refreshing: Promise<boolean> | null = null
+
+/** Exchanges the refresh token for a new pair. One request at a time; resolves false when the session is over. */
+function refreshSession(usedToken: string | null): Promise<boolean> {
+  // Another call (or tab) already renewed the session while this request was in flight.
+  if (getToken() !== usedToken && getToken()) return Promise.resolve(true)
+  const refreshToken = getRefreshToken()
+  if (!refreshToken) return Promise.resolve(false)
+  refreshing ??= (async () => {
+    try {
+      const { res, json } = await fetchEnvelope<{ accessToken: string; refreshToken?: string | null }>('/auth/refresh', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ refreshToken }),
+      }, 30000)
+      if (!res.ok || !json?.data?.accessToken) {
+        // Only a definite rejection ends the session; a network blip or server error should not log the user out.
+        if (res.status >= 500) throw new ApiError('Chưa gia hạn được phiên đăng nhập. Vui lòng thử lại sau.', res.status)
+        return false
+      }
+      saveTokens(json.data.accessToken, json.data.refreshToken)
+      return true
+    } finally { setTimeout(() => { refreshing = null }, 0) }
+  })()
+  return refreshing
+}
+
+/** Authenticated call (Bearer JWT). Renews an expired token once and retries. Resolves to `data`; 204 resolves to undefined. */
+export async function apiRequest<T>(method: string, path: string, body?: object): Promise<T> {
+  const send = (token: string | null) => fetchEnvelope<T>(path, {
+    method,
+    headers: { ...(body ? { 'Content-Type': 'application/json' } : {}), ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+    body: body ? JSON.stringify(body) : undefined,
+  }, method === 'GET' ? 30000 : 330000)
+  const used = getToken()
+  let { res, json } = await send(used)
+  if (res.status === 401 && used) {
+    if (await refreshSession(used) && getToken() && getToken() !== used) ({ res, json } = await send(getToken()))
+    if (res.status === 401) {
+      window.dispatchEvent(new Event(SESSION_EXPIRED_EVENT))
+      throw new ApiError('Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.', 401)
+    }
   }
   if (res.status === 204) return undefined as T
-  const json = (await res.json().catch(() => null)) as Envelope<T> | null
-  if (!res.ok || !json) throw new ApiError(json?.message ?? `Request failed (${res.status})`, res.status)
+  if (!res.ok || !json) throw new ApiError(json?.message ?? `Yêu cầu chưa thành công (${res.status})`, res.status)
   return json.data
 }

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { Link, useLocation, useNavigate, useOutletContext } from 'react-router-dom'
 import clsx from 'clsx'
-import { ArrowRight, ArrowUp, FileText, FolderKanban, History, LayoutGrid, Lightbulb, List, Sparkles, TrendingUp } from 'lucide-react'
+import { ArrowRight, ArrowUp, FileText, FolderKanban, History, LayoutGrid, Lightbulb, List, Plus, Sparkles, TrendingUp } from 'lucide-react'
 import { createProject } from '@/api/client'
 import type { WorkspaceContext } from '@/components/layout/Workspace'
 import { StageStepper } from '@/components/StageStepper'
@@ -20,7 +20,7 @@ const EXAMPLES = [
 type Filter = 'all' | 'active' | 'done'
 type Sort = 'recent' | 'progress' | 'title'
 
-const card = 'rounded-xl border border-line bg-surface'
+const card = 'rounded-xl border border-line bg-surface shadow-[0_1px_2px_rgb(23_26_51/0.04)]'
 const pill = (finished: boolean) => clsx('rounded-md px-2 py-0.5 text-[0.7rem] font-medium', finished ? 'bg-ok-bg text-ok' : 'bg-info-bg text-info')
 
 /** The first screen after sign-in: start something new, see how the work is going, pick a project up again. */
@@ -30,6 +30,7 @@ export function HomePage() {
   const navigate = useNavigate()
   const [idea, setIdea] = useState('')
   const [starting, setStarting] = useState(false)
+  const [startError, setStartError] = useState<string | null>(null)
   const [filter, setFilter] = useState<Filter>('all')
   const [sort, setSort] = useState<Sort>('recent')
   const [layout, setLayout] = useState<'grid' | 'list'>('grid')
@@ -59,11 +60,12 @@ export function HomePage() {
   const start = async (text: string) => {
     if (!text.trim() || starting) return
     setStarting(true)
+    setStartError(null)
     try {
       const p = await createProject(text)
       refresh()
       navigate(`/projects/${p.id}`)
-    } catch { /* stay on the page so the idea is not lost */ } finally { setStarting(false) }
+    } catch (e) { setStartError(e instanceof Error ? e.message : 'Could not start the project. Please try again.') /* stay on the page so the idea is not lost */ } finally { setStarting(false) }
   }
   const submit = (e: FormEvent) => { e.preventDefault(); start(idea) }
   const latest = sorted[0]
@@ -72,7 +74,7 @@ export function HomePage() {
   
   return (
     <div className="mx-auto w-full max-w-6xl px-4 py-8 lg:px-8 lg:py-10">
-      <header className="hero-stagger hero-wash flex flex-wrap items-end justify-between gap-x-6 gap-y-2 rounded-2xl border border-line px-6 py-6">
+      <header className="hero-stagger flex flex-wrap items-end justify-between gap-x-6 gap-y-2">
         <div className="min-w-0">
           <p className="eyebrow">{user ? `Hi ${user.name}` : 'Welcome'}</p>
           <h1 className="mt-2 font-display text-[clamp(2.2rem,4.5vw,3.5rem)] leading-[1.03] tracking-[-0.02em] text-ink">
@@ -83,9 +85,9 @@ export function HomePage() {
         {latest && <p className="tabular text-xs text-ink-faint">Last activity {formatDate(latest.updatedAt)}</p>}
       </header>
 
-      {latest && (
+      {(
         <section aria-label="Overview" className="mt-7 grid grid-cols-2 gap-4 lg:grid-cols-4">
-          <Stat icon={FolderKanban} label="Projects" value={stats.projects} hint={`${counts.active} in progress`} />
+          <Stat icon={FolderKanban} label="Projects" value={stats.projects} hint={stats.projects ? `${counts.active} in progress` : 'Start your first idea below'} />
           <Stat icon={FileText} label="Papers found" value={stats.papers} hint="Across all projects" />
           <Stat icon={Lightbulb} label="Gaps proposed" value={stats.gaps} hint="Candidates, not confirmed" />
           <Stat icon={TrendingUp} label="Average progress" value={`${stats.average}%`} hint="Of the six steps" bar={stats.average} />
@@ -115,6 +117,7 @@ export function HomePage() {
             </button>
           </div>
         </form>
+        {startError && <p role="alert" className="mt-2 text-sm text-bad">{startError}</p>}
         <ul className="stagger mt-3 flex flex-wrap gap-2">
           {EXAMPLES.map((e) => (
             <li key={e}>
@@ -127,7 +130,7 @@ export function HomePage() {
         </ul>
       </section>
 
-      {latest && (
+      {(
         <>
           <section aria-labelledby="all-projects" className="mt-10">
             <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
@@ -166,13 +169,23 @@ export function HomePage() {
             {layout === 'grid' ? (
               <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
                 {shown.map((p, i) => <li key={p.id} className="card-in" style={{ '--i': i } as React.CSSProperties}><ProjectCard p={p} /></li>)}
+                {!q && (
+                  <li>
+                    <button type="button" onClick={() => { box.current?.scrollIntoView({ behavior: 'smooth', block: 'center' }); box.current?.focus() }}
+                      className="group flex h-full min-h-52 w-full flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-line-strong bg-canvas p-6 text-center transition-colors hover:border-brand/50 hover:bg-brand-soft">
+                      <span aria-hidden className="flex size-11 items-center justify-center rounded-full bg-brand-soft text-brand transition-transform duration-300 group-hover:rotate-90"><Plus size={20} /></span>
+                      <span className="font-sans text-base font-semibold text-ink">Start a new idea</span>
+                      <span className="max-w-56 text-xs text-ink-soft">Begin with a research question or a hypothesis and let the copilot help you shape it.</span>
+                    </button>
+                  </li>
+                )}
               </ul>
             ) : (
               <ul className={clsx(card, 'divide-y divide-line overflow-hidden')}>
                 {shown.map((p) => <li key={p.id}><ProjectRow p={p} /></li>)}
               </ul>
             )}
-            {shown.length === 0 && <p className="mt-3 text-sm text-ink-soft">{q ? 'No project matches your search.' : 'No projects match this filter.'}</p>}
+            {shown.length === 0 && (q || latest) && <p className="mt-3 text-sm text-ink-soft">{q ? 'No project matches your search.' : 'No projects match this filter.'}</p>}
           </section>
 
           {next.length > 0 && !q && (
@@ -187,6 +200,11 @@ export function HomePage() {
           )}
         </>
       )}
+
+      <footer className="mt-12 flex flex-wrap items-center justify-between gap-x-6 gap-y-1 border-t border-line pt-5 text-xs text-ink-faint">
+        <span>SEApp · Research workspace and project management</span>
+        <span>Every gap and claim links back to its source paper.</span>
+      </footer>
     </div>
   )
 }
@@ -194,10 +212,9 @@ export function HomePage() {
 function Stat({ icon: Icon, label, value, hint, bar }: { icon: typeof FileText; label: string; value: React.ReactNode; hint: string; bar?: number }) {
   return (
     <div className={clsx(card, 'relative overflow-hidden p-4 transition-[transform,box-shadow] duration-300 hover:-translate-y-0.5 hover:shadow-pop')}>
-      <span aria-hidden className="bar-fill absolute inset-x-0 top-0 h-1" />
       <div className="flex items-center justify-between">
         <p className="text-xs font-medium text-ink-soft">{label}</p>
-        <span aria-hidden className="bg-grad flex size-9 items-center justify-center rounded-xl shadow-[0_6px_14px_-6px_rgb(75_91_200/0.7)]"><Icon size={16} /></span>
+        <span aria-hidden className="flex size-9 items-center justify-center rounded-lg bg-brand-soft text-brand"><Icon size={16} /></span>
       </div>
       <p className="tabular mt-2 font-display text-4xl leading-none text-ink">{value}</p>
       {bar !== undefined && (
@@ -217,7 +234,7 @@ function FeaturedProject({ p }: { p: ProjectSummary }) {
           <div className="min-w-0 flex-1 basis-64">
             <p className="flex flex-wrap items-center gap-2">
               <span className={clsx('inline-flex items-center gap-1.5 rounded-md px-2.5 py-0.5 text-[0.7rem] font-medium', pr.finished ? 'bg-ok-bg text-ok' : 'bg-grad')}>
-                <span aria-hidden className={clsx('size-1.5 rounded-full', pr.finished ? 'bg-ok' : 'animate-pulse bg-white')} />
+                <span aria-hidden className={clsx('size-1.5 rounded-full', pr.finished ? 'bg-ok' : 'bg-emerald-400')} />
                 {pr.finished ? 'Journey complete' : 'Active workspace'}
               </span>
               {!pr.finished && pr.current && (
@@ -265,9 +282,8 @@ function ProjectCard({ p }: { p: ProjectSummary }) {
   const pr = progressOf(p)
   return (
     <Link to={`/projects/${p.id}`} className={clsx(card, 'group relative flex h-full min-h-52 flex-col gap-2.5 overflow-hidden p-4 text-ink no-underline transition-[transform,box-shadow,border-color] duration-300 hover:-translate-y-1 hover:border-brand/40 hover:shadow-pop')}>
-      <span aria-hidden className={clsx('absolute inset-x-0 top-0 h-1', pr.finished ? 'bg-ok' : 'bar-fill')} />
       <span className="flex items-center justify-between gap-2 pt-1">
-        <span className={pill(pr.finished)}>{pr.finished ? 'Finished' : pr.current ? stageLabel(pr.current.id) : 'In progress'}</span>
+        <span className={clsx(pill(pr.finished), 'inline-flex items-center gap-1.5')}><span aria-hidden className={clsx('size-1.5 rounded-full', pr.finished ? 'bg-ok' : 'bg-brand')} />{pr.finished ? 'Finished' : pr.current ? stageLabel(pr.current.id) : 'In progress'}</span>
         <span className="text-[0.7rem] text-ink-faint">{formatDate(p.updatedAt)}</span>
       </span>
       <span className="line-clamp-2 font-sans text-[0.95rem] font-semibold leading-snug">{p.title}</span>
@@ -295,7 +311,7 @@ function Signal({ p }: { p: ProjectSummary }) {
   const step = pr.current
   return (
     <Link to={`/projects/${p.id}`} className={clsx(card, 'group flex h-full gap-3 p-4 text-ink no-underline transition-colors hover:border-brand/40')}>
-      <span aria-hidden className="bg-grad flex size-9 shrink-0 items-center justify-center rounded-lg"><Sparkles size={16} /></span>
+      <span aria-hidden className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-brand-soft text-brand"><Sparkles size={16} /></span>
       <span className="min-w-0">
         <span className="block font-mono text-[0.68rem] uppercase tracking-[0.08em] text-brand">{step ? stageLabel(step.id) : 'Review'}</span>
         <span className="line-clamp-1 text-sm font-semibold">{p.title}</span>

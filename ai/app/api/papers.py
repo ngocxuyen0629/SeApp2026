@@ -1,5 +1,6 @@
 """HTTP endpoints for scholarly-paper discovery."""
 import os
+from datetime import date
 
 import httpx
 from fastapi import APIRouter, HTTPException, Query
@@ -31,10 +32,19 @@ async def papers_search(
     provider: str = Query("openalex"),
     per_page: int = Query(100, ge=1, le=200),
     page: int = Query(1, ge=1),
+    from_publication_date: date | None = None,
+    newest: bool = False,
 ):
     """Search papers and return normalized metadata."""
     try:
-        return await pick_client(provider).search(q, per_page, page)
+        client = pick_client(provider)
+        if from_publication_date is not None or newest:
+            if from_publication_date is not None and from_publication_date > date.today():
+                raise HTTPException(422, "Ngày bắt đầu không được nằm trong tương lai.")
+            if client is not _openalex:
+                raise HTTPException(422, "Lọc theo ngày và sắp xếp mới nhất hiện được hỗ trợ qua OpenAlex.")
+            return await client.search(q, per_page, page, from_publication_date=from_publication_date, newest=newest)
+        return await client.search(q, per_page, page)
     except HTTPException:
         raise
     except Exception as exc:  # upstream/network failure

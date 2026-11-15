@@ -1,13 +1,14 @@
-"""Request-scoped execution: one thread, connection, graph and model client per operation."""
+"""Request-scoped stores/graphs with lifespan-owned LLM connection pools."""
 
 import asyncio
 import hashlib
 import json
 import sqlite3
-from contextlib import contextmanager
+from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
 
 from filelock import FileLock, Timeout
+import httpx
 
 from ..core.errors import ApiProblem
 from .schemas import (
@@ -32,6 +33,23 @@ class ApiRuntime:
         self.data_dir = Path(data_dir).resolve()
         self.service_key = service_key
         self.llm_factory = llm_factory
+        self.http_client = None
+        self.http_async_client = None
+        self.llm_loop = None
+
+    @asynccontextmanager
+    async def lifespan(self, _app):
+        # Human replies usually arrive later than httpx's default 5-second idle limit.
+        limits = httpx.Limits(keepalive_expiry=300)
+        with httpx.Client(limits=limits) as client:
+            async with httpx.AsyncClient(limits=limits) as async_client:
+                self.http_client = client
+                self.http_async_client = async_client
+                self.llm_loop = asyncio.get_running_loop()
+                try:
+                    yield
+                finally:
+                    self.http_client = self.http_async_client = self.llm_loop = None
 
     def reject_secrets(self, text):
         secrets = [self.service_key]
@@ -142,7 +160,12 @@ class ApiRuntime:
                         raise ApiProblem(503, "LLM_NOT_CONFIGURED", "Chưa cấu hình dịch vụ LLM.")
                     from .llm import GatewayLlmClient
 
-                    llm = GatewayLlmClient(self.settings)
+                    llm = GatewayLlmClient(
+                        self.settings,
+                        http_client=self.http_client,
+                        http_async_client=self.http_async_client,
+                        event_loop=self.llm_loop,
+                    )
             service = ClarificationService(
                 build_graph(llm, store, self.settings), store, self.settings
             )

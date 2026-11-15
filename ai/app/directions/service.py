@@ -7,8 +7,11 @@ Java owns persistence; this graph is stateless across calls. Every expensive
 step is injectable so tests can run fully offline with fakes.
 """
 import asyncio
+import logging
 import re
 from typing import TypedDict
+
+import httpx
 
 from fastapi import HTTPException
 from langchain_core.messages import HumanMessage, SystemMessage
@@ -37,9 +40,17 @@ from .schemas import (
 )
 
 
+class VerificationError(HTTPException):
+    def __init__(self, status_code: int, code: str, message: str):
+        super().__init__(status_code, message)
+        self.code = code
+
+
+logger = logging.getLogger(__name__)
+
 MAX_SEARCH_ROUNDS = 2  # one deliberate second round when evidence stays thin
 
-SCORE_SCHEMA = {"type": "object", "properties": {"value": {"type": "integer"}, "rationale": {"type": "string"}},
+SCORE_SCHEMA = {"type": ["object", "null"], "properties": {"value": {"type": ["integer", "null"], "minimum": 1, "maximum": 5}, "rationale": {"type": "string"}},
                 "required": ["value"]}
 
 
@@ -48,7 +59,11 @@ def _norm(s: str) -> str:
 
 
 def _key(paper: PaperMetadata) -> str:
-    return _norm(paper.doi or "") if paper.doi else _norm(paper.title or "")
+    if paper.doi:
+        return "doi:" + _norm(paper.doi).removeprefix("https://doi.org/")
+    if paper.external_id:
+        return f"provider:{_norm(paper.source_provider)}:{_norm(paper.external_id)}"
+    return "title:" + _norm(paper.title) if paper.title else ""
 
 
 def _dedupe(papers: list[PaperMetadata]) -> list[PaperMetadata]:
@@ -63,33 +78,94 @@ def _dedupe(papers: list[PaperMetadata]) -> list[PaperMetadata]:
     return out
 
 
+def _is_transient_provider_error(error: Exception) -> bool:
+    # LangChain/OpenAI may wrap the transport exception; do not inspect/log its payload.
+    while error is not None:
+        if isinstance(error, (httpx.TransportError, ConnectionError, TimeoutError)):
+            return True
+        status = getattr(error, "status_code", None) or getattr(getattr(error, "response", None), "status_code", None)
+        if status in (408, 429, 500, 502, 503, 504):
+            return True
+        error = error.__cause__
+    return False
+
+
 async def _tool_call(model_factory, name: str, schema: dict, prompt: str) -> dict:
     tool = {
         "type": "function",
         "function": {"name": name, "description": name.replace("_", " "), "parameters": schema},
     }
-    try:
-        model = model_factory(max_tokens=settings.llm_max_tokens).bind_tools(
-            [tool], tool_choice={"type": "function", "function": {"name": name}}
-        )
-        message = await model.ainvoke([SystemMessage(content=GAP_VERIFY_SYSTEM), HumanMessage(content=prompt)])
-    except ValueError as error:
-        raise HTTPException(503, str(error)) from error
-    except Exception as error:
-        raise HTTPException(502, f"LLM gateway error: {error}") from error
-    args = tool_arguments(message, name)
-    if args is None:
-        raise HTTPException(502, "LLM không trả về kết quả có cấu trúc")
-    return args
+    max_tokens = settings.llm_max_tokens
+    retry_note = ""
+    for attempt in range(2):
+        try:
+            model = model_factory(max_tokens=max_tokens).bind_tools(
+                [tool], tool_choice={"type": "function", "function": {"name": name}}
+            )
+            message = await model.ainvoke([
+                SystemMessage(content=GAP_VERIFY_SYSTEM), HumanMessage(content=prompt + retry_note)])
+        except ValueError as error:
+            raise VerificationError(503, "M6_CONFIGURATION", "LLM configuration unavailable") from error
+        except Exception as error:
+            logger.warning("M6 tool=%s attempt=%s code=M6_PROVIDER_UNAVAILABLE type=%s",
+                           name, attempt + 1, type(error).__name__)
+            if attempt == 0 and _is_transient_provider_error(error):
+                await asyncio.sleep(0.5)
+                continue
+            raise VerificationError(502, "M6_PROVIDER_UNAVAILABLE", "LLM gateway unavailable") from error
+        truncated = (getattr(message, "response_metadata", {}) or {}).get("finish_reason") == "length"
+        # Some gateway models ignore the forced tool_choice and write the JSON object as text.
+        args = None if truncated else tool_arguments(message, name)
+        if args is None:
+            reason = "Truncated LLM response" if truncated else "Missing structured tool call"
+            logger.warning("M6 tool=%s attempt=%s code=M6_INVALID_OUTPUT: %s", name, attempt + 1, reason)
+            if attempt == 1:
+                raise VerificationError(502, "M6_INVALID_OUTPUT", reason)
+            # Regenerate once from the original evidence, never from untrusted failed output.
+            retry_note = (f"\nYour previous response was incomplete. Call {name} exactly once with complete "
+                          "arguments matching its schema. Keep every explanation concise; no prose outside the tool call.")
+            if truncated:
+                max_tokens = max(max_tokens, min(8192, max_tokens * 2))
+            continue
+        try:
+            _validate(args, schema)
+            return args
+        except VerificationError as error:
+            logger.warning("M6 tool=%s code=%s: %s", name, error.code, error.detail)
+            raise
+
+
+def _validate(value, schema, path="$"):
+    """Validate the small JSON-schema subset used by M6 tools before consuming it."""
+    types = schema.get("type", [])
+    types = [types] if isinstance(types, str) else types
+    checks = {"object": lambda v: isinstance(v, dict), "array": lambda v: isinstance(v, list),
+              "string": lambda v: isinstance(v, str), "integer": lambda v: type(v) is int,
+              "number": lambda v: type(v) in (int, float), "boolean": lambda v: type(v) is bool,
+              "null": lambda v: v is None}
+    if not any(checks[t](value) for t in types) or ("enum" in schema and value not in schema["enum"]):
+        raise VerificationError(502, "M6_INVALID_OUTPUT", f"Invalid structured LLM response at {path}: expected {types}, got {type(value).__name__}")
+    if isinstance(value, dict):
+        if any(k not in value for k in schema.get("required", [])):
+            raise VerificationError(502, "M6_INVALID_OUTPUT", f"Incomplete structured LLM response at {path}")
+        for key, item in value.items():
+            if key in schema.get("properties", {}):
+                _validate(item, schema["properties"][key], f"{path}.{key}")
+    elif isinstance(value, list):
+        for index, item in enumerate(value):
+            _validate(item, schema["items"], f"{path}[{index}]")
+    elif type(value) in (int, float):
+        import math
+        if not math.isfinite(value) or value < schema.get("minimum", -math.inf) or value > schema.get("maximum", math.inf):
+            raise VerificationError(502, "M6_INVALID_OUTPUT", f"Invalid numeric LLM response at {path}")
 
 
 def _schema(properties: dict, required: list[str]) -> dict:
     return {"type": "object", "properties": properties, "required": required}
 
 
-def _gap_score(v) -> ScoreItem:
-    v = v or {}
-    return ScoreItem(value=max(1, min(5, int(v.get("value") or 3))), rationale=str(v.get("rationale") or ""))
+def _gap_score(v) -> ScoreItem | None:
+    return ScoreItem(**v) if v is not None else None
 
 
 async def _generate_queries(model_factory, req: VerifyGapRequest) -> list[QueryItem]:
@@ -105,6 +181,8 @@ async def _generate_queries(model_factory, req: VerifyGapRequest) -> list[QueryI
     raw = await _tool_call(model_factory, "plan_verification_queries", schema, prompt)
     items = [QueryItem(query=q.get("query", ""), purpose=q.get("purpose", ""))
              for q in raw.get("queries", []) if (q.get("query") or "").strip()]
+    if not items:
+        raise VerificationError(502, "M6_INVALID_OUTPUT", "LLM returned no verification queries")
     return items[: req.max_queries]
 
 
@@ -121,12 +199,12 @@ async def _classify(model_factory, req: VerifyGapRequest, paper: PaperMetadata) 
     )
     raw = await _tool_call(model_factory, "classify_paper_for_gap", schema, prompt)
     # Only verbatim abstract quotes are kept: fabricated evidence never reaches the report.
-    haystack = _norm(f"{paper.title}. {abstract}")
+    haystack = _norm(abstract)
     quote = raw.get("quote")
-    quote = quote if quote and _norm(quote) in haystack else None
+    quote = quote if quote and _norm(quote) and _norm(quote) in haystack else None
     stance = raw.get("stance") if raw.get("stance") in ("SUPPORTING", "CONTRADICTING", "CONTEXTUAL") else "CONTEXTUAL"
     confidence = raw.get("confidence") or 0
-    if not abstract:  # metadata-only records decide nothing
+    if not abstract or not quote:  # ungrounded claims cannot decide the verdict
         stance, confidence = "CONTEXTUAL", 0
     return FoundPaper(
         provider=paper.source_provider, external_id=paper.external_id, title=paper.title or "",
@@ -162,7 +240,7 @@ async def _directions(model_factory, req: VerifyGapRequest, verdict: str, reason
         "method": {"type": "string"}, "resources": {"type": "array", "items": {"type": "string"}},
         "contribution": {"type": "string"}, "uncertainties": {"type": "array", "items": {"type": "string"}},
         "novelty": SCORE_SCHEMA, "feasibility": SCORE_SCHEMA, "impact": SCORE_SCHEMA},
-        "required": ["title", "research_question", "novelty", "feasibility", "impact"]}
+        "required": ["title", "research_question"]}
     schema = _schema({"directions": {"type": "array", "items": direction}}, ["directions"])
     raw = await _tool_call(
         model_factory, "propose_research_directions", schema,
@@ -195,6 +273,7 @@ class GraphState(TypedDict, total=False):
     insufficient: bool              # drives the response (hardened)
     needs_more_search: bool         # the model itself called the evidence thin
     direction_list: list
+    limitations: list[str]
 
 
 class VerificationEngine:
@@ -212,9 +291,20 @@ class VerificationEngine:
     async def search(self, state: GraphState) -> dict:
         req, matches, seen = state["req"], state.get("matches", []), state.get("match_keys", set())
         new = []
+        successes = 0
         for q in state.get("round_queries", []):
             try:
-                for paper in _dedupe(await self.searcher.search(q.query, per_page=6)):
+                for attempt in range(2):
+                    try:
+                        results = await self.searcher.search(q.query, per_page=6)
+                        break
+                    except Exception as error:
+                        if attempt == 1 or not _is_transient_provider_error(error):
+                            raise
+                        logger.warning("M6 stage=search attempt=1 retrying type=%s", type(error).__name__)
+                        await asyncio.sleep(0.5)
+                successes += 1
+                for paper in _dedupe(results):
                     key = _key(paper)
                     if not key or key in seen:
                         continue
@@ -222,9 +312,16 @@ class VerificationEngine:
                         break
                     seen.add(key)
                     new.append((key, q, paper))
-            except Exception as error:  # one failing query must not kill the run
-                q.purpose = q.purpose or f"search failed: {error}"
-        return {"matches": matches + new, "match_keys": seen}
+            except Exception as error:  # partial results remain usable, with an explicit limitation
+                logger.warning("M6 stage=search code=M6_PROVIDER_UNAVAILABLE type=%s status=%s",
+                               type(error).__name__, getattr(getattr(error, "response", None), "status_code", None))
+                q.purpose = "Search unavailable for this query"
+        if not successes:
+            raise VerificationError(502, "M6_PROVIDER_UNAVAILABLE", "Paper search provider unavailable")
+        limitations = list(state.get("limitations", []))
+        if successes < len(state.get("round_queries", [])):
+            limitations.append("Some paper searches failed; evidence coverage is incomplete")
+        return {"matches": matches + new, "match_keys": seen, "limitations": limitations}
 
     async def classify(self, state: GraphState) -> dict:
         req = state["req"]
@@ -237,7 +334,14 @@ class VerificationEngine:
         for (key, _, _), result in zip(todo, results):
             if isinstance(result, FoundPaper):
                 cmap[key] = result
-        return {"classified": cmap}
+        if todo and not any(isinstance(r, FoundPaper) for r in results):
+            if all(isinstance(r, VerificationError) and r.code == "M6_INVALID_OUTPUT" for r in results):
+                raise VerificationError(502, "M6_INVALID_OUTPUT", "Invalid paper classifications")
+            raise VerificationError(502, "M6_PROVIDER_UNAVAILABLE", "Paper classification unavailable")
+        limitations = list(state.get("limitations", []))
+        if any(isinstance(r, BaseException) for r in results):
+            limitations.append("Some paper classifications failed; evidence coverage is incomplete")
+        return {"classified": cmap, "limitations": limitations}
 
     def skip_to_end(self, state: GraphState):
         # nothing found at all: no verdict is possible, whatever the round was
@@ -250,7 +354,7 @@ class VerificationEngine:
         verdict = raw.get("verdict") if raw.get("verdict") in VERDICTS else "NEEDS_REVIEW"
         insufficient = bool(raw.get("insufficient_evidence")) or not any(
             p.stance in ("SUPPORTING", "CONTRADICTING") for p in papers)
-        if insufficient and verdict == "EVIDENCE_SUPPORTED":
+        if insufficient:
             verdict = "NEEDS_REVIEW"
         return {"synthesis": raw, "verdict": verdict, "insufficient": insufficient,
                 "needs_more_search": bool(raw.get("insufficient_evidence")),
@@ -291,14 +395,15 @@ async def verify_gap(
     *,
     model_factory=None,
     searcher=None,
+    timeout_seconds: float = 240,
 ) -> VerifyGapResponse:
     model_factory = model_factory or (lambda **kw: create_chat_model(**kw))
     engine = VerificationEngine(model_factory, searcher or OpenAlexClient())
     try:
-        state = await asyncio.wait_for(engine.build_graph().ainvoke({"req": req}),
-                                       settings.verification_timeout_seconds)
-    except asyncio.TimeoutError as error:
-        raise HTTPException(504, "Kiểm chứng gap quá thời gian, vui lòng thử lại") from error
+        async with asyncio.timeout(timeout_seconds):
+            state = await engine.build_graph().ainvoke({"req": req})
+    except TimeoutError as error:
+        raise VerificationError(504, "M6_TIMEOUT", "Gap verification deadline exceeded") from error
 
     queries = state.get("queries", [])
     papers = engine.ordered_papers(state)
@@ -306,7 +411,7 @@ async def verify_gap(
         return VerifyGapResponse(
             queries=queries, verdict="NEEDS_REVIEW", insufficient_evidence=True,
             reasoning_summary="No papers were found for the verification queries, so the gap stays unverified.",
-            known_limitations=["No counter-evidence search results"],
+            known_limitations=["No counter-evidence search results"] + state.get("limitations", []),
             iterations=state.get("rounds", 1), stop_reason="NO_SEARCH_RESULTS",
         )
 
@@ -316,7 +421,7 @@ async def verify_gap(
         papers=papers,
         verdict=state.get("verdict", "NEEDS_REVIEW"),
         reasoning_summary=state.get("reasoning", ""),
-        known_limitations=[s for s in raw.get("known_limitations", []) if s],
+        known_limitations=[s for s in raw.get("known_limitations", []) if s] + state.get("limitations", []),
         insufficient_evidence=state.get("insufficient", True),
         novelty=_gap_score(raw.get("novelty")),
         feasibility=_gap_score(raw.get("feasibility")),

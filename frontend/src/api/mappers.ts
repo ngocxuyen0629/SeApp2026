@@ -116,22 +116,25 @@ export function toDirection(d: DirectionDto, rank: number): Direction {
 /** One chat bubble from a stored conversation message; assistant options come from its structured reply. */
 export function toChatMessage(m: ClarificationMessageDto, isLast: boolean): ChatMessage {
   const agent = m.role !== 'USER'
-  const text = (m.reply?.question ?? m.text ?? '').trim()
-  const shown = agent ? stripOfflineBanner(m.text ?? text) : (m.text ?? '')
+  const content = clarificationContent(m.text, m.reply)
   return {
-    id: m.id, role: agent ? 'agent' : 'user', text: shown, clarify: true,
+    id: m.id, role: agent ? 'agent' : 'user', text: agent ? content.text : (m.text ?? ''),
     // Quick replies only make sense on the newest question
-    options: agent && isLast && m.reply?.options?.length ? m.reply.options : undefined,
-    explain: agent ? extraExplanation(shown, m.reply?.explanation) : undefined,
+    options: agent && isLast ? content.options : undefined,
+    explain: agent ? content.explain : undefined,
   }
 }
 
-/** The explanation, unless the reply text already contains it (the composed text usually does). */
-function extraExplanation(text: string, explanation: string | null | undefined): string | undefined {
-  const e = explanation?.trim()
-  if (!e) return undefined
-  const flat = (s: string) => s.replace(/\s+/g, ' ').trim()
-  return flat(text).includes(flat(e)) ? undefined : e
+function clarificationContent(displayText: string | null | undefined, reply: ClarificationReply | null | undefined) {
+  const question = reply?.question?.trim()
+  const structured = question && (!reply?.kind || reply.kind === 'QUESTION')
+  const text = stripOfflineBanner((structured ? question : displayText ?? question ?? '').trim())
+  const explanation = reply?.explanation?.trim()
+  const options = reply?.options?.length ? [...reply.options] : undefined
+  // The AI puts this fallback only in displayText; keep it reachable when displaying the structured question.
+  const unknown = 'Chưa biết — hãy gợi ý thêm theo hồ sơ hiện có'
+  if (structured && options && displayText?.includes(unknown) && !text.includes(unknown) && !options.includes(unknown)) options.push(unknown)
+  return { text, options, explain: explanation && !text.includes(explanation) ? explanation : undefined }
 }
 
 /** Offline mode prefixes replies with a rehearsal notice; the notice belongs in the log, not the chat. */
@@ -141,11 +144,9 @@ function stripOfflineBanner(text: string): string {
 
 /** The agent's answer to the turn that was just sent. */
 export function replyFromView(view: ClarificationView, id: string): ChatMessage {
-  const r = view.reply
-  const text = stripOfflineBanner((view.displayText ?? r?.question ?? '').trim()) || 'I updated the problem profile.'
+  const content = clarificationContent(view.displayText, view.reply)
   return {
-    id, role: 'agent', text, clarify: true,
-    options: r?.options?.length ? r.options : undefined, explain: extraExplanation(text, r?.explanation),
+    id, role: 'agent', ...content, text: content.text || 'I updated the problem profile.',
   }
 }
 
@@ -274,7 +275,7 @@ export function toClarification(view: ClarificationView | null): Clarification |
   const k = view.profile?.profileData?.search_keywords
   return {
     pending: view.pendingQuestion ? { field: view.pendingQuestion.field, reason: view.pendingQuestion.reason } : null,
-    stuckTurn: view.pendingTurn ? { clientTurnId: view.pendingTurn.clientTurnId, phase: view.pendingTurn.phase } : null,
+    pendingTurn: view.pendingTurn ?? null,
     searchQuery: view.initialSearchQuery ?? null,
     keywords: { core: terms(k?.core_terms), synonyms: terms(k?.synonyms), optional: terms(k?.optional_terms) },
   }

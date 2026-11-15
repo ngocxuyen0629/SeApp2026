@@ -6,7 +6,8 @@ import { Badge } from '@/components/ui'
 import { GapStatusBadge } from '@/components/badges'
 import { useProject } from '@/store/project'
 import type { Gap } from '@/types'
-import { AskButton, Chips, H3, SECTION, Toolbar, stagger } from './shared'
+import { AskButton, Chips, H3, SECTION, Stat, StatRow, Toolbar, stagger } from './shared'
+import { M6Report } from './M6Report'
 
 const RELATION: Record<string, { label: string; cls: string }> = {
   supporting: { label: 'Supports', cls: 'bg-ok-bg text-ok' },
@@ -20,7 +21,7 @@ const RELATION: Record<string, { label: string; cls: string }> = {
  */
 type Which = 'all' | 'review' | 'supported' | 'refuted'
 
-export function GapsPanel({ wide, onAsk }: { wide: boolean; onAsk: (text: string, verificationGapId?: string) => void }) {
+export function GapsPanel({ wide, onAsk, compact = false }: { wide: boolean; onAsk: (text: string, verificationGapId?: string) => void; compact?: boolean }) {
   const { bundle, thinking, refresh } = useProject()
   const all = bundle!.gaps
   const [which, setWhich] = useState<Which>('all')
@@ -31,7 +32,7 @@ export function GapsPanel({ wide, onAsk }: { wide: boolean; onAsk: (text: string
   const gaps = all.filter((g) => (which === 'all' || of(g) === which) && (type === 'all' || g.type === type)
     && `${g.title} ${g.description}`.toLowerCase().includes(query.trim().toLowerCase()))
     .sort((a, b) => (newestFirst ? b.updatedAt.localeCompare(a.updatedAt) : a.title.localeCompare(b.title)))
-  const [pickedId, setPickedId] = useState<string | null>(all[0]?.id ?? null)
+  const [pickedId, setPickedId] = useState<string | null>(compact ? null : all[0]?.id ?? null)
   // null means the user collapsed the open gap (only possible in the stacked layout, where the detail sits under it)
   const picked = pickedId === null && !wide ? undefined : (gaps.find((g) => g.id === pickedId) ?? gaps[0])
 
@@ -41,12 +42,19 @@ export function GapsPanel({ wide, onAsk }: { wide: boolean; onAsk: (text: string
 
   return (
     <>
-      <header className="mb-4">
-        <p className={SECTION}>M5 · Research gap discovery</p>
-        <h2 className="mt-1 font-display text-2xl text-ink">Research gap explorer</h2>
-        <p className="mt-1 text-sm text-ink-soft">Explore scoped research opportunities, trace their evidence and identify what still needs checking.</p>
+      {!compact && <><header className="mb-4 rounded-xl border border-line bg-surface p-4">
+        <p className={SECTION}>Research gap discovery</p>
+        <h2 className="mt-1 font-sans text-xl font-semibold tracking-normal text-ink">Research gap explorer</h2>
+        <p className="mt-1.5 text-sm text-ink-soft">Explore scoped research opportunities, trace their evidence and identify what still needs checking.</p>
       </header>
+      <StatRow>
+        <Stat label="Total gaps" value={all.length} hint={`${all.filter((g) => (g.claimOrigin ?? g.links[0]?.claimKind) === 'system_inference').length} AI-inferred`} tone="brand" />
+        <Stat label="Linked quotes" value={all.reduce((n, g) => n + g.links.length, 0)} hint="From the compared papers" />
+        <Stat label="Needs verification" value={all.filter((g) => g.status === 'needs_verification').length} tone="warn" hint="Ask for an M6 check" />
+        <Stat label="Reviewed by you" value={supported + refuted} tone="ok" hint={`${supported} supported · ${refuted} not`} />
+      </StatRow></>}
       {bundle!.loadErrors?.gaps && <div role="alert" className="mb-3 rounded-xl border border-bad/30 bg-bad-bg p-3 text-sm text-bad">Research gaps could not be loaded{bundle!.loadErrors.gapsReason ? `: ${bundle!.loadErrors.gapsReason}` : ''}. This does not mean the project has no gaps. <button type="button" onClick={() => void refresh()} className="font-semibold underline">Retry loading gaps</button></div>}
+      {bundle!.loadErrors?.verification && <div role="alert" className="mb-3 rounded-xl border border-bad/30 bg-bad-bg p-3 text-sm text-bad">Saved verification could not be loaded. <button type="button" onClick={() => void refresh()} className="font-semibold underline">Retry loading verification</button></div>}
       <Toolbar action={<AskButton busy={thinking} onClick={() => onAsk('Show research gaps')}>Look for gaps again</AskButton>}>
         <Chips<Which> label="Show gaps" value={which} onChange={setWhich} options={[
           { id: 'all', label: 'All', count: all.length },
@@ -82,23 +90,37 @@ export function GapsPanel({ wide, onAsk }: { wide: boolean; onAsk: (text: string
         {all.length > 0 && <button type="button" onClick={() => { setQuery(''); setType('all'); setWhich('all') }} className="mt-2 font-medium text-brand underline">Clear filters</button>}
       </div>}
 
-      <div className={clsx(wide ? 'grid items-start gap-4 lg:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]' : 'space-y-2')}>
+      {compact ? <>
+        <div role="region" aria-label="Research gaps table" tabIndex={0} className="overflow-x-auto rounded-xl border border-line">
+          <table className="w-full min-w-[32rem] text-left text-sm">
+            <caption className="sr-only">Candidate research gaps. Open a gap to inspect evidence and review it.</caption>
+            <thead className="bg-sunken text-xs text-ink-soft"><tr><th scope="col" className="p-3">Research gap</th><th scope="col" className="p-3">Type</th><th scope="col" className="p-3">Status</th><th scope="col" className="p-3">Sources</th></tr></thead>
+            <tbody>{gaps.map((g) => <tr key={g.id} className="border-t border-line align-top">
+              <th scope="row" className="p-3 font-medium"><button type="button" aria-expanded={picked?.id === g.id} onClick={() => setPickedId(picked?.id === g.id ? null : g.id)} className="min-h-10 text-left text-brand underline-offset-4 hover:underline">{g.title}</button></th>
+              <td className="p-3 text-ink-soft">{g.type}</td><td className="p-3"><GapStatusBadge status={g.status} /></td><td className="p-3 text-ink-soft">{g.verification?.papers.length ?? g.relatedPaperIds.length}</td>
+            </tr>)}</tbody>
+          </table>
+        </div>
+        {picked && <div className="mt-3"><GapDetail key={picked.id} gap={picked} onAsk={onAsk} /></div>}
+      </> : <div className={clsx(wide ? 'grid items-start gap-4 lg:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]' : 'space-y-2')}>
         <ul className="space-y-2" aria-label="Candidate gaps">
           {gaps.map((g, i) => {
             const on = picked?.id === g.id
+            const paperCount = g.verification?.papers.length ?? g.relatedPaperIds.length
+            const quoteCount = g.verification ? g.verification.papers.filter((p) => p.quote).length : g.links.length
             return (
               <li key={g.id} style={stagger(i)} className="card-in">
                 <button type="button" aria-current={on} aria-expanded={!wide ? on : undefined} onClick={() => setPickedId(on && !wide ? null : g.id)}
-                  className={clsx('group relative flex w-full items-start gap-3 overflow-hidden rounded-2xl border bg-surface p-3.5 text-left transition-[border-color,box-shadow] duration-200',
-                    on ? 'border-brand/50 shadow-pop' : 'border-line hover:border-brand/40')}>
-                  <span aria-hidden className={clsx('absolute inset-y-0 left-0 w-1 transition-colors', on ? 'bg-brand' : 'bg-transparent group-hover:bg-lilac/60')} />
+                  className={clsx('group relative flex w-full items-start gap-3 overflow-hidden rounded-xl border bg-surface p-4 text-left transition-[border-color,box-shadow] duration-200',
+                    on ? 'border-brand shadow-pop' : 'border-line hover:border-brand/40')}>
+                  <span aria-hidden className={clsx('absolute inset-y-0 left-0 w-1 transition-colors', on ? 'bg-brand' : 'bg-transparent group-hover:bg-brand/40')} />
                   <span className="min-w-0 flex-1">
                     <span className="flex flex-wrap items-center gap-1.5">
                       <Badge tone="brand">{g.type}</Badge>
                       <GapStatusBadge status={g.status} />
                     </span>
                     <span className={clsx(H3, 'mt-2 block', g.status === 'refuted' && 'text-ink-faint line-through')}>{g.title}</span>
-                    <span className="tabular mt-1.5 block text-xs text-ink-faint">{g.relatedPaperIds.length} {g.relatedPaperIds.length === 1 ? 'paper' : 'papers'} · {g.links.length} {g.links.length === 1 ? 'quote' : 'quotes'}</span>
+                    <span className="tabular mt-1.5 block text-xs text-ink-faint">{paperCount} {paperCount === 1 ? 'paper' : 'papers'} · {quoteCount} {quoteCount === 1 ? 'quote' : 'quotes'}</span>
                   </span>
                   <ChevronRight aria-hidden size={16} className={clsx('mt-1 shrink-0 text-ink-faint transition-transform', on && (wide ? 'text-brand' : 'rotate-90 text-brand'))} />
                 </button>
@@ -108,14 +130,15 @@ export function GapsPanel({ wide, onAsk }: { wide: boolean; onAsk: (text: string
           })}
         </ul>
         {wide && picked && <div className="min-w-0 lg:sticky lg:top-0"><GapDetail key={picked.id} gap={picked} onAsk={onAsk} /></div>}
-      </div>
+      </div>}
     </>
   )
 }
 
 function GapDetail({ gap: g, onAsk }: { gap: Gap; onAsk: (text: string, verificationGapId?: string) => void }) {
-  const { bundle, reviewGap, thinking } = useProject()
+  const { bundle, reviewGap, verifyGap, thinking } = useProject()
   const [busy, setBusy] = useState(false)
+  const [verifying, setVerifying] = useState(false)
   const [feedback, setFeedback] = useState<{ error: boolean; text: string } | null>(null)
   const origin = g.claimOrigin ?? g.links[0]?.claimKind
   const quote = new Map(bundle!.evidence.map((e) => [e.id, e]))
@@ -126,10 +149,22 @@ function GapDetail({ gap: g, onAsk }: { gap: Gap; onAsk: (text: string, verifica
     try { await reviewGap(g.id, v); setFeedback({ error: false, text: 'Gap review saved.' }) }
     catch (e) { setFeedback({ error: true, text: describeError(e) }) } finally { setBusy(false) }
   }
+  const verify = async () => {
+    setVerifying(true)
+    setFeedback(null)
+    try { await verifyGap(g.id); setFeedback({ error: false, text: 'Verification saved.' }) }
+    catch (e) { setFeedback({ error: true, text: describeError(e) }) }
+    finally { setVerifying(false) }
+  }
   return (
-    <section aria-label={`Details: ${g.title}`} className="card-in min-w-0 break-words rounded-2xl border border-line bg-surface p-4">
+    <section aria-label={`Details: ${g.title}`} className="card-in min-w-0 break-words rounded-xl border border-line bg-surface p-4">
       <h3 className={clsx(H3, 'text-base', g.status === 'refuted' && 'text-ink-faint line-through')}>{g.title}</h3>
       <p className="mt-1.5 text-sm text-ink-soft">{g.description}</p>
+      {g.verification && <button type="button" disabled={busy || thinking || verifying} onClick={() => void verify()}
+        className="mt-3 min-h-11 rounded-full border border-brand px-4 py-2 text-sm font-medium text-brand disabled:opacity-50">
+        {verifying ? 'Verifying…' : 'Verify this gap'}
+      </button>}
+      {verifying && <p role="status" className="mt-2 text-sm text-ink-soft">Checking live sources. This can take a few minutes; the previous report stays available.</p>}
       <p className="mt-3 text-xs font-medium text-brand">{origin === 'explicit_limitation' ? 'Author-stated limitation' : origin === 'system_inference' ? 'AI-inferred opportunity · not a proven gap' : 'Claim origin not reported'}</p>
       {g.verificationBrief?.claim && <Block title="Claim to check"><p className="text-sm text-ink-soft">{g.verificationBrief.claim}</p></Block>}
       {g.verificationBrief?.scope && <Block title="Research scope"><dl className="space-y-1 text-sm text-ink-soft">
@@ -138,7 +173,8 @@ function GapDetail({ gap: g, onAsk }: { gap: Gap; onAsk: (text: string, verifica
 
       {g.reasoning && <Block title="Why the AI thinks so"><p className="text-sm text-ink-soft">{g.reasoning}</p></Block>}
 
-      {Object.entries(RELATION).map(([relation, group]) => g.links.some((l) => l.relation === relation) && (
+      {g.verification && <M6Report report={g.verification} />}
+      {!g.verification && Object.entries(RELATION).map(([relation, group]) => g.links.some((l) => l.relation === relation) && (
         <Block key={relation} title={`${group.label} · ${g.links.filter((l) => l.relation === relation).length} quotes`}>
           <ul className="space-y-2">
             {g.links.filter((l) => l.relation === relation).map((l) => {
@@ -184,9 +220,9 @@ function GapDetail({ gap: g, onAsk }: { gap: Gap; onAsk: (text: string, verifica
 
       <div className="mt-4 flex flex-wrap gap-2 border-t border-line pt-3">
         {([['evidence_supported', 'Evidence supports it'], ['refuted', 'Not supported']] as const).map(([v, label]) => (
-          <button key={v} type="button" disabled={busy} aria-pressed={g.status === v} onClick={() => verdict(v)}
+          <button key={v} type="button" disabled={busy || thinking} aria-pressed={g.status === v} onClick={() => verdict(v)}
             className={clsx('inline-flex h-9 items-center gap-1.5 rounded-full px-4 text-sm font-medium transition-[background-color,color,transform] duration-200 active:scale-95 disabled:opacity-50',
-              g.status === v ? 'btn-aurora text-night' : 'border border-line-strong text-ink-soft hover:border-brand hover:text-brand')}>
+              g.status === v ? 'btn-aurora' : 'border border-line-strong text-ink-soft hover:border-brand hover:text-brand')}>
             {g.status === v && <Check aria-hidden size={14} strokeWidth={3} />}{label}
           </button>
         ))}
@@ -194,7 +230,7 @@ function GapDetail({ gap: g, onAsk }: { gap: Gap; onAsk: (text: string, verifica
       {feedback && <p role={feedback.error ? 'alert' : 'status'} className={clsx('mt-3 text-sm', feedback.error ? 'text-bad' : 'text-ok')}>{feedback.text}</p>}
       <div className="mt-4 border-t border-line pt-3">
         <p className="mb-2 text-xs text-ink-faint">M6 searches for counter-evidence for this selected gap. It does not prove global novelty.</p>
-        <AskButton busy={thinking || busy} onClick={() => onAsk(`Verify “${g.title}”`, g.id)}>Verify this gap (M6)</AskButton>
+        {!g.verification && <AskButton busy={thinking || busy} onClick={() => onAsk(`Verify “${g.title}”`, g.id)}>Verify this gap (M6)</AskButton>}
       </div>
     </section>
   )

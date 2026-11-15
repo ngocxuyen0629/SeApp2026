@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import clsx from 'clsx'
-import { ChevronRight, FolderOpen, LogOut, Menu, PanelLeftClose, PanelLeftOpen, Plus, Search, X } from 'lucide-react'
+import { ChevronRight, FileText, FolderKanban, FolderOpen, Lightbulb, LogOut, Menu, PanelLeftClose, PanelLeftOpen, Plus, Search, ShieldCheck, Table2, X } from 'lucide-react'
 import { Logo } from '../Logo'
 import { useAuth } from '@/store/auth'
 import { listProjects } from '@/api/client'
@@ -17,13 +17,21 @@ export interface WorkspaceContext {
   setProjectTitle: (title: string | null) => void
 }
 
+/** Shortcuts to the parts of the open project (the same ?tab= the project page reads). */
+const PROJECT_LINKS: { tab: string; also?: string; label: string; icon: typeof FileText }[] = [
+  { tab: 'papers', label: 'Literature library', icon: FileText },
+  { tab: 'matrix', label: 'Research matrix', icon: Table2 },
+  { tab: 'gaps', also: 'directions', label: 'Gaps & directions', icon: Lightbulb },
+]
+
 const matches = (p: ProjectSummary, q: string) => !q.trim() || `${p.title} ${p.originalIdea} ${p.domain}`.toLowerCase().includes(q.trim().toLowerCase())
 
 /** Signed-in frame: breadcrumb, project search and navigation, and the routed page. */
 export function Workspace() {
   const { user, signOut } = useAuth()
   const navigate = useNavigate()
-  const { pathname } = useLocation()
+  const { pathname, search: queryString } = useLocation()
+  const search2 = useMemo(() => new URLSearchParams(queryString), [queryString])
   const [projects, setProjects] = useState<ProjectSummary[] | null>(null)
   const [navOpen, setNavOpen] = useState(false)
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
@@ -43,6 +51,8 @@ export function Workspace() {
 
   const openId = pathname.match(/^\/projects\/([^/]+)/)?.[1]
   const open = projects?.find((p) => p.id === openId)
+  // The shortcuts point at the open project, or the most recently updated one
+  const navId = openId ?? [...(projects ?? [])].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0]?.id
   const shown = useMemo(() => (projects ?? []).filter((p) => matches(p, query)), [projects, query])
   const openTitle = (openId ? projectTitle : null) ?? open?.title
 
@@ -83,12 +93,16 @@ export function Workspace() {
           <div id="project-actions" className="relative shrink-0" />
         </nav>
 
-        <div className="ml-auto flex items-center gap-2">
-          <label className="relative hidden md:block">
+        <div className="ml-auto flex shrink-0 items-center gap-2">
+          <Link to="/projects" state={{ focusIdea: Date.now() }}
+            className="btn-aurora hidden h-10 items-center gap-1.5 whitespace-nowrap rounded-lg px-4 text-sm font-semibold no-underline md:inline-flex">
+            <Plus aria-hidden size={15} strokeWidth={2.5} /> New project
+          </Link>
+          <label className="relative hidden lg:block">
             <Search aria-hidden size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-faint" />
             <input ref={search} type="search" aria-label="Search projects" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search projects"
               onKeyDown={(e) => { if (e.key === 'Enter' && pathname !== '/projects') navigate('/projects') }}
-              className="h-10 w-56 rounded-lg border border-line bg-canvas pl-9 pr-12 text-sm text-ink outline-none transition-[border-color,background-color,width] duration-200 placeholder:text-ink-faint focus:w-72 focus:border-brand focus:bg-surface lg:w-64 lg:focus:w-80" />
+              className="h-10 w-56 rounded-lg border border-line bg-canvas pl-9 pr-14 text-sm text-ink outline-none transition-[border-color,background-color,width] duration-200 placeholder:text-ink-faint focus:w-72 focus:border-brand focus:bg-surface xl:w-64 xl:focus:w-80" />
             <kbd aria-hidden className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 rounded border border-line px-1.5 py-px font-mono text-[0.65rem] text-ink-faint">Ctrl K</kbd>
           </label>
           {user && (
@@ -108,36 +122,50 @@ export function Workspace() {
 
       <div className="relative z-10 flex min-h-0 flex-1">
         <aside id="workspace-sidebar" aria-label="Workspace sidebar" data-collapsed={sidebarCollapsed} className={clsx(
-          'workspace-sidebar side-wash absolute inset-y-0 left-0 z-30 flex w-72 shrink-0 flex-col border-r border-line lg:static lg:translate-x-0',
+          'workspace-sidebar absolute inset-y-0 left-0 z-30 flex w-72 shrink-0 flex-col border-r border-line bg-surface lg:static lg:translate-x-0',
           sidebarCollapsed && 'sidebar-compact',
           !navOpen && 'max-lg:invisible',
-           navOpen ? 'translate-x-0' : '-translate-x-full')}>
-          <div className="hidden h-14 shrink-0 items-center px-2 lg:flex">
-            <button type="button" aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-              title={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'} aria-expanded={!sidebarCollapsed} aria-controls="workspace-sidebar"
-              onClick={() => setSidebarCollapsed((collapsed) => !collapsed)}
-              className="flex h-10 w-full items-center gap-3 overflow-hidden rounded-lg px-[18px] text-sm text-ink transition-colors hover:bg-sunken">
-              {sidebarCollapsed ? <PanelLeftOpen aria-hidden size={20} className="shrink-0" /> : <PanelLeftClose aria-hidden size={20} className="shrink-0" />}
-              <span className="sidebar-label whitespace-nowrap">Collapse sidebar</span>
-            </button>
-          </div>
+          navOpen ? 'translate-x-0' : '-translate-x-full')}>
           <div className="p-3">
-            <Link to="/projects" state={{ focusIdea: Date.now() }} aria-current={pathname === '/projects' ? 'page' : undefined}
+            <Link to="/projects" state={{ focusIdea: Date.now() }}
               title="Describe a new research idea" aria-label="New project"
-              className={clsx(
-                'sidebar-new btn-aurora group flex h-12 items-center justify-center gap-2 rounded-lg text-sm font-semibold no-underline',
-                'shadow-[0_6px_22px_-8px_rgb(255_196_164/0.85)] transition-[transform,box-shadow,background-color] duration-200',
-                'hover:-translate-y-0.5 focus-visible:outline-2 focus-visible:outline-offset-2 active:translate-y-0',
-                pathname === '/projects' && 'ring-2 ring-brand/40 ring-offset-2')}>
-              <span aria-hidden className="flex size-6 shrink-0 items-center justify-center rounded-full bg-white/20 transition-transform duration-300 group-hover:rotate-90">
-                <Plus size={15} strokeWidth={2.75} />
-              </span>
-               <span className="sidebar-label whitespace-nowrap">New project</span>
+              className="sidebar-new btn-aurora group flex h-11 items-center justify-center gap-2 rounded-lg text-sm font-semibold no-underline transition-[transform,background-color] duration-200 active:translate-y-0">
+              <Plus aria-hidden size={16} strokeWidth={2.75} className="shrink-0 transition-transform duration-300 group-hover:rotate-90" />
+              <span className="sidebar-label whitespace-nowrap">New project</span>
             </Link>
           </div>
 
-          <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-2 pb-4">
-            <nav aria-label="Your projects">
+          <div className="sidebar-scroll min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-2 pb-4">
+            <nav aria-label="Workspace">
+              <ul className="space-y-0.5">
+                {[
+                  { to: '/projects', label: 'Projects', icon: FolderKanban, current: pathname === '/projects', count: projects?.length, off: false },
+                  ...PROJECT_LINKS.map((l) => ({
+                    to: navId ? `/projects/${navId}?tab=${l.tab}` : '/projects', label: l.label, icon: l.icon,
+                    current: !!openId && pathname === `/projects/${openId}` && [l.tab, l.also].includes(search2.get('tab') ?? ''), count: undefined as number | undefined, off: !navId,
+                  })),
+                  { to: navId ? `/projects/${navId}/evidence` : '/projects', label: 'Evidence & history', icon: ShieldCheck, current: !!openId && pathname === `/projects/${openId}/evidence`, count: undefined as number | undefined, off: !navId },
+                ].map((l) => (
+                  <li key={l.label}>
+                    {l.off ? (
+                      <span title="Start a project first" aria-label={l.label} aria-disabled="true" className="flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm text-ink-faint/70">
+                        <l.icon aria-hidden size={17} className="shrink-0" /><span className="sidebar-label flex-1 truncate">{l.label}</span>
+                      </span>
+                    ) : (
+                    <Link to={l.to} title={l.label} aria-label={l.label} aria-current={l.current ? 'page' : undefined}
+                      className={clsx('flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm no-underline transition-colors',
+                        l.current ? 'bg-brand-soft font-semibold text-brand' : 'text-ink-soft hover:bg-sunken hover:text-ink')}>
+                      <l.icon aria-hidden size={17} className="shrink-0" />
+                      <span className="sidebar-label flex-1 truncate">{l.label}</span>
+                      {l.count !== undefined && <span className="sidebar-label tabular rounded-full bg-sunken px-1.5 text-xs text-ink-soft">{l.count}</span>}
+                    </Link>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </nav>
+
+            <nav aria-label="Your projects" className="mt-5 border-t border-line pt-4">
               <p className="sidebar-heading flex h-8 items-center justify-between px-2.5 pb-2 pt-1 font-mono text-[0.7rem] uppercase tracking-[0.1em] text-ink-faint">
                 <span>Your projects</span>
                 {projects && <span className="tabular rounded-full bg-sunken px-1.5 text-ink-soft">{shown.length}</span>}
@@ -163,6 +191,16 @@ export function Workspace() {
               </ul>
               {projects && shown.length === 0 && <p className="sidebar-label px-3 text-sm text-ink-faint">{query ? 'No project matches your search.' : 'No projects yet.'}</p>}
             </nav>
+          </div>
+
+          <div className="hidden shrink-0 border-t border-line p-2 lg:block">
+            <button type="button" aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+              title={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'} aria-expanded={!sidebarCollapsed} aria-controls="workspace-sidebar"
+              onClick={() => setSidebarCollapsed((collapsed) => !collapsed)}
+              className="flex h-10 w-full items-center gap-3 overflow-hidden rounded-lg px-[18px] text-sm text-ink-soft transition-colors hover:bg-sunken hover:text-ink">
+              {sidebarCollapsed ? <PanelLeftOpen aria-hidden size={18} className="shrink-0" /> : <PanelLeftClose aria-hidden size={18} className="shrink-0" />}
+              <span className="sidebar-label whitespace-nowrap">Collapse sidebar</span>
+            </button>
           </div>
         </aside>
         {navOpen && <button type="button" aria-label="Close menu" onClick={() => setNavOpen(false)}

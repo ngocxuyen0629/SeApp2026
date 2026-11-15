@@ -3,21 +3,26 @@ package com.seapp.service;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import java.util.stream.Collectors;
 
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.web.client.RestClientException;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.seapp.ai.AiGapVerification;
-import com.seapp.client.AiServiceClient;
+import com.seapp.client.GapVerificationClient;
+import com.seapp.entity.GapVerificationSnapshot;
+import com.seapp.repository.GapVerificationSnapshotRepository;
+import com.seapp.exception.ApiException;
+import com.seapp.exception.ErrorCode;
+import org.springframework.http.HttpStatus;
+import org.springframework.transaction.support.TransactionTemplate;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.LockModeType;
 import com.seapp.dto.verification.DirectionReportDto;
 import com.seapp.dto.verification.GapVerificationReportResponse;
 import com.seapp.dto.verification.ReportPaperDto;
@@ -38,7 +43,7 @@ import com.seapp.enums.EvidenceVerificationStatus;
 import com.seapp.enums.GapVerificationStatus;
 import com.seapp.enums.QuestionStatus;
 import com.seapp.enums.RelationType;
-import com.seapp.exception.AiServiceException;
+import com.seapp.exception.GapVerificationException;
 import com.seapp.exception.ResourceNotFoundException;
 import com.seapp.repository.AgentRunRepository;
 import com.seapp.repository.DirectionEvidenceRepository;
@@ -80,78 +85,137 @@ public class GapVerificationService {
     private final ResearchQuestionRepository questionRepository;
     private final DirectionEvidenceRepository directionEvidenceRepository;
     private final AgentRunRepository agentRunRepository;
-    private final AiServiceClient aiClient;
-    private final PaperMapper paperMapper;
+    private final GapVerificationClient aiClient;
+    private final WorkflowEngineService workflow;
+    private final GapVerificationSnapshotRepository snapshots;
+    private final TransactionTemplate transactions;
+    private final EntityManager entityManager;
 
-    @Transactional
+    private record Prepared(UUID runId, AiGapVerification.Request request) { }
+
+    private ApiException conflict() {
+        return new ApiException(ErrorCode.CONFLICT, "Gap verification is already running or its lease expired", HttpStatus.CONFLICT);
+    }
+
+    // Explicit short transactions: no database connection/row lock spans the external AI call.
     public GapVerificationReportResponse verify(UUID userId, UUID projectId, UUID gapId) {
-        ResearchProject project = access.requireOwned(userId, projectId);
-        ResearchGap gap = ownedGap(projectId, gapId);
-
-        AgentRun run = agentRunRepository.save(AgentRun.builder()
-                .project(project)
-                .workflowType("GAP_VERIFICATION")
-                .currentStep("CALL_AI")
-                .status(AgentRunStatus.RUNNING)
-                .maxIterations(1)
-                .startedAt(Instant.now())
-                .createdAt(Instant.now())
-                .build());
-
-        AiGapVerification.Response ai;
-        try {
-            ai = aiClient.verifyGap(new AiGapVerification.Request(
-                    new AiGapVerification.GapInput(
-                            gap.getTitle(), gap.getDescription(), gap.getGapType().name()),
+        Prepared prepared = transactions.execute(tx -> {
+            ResearchProject project = access.requireOwned(userId, projectId);
+            entityManager.lock(project, LockModeType.PESSIMISTIC_WRITE);
+            ResearchGap gap = ownedGap(projectId, gapId);
+            for (var active : snapshots.findByGapIdAndStatus(gapId, "RUNNING")) {
+                if (active.getExpiresAt().isAfter(Instant.now())) throw conflict();
+                active.setStatus("FAILED");
+                snapshots.saveAndFlush(active);
+                agentRunRepository.findById(active.getId()).ifPresent(r -> failRun(r, "Verification lease expired"));
+            }
+            AgentRun run = agentRunRepository.save(AgentRun.builder().project(project)
+                    .workflowType("GAP_VERIFICATION").currentStep("CALL_AI").status(AgentRunStatus.RUNNING)
+                    .maxIterations(2).startedAt(Instant.now()).createdAt(Instant.now()).build());
+            snapshots.save(GapVerificationSnapshot.builder().id(run.getId()).gapId(gapId).status("RUNNING")
+                    .startedAt(Instant.now()).expiresAt(Instant.now().plusSeconds(300)).build());
+            return new Prepared(run.getId(), new AiGapVerification.Request(
+                    new AiGapVerification.GapInput(gap.getTitle(), gap.getDescription(), gap.getGapType().name()),
                     gapEvidenceInputs(gap), project.getOriginalIdea(), 3, 8));
-        } catch (RestClientException ex) {
-            failRun(run, "AI service không kiểm chứng được gap: " + ex.getMessage());
-            throw new AiServiceException("AI service không kiểm chứng được gap: " + ex.getMessage(), ex);
+        });
+        try {
+            var ai = aiClient.verifyGap(prepared.request());
+            if (ai == null) throw new GapVerificationException("M6_INVALID_OUTPUT", null);
+            return transactions.execute(tx -> {
+                var project = access.requireOwned(userId, projectId);
+                entityManager.lock(project, LockModeType.PESSIMISTIC_WRITE);
+                var snapshot = snapshots.findById(prepared.runId()).orElseThrow(this::conflict);
+                if (!"RUNNING".equals(snapshot.getStatus()) || !snapshot.getExpiresAt().isAfter(Instant.now())) throw conflict();
+                var report = persist(ownedGap(projectId, gapId), ai, prepared.runId());
+                snapshot.setReportJson(json(report));
+                snapshot.setStatus("COMPLETED");
+                snapshots.save(snapshot);
+                var run = agentRunRepository.findById(prepared.runId()).orElseThrow(this::conflict);
+                run.setStatus(AgentRunStatus.COMPLETED);
+                run.setCurrentStep("PERSISTED");
+                run.setIterationCount(ai.iterations() != null ? ai.iterations() : 0);
+                run.setStopReason(ai.stopReason());
+                run.setOutputReference(json(Map.of("queries", ai.queries(), "snapshotId", snapshot.getId())));
+                run.setCompletedAt(Instant.now());
+                agentRunRepository.save(run);
+                return report;
+            });
+        } catch (RuntimeException ex) {
+            transactions.executeWithoutResult(tx -> {
+                var project = access.requireOwned(userId, projectId);
+                entityManager.lock(project, LockModeType.PESSIMISTIC_WRITE);
+                snapshots.findById(prepared.runId()).filter(v -> "RUNNING".equals(v.getStatus())).ifPresent(v -> {
+                    v.setStatus("FAILED");
+                    snapshots.save(v);
+                    agentRunRepository.findById(v.getId()).ifPresent(r -> failRun(r, "Gap verification failed; retry is available"));
+                });
+            });
+            if (ex instanceof GapVerificationException m6) throw m6;
+            if (ex instanceof ApiException api) throw api;
+            throw new GapVerificationException("M6_PERSISTENCE_ERROR", ex);
         }
-        if (ai == null) {
-            failRun(run, "AI service trả về kết quả rỗng");
-            throw new AiServiceException("AI service trả về kết quả rỗng", null);
-        }
-
-        persist(gap, ai);
-        run.setStatus(AgentRunStatus.COMPLETED);
-        run.setCurrentStep("PERSISTED");
-        run.setIterationCount(ai.iterations() != null ? ai.iterations() : 0);
-        run.setCompletedAt(Instant.now());
-        agentRunRepository.save(run);
-
-        return report(gap, ai.papers());
     }
 
     /** The persisted verification report for a gap, rebuilt from the database. */
     @Transactional(readOnly = true)
     public GapVerificationReportResponse getReport(UUID userId, UUID projectId, UUID gapId) {
+        access.requireOwned(userId, projectId);
         ResearchGap gap = ownedGap(projectId, gapId);
-        return report(gap, null);
+        var snapshot = snapshots.findFirstByGapIdAndStatusOrderByStartedAtDesc(gapId, "COMPLETED")
+                .orElseThrow(() -> new ResourceNotFoundException("No completed M6 report for this gap"));
+        try {
+            var r = JSON.readValue(snapshot.getReportJson(), GapVerificationReportResponse.class);
+            Map<UUID, ResearchDirection> current = new LinkedHashMap<>();
+            directionRepository.findByGapId(gapId).forEach(d -> current.put(d.getId(), d));
+            List<DirectionReportDto> directions = new ArrayList<>();
+            // The snapshot owns display order; only selection state is refreshed from current rows.
+            for (var stored : r.directions()) {
+                var direction = current.remove(stored.id());
+                if (direction != null) directions.add(DirectionReportDto.of(direction));
+            }
+            current.values().stream().filter(d -> d.getSelectionStatus() == DirectionStatus.SELECTED)
+                    .sorted(java.util.Comparator.comparing(ResearchDirection::getId))
+                    .map(DirectionReportDto::of).forEach(directions::add);
+            return new GapVerificationReportResponse(r.gapId(), r.gapTitle(), r.gapDescription(), r.status(),
+                    r.reasoningSummary(), r.knownLimitations(), r.insufficientEvidence(), r.novelty(),
+                    r.feasibility(), r.impact(), r.papers(), directions);
+        } catch (java.io.IOException ex) {
+            throw new IllegalStateException("Invalid persisted M6 report", ex);
+        }
     }
 
     @Transactional
     public void selectDirection(UUID userId, UUID projectId, UUID directionId, boolean selected) {
-        access.requireOwned(userId, projectId);
+        var project = access.requireOwned(userId, projectId);
+        entityManager.lock(project, LockModeType.PESSIMISTIC_WRITE);
         ResearchDirection direction = directionRepository.findById(directionId)
                 .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy hướng nghiên cứu: " + directionId));
         if (!projectId.equals(direction.getProject().getId())) {
             throw new ResourceNotFoundException("Không tìm thấy hướng nghiên cứu: " + directionId);
         }
+        if (selected) {
+            for (ResearchDirection previous : directionRepository.findByProjectIdAndSelectionStatus(projectId, DirectionStatus.SELECTED)) {
+                previous.setSelectionStatus(DirectionStatus.PROPOSED);
+                previous.setSelectedAt(null);
+                directionRepository.save(previous);
+            }
+        }
         direction.setSelectionStatus(selected ? DirectionStatus.SELECTED : DirectionStatus.PROPOSED);
         direction.setSelectedAt(selected ? Instant.now() : null);
         directionRepository.save(direction);
+        if (selected) workflow.autoAdvanceIfEligible(projectId, com.seapp.enums.JourneyStage.DIRECTION_SELECTION);
     }
 
     // ---- persistence ---------------------------------------------------------------------------
 
-    private void persist(ResearchGap gap, AiGapVerification.Response ai) {
-        // One verification run replaces the previous one; direction_evidence cascades on delete.
-        directionRepository.deleteAll(directionRepository.findByGapId(gap.getId()));
+    private GapVerificationReportResponse persist(ResearchGap gap, AiGapVerification.Response ai, UUID runId) {
+        List<ReportPaperDto> papers = new ArrayList<>();
+        List<DirectionReportDto> directions = new ArrayList<>();
 
         List<Evidence> saved = new ArrayList<>();
         for (AiGapVerification.FoundPaper p : ai.papers()) {
             Map<String, Object> provenance = new LinkedHashMap<>();
+            provenance.put("m6RunId", runId.toString());
             provenance.put("provider", p.provider());
             if (p.externalId() != null) provenance.put("externalId", p.externalId());
             provenance.put("title", p.title());
@@ -182,6 +246,7 @@ public class GapVerificationService {
                     .createdAt(Instant.now())
                     .build());
             saved.add(evidence);
+            papers.add(ReportPaperDto.of(p, evidence.getId()));
         }
 
         List<Evidence> contradicting = saved.stream()
@@ -191,8 +256,7 @@ public class GapVerificationService {
 
         gap.setVerificationStatus(GapVerificationStatus.valueOf(ai.verdict()));
         gap.setReasoningSummary(ai.reasoningSummary());
-        // JSON array, the format gap generation writes and GET /gaps reads.
-        gap.setKnownLimitations(json(ai.knownLimitations() == null ? List.of() : ai.knownLimitations()));
+        gap.setKnownLimitations(json(ai.knownLimitations()));
         gap.setNoveltyAssessment(assessmentJson(ai.novelty()));
         gap.setFeasibilityAssessment(assessmentJson(ai.feasibility()));
         gap.setImpactAssessment(assessmentJson(ai.impact()));
@@ -225,7 +289,7 @@ public class GapVerificationService {
                     .noveltyScore(score(d.novelty()))
                     .feasibilityScore(score(d.feasibility()))
                     .impactScore(score(d.impact()))
-                    .totalScore(score(d.novelty()).add(score(d.feasibility())).add(score(d.impact())))
+                    .totalScore(total(d))
                     .scoreMethod(json(Map.of(
                             "novelty", rationaleOf(d.novelty()),
                             "feasibility", rationaleOf(d.feasibility()),
@@ -234,6 +298,7 @@ public class GapVerificationService {
                     .createdAt(Instant.now())
                     .build());
 
+            directions.add(DirectionReportDto.of(direction));
             for (Evidence evidence : contradicting) {
                 directionEvidenceRepository.save(DirectionEvidence.builder()
                         .direction(direction)
@@ -244,58 +309,13 @@ public class GapVerificationService {
                         .build());
             }
         }
-    }
-
-    // ---- report --------------------------------------------------------------------------------
-
-    /** ai is null when the report is rebuilt from the DB instead of from a fresh response. */
-    private GapVerificationReportResponse report(ResearchGap gap, List<AiGapVerification.FoundPaper> aiPapers) {
-        List<Evidence> runRows = runEvidence(gap.getId());
-        List<ReportPaperDto> papers = new ArrayList<>();
-        if (aiPapers != null) {
-            Map<String, UUID> evidenceIds = evidenceIdsByTitle(runRows);
-            papers.addAll(aiPapers.stream()
-                    .map(p -> ReportPaperDto.of(p, evidenceIds.get(p.title())))
-                    .toList());
-        } else {
-            papers.addAll(runRows.stream().map(ReportPaperDto::fromEntity).toList());
-        }
-        return new GapVerificationReportResponse(
-                gap.getId(), gap.getTitle(), gap.getDescription(),
-                gap.getVerificationStatus().name(),
-                gap.getReasoningSummary(), paperMapper.readStringListLenient(gap.getKnownLimitations()),
-                papers.isEmpty(),
+        directionRepository.findByGapId(gap.getId()).stream()
+                .filter(d -> d.getSelectionStatus() == DirectionStatus.SELECTED)
+                .map(DirectionReportDto::of).forEach(directions::add);
+        return new GapVerificationReportResponse(gap.getId(), gap.getTitle(), gap.getDescription(),
+                ai.verdict(), ai.reasoningSummary(), ai.knownLimitations(), Boolean.TRUE.equals(ai.insufficientEvidence()),
                 scoreOf(gap.getNoveltyAssessment()), scoreOf(gap.getFeasibilityAssessment()),
-                scoreOf(gap.getImpactAssessment()),
-                papers, directions(gap.getId()));
-    }
-
-    private List<DirectionReportDto> directions(UUID gapId) {
-        return directionRepository.findByGapId(gapId).stream()
-                .map(DirectionReportDto::of)
-                .toList();
-    }
-
-    private Map<String, UUID> evidenceIdsByTitle(List<Evidence> rows) {
-        Map<String, UUID> ids = new HashMap<>();
-        for (Evidence e : rows) {
-            if (e.getSourceLocation() == null) continue;
-            try {
-                Map<String, Object> loc = JSON.readValue(e.getSourceLocation(), JSON_MAP);
-                if (loc.get("title") != null) ids.put(String.valueOf(loc.get("title")), e.getId());
-                if (loc.get("externalId") != null) ids.put(String.valueOf(loc.get("externalId")), e.getId());
-            } catch (Exception ignored) {
-                // provenance jsonb is written by this service; nothing else parses it
-            }
-        }
-        return ids;
-    }
-
-    private List<Evidence> runEvidence(UUID gapId) {
-        return gapEvidenceRepository.findByGapId(gapId).stream()
-                .map(GapEvidence::getEvidence)
-                .filter(e -> e.getOriginType() == EvidenceOrigin.AI_INFERENCE)
-                .collect(Collectors.toList());
+                scoreOf(gap.getImpactAssessment()), papers, directions);
     }
 
     // ---- helpers -------------------------------------------------------------------------------
@@ -308,8 +328,23 @@ public class GapVerificationService {
 
     private List<AiGapVerification.EvidenceIn> gapEvidenceInputs(ResearchGap gap) {
         return gapEvidenceRepository.findByGapId(gap.getId()).stream()
+                .filter(l -> !isM6Evidence(l.getEvidence()))
                 .map(l -> new AiGapVerification.EvidenceIn(l.getEvidence().getEvidenceText(), null))
                 .toList();
+    }
+
+    private boolean isM6Evidence(Evidence evidence) {
+        if (evidence.getSourceLocation() == null) return false;
+        try {
+            return JSON.readValue(evidence.getSourceLocation(), JSON_MAP).containsKey("m6RunId");
+        } catch (java.io.IOException ex) {
+            return false;
+        }
+    }
+
+    private BigDecimal total(AiGapVerification.Direction d) {
+        var n = score(d.novelty()); var f = score(d.feasibility()); var i = score(d.impact());
+        return n == null || f == null || i == null ? null : n.add(f).add(i);
     }
 
     private String stance(AiGapVerification.FoundPaper p) {
@@ -328,12 +363,16 @@ public class GapVerificationService {
         }
     }
 
+    private List<String> splitLines(String text) {
+        return text == null || text.isBlank() ? List.of() : List.of(text.split("\\r?\\n"));
+    }
+
     private String join(List<String> items) {
         return String.join("\n", items == null ? List.of() : items);
     }
 
     private BigDecimal score(AiGapVerification.Assessment a) {
-        return BigDecimal.valueOf(a == null || a.value() == null ? 3 : a.value());
+        return a == null || a.value() == null ? null : BigDecimal.valueOf(a.value());
     }
 
     private String rationaleOf(AiGapVerification.Assessment a) {
@@ -341,8 +380,7 @@ public class GapVerificationService {
     }
 
     private String assessmentJson(AiGapVerification.Assessment a) {
-        if (a == null) return null;
-        return json(Map.of("value", a.value() == null ? 3 : a.value(), "rationale", rationaleOf(a)));
+        return a == null ? null : json(a);
     }
 
     private String summary(int contradicting, int supporting) {
@@ -354,7 +392,7 @@ public class GapVerificationService {
         try {
             return JSON.writeValueAsString(value);
         } catch (Exception ex) {
-            return null;
+            throw new IllegalStateException("Cannot serialize M6 report", ex);
         }
     }
 

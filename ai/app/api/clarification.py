@@ -2,6 +2,7 @@
 
 import os
 import secrets
+import httpx
 from pathlib import Path
 from typing import Annotated
 from uuid import UUID
@@ -27,6 +28,11 @@ from ..clarification.schemas import (
 from ..clarification.runtime import ApiRuntime
 from ..clarification.config import load_settings
 from ..core.errors import ApiProblem
+from ..core.llm.factory import create_chat_model
+from ..workspace import WorkspaceRequest, WorkspacePlan, plan_action
+from ..workspace_report import ReportRequest, ReportResponse, write_report
+from ..papers.discovery import SourceRequest, discover
+from ..papers.models import PaperMetadata
 
 
 def create_router(runtime: ApiRuntime) -> APIRouter:
@@ -43,11 +49,48 @@ def create_router(runtime: ApiRuntime) -> APIRouter:
     router = APIRouter(
         prefix="/api/v1/clarification/projects/{project_id}/sessions",
         tags=["clarification"],
+        lifespan=runtime.lifespan,
         dependencies=[Depends(authorize)],
         responses={
             status: {"model": ErrorView} for status in (400, 401, 404, 409, 422, 502, 503, 504)
         },
     )
+
+    @router.post("/plan", response_model=WorkspacePlan)
+    async def plan(project_id: UUID, request: WorkspaceRequest):
+        if runtime.settings.offline or runtime.settings.api_key is None:
+            raise ApiProblem(503, "LLM_NOT_CONFIGURED", "Chưa cấu hình model cho hội thoại workspace.")
+        model = create_chat_model(
+            base_url=runtime.settings.base_url, api_key=runtime.settings.require_api_key(),
+            model=runtime.settings.model, max_tokens=2048, timeout=60,
+            http_client=runtime.http_client, http_async_client=runtime.http_async_client,
+        )
+        return await plan_action(request, model)
+
+    @router.post("/report", response_model=ReportResponse)
+    async def report(project_id: UUID, request: ReportRequest):
+        if runtime.settings.offline or runtime.settings.api_key is None:
+            raise ApiProblem(503, "LLM_NOT_CONFIGURED", "Chưa cấu hình model cho nhận xét workspace.")
+        model = create_chat_model(
+            base_url=runtime.settings.base_url, api_key=runtime.settings.require_api_key(),
+            model=runtime.settings.model, max_tokens=4096, timeout=60,
+            http_client=runtime.http_client, http_async_client=runtime.http_async_client,
+        )
+        return await write_report(request, model)
+
+    @router.post("/sources", response_model=list[PaperMetadata])
+    async def sources(project_id: UUID, request: SourceRequest):
+        try:
+            return await discover(request)
+        except httpx.HTTPStatusError as error:
+            message = "Nguồn tài liệu đang giới hạn lượt gọi. Vui lòng thử lại sau." if error.response.status_code == 429 else "Nguồn tài liệu chưa trả được kết quả."
+            raise ApiProblem(502, "SOURCE_UNAVAILABLE", message) from None
+        except httpx.RequestError:
+            raise ApiProblem(502, "SOURCE_UNAVAILABLE", "Chưa kết nối được nguồn tài liệu.") from None
+        except (ValueError, KeyError, TypeError):
+            raise ApiProblem(502, "SOURCE_INVALID_RESPONSE", "Nguồn tài liệu trả về dữ liệu không hợp lệ.") from None
+        except LookupError:
+            raise ApiProblem(422, "SOURCE_SEED_NOT_FOUND", "Semantic Scholar chưa có bài mẫu hoặc các bài mẫu bị trùng giữa nhóm giữ và nhóm tránh. Hãy chọn bài khác.") from None
 
     @router.post("", response_model=SessionView, status_code=201)
     def create(project_id: UUID, request: CreateSession):

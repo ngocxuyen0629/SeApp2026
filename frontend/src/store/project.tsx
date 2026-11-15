@@ -1,7 +1,8 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useReducer, useRef, type ReactNode } from 'react'
 import {
-  askAgent, cancelClarification, describeError, getProject, patchPaper, retryClarification, reviewGap as reviewGapApi,
-  selectDirection, type ResultsTab,
+  askAgent, cancelClarification as cancelClarificationApi, getProject, patchPaper, persistDirection,
+  retryClarification as retryClarificationApi, reviewGap as reviewGapApi, selectDirection,
+  verifyGap as verifyGapApi, type ResultsTab,
 } from '@/api/client'
 import type { GAP_VERDICT } from '@/api/mappers'
 import type { ChatMessage, Direction, Paper, ProjectBundle } from '@/types'
@@ -48,14 +49,15 @@ interface ProjectApi {
   thinking: boolean
   updatePaper: (id: string, patch: Partial<Pick<Paper, 'selection' | 'readStatus'>>) => void
   setDirection: (id: string, selection: Direction['selection']) => void
+  verifyGap: (id: string) => Promise<void>
   /** Re-reads the project from the server, keeping the conversation on screen. Call after any change made outside the store. */
   refresh: () => Promise<void>
   /** Records the user's verdict on a gap and refreshes the project (stage progress changes with it). */
   reviewGap: (id: string, verdict: keyof typeof GAP_VERDICT) => Promise<void>
-  /** Adds the user's message, waits for the agent, and says which results tab the answer belongs to. */
-  sendMessage: (text: string, verificationGapId?: string) => Promise<ResultsTab | undefined>
-  /** Retries or discards the clarifying message the AI could not finish; resolves to an error text when that fails. */
-  resolveStuckTurn: (how: 'retry' | 'cancel') => Promise<string | null>
+  retryClarification: (clientTurnId: string) => Promise<void>
+  cancelClarification: () => Promise<void>
+  /** Saved report replies stay in chat; explicit navigation replies can still open review controls. */
+  sendMessage: (text: string, verificationGapId?: string) => Promise<ResultsTab | 'chat' | undefined>
 }
 
 const Ctx = createContext<ProjectApi | null>(null)
@@ -90,15 +92,52 @@ export function ProjectProvider({ projectId, children }: { projectId: string; ch
     const before = bundleRef.current?.directions.find((d) => d.id === id)
     dispatch({ type: 'direction', id, selection })
     // Choosing one direction un-chooses another on the server, so take the server's view afterwards.
-    selectDirection(projectId, id, selection).then(refresh, () => {
+    const save = before?.source === 'verification'
+      ? persistDirection(projectId, id, selection === 'selected')
+      : selectDirection(projectId, id, selection)
+    save.then(refresh, () => {
       if (before) dispatch({ type: 'direction', id, selection: before.selection })
     })
+  }, [projectId, refresh])
+
+  const verifyGap = useCallback<ProjectApi['verifyGap']>(async (id) => {
+    dispatch({ type: 'thinking', value: true })
+    try {
+      const result = await verifyGapApi(projectId, id)
+      dispatch({ type: 'message', message: { id: `m6-${Date.now()}`, role: 'agent',
+        text: `Đã đối chiếu “${result.gap.title}” với ${result.paperCount} nguồn tài liệu. Báo cáo đã lưu trong mục Gaps.` } })
+      await refresh()
+    } finally { dispatch({ type: 'thinking', value: false }) }
   }, [projectId, refresh])
 
   const reviewGap = useCallback<ProjectApi['reviewGap']>(async (id, verdict) => {
     await reviewGapApi(projectId, id, verdict)
     await refresh()
   }, [projectId, refresh])
+
+  const reloadClarification = useCallback(async () => {
+    dispatch({ type: 'loaded', bundle: await getProject(projectId) })
+  }, [projectId])
+
+  const retryClarification = useCallback<ProjectApi['retryClarification']>(async (clientTurnId) => {
+    dispatch({ type: 'thinking', value: true })
+    try {
+      await retryClarificationApi(projectId, clientTurnId)
+      await reloadClarification()
+    } finally {
+      dispatch({ type: 'thinking', value: false })
+    }
+  }, [projectId, reloadClarification])
+
+  const cancelClarification = useCallback<ProjectApi['cancelClarification']>(async () => {
+    dispatch({ type: 'thinking', value: true })
+    try {
+      await cancelClarificationApi(projectId)
+      await reloadClarification()
+    } finally {
+      dispatch({ type: 'thinking', value: false })
+    }
+  }, [projectId, reloadClarification])
 
   const sendMessage = useCallback<ProjectApi['sendMessage']>(async (text, verificationGapId) => {
     const b = bundleRef.current
@@ -110,31 +149,15 @@ export function ProjectProvider({ projectId, children }: { projectId: string; ch
       const reply = await askAgent(b, text, verificationGapId)
       dispatch({ type: 'message', message: reply.message })
       if (reply.reload) await refresh()
-      return reply.tab
+      return reply.message.resultTab ? 'chat' : reply.tab
     } finally {
       dispatch({ type: 'thinking', value: false })
     }
   }, [refresh])
 
-  const resolveStuckTurn = useCallback<ProjectApi['resolveStuckTurn']>(async (how) => {
-    const turn = bundleRef.current?.clarification?.stuckTurn
-    if (!turn) return null
-    dispatch({ type: 'thinking', value: true })
-    let failure: string | null = null
-    try {
-      if (how === 'retry') await retryClarification(projectId, turn.clientTurnId)
-      else await cancelClarification(projectId)
-    } catch (e) {
-      failure = describeError(e)
-    }
-    // Take the server's conversation: it drops failure notices shown on screen and adds the new question.
-    try { dispatch({ type: 'loaded', bundle: await getProject(projectId) }) } catch { dispatch({ type: 'thinking', value: false }) }
-    return failure
-  }, [projectId])
-
   const api = useMemo<ProjectApi>(
-    () => ({ status, bundle: state.bundle, thinking: state.thinking, refresh, updatePaper, setDirection, reviewGap, sendMessage, resolveStuckTurn }),
-    [status, state.bundle, state.thinking, refresh, updatePaper, setDirection, reviewGap, sendMessage, resolveStuckTurn],
+    () => ({ status, bundle: state.bundle, thinking: state.thinking, refresh, updatePaper, setDirection, verifyGap, reviewGap, retryClarification, cancelClarification, sendMessage }),
+    [status, state.bundle, state.thinking, refresh, updatePaper, setDirection, verifyGap, reviewGap, retryClarification, cancelClarification, sendMessage],
   )
   return <Ctx.Provider value={api}>{children}</Ctx.Provider>
 }

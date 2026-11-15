@@ -127,7 +127,7 @@ function clarificationOf(b: ProjectBundle): Clarification {
   const core = topic ? topic.split(/[;,]| and /).map((t) => t.trim()).filter(Boolean).slice(0, 3) : []
   return {
     pending: meta.status === 'CLARIFIED' || !field ? null : { field, reason },
-    stuckTurn: null,
+    pendingTurn: null,
     searchQuery: core.length ? core.map((t) => `"${t}"`).join(' AND ') : null,
     keywords: { core, synonyms: core.length ? ['learning support', 'novice programmers'] : [], optional: core.length ? ['retention'] : [] },
   }
@@ -171,6 +171,27 @@ function view(b: ProjectBundle): ProjectBundle {
 // ---- the calls the UI makes -----------------------------------------------------------------
 
 export const demo = {
+  researchReport: async (id: string, question: string, section: 'matrix' | 'gaps' | 'directions', note: string) => {
+    const b = find(id)!
+    const cell = (value: string | null | undefined) => (value || 'Chưa được báo cáo').replace(/\\/g, '\\\\').replace(/\|/g, '\\|').replace(/[\r\n]+/g, ' / ')
+    let table: string
+    if (section === 'matrix') {
+      table = '| Bài báo | Phương pháp | Kết quả | Hạn chế |\n| --- | --- | --- | --- |\n'
+        + b.analyses.map((a) => `| ${cell(b.papers.find((p) => p.id === a.paperId)?.title)} | ${cell(a.cells.methodology?.value)} | ${cell(a.cells.findings?.value)} | ${cell(a.cells.limitations?.value)} |`).join('\n')
+    } else if (section === 'gaps') {
+      table = '| Khoảng trống | Loại | Trạng thái | Căn cứ |\n| --- | --- | --- | --- |\n'
+        + b.gaps.map((g) => `| ${cell(g.title)} | ${cell(g.type)} | ${cell(g.status)} | ${cell(g.reasoning)} |`).join('\n')
+    } else {
+      table = '| Hướng nghiên cứu | Câu hỏi | Phương pháp |\n| --- | --- | --- |\n'
+        + b.directions.map((d) => `| ${cell(d.title)} | ${cell(d.researchQuestion)} | ${cell(d.method)} |`).join('\n')
+    }
+    const createdAt = new Date().toISOString()
+    const turn = { id: crypto.randomUUID(), userText: question, section, createdAt,
+      text: `Đây là **dữ liệu mẫu**, không phải nhận xét AI live.\n\n${table}\n\n${note}` }
+    b.messages.push({ id: `${turn.id}-user`, role: 'user', text: question, timestamp: createdAt },
+      { id: turn.id, role: 'agent', text: turn.text, resultTab: section, timestamp: createdAt })
+    return turn
+  },
   listProjects: async (): Promise<ProjectSummary[]> =>
     pause([...store().values()].map((b) => view(b).project).sort((a, c) => c.updatedAt.localeCompare(a.updatedAt))),
 
@@ -255,15 +276,14 @@ export const demo = {
         if (target && !target.value) { target.value = 'University undergraduates'; target.status = 'tentative'; target.source = 'ai' }
         reviewed.delete(b.project.id)
       }
-      return pause({ message: msg('Sample mode: I noted that as a tentative answer. What would count as “working better” for you?', ['Exam scores', 'Retention over time', 'I don’t know yet']), reload: true })
+      return pause({ message: msg('Dữ liệu mẫu: câu trả lời của bạn được ghi nhận tạm thời. Theo bạn, dấu hiệu nào cho thấy kết quả tốt hơn?', ['Điểm kiểm tra', 'Khả năng ghi nhớ theo thời gian', 'Chưa biết']), reload: true })
     }
     switch (intent) {
-      case 'papers': return pause({ message: msg('Sample mode: this is where I would search OpenAlex. These papers are made-up examples.'), tab: 'papers' })
-      case 'compare': return pause({ message: msg('Sample mode: these papers are already compared. Empty cells mean the paper does not say.'), tab: 'matrix' })
-      case 'gaps': return pause({ message: msg('Sample mode: these candidate gaps are made-up examples. Check the quotes behind each one.'), tab: 'gaps' })
-      case 'directions': return pause({ message: msg('Sample mode: here are the sample directions. They are not scored.'), tab: 'directions' })
-      default: return pause({ message: msg('I can find papers, compare them, look for research gaps, or propose directions. What would you like?', ['Find papers', 'Compare methods', 'Show research gaps', 'Suggest directions']) })
+      case 'papers': return pause({ message: msg('Dữ liệu mẫu: đây là nơi tìm bài báo trên OpenAlex. Các bài báo đang hiển thị là ví dụ giả lập.'), tab: 'papers' })
+      case 'compare': return pause({ message: msg('Dữ liệu mẫu: các bài báo đã được so sánh. Ô trống nghĩa là bài báo không báo cáo thông tin đó.'), tab: 'matrix' })
+      case 'gaps': return pause({ message: msg('Dữ liệu mẫu: các khoảng trống tiềm năng này là ví dụ giả lập. Hãy kiểm tra trích dẫn làm căn cứ cho từng khoảng trống.'), tab: 'gaps' })
+      case 'directions': return pause({ message: msg('Dữ liệu mẫu: đây là các hướng nghiên cứu ví dụ, chưa được chấm điểm.'), tab: 'directions' })
+      default: return pause({ message: msg('Tôi có thể tìm bài báo, so sánh, tìm khoảng trống hoặc gợi ý hướng nghiên cứu. Bạn muốn làm gì tiếp?', ['Tìm bài báo', 'So sánh bài báo', 'Tìm khoảng trống nghiên cứu', 'Gợi ý hướng nghiên cứu']) })
     }
   },
 }
-

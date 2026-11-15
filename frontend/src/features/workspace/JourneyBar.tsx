@@ -75,18 +75,16 @@ export function JourneyBar({ onNavigate }: { onNavigate?: (tab: ResultsTab) => v
   }
 
   return (
-    <section aria-label="Research journey" className="relative z-20 mx-3 mb-2.5 shrink-0 rounded-lg border border-line bg-sunken px-3 py-1 lg:mx-5">
-      <div className="flex flex-wrap items-start gap-x-3 gap-y-1">
-        <details ref={progress} className="group min-w-0 flex-1 basis-64">
-          <summary className="flex min-h-8 cursor-pointer list-none flex-wrap items-center gap-x-3 gap-y-1 rounded text-xs [&::-webkit-details-marker]:hidden">
+    <section aria-label="Research journey" className="relative z-20">
+        <details ref={progress} className="group">
+          <summary aria-label="View progress" className="flex min-h-10 cursor-pointer list-none items-center gap-2 whitespace-nowrap rounded-lg px-3 text-xs text-ink-soft hover:bg-sunken [&::-webkit-details-marker]:hidden">
             <span className="flex min-w-0 items-center gap-2 text-ink" aria-live="polite">
-              <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-brand" />
-              {completed === journey.steps.length ? 'Research complete' : current ? `Current: ${stageLabel(current.id)}` : 'Research progress'}
+              {completed === journey.steps.length ? 'Research complete' : current ? stageLabel(current.id) : 'Research progress'}
             </span>
-            <span className="tabular text-ink-soft" aria-label={`${journey.percent} percent complete`}>{completed}/{journey.steps.length} steps done</span>
-            <span className="ml-auto inline-flex items-center gap-1 whitespace-nowrap text-brand">View progress <ChevronDown aria-hidden size={13} className="transition-transform group-open:rotate-180" /></span>
+            <span className="tabular" aria-label={`${journey.percent} percent complete`}>{completed}/{journey.steps.length}<span className="sr-only"> steps done</span></span>
+            <ChevronDown aria-hidden size={13} className="transition-transform group-open:rotate-180" />
           </summary>
-          <div className="absolute right-0 top-full z-30 mt-2 max-h-[60dvh] w-full max-w-3xl overflow-y-auto rounded-xl border border-line bg-surface p-4 shadow-pop">
+          <div className="absolute right-0 top-full z-30 mt-2 max-h-[60dvh] w-[min(42rem,calc(100vw-2rem))] overflow-y-auto rounded-xl border border-line bg-surface p-4 shadow-pop">
             <div className="overflow-x-auto" role="region" aria-label="Journey steps" tabIndex={0}>
               <div className="min-w-[30rem] p-2">
                 <StageStepper items={journey.steps.map((s) => ({ id: s.id, label: stageLabel(s.id), status: s.status }))}
@@ -95,8 +93,6 @@ export function JourneyBar({ onNavigate }: { onNavigate?: (tab: ResultsTab) => v
               </div>
             </div>
             <p className="mt-2 text-xs text-ink-soft">{completed === journey.steps.length ? 'All research steps are complete.' : current ? STEP_HINT[current.id] : journey.hint}</p>
-          </div>
-        </details>
         {canFinish && (
           <button type="button" onClick={finish} disabled={busy}
             className="btn-aurora inline-flex h-8 items-center gap-1.5 rounded-full px-3.5 text-xs font-semibold disabled:opacity-50">
@@ -104,8 +100,9 @@ export function JourneyBar({ onNavigate }: { onNavigate?: (tab: ResultsTab) => v
             Mark “{stageLabel(current!.id)}” done
           </button>
         )}
-      </div>
       {error && <p role="alert" className="mt-1 pb-1 text-xs text-bad">{error}</p>}
+          </div>
+        </details>
     </section>
   )
 }

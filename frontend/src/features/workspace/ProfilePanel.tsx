@@ -9,14 +9,14 @@ import { useProject } from '@/store/project'
 import type { ProfileField } from '@/types'
 import { SECTION } from './shared'
 
-const CARD = 'rounded-2xl border border-line bg-surface p-4'
+const CARD = 'rounded-xl border border-line bg-surface p-4'
 const LIST_FIELDS = new Set(['constraints'])
 
 /**
  * The problem profile: what is known about the idea, who said it, and how sure the system is. Nothing here is
  * "confirmed" unless the user did it; confirming records intent, it does not check the science.
  */
-export function ProfilePanel({ onAsk }: { onAsk?: (text: string) => void }) {
+export function ProfilePanel({ onAsk, compact = false }: { onAsk?: (text: string) => void; compact?: boolean }) {
   const { bundle, refresh } = useProject()
   const [editing, setEditing] = useState<string | null>(null)
   const [draft, setDraft] = useState('')
@@ -56,11 +56,15 @@ export function ProfilePanel({ onAsk }: { onAsk?: (text: string) => void }) {
 
   return (
     <div className="space-y-3">
+      {compact && <header className={CARD}>
+        <div className="flex items-baseline justify-between gap-2"><h2 className="font-sans text-lg font-semibold">Understand</h2><span className="text-xs text-ink-faint">{profile.filter((f) => f.value).length}/{profile.length} details</span></div>
+        <p className="mt-1 text-sm text-ink-soft">Your research intent, scope and constraints, clarified through the conversation.</p>
+      </header>}
       {meta && (
         <section aria-label="Profile status" className={CARD}>
           <div className="flex flex-wrap items-center gap-2">
             <h2 className="font-sans text-base font-semibold tracking-normal">Problem profile</h2>
-            <span className="tabular rounded-md bg-sunken px-2 py-0.5 font-mono text-[0.7rem] text-ink-soft">v{meta.version}</span>
+            {!compact && <span className="tabular rounded-md bg-sunken px-2 py-0.5 font-mono text-[0.7rem] text-ink-soft">v{meta.version}</span>}
             <Badge tone={confirmed ? 'ok' : 'info'} icon={confirmed ? CheckCircle2 : undefined}>
               {confirmed ? 'Confirmed by you' : meta.status === 'NEEDS_REVIEW' ? 'Needs your review' : 'Draft'}
             </Badge>
@@ -100,18 +104,26 @@ export function ProfilePanel({ onAsk }: { onAsk?: (text: string) => void }) {
 
       {error && <p role="alert" className="rounded-lg bg-bad-bg px-3 py-2 text-sm text-bad">{error}</p>}
 
+      {!compact && <ul aria-label="Profile field status" className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+        {(['confirmed', 'inferred', 'tentative', 'missing'] as const).map((k) => {
+          const n = profile.filter((f) => f.status === k).length
+          const tone = { confirmed: 'border-ok/25 bg-ok-bg text-ok', inferred: 'border-info/20 bg-info-bg text-info', tentative: 'border-warn/25 bg-warn-bg text-warn', missing: 'border-bad/20 bg-bad-bg text-bad' }[k]
+          return <li key={k} className={clsx('flex items-center justify-between gap-2 rounded-lg border px-3 py-2 text-xs font-medium', tone)}><span className="truncate">{`${FIELD_STATUS[k].label}: ${n}`}</span></li>
+        })}
+      </ul>}
+
       <ol className="space-y-2" aria-label="Profile details">
         {profile.map((f, i) => {
           const st = FIELD_STATUS[f.status]
           const isEditing = editing === f.key
           return (
             <li key={f.key} className={clsx(CARD, 'flex gap-3')}>
-              <span aria-hidden className="tabular mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-full bg-sunken font-mono text-[0.7rem] font-semibold text-ink-soft">{i + 1}</span>
+              {!compact && <span aria-hidden className="tabular mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-full bg-sunken font-mono text-[0.7rem] font-semibold text-ink-soft">{i + 1}</span>}
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-1.5">
-                  <h3 className="font-sans text-sm font-semibold tracking-normal">{f.label}</h3>
-                  <Badge tone={st.tone}>{st.label}</Badge>
-                  {f.value && <span className="text-xs text-ink-faint">from {PROVENANCE[f.source]}</span>}
+                   <h3 className="font-sans text-sm font-semibold tracking-normal">{f.label}</h3>
+                    <Badge tone={st.tone}>{st.label}</Badge>
+                   {!compact && f.value && <span className="text-xs text-ink-faint">from {PROVENANCE[f.source]}</span>}
                   <button type="button" onClick={() => (isEditing ? setEditing(null) : startEdit(f))} aria-label={`${isEditing ? 'Cancel editing' : 'Edit'} ${f.label}`}
                     className="ml-auto inline-flex size-8 items-center justify-center rounded-full text-ink-faint transition-colors hover:bg-sunken hover:text-brand">
                     <Pencil aria-hidden size={14} />
@@ -135,9 +147,9 @@ export function ProfilePanel({ onAsk }: { onAsk?: (text: string) => void }) {
                     </div>
                   </div>
                 ) : f.value ? (
-                  <p className="mt-1.5 text-sm text-ink-soft">{f.value}</p>
+                  compact ? <details className="mt-1 text-sm text-ink-soft"><summary className="cursor-pointer list-none [&::-webkit-details-marker]:hidden"><span className="line-clamp-2">{f.value}</span><span className="sr-only">Show full {f.label}</span></summary><p className="mt-2">{f.value}</p><p className="mt-1 text-xs text-ink-faint">{st.label} · from {PROVENANCE[f.source]}</p></details> : <p className="mt-1.5 text-sm text-ink-soft">{f.value}</p>
                 ) : (
-                  <p className="mt-1.5 text-sm italic text-ink-faint">Not provided yet. {f.hint}</p>
+                  <p className="mt-1.5 text-sm italic text-ink-faint">{compact ? 'Not provided yet' : `Not provided yet. ${f.hint}`}</p>
                 )}
               </div>
             </li>
@@ -146,6 +158,8 @@ export function ProfilePanel({ onAsk }: { onAsk?: (text: string) => void }) {
       </ol>
 
       {hasTerms && (
+        <details open={!compact}>
+        <summary className="cursor-pointer py-2 text-xs font-medium text-ink-soft">Search terms &amp; query</summary>
         <section aria-label="Search terms" className={CARD}>
           <h3 className="font-sans text-sm font-semibold tracking-normal">Search terms so far</h3>
           <p className="mt-0.5 text-xs text-ink-faint">What I will look for once the profile is confirmed.</p>
@@ -166,6 +180,7 @@ export function ProfilePanel({ onAsk }: { onAsk?: (text: string) => void }) {
             </div>
           )}
         </section>
+        </details>
       )}
     </div>
   )

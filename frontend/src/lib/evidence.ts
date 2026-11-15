@@ -3,6 +3,7 @@ import { citeKey } from '@/lib/outline'
 
 export const KIND_LABEL: Record<Evidence['kind'], string> = {
   limitation: 'Limitation', finding: 'Finding', method: 'Method', future_work: 'Future work', context: 'Context',
+  supporting: 'Supports a gap', counter: 'Challenges a gap',
 }
 
 export interface EvidenceFilter { query: string; kind: Evidence['kind'] | 'all'; verification: Evidence['verification'] | 'all' }
@@ -16,7 +17,7 @@ export function filterEvidence(b: ProjectBundle, f: EvidenceFilter): Evidence[] 
     if (f.verification !== 'all' && e.verification !== f.verification) return false
     if (!q) return true
     const p = paper(e.paperId)
-    return `${e.quote} ${e.location ?? ''} ${p?.title ?? ''} ${p?.authors.join(' ') ?? ''}`.toLowerCase().includes(q)
+    return `${e.quote} ${e.location ?? ''} ${p?.title ?? e.external?.title ?? ''} ${p?.authors.join(' ') ?? ''}`.toLowerCase().includes(q)
   })
 }
 

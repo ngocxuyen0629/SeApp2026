@@ -3,7 +3,8 @@ import { beforeEach, expect, it, vi } from 'vitest'
 vi.mock('../src/api/http', () => ({ apiRequest: vi.fn(), ApiError: class extends Error {} }))
 vi.mock('../src/api/demo', () => ({ demoEnabled: () => false, demo: {} }))
 import { apiRequest } from '../src/api/http'
-import { getProject } from '../src/api/client'
+import { askAgent, getProject, intentOf } from '../src/api/client'
+import type { ProjectBundle } from '../src/types'
 
 beforeEach(() => { vi.mocked(apiRequest).mockReset() })
 
@@ -19,10 +20,234 @@ it('keeps M4/M5 load failures distinct from legitimately empty data', async () =
   expect(bundle?.gaps).toEqual([])
 })
 
-it('searches for papers with the clarified profile’s query, falling back to the original idea', async () => {
-  const { searchQueryOf } = await import('../src/api/client')
-  const base = { project: { originalIdea: 'Tôi muốn nghiên cứu về giáo dục' } } as Parameters<typeof searchQueryOf>[0]
-  expect(searchQueryOf(base)).toBe('Tôi muốn nghiên cứu về giáo dục')
-  expect(searchQueryOf({ ...base, clarification: { pending: null, stuckTurn: null, searchQuery: ' classroom participation ', keywords: { core: [], synonyms: [], optional: [] } } }))
-    .toBe('classroom participation')
+it('searches with the profile query and falls back to the plain idea when that finds nothing', async () => {
+  const { askAgent } = await import('../src/api/client')
+  const sent: string[] = []
+  vi.mocked(apiRequest).mockImplementation(async (_m, path, body) => {
+    if (path.endsWith('/literature-searches')) { sent.push((body as { query: string }).query); return { results: sent.length === 1 ? [] : [{ paper: { id: 'n1' } }] } }
+    return undefined
+  })
+  const bundle = {
+    project: { id: 'p', originalIdea: 'plain idea', stages: [{ id: 'clarify', status: 'completed' }] },
+    papers: [], analyses: [], gaps: [], directions: [], messages: [], clarification: { searchQuery: '("a" OR "b") AND "c"' },
+  } as never
+  const reply = await askAgent(bundle, 'Find papers')
+  expect(sent).toEqual(['("a" OR "b") AND "c"', 'plain idea'])
+  expect(reply.message.text).toContain('1 bài báo mới')
+})
+
+const bundle = {
+  project: { id: 'p', originalIdea: 'Sleep and memory', stages: [{ id: 'clarify', status: 'completed' }] },
+  papers: [], analyses: [], gaps: [], directions: [], messages: [],
+} as unknown as ProjectBundle
+
+it.each([
+  ['Tìm bài báo', 'papers'], ['So sánh bài báo', 'compare'],
+  ['Tìm khoảng trống nghiên cứu', 'gaps'], ['Gợi ý hướng nghiên cứu', 'directions'],
+])('routes the Vietnamese quick reply "%s" before keyword matching', (text, intent) => {
+  expect(intentOf(text)).toBe(intent)
+})
+
+it('reports a real search in Vietnamese without an extra model request, even during clarification', async () => {
+  vi.mocked(apiRequest).mockResolvedValueOnce({ results: [{ paper: { id: 'new' } }] }).mockResolvedValueOnce(undefined)
+  const pending = { ...bundle, project: { ...bundle.project, stages: [{ id: 'clarify', status: 'in_progress' }] } } as ProjectBundle
+  const result = await askAgent(pending, 'Tìm bài báo')
+  expect(result).toMatchObject({ tab: 'papers', reload: true })
+  expect(result.message.text).toContain('1 bài báo mới')
+  expect(result.message.text).toContain('Sleep and memory')
+  expect(apiRequest).toHaveBeenCalledTimes(2)
+  expect(apiRequest).toHaveBeenNthCalledWith(1, 'POST', '/projects/p/literature-searches', { query: 'Sleep and memory' })
+  expect(apiRequest).toHaveBeenNthCalledWith(2, 'POST', '/projects/p/papers/new')
+})
+
+it('reports empty searches and search failures in Vietnamese', async () => {
+  vi.mocked(apiRequest).mockResolvedValueOnce({ results: [] })
+  expect((await askAgent(bundle, 'Tìm bài báo')).message.text).toContain('không tìm thấy bài báo mới')
+  vi.mocked(apiRequest).mockRejectedValueOnce(new Error('source unavailable'))
+  expect((await askAgent(bundle, 'Tìm bài báo')).message.text).toContain('Tìm tài liệu chưa thành công')
+})
+
+it('offers Vietnamese commands and keeps the clarification response unchanged', async () => {
+  vi.mocked(apiRequest).mockResolvedValueOnce({ action: 'respond', message: 'Bạn muốn làm gì tiếp?' })
+  const help = await askAgent(bundle, 'Trợ giúp')
+  expect(help.message.options).toEqual(['Tìm bài báo', 'So sánh bài báo', 'Tìm khoảng trống nghiên cứu', 'Gợi ý hướng nghiên cứu'])
+  expect(apiRequest).toHaveBeenCalledWith('POST', '/projects/p/chat/plan', { text: 'Trợ giúp' })
+  vi.mocked(apiRequest).mockResolvedValueOnce({ displayText: 'Nội dung model: AI tutoring', reply: null })
+  const pending = { ...bundle, project: { ...bundle.project, stages: [] } }
+  expect((await askAgent(pending, 'Đối tượng là sinh viên')).message.text).toBe('Nội dung model: AI tutoring')
+})
+
+it('uses the model-selected IDs to select ten existing papers and compare instead of searching again', async () => {
+  const papers = Array.from({ length: 12 }, (_, i) => ({ id: `paper-${i}`, selection: 'candidate' }))
+  const ids = papers.slice(0, 10).map((p) => p.id)
+  vi.mocked(apiRequest).mockResolvedValueOnce({ action: 'compare_papers', paper_ids: ids }).mockImplementation(async (_m, path, body) => path.endsWith('/chat/report')
+    ? { id: 'saved', text: `Đã phân tích 10 bài báo\n\n| Bài | Kết quả |\n| --- | --- |\n| A | B |`, section: 'matrix', createdAt: '2026-11-15' } : undefined)
+  const result = await askAgent({ ...bundle, papers } as ProjectBundle, 'bạn tự chọn 10 bài đầu cho tôi rồi qua compare đồ đi')
+  expect(result).toMatchObject({ tab: 'matrix', reload: true })
+  expect(result.message.text).toContain('Đã phân tích 10 bài báo')
+  expect(vi.mocked(apiRequest).mock.calls.filter(([method]) => method === 'PATCH')).toHaveLength(10)
+  expect(vi.mocked(apiRequest).mock.calls.filter(([, path]) => path.endsWith('/analyze'))).toHaveLength(10)
+  expect(vi.mocked(apiRequest).mock.calls.some(([, path]) => path.endsWith('/literature-searches'))).toBe(false)
+})
+
+it('passes the planned date cutoff and newest ordering to the actual search without a response-generation call', async () => {
+  vi.mocked(apiRequest).mockResolvedValueOnce({ action: 'search_papers', query: null, published_after: '2024-11-15', newest: true, limit: 100 })
+    .mockResolvedValueOnce({ results: [] })
+  await askAgent(bundle, 'search bài báo mới nhất đi trong 2 năm trở lại đi')
+  expect(apiRequest).toHaveBeenLastCalledWith('POST', '/projects/p/literature-searches', {
+    query: 'Sleep and memory', fromPublicationDate: '2024-11-15', newest: true, perPage: 100,
+  })
+  expect(apiRequest).toHaveBeenCalledTimes(2)
+})
+
+it('does not fall back to a keyword mutation when planning fails or the model names an unknown paper', async () => {
+  vi.mocked(apiRequest).mockRejectedValueOnce(new Error('model unavailable'))
+  expect((await askAgent(bundle, 'chọn 10 bài rồi compare')).reload).toBe(true)
+  expect(apiRequest).toHaveBeenCalledTimes(1)
+  vi.mocked(apiRequest).mockReset().mockResolvedValueOnce({ action: 'compare_papers', paper_ids: ['unknown'] })
+  await askAgent(bundle, 'so sánh bài này')
+  expect(apiRequest).toHaveBeenCalledTimes(1)
+})
+
+it('does not report failed paper links as successful additions', async () => {
+  vi.mocked(apiRequest).mockResolvedValueOnce({ results: [{ paper: { id: 'new' } }] }).mockRejectedValueOnce(new Error('link failed'))
+  const result = await askAgent(bundle, 'Tìm bài báo')
+  expect(result.message.text).toContain('chưa thêm được vào dự án')
+  expect(result.reload).toBe(false)
+})
+
+it('stops before analysis and reloads if selecting the requested papers only partly succeeds', async () => {
+  vi.mocked(apiRequest).mockResolvedValueOnce({ action: 'compare_papers', paper_ids: ['one', 'two'] })
+    .mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('selection failed'))
+  const result = await askAgent({ ...bundle, papers: [{ id: 'one', selection: 'candidate' }, { id: 'two', selection: 'candidate' }] } as ProjectBundle, 'chọn hai bài rồi so sánh')
+  expect(result.reload).toBe(true)
+  expect(vi.mocked(apiRequest).mock.calls.some(([, path]) => path.endsWith('/analyze'))).toBe(false)
+})
+
+it('preserves slash arguments through planning and the persisted report without generating twice', async () => {
+  vi.mocked(apiRequest).mockImplementation(async (_method, path, body) => {
+    if (path.endsWith('/chat/plan')) return { action: 'compare_papers', paper_ids: null }
+    if (path.endsWith('/chat/report')) return { id: 'report-id', userText: '/compare tập trung vào phương pháp', section: 'matrix', createdAt: '2026-11-15', text: 'Nhận xét\n\n| Paper | Method |\n|---|---|\n| A | RCT |' }
+    return undefined
+  })
+  const b = { ...bundle, papers: [], analyses: [{ paperId: 'A' }] } as unknown as ProjectBundle
+  const result = await askAgent(b, '/compare tập trung vào phương pháp')
+  expect(apiRequest).toHaveBeenCalledWith('POST', '/projects/p/chat/plan', { text: 'Compare methods. tập trung vào phương pháp' })
+  expect(apiRequest).toHaveBeenCalledWith('POST', '/projects/p/chat/report', expect.objectContaining({ text: '/compare tập trung vào phương pháp', section: 'matrix' }))
+  expect(vi.mocked(apiRequest).mock.calls.filter(([, path]) => path.endsWith('/chat/report'))).toHaveLength(1)
+  expect(result.message).toMatchObject({ id: 'report-id', resultTab: 'matrix' })
+  expect(result.message.text).toContain('| A | RCT |')
+})
+
+it('rejects a different planned tool behind an explicit slash command before any mutation', async () => {
+  vi.mocked(apiRequest).mockResolvedValueOnce({ action: 'search_papers', query: 'wrong action' })
+  await expect(askAgent(bundle, '/compare phương pháp')).rejects.toThrow('không khớp')
+  expect(apiRequest).toHaveBeenCalledTimes(1)
+})
+
+it('keeps failed report persistence separate from completed analysis and never repeats mutations', async () => {
+  vi.mocked(apiRequest).mockImplementation(async (_m, path) => {
+    if (path.endsWith('/chat/report')) throw new Error('write failed')
+    return undefined
+  })
+  const result = await askAgent({ ...bundle, papers: [{ id: 'A', selection: 'selected' }], analyses: [] } as unknown as ProjectBundle, '/compare')
+  expect(result.message.text).toContain('Chưa tạo/lưu được tin nhắn có bảng')
+  expect(result.message.text).toContain('Đã phân tích 1 bài báo')
+  expect(vi.mocked(apiRequest).mock.calls.filter(([, path]) => path.endsWith('/analyze'))).toHaveLength(1)
+})
+
+it('reloads immutable report messages instead of rebuilding them from the current matrix', async () => {
+  vi.mocked(apiRequest).mockImplementation(async (_m, path) => {
+    if (path === '/projects/project') return { id: 'project', title: 'Test', domain: null, originalIdea: 'Idea', currentStage: 'PAPER_ANALYSIS', stages: [], updatedAt: '2026-11-15' }
+    if (path.endsWith('/chat/messages')) return [{ id: 'saved', userText: '/compare phương pháp', section: 'matrix', createdAt: '2026-11-15', text: '| A | Original value |' }]
+    if (path.endsWith('/papers') || path.endsWith('/gaps') || path.endsWith('/directions')) return []
+    return null
+  })
+  const reloaded = await getProject('project')
+  expect(reloaded!.analyses).toEqual([])
+  expect(reloaded!.messages).toEqual([
+    expect.objectContaining({ role: 'user', text: '/compare phương pháp' }),
+    expect.objectContaining({ id: 'saved', text: '| A | Original value |', resultTab: 'matrix' }),
+  ])
+})
+
+it('marks unavailable report history separately from an empty conversation', async () => {
+  vi.mocked(apiRequest).mockImplementation(async (_m, path) => {
+    if (path === '/projects/project') return { id: 'project', title: 'Test', domain: null, originalIdea: 'Idea', currentStage: 'PAPER_ANALYSIS', stages: [], updatedAt: '2026-11-15' }
+    if (path.endsWith('/chat/messages')) throw new Error('history unavailable')
+    if (path.endsWith('/papers') || path.endsWith('/gaps') || path.endsWith('/directions')) return []
+    return null
+  })
+  expect((await getProject('project'))!.loadErrors?.chat).toBe(true)
+})
+
+const sourceMetadata = {
+  sourceProvider: 'openalex', externalId: 'W1', title: 'Original English title', authors: ['Alice'],
+  publicationYear: 2025, venue: 'Test venue', doi: '10.1234/test', sourceUrl: 'https://example.org/paper',
+  abstractText: 'Original abstract.', citationCount: 0,
+}
+
+it('looks up a DOI and displays original source metadata without adding or selecting papers', async () => {
+  const plan = { action: 'get_paper_details', paper_id: null, doi: '10.1234/test' }
+  vi.mocked(apiRequest).mockResolvedValueOnce(plan).mockResolvedValueOnce([{ id: null, metadata: sourceMetadata }])
+  const reply = await askAgent(bundle, 'Tra DOI 10.1234/test')
+  expect(apiRequest).toHaveBeenLastCalledWith('POST', '/projects/p/chat/sources', plan)
+  expect(apiRequest).toHaveBeenCalledTimes(2)
+  expect(reply.message.text).toContain('Original English title')
+  expect(reply.message.text).toContain('Original abstract.')
+  expect(reply.message.text).toContain('0 trích dẫn')
+  expect(reply.message.text).toContain('Nguồn: openalex')
+  expect(reply.message.text).toContain('không phải phân tích toàn văn')
+  expect(reply.reload).toBe(false)
+  expect(reply.tab).toBeUndefined()
+})
+
+it.each(['citations', 'references'] as const)('traverses %s, links only new candidates and keeps previous choices', async (relation) => {
+  const plan = { action: 'explore_citations', paper_id: 'seed', relation, limit: 3 }
+  vi.mocked(apiRequest).mockResolvedValueOnce(plan).mockResolvedValueOnce([
+    { id: 'already', metadata: sourceMetadata }, { id: 'new', metadata: sourceMetadata }, { id: 'new', metadata: sourceMetadata },
+  ]).mockResolvedValue(undefined)
+  const project = { ...bundle, papers: [{ id: 'already', selection: 'excluded' }, { id: 'seed', selection: 'selected' }] } as ProjectBundle
+  const reply = await askAgent(project, 'Khám phá trích dẫn')
+  expect(apiRequest).toHaveBeenCalledTimes(3)
+  expect(apiRequest).toHaveBeenLastCalledWith('POST', '/projects/p/papers/new')
+  expect(reply).toMatchObject({ tab: 'papers', reload: true })
+  expect(reply.message.text).toContain(relation === 'citations' ? 'Những bài trích dẫn bài gốc' : 'Tài liệu được bài gốc trích dẫn')
+  expect(reply.message.text).toContain('Đã thêm 1 bài ứng viên mới')
+  expect(reply.message.text).toContain('không chứng minh đồng ý hay bác bỏ')
+  expect(project.papers.map((p) => p.selection)).toEqual(['excluded', 'selected'])
+})
+
+it('passes positive/negative recommendation seeds through and reports failed additions accurately', async () => {
+  const plan = { action: 'recommend_papers', paper_ids: ['seed'], exclude_paper_ids: ['avoid'], limit: 2 }
+  vi.mocked(apiRequest).mockResolvedValueOnce(plan).mockResolvedValueOnce([
+    { id: 'new1', metadata: sourceMetadata }, { id: 'new2', metadata: sourceMetadata },
+  ]).mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('link failed'))
+  const reply = await askAgent(bundle, 'Tìm bài tương tự, tránh bài thứ hai')
+  expect(apiRequest).toHaveBeenNthCalledWith(2, 'POST', '/projects/p/chat/sources', plan)
+  expect(reply.message.text).toContain('Đã thêm 1 bài ứng viên mới')
+  expect(reply.message.text).toContain('Chưa thêm được 1 bài')
+  expect(reply.reload).toBe(true)
+  expect(vi.mocked(apiRequest).mock.calls.some(([method]) => method === 'PATCH')).toBe(false)
+})
+
+it('does not fabricate papers when discovery returns no results or fails', async () => {
+  const plan = { action: 'recommend_papers', paper_ids: ['seed'], exclude_paper_ids: [], limit: 2 }
+  vi.mocked(apiRequest).mockResolvedValueOnce(plan).mockResolvedValueOnce([])
+  expect((await askAgent(bundle, 'Tìm bài liên quan')).message.text).toContain('Nguồn chưa trả về bài báo nào')
+  expect(apiRequest).toHaveBeenCalledTimes(2)
+  vi.mocked(apiRequest).mockReset().mockResolvedValueOnce(plan).mockRejectedValueOnce(new Error('provider failed'))
+  const failed = await askAgent(bundle, 'Tìm bài liên quan')
+  expect(failed.message.text).not.toContain('Đã thêm')
+  expect(apiRequest).toHaveBeenCalledTimes(2)
+})
+
+it('escapes source metadata as text and never turns an unsafe source URL into a link', async () => {
+  vi.mocked(apiRequest).mockResolvedValueOnce({ action: 'get_paper_details', paper_id: 'seed', doi: null })
+    .mockResolvedValueOnce([{ id: 'seed', metadata: { ...sourceMetadata, title: '[not a link](javascript:alert(1))', sourceUrl: 'javascript:alert(1)', abstractText: '<script>bad</script> $notMath$' } }])
+  const reply = await askAgent(bundle, 'Xem bài đầu')
+  expect(reply.message.text).toContain('\\[not a link\\]')
+  expect(reply.message.text).toContain('\\<script\\>')
+  expect(reply.message.text).toContain('\\$notMath\\$')
+  expect(reply.message.text).not.toContain('[Mở nguồn]')
 })

@@ -6,6 +6,8 @@ import java.util.UUID;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.ExceptionHandler;
+import com.seapp.exception.GapVerificationException;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -27,6 +29,11 @@ import lombok.RequiredArgsConstructor;
 public class GapVerificationController {
 
     private final GapVerificationService gapVerificationService;
+
+    @ExceptionHandler(GapVerificationException.class)
+    public ResponseEntity<ApiResponse<Object>> verificationError(GapVerificationException ex) {
+        return ApiResponse.error(ex.getStatus(), ex.getMessage(), ex.getCode());
+    }
 
     public record SelectDirectionRequest(Boolean selected) {
     }
@@ -58,7 +65,7 @@ public class GapVerificationController {
         gapVerificationService.selectDirection(
                 user.getId(), projectId, directionId,
                 request == null || request.selected() != Boolean.FALSE);
-        return ApiResponse.success(Map.of("selection", "SELECTED"));
+        return ApiResponse.success(Map.of("selection", request == null || request.selected() != Boolean.FALSE ? "SELECTED" : "PROPOSED"));
     }
 
 }

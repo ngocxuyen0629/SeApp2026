@@ -7,10 +7,10 @@ from collections.abc import Awaitable, Callable
 from typing import Protocol, TypeVar
 from urllib.parse import urlparse
 
+import httpx
 from langchain_core.messages import HumanMessage, SystemMessage
 
 from ..core.llm.factory import create_chat_model
-from ..core.llm.structured import json_object_from_text, tool_arguments  # noqa: F401 (re-exported)
 from .models import Analysis, Composition, LlmContext, QuestionTarget
 
 T = TypeVar("T")
@@ -59,6 +59,22 @@ def generation_schema(model, *, suggestion_count=None, allow_question=True):
     return schema
 
 
+def _json_from_text(content: object) -> dict | None:
+    """Parses a JSON object from a text reply, tolerating a markdown code fence."""
+    if isinstance(content, list):
+        content = "".join(part.get("text", "") if isinstance(part, dict) else str(part) for part in content)
+    if not isinstance(content, str):
+        return None
+    text = content.strip()
+    if text.startswith("```"):
+        text = text.partition("\n")[2].rsplit("```", 1)[0].strip()
+    try:
+        value = json.loads(text)
+    except ValueError:
+        return None
+    return value if isinstance(value, dict) else None
+
+
 def validate_analysis(raw: object, context: LlmContext) -> Analysis:
     from .rules import apply_analysis
 
@@ -90,23 +106,24 @@ def validate_composition(
 
 
 class GatewayLlmClient:
-    def __init__(self, settings, *, _test_base_url=None):
+    def __init__(self, settings, *, http_client=None, http_async_client=None,
+                 event_loop=None, _test_base_url=None):
         if _test_base_url:
             if urlparse(_test_base_url).hostname not in {"127.0.0.1", "localhost", "::1"}:
                 raise ValueError("Test endpoint must be loopback")
-        import httpx
-
         self.settings = settings
-        # Each request runs in its own asyncio.run loop, so it gets its own HTTP client (closed in aclose)
-        # instead of the process-wide cached one that other modules use from the server's loop.
-        self._http = httpx.AsyncClient(timeout=settings.timeout_seconds)
+        self.owns_http_clients = http_client is None and http_async_client is None
+        self.http_client = http_client if http_client is not None else httpx.Client()
+        self.http_async_client = http_async_client if http_async_client is not None else httpx.AsyncClient()
+        self.event_loop = event_loop
         self.model = create_chat_model(
             base_url=_test_base_url or settings.base_url,
             api_key=settings.require_api_key(),
             model=settings.model,
             timeout=settings.timeout_seconds,
             max_tokens=settings.analyze_output_tokens,
-            http_async_client=self._http,
+            http_client=self.http_client,
+            http_async_client=self.http_async_client,
         )
         self.last_usage = {}
         self.last_error_info = {}
@@ -153,9 +170,16 @@ class GatewayLlmClient:
             )
             with tracing_context(enabled=False):
                 async with asyncio.timeout(self.settings.timeout_seconds):
-                    raw = await runnable.ainvoke(
+                    invocation = runnable.ainvoke(
                         [SystemMessage(context.system_prompt), HumanMessage(payload)],
                     )
+                    # Request loops are short-lived; pooled sockets stay on the app's loop.
+                    if self.event_loop is not None and self.event_loop is not asyncio.get_running_loop():
+                        raw = await asyncio.wrap_future(
+                            asyncio.run_coroutine_threadsafe(invocation, self.event_loop)
+                        )
+                    else:
+                        raw = await invocation
         except asyncio.CancelledError:
             raise
         except TimeoutError:
@@ -198,9 +222,13 @@ class GatewayLlmClient:
             raise PermanentLlmError("LLM gateway refused this request")
         if finish in {"length", "max_tokens"}:
             raise ValueError("LLM output was truncated")
-        data = tool_arguments(raw, tool["function"]["name"])
-        if data is None:
-            raise ValueError("LLM did not return the required structured tool call")
+        if raw.tool_calls:
+            data = raw.tool_calls[0]["args"]
+        else:
+            # Some gateways ignore a forced tool_choice and answer with the JSON as plain text.
+            data = _json_from_text(raw.content)
+            if data is None:
+                raise ValueError("LLM did not return the required structured tool call")
         if context.phase == "analyze":
             return validate_analysis(data, context)
         return validate_composition(
@@ -214,7 +242,9 @@ class GatewayLlmClient:
         return await self._invoke(context, target)
 
     async def aclose(self):
-        await self._http.aclose()
+        if self.owns_http_clients:
+            await self.http_async_client.aclose()
+            self.http_client.close()
 
 
 class LlmClient(Protocol):

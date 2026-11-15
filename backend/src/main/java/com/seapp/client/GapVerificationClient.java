@@ -1,0 +1,54 @@
+package com.seapp.client;
+
+import java.net.http.HttpClient;
+import java.time.Duration;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.MediaType;
+import org.springframework.http.client.JdkClientHttpRequestFactory;
+import org.springframework.stereotype.Component;
+import org.springframework.web.client.RestClient;
+import com.seapp.ai.AiGapVerification;
+import com.seapp.exception.GapVerificationException;
+import org.springframework.web.client.RestClientResponseException;
+import org.springframework.web.client.RestClientException;
+import org.springframework.web.client.ResourceAccessException;
+import com.fasterxml.jackson.databind.ObjectMapper;
+
+/** M6 uses its own service key and deadline without changing other AI workflows. */
+@Component
+public class GapVerificationClient {
+    private final RestClient client;
+    public GapVerificationClient(@Value("${seapp.ai.base-url}") String baseUrl,
+                                 @Value("${seapp.ai.service-key:}") String key) {
+        var factory = new JdkClientHttpRequestFactory(HttpClient.newBuilder()
+                .version(HttpClient.Version.HTTP_1_1).connectTimeout(Duration.ofSeconds(5)).build());
+        factory.setReadTimeout(Duration.ofSeconds(250));
+        client = RestClient.builder().baseUrl(baseUrl).requestFactory(factory)
+                .defaultHeader("X-Service-Key", key).build();
+    }
+    public AiGapVerification.Response verifyGap(AiGapVerification.Request request) {
+        try {
+            var response = client.post().uri("/api/v1/verification/gaps/verify")
+                    .contentType(MediaType.APPLICATION_JSON).body(request).retrieve().body(AiGapVerification.Response.class);
+            if (response == null) throw new GapVerificationException("M6_INVALID_OUTPUT", null);
+            return response;
+        } catch (RestClientResponseException ex) {
+            String code = ex.getStatusCode().value() == 504 ? "M6_TIMEOUT"
+                    : ex.getStatusCode().value() == 401 || ex.getStatusCode().value() == 503
+                        ? "M6_CONFIGURATION" : "M6_PROVIDER_UNAVAILABLE";
+            try {
+                String upstream = new ObjectMapper().readTree(ex.getResponseBodyAsString()).path("error").asText();
+                if (java.util.Set.of("M6_TIMEOUT", "M6_CONFIGURATION", "M6_INVALID_OUTPUT", "M6_PROVIDER_UNAVAILABLE").contains(upstream)) code = upstream;
+            } catch (java.io.IOException ignored) { /* safe status-based fallback */ }
+            throw new GapVerificationException(code, ex);
+        } catch (ResourceAccessException ex) {
+            for (Throwable cause = ex; cause != null; cause = cause.getCause()) {
+                if (cause instanceof java.net.http.HttpTimeoutException || cause instanceof java.net.SocketTimeoutException)
+                    throw new GapVerificationException("M6_TIMEOUT", ex);
+            }
+            throw new GapVerificationException("M6_PROVIDER_UNAVAILABLE", ex);
+        } catch (RestClientException ex) {
+            throw new GapVerificationException("M6_INVALID_OUTPUT", ex);
+        }
+    }
+}

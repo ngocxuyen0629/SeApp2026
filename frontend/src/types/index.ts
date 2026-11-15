@@ -37,10 +37,8 @@ export interface ChatMessage {
   /** Quick-reply suggestions, always including an explicit "I don't know yet". */
   options?: string[]
   explain?: string
-  /** A failure notice from the app, not a question from the agent. */
-  error?: boolean
-  /** Part of the clarifying conversation; its quick replies stop applying once the profile is confirmed. */
-  clarify?: boolean
+  timestamp?: string
+  resultTab?: 'matrix' | 'gaps' | 'directions'
 }
 
 export type ExtractionLevel = 'full_text' | 'abstract_only' | 'metadata_only'
@@ -90,7 +88,9 @@ export interface Evidence {
   quote: string
   /** Only set when the source gave us a real location. */
   location?: string
-  kind: 'limitation' | 'finding' | 'method' | 'future_work' | 'context'
+  kind: 'limitation' | 'finding' | 'method' | 'future_work' | 'context' | 'supporting' | 'counter'
+  /** Set when the quote comes from a paper outside the project (a literature check), not from one of its papers. */
+  external?: { title: string; provider: string; year?: number; venue?: string; doi?: string; url?: string; abstractOnly: boolean }
   verification: 'verified' | 'unchecked' | 'unverifiable' | 'rejected' | 'needs_review'
 }
 
@@ -151,9 +151,16 @@ export interface Gap {
   iterations: { used: number; max: number }
   stopReason?: string
   updatedAt: string
+  verification?: {
+    status: string
+    insufficientEvidence: boolean
+    novelty: ScoreItem | null; feasibility: ScoreItem | null; impact: ScoreItem | null
+    papers: { provider: string; externalId: string | null; title: string; url: string | null; doi: string | null
+      stance: string; claim: string; quote: string | null; evidenceId: string | null }[]
+  }
 }
 
-export interface ScoreItem { value: number; rationale: string } // 1–5
+export interface ScoreItem { value: number | null; rationale: string } // 1–5, or unknown
 export interface Direction {
   id: string
   gapId: string
@@ -174,6 +181,7 @@ export interface Direction {
   selection: 'proposed' | 'selected' | 'dismissed'
   /** false when the novelty/feasibility/impact scores are placeholders because nothing has scored this direction yet. */
   assessed?: boolean
+  source?: 'verification'
 }
 
 export interface HistoryEvent {
@@ -212,14 +220,13 @@ export interface ProfileMeta {
 export interface Clarification {
   /** The detail the open question is about, and why it is being asked (e.g. MISSING). */
   pending: { field: string; reason: string } | null
-  /** A message the AI started on but could not finish; it blocks new answers until retried or discarded. */
-  stuckTurn: { clientTurnId: string; phase: string } | null
+  pendingTurn: { clientTurnId: string; phase: string } | null
   searchQuery: string | null
   keywords: { core: string[]; synonyms: string[]; optional: string[] }
 }
 
 export interface ProjectBundle {
-  loadErrors?: { matrix?: boolean; gaps?: boolean; gapsReason?: string }
+  loadErrors?: { matrix?: boolean; gaps?: boolean; gapsReason?: string; verification?: boolean; chat?: boolean }
   project: ProjectSummary
   profile: ProfileField[]
   profileMeta: ProfileMeta | null
