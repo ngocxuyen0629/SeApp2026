@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type CSSProperties, type FormEvent, type R
 import clsx from 'clsx'
 import { Send, Sparkles } from 'lucide-react'
 import { useProject } from '@/store/project'
-import { ClarifyAgent, isClarifying } from './ClarifyAgent'
+import { describeError } from '@/api/client'
 import { AgentExplanation, AgentText } from './AgentText'
 import type { ResultsTab } from '@/api/client'
 import { useSlashCommands } from './SlashCommands'
@@ -15,11 +15,26 @@ function Avatar() {
   )
 }
 
-function Conversation({ onSend, onOpenTool, children }: { onSend: (text: string) => void; onOpenTool?: (tab: ResultsTab) => void; children?: ReactNode }) {
-  const { bundle, thinking } = useProject()
+function loadDraft(projectId: string | undefined): string {
+  try { return localStorage.getItem(`seapp.draft.${projectId}`) ?? '' } catch { return '' }
+}
+
+export function ChatPanel({ onSend, onOpenTool, children }: { onSend: (text: string) => void; onOpenTool?: (tab: ResultsTab) => void; children?: ReactNode }) {
+  const { bundle, thinking, retryClarification, cancelClarification } = useProject()
   const messages = bundle?.messages ?? []
-  const [draft, setDraft] = useState('')
-  const commands = useSlashCommands({ value: draft, onChange: setDraft, onOpen: onOpenTool, disabled: thinking })
+  const clarifying = !!bundle && bundle.project.stages?.find((s) => s.id === 'clarify')?.status !== 'completed'
+  const projectId = bundle?.project.id
+  const pendingTurn = clarifying ? bundle?.clarification?.pendingTurn : null
+  const [draft, setDraft] = useState(() => clarifying ? loadDraft(projectId) : '')
+  const [recoveryError, setRecoveryError] = useState('')
+  useEffect(() => {
+    if (!clarifying || !projectId) return
+    try {
+      if (draft) localStorage.setItem(`seapp.draft.${projectId}`, draft)
+      else localStorage.removeItem(`seapp.draft.${projectId}`)
+    } catch { /* Storage may be unavailable in private mode. */ }
+  }, [draft, clarifying, projectId])
+  const commands = useSlashCommands({ value: draft, onChange: setDraft, onOpen: onOpenTool, disabled: thinking || !!pendingTurn })
   const end = useRef<HTMLDivElement>(null)
   const hasResults = !!children
   useEffect(() => {
@@ -33,8 +48,16 @@ function Conversation({ onSend, onOpenTool, children }: { onSend: (text: string)
 
   const last = messages[messages.length - 1]
   const options = last?.role === 'agent' && !thinking ? last.options : undefined
-  const send = (text: string) => { if (text.trim() && !thinking) { onSend(text.trim()); setDraft('') } }
+  const reviewing = clarifying && !thinking && !pendingTurn && (bundle?.profileMeta?.canConfirm || (last?.role === 'user' && messages.some((m) => m.role === 'agent')))
+  const send = (text: string) => { if (text.trim() && !thinking && !pendingTurn) { onSend(text.trim()); setDraft('') } }
   const submit = (e: FormEvent) => { e.preventDefault(); if (!commands.submit()) send(draft) }
+  const recover = async (action: 'retry' | 'cancel') => {
+    setRecoveryError('')
+    try {
+      if (action === 'retry') await retryClarification(pendingTurn!.clientTurnId)
+      else await cancelClarification()
+    } catch (error) { setRecoveryError(describeError(error)) }
+  }
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -48,7 +71,7 @@ function Conversation({ onSend, onOpenTool, children }: { onSend: (text: string)
             <p className="mt-1.5 text-sm text-ink-soft">
               I will ask a few short questions so I can find the right papers. You can answer “I don’t know yet” to any of them.
             </p>
-            <button type="button" onClick={() => send(bundle?.project.originalIdea ?? '')} disabled={!bundle?.project.originalIdea}
+            <button type="button" onClick={() => send(bundle?.project.originalIdea ?? '')} disabled={!bundle?.project.originalIdea || !!pendingTurn}
               className="btn-aurora mt-5 inline-flex h-11 items-center rounded-full px-6 text-sm font-semibold disabled:opacity-40">
               Start with my idea
             </button>
@@ -76,13 +99,29 @@ function Conversation({ onSend, onOpenTool, children }: { onSend: (text: string)
           <ul className="flex flex-wrap gap-2 pl-[2.375rem]">
             {options.map((o, i) => (
               <li key={o} className="card-in" style={{ '--i': i } as CSSProperties}>
-                <button type="button" onClick={() => send(o)}
-                  className="rounded-full border border-brand/30 bg-brand-soft px-3.5 py-1.5 text-sm text-brand transition-[transform,background-color,color] duration-200 hover:-translate-y-0.5 hover:bg-brand hover:text-ink active:scale-95">
+                <button type="button" onClick={() => send(o)} disabled={!!pendingTurn}
+                  className="rounded-full border border-brand/30 bg-brand-soft px-3.5 py-1.5 text-left text-sm text-brand transition-[transform,background-color,color] duration-200 hover:-translate-y-0.5 hover:bg-brand hover:text-ink active:scale-95 disabled:opacity-40">
                   {o}
                 </button>
               </li>
             ))}
           </ul>
+        )}
+        {pendingTurn && (
+          <div className="rounded-xl border border-warn/30 bg-warn-bg px-3 py-3 text-sm text-ink" role="alert">
+            <p>Lượt trả lời trước bị gián đoạn ở bước {pendingTurn.phase.toLowerCase()}. Thử lại hoặc hủy lượt trước khi gửi tiếp.</p>
+            {recoveryError && <p className="mt-1 text-warn">{recoveryError}</p>}
+            <div className="mt-2 flex gap-2">
+              <button type="button" onClick={() => recover('retry')} disabled={thinking} className="rounded-full bg-brand px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-40">Try again</button>
+              <button type="button" onClick={() => recover('cancel')} disabled={thinking} className="rounded-full border border-line px-3 py-1.5 text-xs font-medium disabled:opacity-40">Cancel turn</button>
+            </div>
+          </div>
+        )}
+        {reviewing && (
+          <div className="text-sm text-ink-soft" role="status">
+            <p>Kiểm tra hồ sơ trong Understand, sửa thông tin chưa đúng rồi xác nhận. Bạn vẫn có thể bổ sung ý tưởng trong chat.</p>
+            {onOpenTool && <button type="button" onClick={() => onOpenTool('profile')} className="mt-2 min-h-10 rounded-lg border border-line px-3 text-xs text-brand hover:bg-sunken">Mở Understand</button>}
+          </div>
         )}
         <div ref={end} />
         {children}
@@ -94,11 +133,11 @@ function Conversation({ onSend, onOpenTool, children }: { onSend: (text: string)
           {commands.menu}
           <div className="flex items-end gap-2 p-1.5">
             <label htmlFor="msg" className="sr-only">Message</label>
-            <textarea id="msg" rows={1} value={draft} {...commands.inputProps}
+            <textarea id="msg" rows={1} value={draft} disabled={!!pendingTurn} {...commands.inputProps}
               onKeyDown={(e) => { if (commands.onKeyDown(e)) return; if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); if (!commands.submit()) send(draft) } }}
               placeholder="Nhắn tin, hoặc gõ / để mở công cụ…"
               className="chat-input" />
-            <button type="submit" aria-label="Send" title="Send" disabled={!draft.trim() || thinking}
+            <button type="submit" aria-label="Send" title="Send" disabled={!draft.trim() || thinking || !!pendingTurn}
               className="chat-send">
               <Send aria-hidden size={18} />
             </button>
@@ -107,13 +146,4 @@ function Conversation({ onSend, onOpenTool, children }: { onSend: (text: string)
       </form>
     </div>
   )
-}
-
-/**
- * While the idea is still being clarified the left side is the structured question-and-answer view; afterwards it
- * is the open conversation for commands such as "find papers".
- */
-export function ChatPanel({ onSend, onOpenTool, children }: { onSend: (text: string) => void; onOpenTool?: (tab: ResultsTab) => void; children?: ReactNode }) {
-  const { bundle } = useProject()
-  return bundle && isClarifying(bundle) ? <ClarifyAgent onSend={onSend} onOpenTool={onOpenTool}>{children}</ClarifyAgent> : <Conversation onSend={onSend} onOpenTool={onOpenTool}>{children}</Conversation>
 }

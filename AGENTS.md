@@ -32,7 +32,7 @@
 
 Browser component → project store / API client → Spring controller/service → AI client → FastAPI route/service → model/provider. Start at the observed failure and follow the actual response and logs; do not infer an AI outage from a generic UI error.
 
-- Display problems: inspect `AgentText.tsx`, `ClarifyAgent.tsx`, `ChatPanel.tsx` and `api/mappers.ts` first.
+- Display problems: inspect `AgentText.tsx`, `ChatPanel.tsx` and `api/mappers.ts` first. Clarification and later stages share the same chat UI; retain pending-turn recovery/guards and clarification draft persistence.
 - Preserve both live response mapping and saved-message/reload behavior when changing chat rendering.
 - Research reports are immutable backend chat snapshots: do not rebuild old Markdown tables from current project data. Slash tool selection fills a command draft; sending executes it with the full trailing request. Evidence/review controls open current data separately.
 - Keep all quick-reply button text and send the complete selected value. Render the original agent text, including numbered suggestions even when full-text buttons repeat them. Historical messages retain the original content.

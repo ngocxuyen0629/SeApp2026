@@ -4,7 +4,6 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { toChatMessage, replyFromView, type ClarificationView } from '../src/api/mappers'
 import { ApiError, apiRequest } from '../src/api/http'
 import { describeError } from '../src/api/client'
-import { ClarifyAgent } from '../src/features/workspace/ClarifyAgent'
 import { ChatPanel } from '../src/features/workspace/ChatPanel'
 const store = vi.hoisted(() => ({ bundle: null as any, thinking: false }))
 vi.mock('../src/store/project', () => ({ useProject: () => store }))
@@ -20,14 +19,15 @@ it('renders Markdown and math in open and historical Clarify questions and expla
     { id: 'a1', role: 'agent', text: question, explain: explanation }, { id: 'u1', role: 'user', text: 'Nhớ sai' },
     { id: 'a2', role: 'agent', text: question, explain: explanation },
   ] }
-  const { container } = render(<ClarifyAgent onSend={() => {}} />)
-  const card = screen.getByRole('article', { name: 'Open question' })
+  const { container } = render(<ChatPanel onSend={() => {}} />)
+  const turns = container.querySelectorAll('.agent-turn')
+  const card = turns[3]
   expect(card.querySelector('strong')).toHaveTextContent('trí nhớ')
   expect(card.querySelector('ol')?.children).toHaveLength(2)
   expect(card.querySelector('.katex')).not.toBeNull()
   expect(card.querySelectorAll('strong')).toHaveLength(2)
-  expect(container.querySelector('details .agent-markdown strong')).toHaveTextContent('trí nhớ')
-  expect(container.querySelector('li details')?.querySelectorAll('.agent-markdown strong')).toHaveLength(2)
+  expect(turns[1].querySelector('.agent-markdown strong')).toHaveTextContent('trí nhớ')
+  expect(turns[1].querySelectorAll('.agent-markdown strong')).toHaveLength(2)
 })
 
 it('prefers structured questions on both live replies and reload without repeating explanation', () => {

@@ -337,7 +337,7 @@ describe('project page in the frame', () => {
   it('offers the same slash commands during clarification without advancing the conversation', async () => {
     client.getProject.mockResolvedValueOnce(bundleOf({ ...P1, currentStage: 'clarify', stages: stages(0) }))
     app('/projects/p1')
-    const input = await screen.findByRole('textbox', { name: 'Your answer' })
+    const input = await screen.findByRole('textbox', { name: 'Message' })
     await userEvent.type(input, '/profile')
     await userEvent.keyboard('{Enter}')
     expect(screen.getByRole('complementary', { name: 'Research profile' })).toBeInTheDocument()
