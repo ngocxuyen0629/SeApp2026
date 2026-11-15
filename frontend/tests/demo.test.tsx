@@ -183,7 +183,7 @@ describe('changes made on screen in sample mode', () => {
     for (const [text, tab] of [['Find papers', 'papers'], ['Compare methods', 'matrix'], ['Show research gaps', 'gaps'], ['Suggest directions', 'directions']] as const) {
       const r = await c.askAgent(b, text)
       expect(r.tab).toBe(tab)
-      expect(r.message.text).toMatch(/Sample mode/)
+      expect(r.message.text).toMatch(/Dữ liệu mẫu/)
     }
     const fresh = await c.createProject('Another idea')
     const reply = await c.askAgent((await get(c, fresh.id)), 'University students')

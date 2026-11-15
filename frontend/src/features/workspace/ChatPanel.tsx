@@ -1,9 +1,11 @@
-import { useEffect, useRef, useState, type CSSProperties, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type CSSProperties, type FormEvent, type ReactNode } from 'react'
 import clsx from 'clsx'
 import { Send, Sparkles } from 'lucide-react'
 import { useProject } from '@/store/project'
 import { ClarifyAgent, isClarifying } from './ClarifyAgent'
 import { AgentExplanation, AgentText } from './AgentText'
+import type { ResultsTab } from '@/api/client'
+import { useSlashCommands } from './SlashCommands'
 
 function Avatar() {
   return (
@@ -13,22 +15,31 @@ function Avatar() {
   )
 }
 
-function Conversation({ onSend }: { onSend: (text: string) => void }) {
+function Conversation({ onSend, onOpenTool, children }: { onSend: (text: string) => void; onOpenTool?: (tab: ResultsTab) => void; children?: ReactNode }) {
   const { bundle, thinking } = useProject()
   const messages = bundle?.messages ?? []
   const [draft, setDraft] = useState('')
+  const commands = useSlashCommands({ value: draft, onChange: setDraft, onOpen: onOpenTool, disabled: thinking })
   const end = useRef<HTMLDivElement>(null)
-  useEffect(() => { end.current?.scrollIntoView({ block: 'end', behavior: 'smooth' }) }, [messages.length, thinking])
+  const hasResults = !!children
+  useEffect(() => {
+    const scroller = end.current?.closest<HTMLElement>('[data-chat-scroll]')
+    if (hasResults || !scroller) return
+    const reports = scroller.querySelectorAll<HTMLElement>('[data-report-turn]')
+    const report = messages.at(-1)?.resultTab ? reports.item(reports.length - 1) : null
+    if (report) scroller.scrollTop += report.getBoundingClientRect().top - scroller.getBoundingClientRect().top - 16
+    else scroller.scrollTop = scroller.scrollHeight
+  }, [messages, thinking, hasResults])
 
   const last = messages[messages.length - 1]
   const options = last?.role === 'agent' && !thinking ? last.options : undefined
   const send = (text: string) => { if (text.trim() && !thinking) { onSend(text.trim()); setDraft('') } }
-  const submit = (e: FormEvent) => { e.preventDefault(); send(draft) }
+  const submit = (e: FormEvent) => { e.preventDefault(); if (!commands.submit()) send(draft) }
 
   return (
     <div className="flex h-full min-h-0 flex-col">
 
-      <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-4 lg:px-6" aria-live="polite">
+      <div data-chat-scroll className="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-4 lg:px-6" aria-live="polite">
       <div className="mx-auto w-full max-w-3xl space-y-6">
         {messages.length === 0 && !thinking && (
           <div className="mx-auto mt-10 flex max-w-sm flex-col items-center text-center">
@@ -44,11 +55,12 @@ function Conversation({ onSend }: { onSend: (text: string) => void }) {
           </div>
         )}
         {messages.map((m) => (
-          <div key={m.id} className={clsx('agent-turn flex', m.role === 'user' && 'justify-end')}>
+          <div key={m.id} data-report-turn={m.resultTab ? '' : undefined} className={clsx('agent-turn flex', m.role === 'user' && 'justify-end')}>
             {m.role === 'agent' && <Avatar />}
             <div className={m.role === 'user' ? 'bg-brand max-w-[85%] whitespace-pre-wrap rounded-2xl rounded-br-md px-4 py-2.5 text-sm font-medium leading-relaxed text-white' : 'min-w-0 flex-1 py-1 text-base text-ink'}>
               {m.role === 'agent' ? <AgentText text={m.text} /> : m.text}
               {m.explain && <AgentExplanation text={m.explain} />}
+              {m.resultTab && onOpenTool && <button type="button" onClick={() => onOpenTool(m.resultTab!)} className="mt-3 min-h-10 rounded-lg border border-line px-3 text-xs text-brand hover:bg-sunken">Xem chi tiết hiện tại / kiểm chứng</button>}
             </div>
           </div>
         ))}
@@ -73,16 +85,18 @@ function Conversation({ onSend }: { onSend: (text: string) => void }) {
           </ul>
         )}
         <div ref={end} />
+        {children}
       </div>
       </div>
 
       <form onSubmit={submit} className="chat-reading-width shrink-0 pb-3 lg:pb-5">
-        <div className="chat-composer">
+        <div className="chat-composer relative">
+          {commands.menu}
           <div className="flex items-end gap-2 p-1.5">
             <label htmlFor="msg" className="sr-only">Message</label>
-            <textarea id="msg" rows={1} value={draft} onChange={(e) => setDraft(e.target.value)}
-              onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(draft) } }}
-              placeholder="Reply, or ask for papers, gaps…"
+            <textarea id="msg" rows={1} value={draft} {...commands.inputProps}
+              onKeyDown={(e) => { if (commands.onKeyDown(e)) return; if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); if (!commands.submit()) send(draft) } }}
+              placeholder="Nhắn tin, hoặc gõ / để mở công cụ…"
               className="chat-input" />
             <button type="submit" aria-label="Send" title="Send" disabled={!draft.trim() || thinking}
               className="chat-send">
@@ -99,7 +113,7 @@ function Conversation({ onSend }: { onSend: (text: string) => void }) {
  * While the idea is still being clarified the left side is the structured question-and-answer view; afterwards it
  * is the open conversation for commands such as "find papers".
  */
-export function ChatPanel({ onSend }: { onSend: (text: string) => void }) {
+export function ChatPanel({ onSend, onOpenTool, children }: { onSend: (text: string) => void; onOpenTool?: (tab: ResultsTab) => void; children?: ReactNode }) {
   const { bundle } = useProject()
-  return bundle && isClarifying(bundle) ? <ClarifyAgent onSend={onSend} /> : <Conversation onSend={onSend} />
+  return bundle && isClarifying(bundle) ? <ClarifyAgent onSend={onSend} onOpenTool={onOpenTool}>{children}</ClarifyAgent> : <Conversation onSend={onSend} onOpenTool={onOpenTool}>{children}</Conversation>
 }

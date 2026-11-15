@@ -31,6 +31,20 @@
 .typing-dot:nth-child(3) { animation-delay: 0.3s; }
 
 /* Thin aurora line used as the active-tab indicator and card accents. */
+.dock-launcher { display: inline-flex; align-items: center; justify-content: center; gap: 0.5rem; min-height: 2.5rem; padding: 0.4rem 0.75rem; border-radius: 0.5rem; white-space: nowrap; font-size: 0.8rem; color: var(--color-ink-soft); }
+.dock-launcher:hover, .dock-launcher[aria-pressed="true"], .dock-launcher[aria-selected="true"] { background: var(--color-sunken); color: var(--color-brand); }
+.workspace-dock { isolation: isolate; display: grid; flex: 1; min-height: 0; overflow: hidden; margin: 0 1.25rem 1.25rem; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); grid-template-areas: "chat"; }
+.workspace-dock[data-tools="true"] { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); grid-template-areas: "chat tools"; gap: 0.5rem; }
+.dock-chat { grid-area: chat; }
+.dock-panel { grid-area: tools; min-width: 0; min-height: 0; padding: 1rem; overflow: auto; border: 1px solid var(--color-line); border-radius: 0.75rem; background: var(--color-surface); scrollbar-width: thin; }
+.workspace-dock [hidden] { display: none !important; }
+@media (max-width: 1023px) {
+  .workspace-dock, .workspace-dock[data-tools="true"] { margin: 0 0.75rem 0.75rem; grid-template-columns: minmax(0, 1fr); grid-template-areas: "chat"; gap: 0; }
+  .workspace-dock .dock-panel { grid-area: chat; }
+  .workspace-dock[data-mobile="chat"] .dock-panel,
+  .workspace-dock[data-mobile="tool"] .dock-chat { display: none; }
+}
+
 .line-aurora { background: var(--color-peach); }
 
 /* Skeleton for the dark backdrop. */

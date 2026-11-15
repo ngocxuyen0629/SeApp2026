@@ -23,8 +23,8 @@ async function fetchEnvelope<T>(path: string, init: RequestInit, timeoutMs: numb
     }) as Envelope<T> | null
     return { res, json }
   } catch {
-    if (controller.signal.aborted) throw new ApiError('The request took too long. The server may still finish it; reload the project before sending it again.', 408)
-    throw new ApiError('Cannot reach the server. Is the backend running?', 0)
+    if (controller.signal.aborted) throw new ApiError('Yêu cầu mất quá nhiều thời gian. Máy chủ có thể vẫn đang xử lý; hãy tải lại dự án trước khi gửi lại.', 408)
+    throw new ApiError('Không kết nối được máy chủ. Vui lòng kiểm tra kết nối và trạng thái backend.', 0)
   } finally { clearTimeout(timer) }
 }
 
@@ -34,7 +34,7 @@ export async function authRequest<T>(path: string, body: object): Promise<T> {
   }, 30000)
   if (!res.ok || !json) {
     const fields = json && typeof json.data === 'object' && json.data ? (json.data as Record<string, string>) : {}
-    throw new ApiError(Object.values(fields)[0] ?? json?.message ?? `Request failed (${res.status})`, res.status, fields)
+    throw new ApiError(Object.values(fields)[0] ?? json?.message ?? `Yêu cầu chưa thành công (${res.status})`, res.status, fields)
   }
   return json.data
 }
@@ -70,7 +70,7 @@ function refreshSession(usedToken: string | null): Promise<boolean> {
       }, 30000)
       if (!res.ok || !json?.data?.accessToken) {
         // Only a definite rejection ends the session; a network blip or server error should not log the user out.
-        if (res.status >= 500) throw new ApiError('Could not renew the session. Please try again later.', res.status)
+        if (res.status >= 500) throw new ApiError('Chưa gia hạn được phiên đăng nhập. Vui lòng thử lại sau.', res.status)
         return false
       }
       saveTokens(json.data.accessToken, json.data.refreshToken)
@@ -93,10 +93,10 @@ export async function apiRequest<T>(method: string, path: string, body?: object)
     if (await refreshSession(used) && getToken() && getToken() !== used) ({ res, json } = await send(getToken()))
     if (res.status === 401) {
       window.dispatchEvent(new Event(SESSION_EXPIRED_EVENT))
-      throw new ApiError('Your session has expired. Please sign in again.', 401)
+      throw new ApiError('Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.', 401)
     }
   }
   if (res.status === 204) return undefined as T
-  if (!res.ok || !json) throw new ApiError(json?.message ?? `Request failed (${res.status})`, res.status)
+  if (!res.ok || !json) throw new ApiError(json?.message ?? `Yêu cầu chưa thành công (${res.status})`, res.status)
   return json.data
 }

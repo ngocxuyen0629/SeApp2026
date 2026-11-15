@@ -37,6 +37,8 @@ export interface ChatMessage {
   /** Quick-reply suggestions, always including an explicit "I don't know yet". */
   options?: string[]
   explain?: string
+  timestamp?: string
+  resultTab?: 'matrix' | 'gaps' | 'directions'
 }
 
 export type ExtractionLevel = 'full_text' | 'abstract_only' | 'metadata_only'
@@ -224,7 +226,7 @@ export interface Clarification {
 }
 
 export interface ProjectBundle {
-  loadErrors?: { matrix?: boolean; gaps?: boolean; verification?: boolean }
+  loadErrors?: { matrix?: boolean; gaps?: boolean; verification?: boolean; chat?: boolean }
   project: ProjectSummary
   profile: ProfileField[]
   profileMeta: ProfileMeta | null

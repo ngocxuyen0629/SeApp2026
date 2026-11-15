@@ -1,4 +1,5 @@
 import clsx from 'clsx'
+import { useState } from 'react'
 import { Check } from 'lucide-react'
 import { useProject } from '@/store/project'
 import type { Direction } from '@/types'
@@ -22,19 +23,20 @@ function Score({ label, value, i, rationale }: { label: string; value: number | 
   )
 }
 
-export function DirectionsPanel() {
+export function DirectionsPanel({ compact = false }: { compact?: boolean }) {
   const { bundle, setDirection, refresh } = useProject()
   const b = bundle!
   const list = [...b.directions].sort((a, c) => a.rank - c.rank)
   const chosen = list.filter((d) => d.selection === 'selected').length
   const gapTitle = new Map(b.gaps.map((g) => [g.id, g.title]))
+  const [picked, setPicked] = useState<string | null>(null)
   return (
     <>
       {b.loadErrors?.verification && <p role="alert" className="mb-3 rounded-xl bg-bad-bg p-3 text-sm text-bad">
         Saved verification could not be loaded. These are basic direction details.{' '}
         <button type="button" onClick={() => void refresh()} className="font-semibold underline">Retry loading verification</button>
       </p>}
-      <header className="mb-4 rounded-xl border border-line bg-surface p-4">
+      {!compact && <><header className="mb-4 rounded-xl border border-line bg-surface p-4">
         <p className={SECTION}>Research direction formulation</p>
         <h2 className="mt-1 font-sans text-xl font-semibold tracking-normal text-ink">Directions &amp; research questions</h2>
         <p className="mt-1.5 text-sm text-ink-soft">Each direction came out of a gap, with the question it would answer and how it scores. The final decision is yours.</p>
@@ -44,9 +46,23 @@ export function DirectionsPanel() {
         <Stat label="Chosen" value={chosen} tone="brand" hint="You pick one" />
         <Stat label="Gaps covered" value={new Set(list.map((d) => d.gapId)).size} />
         <Stat label="Scored" value={list.filter((d) => d.assessed !== false).length} hint={list.some((d) => d.assessed !== false) ? 'Out of 5 each' : 'Not available yet'} />
-      </StatRow>
+      </StatRow></>}
+      {compact && <>
+        <p className="mb-3 text-sm text-ink-soft">Open a direction to see its research question, assessment and selection controls.</p>
+        {list.length === 0 && <p className="mb-3 text-sm text-ink-faint">No directions yet. Ask the AI to suggest directions after reviewing the research gaps.</p>}
+        <div role="region" aria-label="Research directions table" tabIndex={0} className="mb-3 overflow-x-auto rounded-xl border border-line">
+          <table className="w-full min-w-[32rem] text-left text-sm">
+            <caption className="sr-only">Proposed research directions and their assessments. Scores are out of five.</caption>
+            <thead className="bg-sunken text-xs text-ink-soft"><tr><th scope="col" className="p-3">Direction</th><th scope="col" className="p-3">Novelty / 5</th><th scope="col" className="p-3">Feasibility / 5</th><th scope="col" className="p-3">Impact / 5</th></tr></thead>
+            <tbody>{list.map((d) => <tr key={d.id} className="border-t border-line align-top">
+              <th scope="row" className="p-3 font-medium"><button type="button" aria-expanded={picked === d.id} onClick={() => setPicked(picked === d.id ? null : d.id)} className="min-h-10 text-left text-brand underline-offset-4 hover:underline">{d.title}</button>{d.selection === 'selected' && <span className="block text-xs text-ok">Your direction</span>}</th>
+              {[d.novelty, d.feasibility, d.impact].map((score, i) => <td key={i} className="p-3 text-ink-soft">{d.assessed === false || score.value === null ? 'Not assessed' : score.value}</td>)}
+            </tr>)}</tbody>
+          </table>
+        </div>
+      </>}
       <ul className="space-y-3">
-        {list.map((d: Direction, i) => {
+        {list.filter((d) => !compact || d.id === picked).map((d: Direction, i) => {
           const isChosen = d.selection === 'selected'
           return (
             <li key={d.id} style={stagger(i)} className={clsx(CARD, 'relative overflow-hidden !rounded-xl', isChosen && '!border-brand')}>

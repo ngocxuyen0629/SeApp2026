@@ -1,11 +1,12 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import clsx from 'clsx'
 import { Check, CheckCircle2, ChevronDown, Lightbulb, Plus, Save, Send, Sparkles } from 'lucide-react'
 import { fieldName } from '@/api/mappers'
-import { describeError } from '@/api/client'
+import { describeError, type ResultsTab } from '@/api/client'
 import { useProject } from '@/store/project'
 import type { ChatMessage, ProjectBundle } from '@/types'
 import { AgentExplanation, AgentText } from './AgentText'
+import { useSlashCommands } from './SlashCommands'
 
 /** The clarifying step is open until the user has confirmed the problem profile. */
 export function isClarifying(bundle: ProjectBundle): boolean {
@@ -50,7 +51,7 @@ function storeDraft(projectId: string, text: string) {
  * The left side of the clarifying step: the idea the user started from, the questions already answered, the question
  * that is open now and a box to answer it.
  */
-export function ClarifyAgent({ onSend }: { onSend: (text: string) => void }) {
+export function ClarifyAgent({ onSend, onOpenTool, children }: { onSend: (text: string) => void; onOpenTool?: (tab: ResultsTab) => void; children?: ReactNode }) {
   const { bundle, thinking, retryClarification, cancelClarification } = useProject()
   const b = bundle!
   const projectId = b.project.id
@@ -59,11 +60,16 @@ export function ClarifyAgent({ onSend }: { onSend: (text: string) => void }) {
   const [saved, setSaved] = useState(false)
   const [recoveryError, setRecoveryError] = useState('')
   const end = useRef<HTMLDivElement>(null)
-  useEffect(() => { end.current?.scrollIntoView({ block: 'end', behavior: 'smooth' }) }, [b.messages.length, thinking])
+  const hasResults = !!children
+  useEffect(() => {
+    const scroller = end.current?.closest<HTMLElement>('[data-chat-scroll]')
+    if (!hasResults && scroller) scroller.scrollTop = scroller.scrollHeight
+  }, [b.messages.length, thinking, hasResults])
 
   const meta = b.profileMeta
   const pending = b.clarification?.pending
   const pendingTurn = b.clarification?.pendingTurn
+  const commands = useSlashCommands({ value: draft, onChange: (value) => { setDraft(value); setSaved(false) }, onOpen: onOpenTool, disabled: thinking || !!pendingTurn })
   const reviewing = !open && answered.length > 0
   const step = (!seed && !open) ? 1 : meta?.canConfirm ? 3 : 2
 
@@ -74,7 +80,7 @@ export function ClarifyAgent({ onSend }: { onSend: (text: string) => void }) {
     storeDraft(projectId, '')
     setSaved(false)
   }
-  const submit = (e: FormEvent) => { e.preventDefault(); send(draft) }
+  const submit = (e: FormEvent) => { e.preventDefault(); if (!commands.submit()) send(draft) }
   const save = () => { storeDraft(projectId, draft); setSaved(true) }
   const recover = async (action: 'retry' | 'cancel') => {
     setRecoveryError('')
@@ -88,7 +94,7 @@ export function ClarifyAgent({ onSend }: { onSend: (text: string) => void }) {
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-    <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-3 pb-3 lg:px-5">
+    <div data-chat-scroll className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-3 pb-3 lg:px-5">
       <p className="-mb-1 shrink-0 font-mono text-[0.68rem] uppercase tracking-[0.08em] text-ink-faint">Inside this step</p>
       <ol aria-label="Clarifying steps" className="flex shrink-0 flex-wrap gap-2">
         {[
@@ -211,16 +217,18 @@ export function ClarifyAgent({ onSend }: { onSend: (text: string) => void }) {
           </p>
         )}
         <div ref={end} />
+        {children}
       </section>
     </div>
 
     {/* the answer box stays in view while the questions above scroll */}
       <form onSubmit={submit} className="rounded-xl border border-line bg-surface transition-[border-color,box-shadow] focus-within:border-brand focus-within:shadow-[0_0_0_4px_rgb(75_91_200/0.12)] mx-3 mb-3 shrink-0 lg:mx-5 lg:mb-5">
-        <div className="rounded-xl bg-surface p-2.5">
+        <div className="relative rounded-xl bg-surface p-2.5">
+          {commands.menu}
           <label htmlFor="answer" className="sr-only">Your answer</label>
-          <textarea id="answer" rows={3} value={draft} disabled={!!pendingTurn} onChange={(e) => { setDraft(e.target.value); setSaved(false) }}
-            onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(draft) } }}
-            placeholder={open ? 'Type your answer, or pick a quick reply above…' : 'Tell me more, or ask: find papers, show gaps…'}
+          <textarea id="answer" rows={3} value={draft} disabled={!!pendingTurn} {...commands.inputProps}
+            onKeyDown={(e) => { if (commands.onKeyDown(e)) return; if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); if (!commands.submit()) send(draft) } }}
+            placeholder={open ? 'Trả lời câu hỏi, hoặc gõ / để mở công cụ…' : 'Nhắn tin, hoặc gõ / để mở công cụ…'}
             className="w-full resize-none bg-transparent px-3 py-2 text-sm text-ink outline-none placeholder:text-ink-faint" />
           <div className="flex flex-wrap items-center justify-between gap-2 px-2 pb-0.5">
             <span role="status" className="text-xs text-ink-faint">{saved ? 'Draft saved on this device' : 'Enter to send · Shift+Enter for a new line'}</span>

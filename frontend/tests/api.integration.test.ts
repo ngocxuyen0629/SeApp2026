@@ -62,8 +62,8 @@ describe.skipIf(!API)('frontend data layer against the real backend', () => {
   it('refuses to look for gaps without analysed papers instead of calling the engine', async () => {
     const b = (await client.getProject(projectId))!
     const reply = await client.askAgent(b, 'Show research gaps')
-    expect(reply.message.text).toMatch(/analysed papers/)
-    expect(reply.message.options).toEqual(['Compare methods'])
+    expect(reply.message.text).toMatch(/bài báo đã phân tích/)
+    expect(reply.message.options).toEqual(['So sánh bài báo'])
   })
 
   it('refuses to finish a step that is not open, with the server\'s reason', async () => {

@@ -35,6 +35,7 @@ Browser component → project store / API client → Spring controller/service �
 
 - Display problems: inspect `AgentText.tsx`, `ClarifyAgent.tsx`, `ChatPanel.tsx` and `api/mappers.ts` first.
 - Preserve both live response mapping and saved-message/reload behavior when changing chat rendering.
+- Research reports are immutable backend chat snapshots: do not rebuild old Markdown tables from current project data. Slash tool selection fills a command draft; sending executes it with the full trailing request. Evidence/review controls open current data separately.
 - Keep all quick-reply button text and send the complete selected value. Render the original agent text, including numbered suggestions even when full-text buttons repeat them. Historical messages retain the original content.
 - Supplemental `explain` content is collapsed under **Giải thích thêm**, with click/keyboard open and close. Questions and choices remain visible. New questions start collapsed.
 - Reuse the Markdown/math renderer for agent text. Keep raw HTML disabled and existing URL/KaTeX protections. Presentation changes must not silently rewrite stored messages or alter AI prompts/contracts.

@@ -80,11 +80,11 @@ public class LiteratureSearchService {
 
         List<SearchResultItem> results = new ArrayList<>();
         try {
-            List<PaperMetadata> metaList = aiScholarClient.search(
-                    provider,
-                    query,
-                    req.perPage() == null ? 0 : req.perPage(),
-                    req.page() == null ? 1 : req.page());
+            int perPage = req.perPage() == null ? 0 : req.perPage();
+            int page = req.page() == null ? 1 : req.page();
+            List<PaperMetadata> metaList = req.fromPublicationDate() == null && !Boolean.TRUE.equals(req.newest())
+                    ? aiScholarClient.search(provider, query, perPage, page)
+                    : aiScholarClient.search(provider, query, perPage, page, req.fromPublicationDate(), Boolean.TRUE.equals(req.newest()));
             int rank = 1;
             for (PaperMetadata meta : metaList) {
                 Paper paper = paperService.upsertFromMetadata(meta);

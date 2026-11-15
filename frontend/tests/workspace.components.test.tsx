@@ -23,6 +23,7 @@ import { JourneyBar } from '../src/features/workspace/JourneyBar'
 import { ProfilePanel } from '../src/features/workspace/ProfilePanel'
 import { ResultsPanel } from '../src/features/workspace/ResultsPanel'
 import { ChatPanel } from '../src/features/workspace/ChatPanel'
+import { ChatResults } from '../src/features/workspace/ChatResults'
 import { ProjectHeader } from '../src/features/workspace/ProjectHeader'
 
 const step = (id: Journey['steps'][number]['id'], status: Journey['steps'][number]['status'], over: Partial<Journey['steps'][number]> = {}) =>
@@ -55,11 +56,11 @@ describe('JourneyBar', () => {
     render(<JourneyBar />)
     expect(screen.getByRole('region', { name: 'Research journey' })).toBeInTheDocument()
     expect(screen.getByRole('list', { name: 'Research journey' })).not.toBeVisible()
-    expect(screen.getByText('1/3 steps done')).toBeVisible()
-    await userEvent.click(screen.getByText('View progress'))
+    expect(screen.getByLabelText('17 percent complete')).toHaveTextContent('1/3 steps done')
+    await userEvent.click(screen.getByLabelText('View progress'))
     expect(screen.getByRole('list', { name: 'Research journey' })).toBeVisible()
     expect(screen.getByText('Clarify').closest('li')).toHaveTextContent(/done/i)
-    expect(screen.getByText('Find papers').closest('li')).toHaveAttribute('aria-current', 'step')
+    expect(within(screen.getByRole('list', { name: 'Research journey' })).getByText('Find papers').closest('li')).toHaveAttribute('aria-current', 'step')
     expect(screen.getByText('Understand').closest('li')).toHaveTextContent(/waiting/i)
     expect(screen.getByLabelText('17 percent complete')).toBeInTheDocument()
   })
@@ -69,7 +70,7 @@ describe('JourneyBar', () => {
     set(bundle({ journey: journey([step('literature', 'in_progress', { blockedReason: 'Chặng LITERATURE_DISCOVERY yêu cầu có ít nhất 1 bài báo' })], 'Hãy tìm bài báo') }))
     render(<JourneyBar />)
     expect(screen.getByText('Find papers and include at least one you want to use.')).not.toBeVisible()
-    await userEvent.click(screen.getByText('View progress'))
+    await userEvent.click(screen.getByLabelText('View progress'))
     expect(screen.getByText('Find papers and include at least one you want to use.')).toBeVisible()
     expect(screen.queryByText(/LITERATURE_DISCOVERY|Hãy/)).toBeNull()
     expect(screen.queryByRole('button', { name: /done/ })).toBeNull()
@@ -78,6 +79,8 @@ describe('JourneyBar', () => {
   it('lets the user finish a step the server says is complete, then refreshes', async () => {
     set(bundle({ journey: journey([step('literature', 'in_progress', { canComplete: true })]) }))
     render(<JourneyBar />)
+    expect(screen.getByRole('button', { name: /Mark “Find papers” done/ })).not.toBeVisible()
+    await userEvent.click(screen.getByLabelText('View progress'))
     await userEvent.click(screen.getByRole('button', { name: /Mark “Find papers” done/ }))
     expect(client.advanceStage).toHaveBeenCalledWith('p1', 'literature')
     await waitFor(() => expect(store.refresh).toHaveBeenCalled())
@@ -87,9 +90,10 @@ describe('JourneyBar', () => {
     client.advanceStage.mockRejectedValueOnce(new Error('Stage needs a selected paper'))
     set(bundle({ journey: journey([step('literature', 'in_progress', { canComplete: true })]) }))
     render(<JourneyBar />)
+    await userEvent.click(screen.getByLabelText('View progress'))
     await userEvent.click(screen.getByRole('button', { name: /done/ }))
     expect(await screen.findByRole('alert')).toHaveTextContent('Stage needs a selected paper')
-    expect(screen.getByRole('list', { name: 'Research journey' })).not.toBeVisible()
+    expect(screen.getByRole('list', { name: 'Research journey' })).toBeVisible()
     expect(store.refresh).not.toHaveBeenCalled()
   })
 
@@ -103,20 +107,20 @@ describe('JourneyBar', () => {
     set(bundle({ journey: journey([step('clarify', 'completed'), step('literature', 'in_progress'), step('understand', 'not_started')]) }))
     const navigate = vi.fn()
     render(<JourneyBar onNavigate={navigate} />)
-    await userEvent.click(screen.getByText('View progress'))
+    await userEvent.click(screen.getByLabelText('View progress'))
     await userEvent.click(screen.getByRole('button', { name: 'Understand: waiting' }))
     expect(navigate).toHaveBeenCalledWith('matrix')
     expect(screen.getByRole('button', { name: 'Understand: waiting' })).not.toBeVisible()
-    expect(screen.getByText('View progress').closest('summary')).toHaveFocus()
-    await userEvent.click(screen.getByText('View progress'))
-    await userEvent.click(screen.getByText('View progress'))
+    expect(screen.getByLabelText('View progress')).toHaveFocus()
+    await userEvent.click(screen.getByLabelText('View progress'))
+    await userEvent.click(screen.getByLabelText('View progress'))
     expect(screen.getByRole('button', { name: 'Understand: waiting' })).not.toBeVisible()
   })
 
   it('opens an out-of-flow popup and dismisses it on Escape or outside pointer', async () => {
     set(bundle({ journey: journey([step('literature', 'in_progress')]) }))
     render(<><JourneyBar /><button type="button">Outside</button></>)
-    const trigger = screen.getByText('View progress').closest('summary')!
+    const trigger = screen.getByLabelText('View progress')
     await userEvent.click(trigger)
     const steps = screen.getByRole('region', { name: 'Journey steps' })
     expect(steps.parentElement).toHaveClass('absolute', 'top-full')
@@ -135,7 +139,7 @@ describe('JourneyBar', () => {
     set(bundle({ journey: journey([step('clarify', 'completed'), step('literature', 'completed')]) }))
     render(<JourneyBar />)
     expect(screen.getByText('Research complete')).toBeVisible()
-    expect(screen.getByText('2/2 steps done')).toBeVisible()
+    expect(screen.getByLabelText('17 percent complete')).toHaveTextContent('2/2 steps done')
     expect(screen.queryByRole('button', { name: /done/ })).toBeNull()
   })
 })
@@ -147,6 +151,20 @@ describe('ProfilePanel', () => {
     { key: 'constraints', label: 'Constraints', hint: 'Limits.', value: 'Public data; 3 months', status: 'tentative', source: 'ai' },
   ]
   const meta = (over: Partial<ProfileMeta> = {}): ProfileMeta => ({ version: 3, status: 'IN_PROGRESS', searchReady: false, canReview: true, canConfirm: false, blocking: [], lastReviewedVersion: null, ...over })
+
+  it('uses the shared tool card style for Understand while retaining statuses and editable fields', async () => {
+    set(bundle({ profile: fields, profileMeta: meta() }))
+    render(<ProfilePanel compact />)
+    expect(screen.getByRole('heading', { name: 'Understand', exact: true }).closest('header')).toHaveClass('rounded-xl', 'border', 'p-4')
+    expect(screen.getByRole('region', { name: 'Profile status' })).toHaveClass('rounded-xl', 'border', 'p-4')
+    expect(screen.getByRole('heading', { name: 'Problem profile' })).toBeVisible()
+    expect(screen.getByText('Missing')).toBeVisible()
+    expect(screen.getByRole('button', { name: 'I have read this profile' })).toBeVisible()
+    await userEvent.click(screen.getByRole('button', { name: 'Edit Who' }))
+    await userEvent.type(screen.getByLabelText('Who'), 'First-year students')
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    expect(client.setProfileField).toHaveBeenCalledWith('p1', 'target', 'First-year students')
+  })
 
   it('shows who supplied a value and how sure the system is, and says so when nothing is provided', () => {
     set(bundle({ profile: fields, profileMeta: meta() }))
@@ -236,6 +254,24 @@ describe('ProfilePanel', () => {
     set(bundle({ profile: fields, profileMeta: meta() }))
     render(<ProfilePanel />)
     expect(screen.getByText(/does not check the science/)).toBeInTheDocument()
+  })
+
+  it('keeps compact profile status, editing and versioned confirmation without the status dashboard', async () => {
+    set(bundle({ profile: fields, profileMeta: meta({ canConfirm: true, lastReviewedVersion: 3 }), clarification: { pending: null, pendingTurn: null, searchQuery: 'education', keywords: { core: ['learning'], synonyms: [], optional: [] } } }))
+    render(<ProfilePanel compact />)
+    expect(screen.getByText('2/3 details')).toBeInTheDocument()
+    expect(screen.queryByRole('list', { name: 'Profile field status' })).toBeNull()
+    expect(screen.getByText('Tentative')).toBeVisible()
+    expect(screen.getByText('learning')).not.toBeVisible()
+    await userEvent.click(screen.getByText('Search terms & query'))
+    expect(screen.getByText('learning')).toBeVisible()
+    await userEvent.click(screen.getByRole('button', { name: 'Edit Who' }))
+    await userEvent.type(screen.getByLabelText('Who'), 'First-year students')
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    expect(client.setProfileField).toHaveBeenCalledWith('p1', 'target', 'First-year students')
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Save' })).toBeNull())
+    await userEvent.click(screen.getByRole('button', { name: 'Confirm profile' }))
+    expect(client.confirmProfile).toHaveBeenCalledWith('p1', 3)
   })
 })
 
@@ -636,6 +672,21 @@ describe('GapsPanel and DirectionsPanel', () => {
     expect(screen.getAllByText('From gap: No long-term data')).toHaveLength(2)
     await userEvent.click(screen.getByRole('button', { name: 'Choose this' }))
     expect(store.setDirection).toHaveBeenCalledWith('d2', 'selected')
+  })
+
+  it('shows unassessed directions as an inline table and keeps selection behind expanded details', async () => {
+    set(bundle({ directions: [{
+      id: 'd1', gapId: 'g1', rank: 1, title: 'Six-month study', problemStatement: '', researchQuestion: 'Does it last?', rationale: '', method: '',
+      resources: [], contribution: '', counterEvidence: [], uncertainties: [], novelty: { value: 0, rationale: '' }, feasibility: { value: null, rationale: '' }, impact: { value: 0, rationale: '' }, feasibilityFactors: [], selection: 'proposed', assessed: false,
+    }] }))
+    render(<ChatResults tab="directions" onAsk={vi.fn()} onNavigate={vi.fn()} />)
+    expect(screen.getByRole('table')).toBeInTheDocument()
+    expect(screen.getAllByRole('cell', { name: 'Not assessed' })).toHaveLength(3)
+    expect(screen.queryByRole('button', { name: 'Choose this' })).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: 'Six-month study' }))
+    expect(screen.getByText('Does it last?')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Choose this' }))
+    expect(store.setDirection).toHaveBeenCalledWith('d1', 'selected')
   })
 
   it('expands to the whole width and back', async () => {
