@@ -62,6 +62,8 @@ describe('JourneyBar', () => {
     expect(screen.getByText('Clarify').closest('li')).toHaveTextContent(/done/i)
     expect(within(screen.getByRole('list', { name: 'Research journey' })).getByText('Find papers').closest('li')).toHaveAttribute('aria-current', 'step')
     expect(screen.getByText('Understand').closest('li')).toHaveTextContent(/waiting/i)
+    expect(screen.getByText('Understand')).toHaveClass('text-ink-soft')
+    expect(screen.getByText('Clarify').closest('li')?.querySelector('svg')?.parentElement).toHaveClass('text-ok')
     expect(screen.getByLabelText('17 percent complete')).toBeInTheDocument()
   })
 
@@ -79,8 +81,8 @@ describe('JourneyBar', () => {
   it('lets the user finish a step the server says is complete, then refreshes', async () => {
     set(bundle({ journey: journey([step('literature', 'in_progress', { canComplete: true })]) }))
     render(<JourneyBar />)
-    expect(screen.getByRole('button', { name: /Mark “Find papers” done/ })).not.toBeVisible()
-    await userEvent.click(screen.getByLabelText('View progress'))
+    expect(screen.getByRole('button', { name: /Mark “Find papers” done/ })).toBeVisible()
+    expect(screen.getByRole('button', { name: /Mark “Find papers” done/ }).closest('details')).toBeNull()
     await userEvent.click(screen.getByRole('button', { name: /Mark “Find papers” done/ }))
     expect(client.advanceStage).toHaveBeenCalledWith('p1', 'literature')
     await waitFor(() => expect(store.refresh).toHaveBeenCalled())
@@ -90,10 +92,10 @@ describe('JourneyBar', () => {
     client.advanceStage.mockRejectedValueOnce(new Error('Stage needs a selected paper'))
     set(bundle({ journey: journey([step('literature', 'in_progress', { canComplete: true })]) }))
     render(<JourneyBar />)
-    await userEvent.click(screen.getByLabelText('View progress'))
     await userEvent.click(screen.getByRole('button', { name: /done/ }))
     expect(await screen.findByRole('alert')).toHaveTextContent('Stage needs a selected paper')
-    expect(screen.getByRole('list', { name: 'Research journey' })).toBeVisible()
+    expect(screen.getByRole('list', { name: 'Research journey' })).not.toBeVisible()
+    expect(screen.getByRole('alert').closest('details')).toBeNull()
     expect(store.refresh).not.toHaveBeenCalled()
   })
 
@@ -101,6 +103,17 @@ describe('JourneyBar', () => {
     set(bundle())
     const { container } = render(<JourneyBar />)
     expect(container).toBeEmptyDOMElement()
+  })
+
+  it('shows Mark Clarify done outside the popup only when the server permits completion', () => {
+    const blocked = { ...journey([step('clarify', 'in_progress')]), current: 'clarify' as const }
+    set(bundle({ journey: blocked }))
+    const { rerender } = render(<JourneyBar />)
+    expect(screen.queryByRole('button', { name: 'Mark “Clarify” done' })).toBeNull()
+    set(bundle({ journey: { ...blocked, steps: [step('clarify', 'in_progress', { canComplete: true })] } }))
+    rerender(<JourneyBar />)
+    expect(screen.getByRole('button', { name: 'Mark “Clarify” done' })).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Mark “Clarify” done' }).closest('details')).toBeNull()
   })
 
   it('keeps step navigation in the expanded view and can collapse again', async () => {

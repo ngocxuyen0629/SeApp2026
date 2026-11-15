@@ -57,7 +57,7 @@ export function WorkspaceDock({ ref, projectId, requested, defaultUnderstand, on
       <button ref={chatButton} type="button" aria-pressed={mobileTab === 'chat'} onClick={() => { setMobileTab('chat'); setHidden(true); onNavigate('chat') }} className="dock-launcher"><MessageSquare aria-hidden size={15} />Chat</button>
       {DOCK_TABS.map((tab) => <button key={tab} type="button" aria-label={`Open ${DOCK_LABELS[tab]}`} aria-pressed={visible && layout.active === tab} className="dock-launcher" onClick={() => { open(tab); onNavigate(tab) }}>{DOCK_LABELS[tab]}</button>)}
     </nav>
-    <div className="ml-auto flex shrink-0 items-center gap-1">
+    <div className="ml-auto flex min-w-0 max-w-full flex-wrap items-center justify-end gap-1">
       {toolbar}
       {layout.tabs.length > 0 && <button type="button" aria-label={hidden ? 'Show tools' : 'Hide tools'} title={hidden ? 'Show tools' : 'Hide tools'} onClick={() => { setHidden(!hidden); setMobileTab(hidden ? layout.active ?? layout.tabs[0] : 'chat') }} className="dock-launcher"><PanelLeftClose aria-hidden size={16} /></button>}
     </div>
