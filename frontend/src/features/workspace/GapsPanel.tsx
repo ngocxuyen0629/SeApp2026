@@ -53,7 +53,7 @@ export function GapsPanel({ wide, onAsk, compact = false }: { wide: boolean; onA
         <Stat label="Needs verification" value={all.filter((g) => g.status === 'needs_verification').length} tone="warn" hint="Ask for an M6 check" />
         <Stat label="Reviewed by you" value={supported + refuted} tone="ok" hint={`${supported} supported · ${refuted} not`} />
       </StatRow></>}
-      {bundle!.loadErrors?.gaps && <div role="alert" className="mb-3 rounded-xl border border-bad/30 bg-bad-bg p-3 text-sm text-bad">Research gaps could not be loaded. This does not mean the project has no gaps. <button type="button" onClick={() => void refresh()} className="font-semibold underline">Retry loading gaps</button></div>}
+      {bundle!.loadErrors?.gaps && <div role="alert" className="mb-3 rounded-xl border border-bad/30 bg-bad-bg p-3 text-sm text-bad">Research gaps could not be loaded{bundle!.loadErrors.gapsReason ? `: ${bundle!.loadErrors.gapsReason}` : ''}. This does not mean the project has no gaps. <button type="button" onClick={() => void refresh()} className="font-semibold underline">Retry loading gaps</button></div>}
       {bundle!.loadErrors?.verification && <div role="alert" className="mb-3 rounded-xl border border-bad/30 bg-bad-bg p-3 text-sm text-bad">Saved verification could not be loaded. <button type="button" onClick={() => void refresh()} className="font-semibold underline">Retry loading verification</button></div>}
       <Toolbar action={<AskButton busy={thinking} onClick={() => onAsk('Show research gaps')}>Look for gaps again</AskButton>}>
         <Chips<Which> label="Show gaps" value={which} onChange={setWhich} options={[

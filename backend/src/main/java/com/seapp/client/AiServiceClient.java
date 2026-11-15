@@ -22,12 +22,16 @@ public class AiServiceClient {
     private final RestClient restClient;
     /** Gap generation runs a multi-step LLM graph (up to ~270 s), so it needs a longer read timeout. */
     private final RestClient gapRestClient;
+    /** Paper analysis may fetch an open-access PDF and run a chunked map-reduce over it (up to ~280 s). */
+    private final RestClient analysisRestClient;
 
     public AiServiceClient(@Value("${seapp.ai.base-url}") String baseUrl,
             @Value("${seapp.ai.timeout-seconds}") long timeoutSeconds,
-            @Value("${seapp.ai.gap-timeout-seconds:300}") long gapTimeoutSeconds) {
+            @Value("${seapp.ai.gap-timeout-seconds:300}") long gapTimeoutSeconds,
+            @Value("${seapp.ai.analysis-timeout-seconds:300}") long analysisTimeoutSeconds) {
         this.restClient = build(baseUrl, timeoutSeconds);
         this.gapRestClient = build(baseUrl, gapTimeoutSeconds);
+        this.analysisRestClient = build(baseUrl, analysisTimeoutSeconds);
     }
 
     private static RestClient build(String baseUrl, long readTimeoutSeconds) {
@@ -47,7 +51,7 @@ public class AiServiceClient {
     }
 
     public AiPaperAnalysis.Response analyzePaper(AiPaperAnalysis.Request request) {
-        return restClient.post()
+        return analysisRestClient.post()
                 .uri("/api/v1/papers/analyze")
                 .body(request)
                 .retrieve()

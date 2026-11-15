@@ -59,7 +59,7 @@ class AiClientHttpVersionTest {
     @Test
     @DisplayName("AiServiceClient không gửi header Upgrade: h2c")
     void aiServiceClientUsesHttp1() {
-        AiServiceClient client = new AiServiceClient(url(), 5, 5);
+        AiServiceClient client = new AiServiceClient(url(), 5, 5, 5);
         AiPaperAnalysis.Response r = client.analyzePaper(new AiPaperAnalysis.Request(UUID.randomUUID(), "t", null,
                 java.util.List.of(), 2024, null, null, null, null, true, "ABSTRACT"));
         assertThat(r.scope()).isEqualTo("ABSTRACT");
@@ -79,7 +79,7 @@ class AiClientHttpVersionTest {
             exchange.getResponseBody().write(body);
             exchange.close();
         });
-        AiServiceClient client = new AiServiceClient(url(), 5, 5);
+        AiServiceClient client = new AiServiceClient(url(), 5, 5, 5);
         var r = client.generateGaps(new com.seapp.ai.AiGapGeneration.Request(UUID.randomUUID(), 1, null, java.util.List.of()));
         assertThat(r.gaps()).isEmpty();
         assertPlainHttp1();

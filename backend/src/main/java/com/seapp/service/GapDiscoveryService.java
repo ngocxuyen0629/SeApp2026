@@ -412,7 +412,7 @@ public class GapDiscoveryService {
         Map<UUID, List<ResearchDirection>> directions = group(directionRepository.findByGapIdIn(ids), d -> d.getGap().getId());
         return gaps.stream().map(g -> new GapDto(g.getId(), g.getTitle(), g.getDescription(), g.getGapType(),
                 g.getClaimOrigin(), g.getVerificationStatus(), g.getReasoningSummary(),
-                mapper.readStringList(g.getKnownLimitations()), parseJson(g.getVerificationBrief()),
+                mapper.readStringListLenient(g.getKnownLimitations()), parseJson(g.getVerificationBrief()),
                 links.getOrDefault(g.getId(), List.of()).stream()
                         .map(l -> new GapDto.EvidenceLinkDto(l.getEvidence().getId(), l.getRelationshipType(), l.getExplanation())).toList(),
                 questions.getOrDefault(g.getId(), List.of()).stream()

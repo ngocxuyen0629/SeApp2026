@@ -5,6 +5,7 @@ import time
 from typing import TYPE_CHECKING
 
 from ..core.llm.factory import create_chat_model
+from ..core.llm.structured import tool_arguments
 from ..core.config import settings
 from .runtime import ProviderFailure, provider_call
 from .schemas import (Candidate, CandidateGeneration, ComparisonOutput, ComparisonResult, BriefAnnotationsOutput)
@@ -79,10 +80,9 @@ async def _call_tool(node: str, schema, state: "GapWorkflowState", previous: dic
         raise NodeFailure(exc.error_code) from exc
     if message.response_metadata.get("finish_reason") == "length":
         raise NodeFailure("GAP_AI_INVALID_OUTPUT")
-    blocks = [b for b in message.tool_calls if b["name"] == node]
-    if len(blocks) != 1 or not isinstance(blocks[0]["args"], dict):
+    raw = tool_arguments(message, node)
+    if raw is None:
         raise NodeFailure("GAP_AI_INVALID_OUTPUT")
-    raw = blocks[0]["args"]
     validate_source_references(raw, state["request"])
     return raw
 

@@ -24,6 +24,10 @@ class Settings(BaseSettings):
     single_pass_chars: int = 60000
     chunk_chars: int = 40000
     max_chunks: int = 5
+    # Time budget of one paper analysis. The backend's read timeout (seapp.ai.analysis-timeout-seconds)
+    # must stay above fulltext_fetch + fulltext_analysis + llm_timeout (the abstract fallback).
+    fulltext_fetch_timeout_seconds: float = 40
+    fulltext_analysis_timeout_seconds: float = 150
 
 
 settings = Settings()

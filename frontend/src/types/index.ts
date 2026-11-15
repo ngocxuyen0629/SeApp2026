@@ -226,7 +226,7 @@ export interface Clarification {
 }
 
 export interface ProjectBundle {
-  loadErrors?: { matrix?: boolean; gaps?: boolean; verification?: boolean; chat?: boolean }
+  loadErrors?: { matrix?: boolean; gaps?: boolean; gapsReason?: string; verification?: boolean; chat?: boolean }
   project: ProjectSummary
   profile: ProfileField[]
   profileMeta: ProfileMeta | null
