@@ -22,6 +22,7 @@ from .rendering import (
     render_issue,
     render_problem_profile,
     render_review,
+    render_research_suggestions,
     render_suggestions,
 )
 from .rules import (
@@ -352,11 +353,11 @@ class TurnEngine:
                         "preserve_decision": True,
                     },
                 }
-            reply = f"{suggestion_count} hướng gợi ý từ hồ sơ hiện có (chưa xác nhận):\n"
-            reply += "\n".join(
-                f"{index}. {option}" for index, option in enumerate(composition.options, 1)
+            reply = (
+                f"{suggestion_count} hướng gợi ý từ hồ sơ hiện có (chưa xác nhận):\n\n"
+                f"{render_research_suggestions(composition.options)}\n\n"
+                "Bạn có thể chọn một hướng, kết hợp hoặc yêu cầu điều chỉnh."
             )
-            reply += "\nBạn có thể chọn một hướng, kết hợp hoặc yêu cầu điều chỉnh."
             if self.settings.offline:
                 reply = "FAKE/OFFLINE\n" + reply
             return {

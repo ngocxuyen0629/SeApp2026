@@ -73,6 +73,24 @@ def render_suggestions(options: list[str], *, include_unknown: bool = True) -> s
     return "\n".join(lines)
 
 
+def render_research_suggestions(options: list[str]) -> str:
+    sections = []
+    for index, option in enumerate(options, 1):
+        intro, *details = (part.strip() for part in option.split("•"))
+        title, separator, summary = intro.partition(" — ")
+        if not separator and not details:
+            sections.append(f"{index}. {intro}")
+            continue
+        blocks = [f"### {index}. {title}"]
+        if summary:
+            blocks.append(summary)
+        bullets = "\n".join(f"- {detail}" for detail in details if detail)
+        if bullets:
+            blocks.append(bullets)
+        sections.append("\n\n".join(blocks))
+    return "\n\n".join(sections)
+
+
 def question_text(
     target: QuestionTarget | None, profile: Profile | None = None, *, option_limit: int = 3
 ) -> str:

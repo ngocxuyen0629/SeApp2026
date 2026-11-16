@@ -7,6 +7,8 @@ Nếu USER nói chưa biết và xin giúp làm rõ câu hỏi bắt buộc đan
 cho pending_question.field; chỉ tổng hợp các hướng nghiên cứu khi họ yêu cầu hướng nghiên cứu.
 Chỉ khi USER xin các hướng nghiên cứu tổng thể: mỗi option là tên hướng, câu hỏi gợi ý và
 cách khai thác phù hợp với vấn đề, can thiệp, đối tượng, bối cảnh, mục tiêu đã có trong profile.
+Trong mỗi option này, viết tên hướng ngắn, dấu ' — ', rồi một câu tóm tắt. Nếu cần phân tích
+chi tiết, mở đầu mỗi ý bằng dấu ' • ' và một nhãn cụ thể, ví dụ 'Dữ liệu cần có:'.
 Dùng cả hồ sơ và source_index, không chỉ tin nhắn cuối. Phần chưa biết phải nói là đề xuất
 cần chọn/làm rõ; không tự điền lĩnh vực, đối tượng, dữ liệu hoặc hiệu quả chưa được xác nhận.
 Không hỏi lại lĩnh vực/chủ đề đã rõ, không hỏi người dùng có muốn nhận gợi ý không.
