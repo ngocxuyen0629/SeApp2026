@@ -6,10 +6,10 @@ import re
 from .models import Analysis, FieldValue, Message, Patch, TurnResult
 from .question_policy import choose_question, normalize_question_history
 from .rendering import local_reply, question_text, render_export, render_review
-from .rules import REQUIRED_FIELDS, apply_analysis, evaluate_readiness, issue_fingerprint
+from .rules import REQUIRED_FIELDS, apply_analysis, confirm_profile, evaluate_readiness, issue_fingerprint
 
 
-def apply_command(service, session, command):
+def apply_command(service, session, command, *, profile_version=None):
     session = normalize_question_history(session)
     store = service.store
     existing = store.get_turn(command.command_id)
@@ -178,16 +178,9 @@ def apply_command(service, session, command):
         text = "Đã lưu quyết định của bạn; dùng /review rồi /confirm."
     elif name == "confirm":
         store.validate_profile(profile)
-        ready = evaluate_readiness(profile)
-        if not ready.can_confirm:
-            raise ValueError(
-                "Hồ sơ chưa đủ điều kiện xác nhận: " + "; ".join(ready.blocking_reasons)
-            )
-        if profile.status != "CONFIRMED":
-            if session.last_reviewed_version != profile.version:
-                raise ValueError("Cần /review đúng version hiện tại")
-            candidate.status = "CONFIRMED"
-            candidate.profile_data.readiness = evaluate_readiness(candidate)
+        candidate = confirm_profile(
+            profile, profile_version if profile_version is not None else session.last_reviewed_version
+        )
         text = "Đã xác nhận hồ sơ."
     elif name == "export":
         path = store.export_profile(session.id, json.loads(render_export(profile)))

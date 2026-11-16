@@ -245,14 +245,19 @@ def render_issue(profile: Profile, issue: Issue) -> str:
     return "\n".join(lines)
 
 
-def decision_question(version: int, decision: Issue) -> str:
-    alternative = (
-        f", **Chọn đề xuất bản {version}** để đổi sang nội dung trên"
-        if decision.proposed_value is not None else ""
-    )
+def decision_question(version: int, decision: Issue | str) -> str:
+    if isinstance(decision, Issue):
+        alternative = (
+            f", **Chọn đề xuất bản {version}** để đổi sang nội dung trên"
+            if decision.proposed_value is not None else ""
+        )
+        return (
+            f"Bạn muốn giữ hay điều chỉnh phạm vi? Hãy trả lời **Giữ phạm vi bản {version}**"
+            f"{alternative}, hoặc nêu phạm vi bạn muốn sửa."
+        )
     return (
-        f"Bạn muốn giữ hay điều chỉnh phạm vi? Hãy trả lời **Giữ phạm vi bản {version}**"
-        f"{alternative}, hoặc nêu phạm vi bạn muốn sửa."
+        "Bạn xác nhận dùng Problem Profile trên để chuyển sang bước tìm tài liệu chứ? "
+        "Hãy trả lời **Xác nhận**, bấm **Confirm profile** trong Understand hoặc nêu phần muốn sửa."
     )
 
 

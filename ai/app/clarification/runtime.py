@@ -303,19 +303,13 @@ class ApiRuntime:
                 raise ApiProblem(
                     409, "QUESTION_NOT_SKIPPABLE", "Cần làm rõ trường bắt buộc này.", session
                 )
-            if request.action in {"review", "confirm"}:
-                if request.profile_version != session.current_profile.version:
-                    raise ApiProblem(
-                        409, "PROFILE_VERSION_CONFLICT", "Hồ sơ đã thay đổi; hãy tải lại.", session
-                    )
-                if (
-                    request.action == "confirm"
-                    and session.current_profile.status != "CONFIRMED"
-                    and (session.last_reviewed_version != session.current_profile.version)
-                ):
-                    raise ApiProblem(
-                        409, "REVIEW_REQUIRED", "Cần review đúng phiên bản hiện tại.", session
-                    )
+            if (
+                request.action in {"review", "confirm"}
+                and request.profile_version != session.current_profile.version
+            ):
+                raise ApiProblem(
+                    409, "PROFILE_VERSION_CONFLICT", "Hồ sơ đã thay đổi; hãy tải lại.", session
+                )
 
             async def operation(service, current):
                 if request.action == "resolve":
@@ -342,7 +336,7 @@ class ApiRuntime:
                             409, "ISSUE_ALREADY_RESOLVED", "Issue đã được xử lý.", current
                         )
                     service.displayed_issues[issue.id] = request.issue_fingerprint
-                return service.apply_local_command(current, command)
+                return service.apply_local_command(current, command, profile_version=request.profile_version)
 
             result = self.execute(store, session, operation)
             if request.action == "skip":

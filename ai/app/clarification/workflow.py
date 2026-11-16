@@ -25,7 +25,7 @@ from .rendering import (
     render_suggestions,
 )
 from .rules import (
-    REQUIRED_FIELDS, apply_analysis, evaluate_readiness, issue_fingerprint,
+    REQUIRED_FIELDS, apply_analysis, confirm_profile, evaluate_readiness, issue_fingerprint,
     resolve_chat_issue,
 )
 from .search import keywords_current
@@ -146,21 +146,30 @@ class TurnEngine:
             explanation = []
             if answer:
                 action, version = answer
-                if (
-                    decision and decision.issue_id and version == decision.profile_version == profile.version
+                if action == "xác nhận" and version is None:
+                    if evaluate_readiness(profile).can_confirm:
+                        candidate = confirm_profile(profile, profile.version)
+                elif (
+                    decision and version == decision.profile_version == profile.version
                     and message.reply_to == decision.assistant_message_id
                 ):
-                    data = profile.profile_data
-                    issue = next((
-                        i for i in data.conflicts + data.scope_issues
-                        if i.id == decision.issue_id and i.status == "OPEN"
-                    ), None)
-                    if issue and decision.issue_fingerprint == issue_fingerprint(profile, issue.affected_fields):
-                        candidate = resolve_chat_issue(
-                            profile, issue, message, use_proposal=action == "chọn đề xuất"
-                        ) or profile
+                    if action == "xác nhận" and decision.issue_id is None:
+                        candidate = confirm_profile(profile, self.session.last_reviewed_version)
+                    elif action != "xác nhận" and decision.issue_id:
+                        data = profile.profile_data
+                        issue = next((
+                            i for i in data.conflicts + data.scope_issues
+                            if i.id == decision.issue_id and i.status == "OPEN"
+                        ), None)
+                        if issue and decision.issue_fingerprint == issue_fingerprint(profile, issue.affected_fields):
+                            candidate = resolve_chat_issue(
+                                profile, issue, message, use_proposal=action == "chọn đề xuất"
+                            ) or profile
                 if candidate is profile and profile.status != "CONFIRMED":
-                    explanation = ["Hãy trả lời theo câu hỏi dành cho hồ sơ hiện tại."]
+                    explanation = [
+                        "Hồ sơ còn nội dung cần làm rõ trước khi xác nhận."
+                        if version is None else "Hãy trả lời theo câu hỏi dành cho hồ sơ hiện tại."
+                    ]
             self.session = self.store.save_candidate(
                 self.session, candidate, Analysis(acts=["ASK_EXPLANATION"], explanations=explanation),
                 expected_revision=self.session.revision,
@@ -467,6 +476,8 @@ class TurnEngine:
         decision = None
         if ready and target is None:
             question = render_problem_profile(candidate)
+            if candidate.status != "CONFIRMED":
+                decision = "CONFIRM"
         elif target:
             # REVIEW uses the full main text, with the existing quick replies.
             reply_data.kind = "REVIEW"

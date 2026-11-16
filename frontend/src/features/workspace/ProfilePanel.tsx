@@ -1,7 +1,8 @@
 import { useState } from 'react'
 import clsx from 'clsx'
 import { ArrowRight, CheckCircle2, Loader2, Pencil } from 'lucide-react'
-import { confirmProfile, describeError, regenerateKeywordsRequest, resolveProfileIssue, reviewProfile, setProfileField } from '@/api/client'
+import { confirmProfile, describeError, regenerateKeywordsRequest, resolveProfileIssue, setProfileField } from '@/api/client'
+import { ApiError } from '@/api/http'
 import { describeBlocking } from '@/api/mappers'
 import { Badge } from '@/components/ui'
 import { FIELD_STATUS, PROVENANCE } from '@/lib/labels'
@@ -37,6 +38,7 @@ export function ProfilePanel({ onAsk, compact = false }: { onAsk?: (text: string
       return true
     } catch (e) {
       setError(describeError(e))
+      if (key === 'confirm' && e instanceof ApiError && e.status === 409) await refresh()
       return false
     } finally {
       setBusy(null)
@@ -51,7 +53,6 @@ export function ProfilePanel({ onAsk, compact = false }: { onAsk?: (text: string
     if (await run(f.key, () => setProfileField(projectId, f.key, value))) setEditing(null)
   }
 
-  const reviewed = !!meta && meta.lastReviewedVersion === meta.version
   const confirmed = meta?.status === 'CLARIFIED'
   const kw = clarification?.keywords
   const hasTerms = !!kw && (kw.core.length > 0 || kw.synonyms.length > 0 || kw.optional.length > 0)
@@ -123,17 +124,11 @@ export function ProfilePanel({ onAsk, compact = false }: { onAsk?: (text: string
           )}
           {!confirmed && (
             <div className="mt-3 flex flex-wrap items-center gap-2">
-              {!reviewed ? (
-                <button type="button" disabled={!meta.canReview || busy !== null} onClick={() => run('review', () => reviewProfile(projectId, meta.version))}
-                  className="btn-aurora inline-flex h-9 items-center gap-1.5 rounded-full px-4 text-sm font-semibold text-night disabled:opacity-40">
-                  {busy === 'review' && <Loader2 aria-hidden size={14} className="animate-spin" />}I have read this profile
-                </button>
-              ) : (
-                <button type="button" disabled={!meta.canConfirm || busy !== null} onClick={() => run('confirm', () => confirmProfile(projectId, meta.version))}
-                  className="btn-aurora inline-flex h-9 items-center gap-1.5 rounded-full px-4 text-sm font-semibold text-night disabled:opacity-40">
-                  {busy === 'confirm' && <Loader2 aria-hidden size={14} className="animate-spin" />}Confirm profile
-                </button>
-              )}
+              <button type="button" disabled={!meta.canConfirm || busy !== null || thinking || !!clarification?.pendingTurn}
+                onClick={() => run('confirm', () => confirmProfile(projectId, meta.version))}
+                className="btn-aurora inline-flex h-9 items-center gap-1.5 rounded-full px-4 text-sm font-semibold text-night disabled:opacity-40">
+                {busy === 'confirm' && <Loader2 aria-hidden size={14} className="animate-spin" />}Confirm profile
+              </button>
               <p className="text-xs text-ink-faint">Confirming records what you intend to study. It does not check the science.</p>
             </div>
           )}

@@ -29,6 +29,19 @@ def chat_budget_exhausted(session, text: str) -> bool:
     )
 
 
+def confirm_profile(profile: Profile, reviewed_version: int | None) -> Profile:
+    ready = evaluate_readiness(profile)
+    if not ready.can_confirm:
+        raise ValueError("Hồ sơ chưa đủ điều kiện xác nhận: " + "; ".join(ready.blocking_reasons))
+    if profile.status == "CONFIRMED":
+        return profile
+    if reviewed_version != profile.version:
+        raise ValueError("Cần xem lại đúng phiên bản hồ sơ hiện tại")
+    candidate = profile.model_copy(update={"status": "CONFIRMED"}, deep=True)
+    candidate.profile_data.readiness = evaluate_readiness(candidate)
+    return candidate
+
+
 def unresolved_required_fields(profile: Profile) -> tuple[str, ...]:
     return tuple(
         name

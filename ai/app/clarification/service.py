@@ -76,9 +76,9 @@ class ClarificationService:
             session=session, display_text="Đã hủy lượt pending; ngân sách đã dùng được giữ nguyên."
         )
 
-    def apply_local_command(self, session, command):
+    def apply_local_command(self, session, command, *, profile_version=None):
         from .local_commands import apply_command
 
         if self.settings.api_key and self.settings.api_key.get_secret_value() in command.raw_text:
             raise ValueError("Không ghi API key vào hồ sơ")
-        return apply_command(self, session, command)
+        return apply_command(self, session, command, profile_version=profile_version)

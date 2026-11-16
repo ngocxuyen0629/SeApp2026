@@ -200,6 +200,8 @@ Nếu `pendingTurn` khác null, giao diện cho người dùng retry/cancel. N�
 
 ## 8. POST SESSION/turns — gửi ý tưởng hoặc câu trả lời
 
+Khi đủ thông tin, `displayText` chứa Problem Profile và câu hỏi xác nhận. Gửi **Xác nhận** bằng lượt chat thông thường với `expectedRevision` của phiên đang hiển thị. Khi có xung đột, `displayText` hướng dẫn **Giữ phạm vi bản N** hoặc **Chọn đề xuất bản N** nếu có phương án thay thế. Xem `readiness.search_ready` để biết hồ sơ đã được xác nhận và đủ điều kiện tìm tài liệu.
+
 **Chức năng:** nhận một tin nhắn người dùng, phân tích dữ kiện, cập nhật hồ sơ, chọn câu hỏi và diễn đạt phản hồi. Lượt đầu gửi lại ý tưởng gốc; lượt sau gửi câu trả lời bằng ngôn ngữ tự nhiên.
 
 | Body | Kiểu | Mô tả |
@@ -309,7 +311,7 @@ Trả 200, cập nhật `lastReviewedVersion`. Review không đồng nghĩa vớ
 
 ### 9.4. confirm — xác nhận hồ sơ
 
-Gọi sau review, dùng **revision mới sau review** và profile version đang được review:
+Gửi revision hiện tại và profile version đang hiển thị khi người dùng bấm xác nhận.
 
 ```json
 {
@@ -322,7 +324,7 @@ Gọi sau review, dùng **revision mới sau review** và profile version đang 
 
 Điều kiện chốt: domain/topic/research_problem có giá trị CONFIRMED và đủ rõ, không để sau/không áp dụng; target hoặc context được xác nhận; không còn issue mở; nguồn hợp lệ. Không bắt mọi trường tùy chọn đều có giá trị.
 
-Chưa review đúng version trả 409 REVIEW_REQUIRED; chưa đủ điều kiện nghiệp vụ có thể trả 400 INVALID_ACTION. Thành công trả profile với `clarificationStatus=CLARIFIED`, `workflowStatus=CONFIRMED`, `readiness.search_ready=true`. Việc đổi trạng thái có thể tạo snapshot mới; lấy version/ID từ response, không dùng lại số version trong request làm bản cuối.
+Phiên bản cũ trả 409 PROFILE_VERSION_CONFLICT. Hồ sơ chưa đủ điều kiện trả 400 INVALID_ACTION. Thành công trả profile với `clarificationStatus=CLARIFIED`, `workflowStatus=CONFIRMED`, `readiness.search_ready=true`. Việc đổi trạng thái có thể tạo snapshot mới; lấy version/ID từ response, không dùng lại số version trong request làm bản cuối.
 
 CONFIRMED ghi nhận ý người dùng, không phải xác minh khoa học hoặc chứng minh research gap. Chỉ chuyển sang tìm tài liệu khi người dùng chọn chuyển bước và readiness phù hợp.
 
@@ -484,7 +486,7 @@ Java map profile sang entity ProblemProfile, giữ UUID/version module cấp và
 | 400 | SECRET_IN_INPUT, INVALID_ACTION | Sửa input; không đưa khóa vào dữ kiện; kiểm tra readiness/nguồn/điều kiện action |
 | 401 | UNAUTHORIZED | Gửi đúng X-Service-Key |
 | 404 | SESSION_NOT_FOUND | Kiểm tra sessionId, projectId và mapping đang lưu |
-| 409 | REVISION_CONFLICT, PROFILE_VERSION_CONFLICT, REVIEW_REQUIRED | GET lại; hiển thị/review version mới trước thao tác tiếp |
+| 409 | REVISION_CONFLICT, PROFILE_VERSION_CONFLICT | GET và hiển thị hồ sơ hiện tại trước thao tác tiếp |
 | 409 | SESSION_BUSY | Đợi request đang chạy hoàn tất rồi đọc lại |
 | 409 | SESSION_ID_REUSED, TURN_ID_REUSED, COMMAND_ID_REUSED | Dùng ID ổn định cho cùng thao tác, ID mới cho thao tác khác; không thay payload của ID cũ |
 | 409 | TURN_PENDING, NO_MATCHING_PENDING_TURN, NO_PENDING_TURN | Đồng bộ pending qua GET rồi chọn retry/cancel phù hợp |

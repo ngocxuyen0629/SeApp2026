@@ -222,6 +222,7 @@ export interface ProfileMeta {
 
 /** What the clarifying agent is waiting for, and the search terms the profile has produced so far. */
 export interface Clarification {
+  revision?: number
   /** The detail the open question is about, and why it is being asked (e.g. MISSING). */
   pending: { field: string; reason: string } | null
   pendingTurn: { clientTurnId: string; phase: string } | null

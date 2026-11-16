@@ -9,6 +9,7 @@ import time
 from contextlib import contextmanager
 from functools import wraps
 from pathlib import Path
+from typing import Literal
 from uuid import UUID, uuid4
 
 from filelock import FileLock
@@ -448,7 +449,7 @@ class SqliteSessionStore:
         expected_revision,
         outcome=None,
         reply_data: Reply | None = None,
-        decision: Issue | None = None,
+        decision: Issue | Literal["CONFIRM"] | None = None,
         preserve_decision: bool = False,
     ):
         turn_id = session.pending_turn.client_turn_id
@@ -493,12 +494,16 @@ class SqliteSessionStore:
                 reply=reply_data,
             )
             if decision:
+                issue = decision if isinstance(decision, Issue) else None
                 updated.pending_decision = PendingDecision(
                     profile_version=updated.current_profile.version,
                     assistant_message_id=message.id,
-                    issue_id=decision.id,
-                    issue_fingerprint=issue_fingerprint(updated.current_profile, decision.affected_fields),
+                    issue_id=issue.id if issue else None,
+                    issue_fingerprint=issue_fingerprint(updated.current_profile, issue.affected_fields)
+                    if issue else None,
                 )
+                if issue is None:
+                    updated.last_reviewed_version = updated.current_profile.version
             self._insert_message(message, turn_id)
             self._write(
                 "UPDATE turns SET status='COMPLETED',candidate=NULL,analysis=NULL,last_error=NULL,"

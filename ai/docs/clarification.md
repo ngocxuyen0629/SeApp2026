@@ -24,7 +24,9 @@ python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 
 `CLARIFICATION_DATA_DIR` mặc định là `data`, lưu hội thoại và trạng thái phục hồi. Storage hiện phù hợp một host với volume local bền vững.
 
-API yêu cầu `X-Service-Key`; backend Java cần kiểm tra quyền project trước khi gọi. Backend gọi cùng `AI_SERVICE_URL` (mặc định `http://localhost:8000`); client Java cho M2 chưa được nối vào repo.
+API yêu cầu `X-Service-Key`. Backend Java kiểm tra quyền project, gửi lượt chat đến AI qua `AI_SERVICE_URL` và đồng bộ trạng thái hồ sơ.
+
+Khi đủ dữ kiện, người dùng có thể trả lời **Xác nhận** trong chat hoặc bấm **Confirm profile** trong Understand. Ứng dụng gửi revision hoặc phiên bản hồ sơ đang hiển thị để phát hiện thay đổi từ tab khác. Khi có xung đột, chat nêu phạm vi đang lưu, phương án thay thế nếu có, và cách trả lời để chọn. Các quyết định được lưu cùng lượt chat. Xác nhận hồ sơ mở bước tìm tài liệu để người dùng chủ động bắt đầu.
 
 ## Docker
 

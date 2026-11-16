@@ -252,10 +252,10 @@ export async function selectDirection(projectId: string, directionId: string, se
 export const regenerateKeywordsRequest = 'Tạo lại từ khóa tìm kiếm'
 
 /** Sends one user message to the clarifying agent, opening the project's session first when it does not exist. */
-async function clarify(projectId: string, text: string): Promise<ClarificationView> {
+async function clarify(projectId: string, text: string, expectedRevision?: number): Promise<ClarificationView> {
   const base = `/projects/${projectId}/clarification`
   const clientTurnId = globalThis.crypto?.randomUUID?.()
-  const turn = () => apiRequest<ClarificationView>('POST', `${base}/turns`, { text, clientTurnId })
+  const turn = () => apiRequest<ClarificationView>('POST', `${base}/turns`, { text, clientTurnId, expectedRevision })
   const submit = async () => {
     try {
       return await turn()
@@ -488,6 +488,7 @@ async function executeAgent(bundle: ProjectBundle, text: string, requestedGapId?
     ({ message: { id: `a${Date.now()}`, role: 'agent', text: body, options }, tab, reload })
 
   const clarifying = bundle.project.stages.find((s) => s.id === 'clarify')?.status !== 'completed'
+  const confirmsProfile = (clarifying || !!bundle.profileMeta) && /^xác nhận\s*[.!]*$/.test(t.replace(/\s+/g, ' '))
   const intent = requestedGapId ? 'gaps' : intentOf(text)
   if (!clarifying && !requestedGapId) {
     const plain = t.normalize('NFD').replace(/\p{M}/gu, '')
@@ -506,9 +507,9 @@ async function executeAgent(bundle: ProjectBundle, text: string, requestedGapId?
     const r = await demo.askAgent(bundle, COMMANDS.has(t) || !clarifying ? intent : 'help', clarifying && !COMMANDS.has(t))
     return { message: r.message, tab: r.tab as ResultsTab | undefined, reload: r.reload, report: !!r.tab && ['matrix', 'gaps', 'directions'].includes(r.tab) }
   }
-  if ((clarifying || t === regenerateKeywordsRequest.toLowerCase()) && !COMMANDS.has(t) && !requestedGapId) {
+  if ((clarifying || confirmsProfile || t === regenerateKeywordsRequest.toLowerCase()) && !COMMANDS.has(t) && !requestedGapId) {
     try {
-      const view = await clarify(bundle.project.id, text)
+      const view = await clarify(bundle.project.id, text, confirmsProfile ? bundle.clarification?.revision : undefined)
       return { message: replyFromView(view, `a${Date.now()}`), reload: true }
     } catch (e) {
       return reply(describeError(e), undefined, undefined, true)
@@ -612,7 +613,7 @@ export async function reviewProfile(projectId: string, profileVersion: number): 
   if (demoEnabled()) return demo.reviewProfile(projectId)
   await apiRequest('POST', `/projects/${projectId}/clarification/actions`, { action: 'review', profileVersion })
 }
-/** Confirming needs the version that was just reviewed, and the revision after that review. */
+/** Confirms the profile version displayed in Understand. */
 export async function confirmProfile(projectId: string, profileVersion: number): Promise<void> {
   if (demoEnabled()) return demo.confirmProfile(projectId)
   await apiRequest('POST', `/projects/${projectId}/clarification/actions`, { action: 'confirm', profileVersion })

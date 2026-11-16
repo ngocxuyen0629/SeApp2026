@@ -12,10 +12,12 @@ def normalized_answer(text: str) -> str:
     return " ".join(text.casefold().split()).rstrip(".!?").strip()
 
 
-def decision_answer(text: str) -> tuple[str, int] | None:
+def decision_answer(text: str) -> tuple[str, int | None] | None:
     text = " ".join(text.casefold().split()).rstrip(".!").strip()
+    if text == "xác nhận":
+        return (text, None)
     match = re.fullmatch(
-        r"(giữ phạm vi|chọn đề xuất) bản ([1-9][0-9]{0,17})",
+        r"(xác nhận|giữ phạm vi|chọn đề xuất) bản ([1-9][0-9]{0,17})",
         text,
     )
     return (match[1], int(match[2])) if match else None

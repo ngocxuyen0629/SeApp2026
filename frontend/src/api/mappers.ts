@@ -291,6 +291,7 @@ export function toClarification(view: ClarificationView | null): Clarification |
     ? 'STALE' : data?.keyword_state
   const k = keywordState === 'STALE' || keywordState === 'MISSING' ? undefined : data?.search_keywords
   return {
+    revision: view.revision,
     pending: view.pendingQuestion ? { field: view.pendingQuestion.field, reason: view.pendingQuestion.reason } : null,
     pendingTurn: view.pendingTurn ?? null,
     searchQuery: view.initialSearchQuery ?? null,
