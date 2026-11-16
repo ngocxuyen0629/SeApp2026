@@ -119,7 +119,9 @@ export function ChatPanel({ onSend, onOpenTool, children }: { onSend: (text: str
         )}
         {reviewing && (
           <div className="text-sm text-ink-soft" role="status">
-            <p>Kiểm tra hồ sơ trong Understand, sửa thông tin chưa đúng rồi xác nhận. Bạn vẫn có thể bổ sung ý tưởng trong chat.</p>
+            <p>{bundle?.profileMeta?.canConfirm
+              ? 'Hồ sơ đã đủ thông tin. Mở Understand để xem lại Problem Profile và xác nhận phạm vi tìm tài liệu.'
+              : 'Kiểm tra hồ sơ trong Understand để biết còn điểm nào cần làm rõ. Bạn vẫn có thể bổ sung ý tưởng trong chat.'}</p>
             {onOpenTool && <button type="button" onClick={() => onOpenTool('profile')} className="mt-2 min-h-10 rounded-lg border border-line px-3 text-xs text-brand hover:bg-sunken">Mở Understand</button>}
           </div>
         )}

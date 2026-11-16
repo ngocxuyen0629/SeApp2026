@@ -12,7 +12,13 @@ from .llm import LlmOutputError, PermanentLlmError, call_with_retry, validate_co
 from .models import Analysis, Attempt, Composition, FieldValue, Patch, Reply, Session
 from .profile_guidance import EXPLORATION_FIELDS
 from .question_policy import choose_question, normalize_question_history
-from .rendering import local_reply, question_text, render_review, render_suggestions
+from .rendering import (
+    local_reply,
+    question_text,
+    render_problem_profile,
+    render_review,
+    render_suggestions,
+)
 from .rules import REQUIRED_FIELDS, apply_analysis, evaluate_readiness
 from .search import keywords_current
 
@@ -306,13 +312,13 @@ class TurnEngine:
         )
         explanation_only = analysis.acts == ["ASK_EXPLANATION"] and not regenerate
         target = self.session.pending_question if explanation_only else choose_question(self.session, candidate)
+        ready = evaluate_readiness(candidate).can_confirm
+        if explanation_only and ready:
+            target = None
         explanation = "\n".join(analysis.explanations)
         reply_data = local_reply(target, candidate)
         outcome = None
-        needs_keywords = (
-            not keywords_current(candidate)
-            and evaluate_readiness(candidate).can_confirm
-        )
+        needs_keywords = not keywords_current(candidate) and ready
         if not explanation_only and (
             (
                 target
@@ -385,6 +391,14 @@ class TurnEngine:
                     question = question_text(target, candidate)
         else:
             question = question_text(target, candidate) if target else render_review(candidate)
+        if ready and target is None:
+            question = render_problem_profile(candidate)
+        elif explanation_only and target and target.reason in {"CONFLICT", "SCOPE"}:
+            question = (
+                "Hồ sơ còn một quyết định cần lưu trước khi xác nhận. "
+                "Mở **Understand** để xem Problem Profile, sửa thông tin nếu cần rồi chọn **Resolve**."
+            )
+            reply_data = Reply(kind="NOTICE")
         reply = "\n".join(filter(None, [explanation, question]))
         reply_data.explanation = explanation
         if self.settings.offline:

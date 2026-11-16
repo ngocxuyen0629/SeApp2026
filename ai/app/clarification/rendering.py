@@ -182,6 +182,47 @@ def question_text(
     )
 
 
+def render_problem_profile(profile: Profile) -> str:
+    fields = profile.profile_data.fields
+    labels = {
+        "topic": "Chủ đề",
+        "domain": "Lĩnh vực",
+        "research_problem": "Vấn đề nghiên cứu",
+        "research_objective": "Mục tiêu",
+        "target": "Đối tượng",
+        "context": "Bối cảnh",
+        "phenomenon_or_intervention": "Hiện tượng hoặc can thiệp",
+        "expected_outcome": "Kết quả quan tâm",
+        "outcome_measure": "Thước đo",
+        "comparison": "Điều kiện so sánh",
+        "constraints": "Ràng buộc",
+    }
+    lines = [
+        "Hồ sơ đã được xác nhận." if profile.status == "CONFIRMED"
+        else "Đủ thông tin để xem lại và xác nhận phạm vi tìm tài liệu.",
+        "",
+        "**Problem Profile**",
+        "",
+    ]
+    for name, label in labels.items():
+        field = getattr(fields, name)
+        values = field if isinstance(field, list) else [field]
+        confirmed = [
+            value.value for value in values
+            if value.status == "CONFIRMED" and value.value
+            and not value.deferred and not value.not_applicable
+        ]
+        if confirmed:
+            lines.append(f"- **{label}** — {', '.join(confirmed)}")
+        elif any(value.deferred for value in values):
+            lines.append(f"- **{label}** — Để sau")
+    if not fields.outcome_measure.value and not fields.outcome_measure.deferred and not fields.outcome_measure.not_applicable:
+        lines.append("- **Thước đo** — Có thể chọn sau khi đọc tài liệu")
+    if profile.status != "CONFIRMED":
+        lines.extend(["", "Mở **Understand** để xem lại, chỉnh sửa nếu cần, rồi chọn **Confirm profile**."])
+    return "\n".join(lines)
+
+
 def render_review(profile: Profile) -> str:
     lines = [f"Hồ sơ {profile.id} — version {profile.version} — {profile.status}"]
     for name, value in profile.profile_data.fields.__dict__.items():
