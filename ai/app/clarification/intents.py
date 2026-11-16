@@ -4,6 +4,22 @@ import re
 
 REGENERATE_KEYWORDS = "tạo lại từ khóa tìm kiếm"
 
+AFFIRMATIONS = {"đúng", "đúng vậy", "đúng rồi", "đồng ý", "xác nhận", "yes", "ok"}
+EXPLAIN_DECISION = {"là sao", "ý là sao", "giải thích", "what do you mean"}
+
+
+def normalized_answer(text: str) -> str:
+    return " ".join(text.casefold().split()).rstrip(".!?").strip()
+
+
+def decision_answer(text: str) -> tuple[str, int] | None:
+    text = " ".join(text.casefold().split()).rstrip(".!").strip()
+    match = re.fullmatch(
+        r"(giữ phạm vi|chọn đề xuất) bản ([1-9][0-9]{0,17})",
+        text,
+    )
+    return (match[1], int(match[2])) if match else None
+
 
 def requested_suggestion_count(text: str, acts=()) -> int | None:
     text = " ".join(text.casefold().split())

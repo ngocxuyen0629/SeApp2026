@@ -4,11 +4,29 @@ import hashlib
 import json
 import re
 
+from .intents import AFFIRMATIONS, EXPLAIN_DECISION, REGENERATE_KEYWORDS, decision_answer, normalized_answer
 from .models import Analysis, FieldName, FieldValue, Issue, Message, Profile, Readiness
 from .profile_guidance import clarification_reason, open_questions
 
 REQUIRED_FIELDS = ("research_problem", "topic", "domain")
 REQUIRED_GROUPS = tuple((name,) for name in REQUIRED_FIELDS) + (("target", "context"),)
+
+
+def chat_budget_exhausted(session, text: str) -> bool:
+    return (
+        session.user_message_count >= 20
+        and text.strip().casefold() != REGENERATE_KEYWORDS
+        and not decision_answer(text)
+        and not (
+            session.pending_decision and normalized_answer(text) in AFFIRMATIONS | EXPLAIN_DECISION
+        )
+        and not unresolved_required_fields(session.current_profile)
+        and not (
+            session.pending_decision is None
+            and evaluate_readiness(session.current_profile).can_confirm
+            and normalized_answer(text) in AFFIRMATIONS
+        )
+    )
 
 
 def unresolved_required_fields(profile: Profile) -> tuple[str, ...]:
@@ -113,6 +131,7 @@ def _merge_issue(profile: Profile, incoming: Issue) -> None:
                 description=incoming.description,
                 fingerprint=fingerprint,
                 evidence_source_ids=incoming.evidence_source_ids,
+                proposed_value=incoming.proposed_value,
             )
         )
     elif existing.fingerprint != fingerprint or set(incoming.evidence_source_ids) - set(
@@ -125,12 +144,69 @@ def _merge_issue(profile: Profile, incoming: Issue) -> None:
                 "resolution_reason": None,
                 "resolution_source_ids": [],
                 "resolved_by": None,
+                "proposed_value": incoming.proposed_value,
                 "evidence_source_ids": list(
                     dict.fromkeys(existing.evidence_source_ids + incoming.evidence_source_ids)
                 ),
             }
         )
         collection[collection.index(existing)] = reopened
+
+
+def issue_values(profile: Profile, issue: Issue) -> list[FieldValue]:
+    values = [getattr(profile.profile_data.fields, name) for name in issue.affected_fields]
+    return [item for value in values for item in (value if isinstance(value, list) else [value])]
+
+
+def resolve_chat_issue(
+    profile: Profile, issue: Issue, message: Message, *, use_proposal: bool
+) -> Profile | None:
+    candidate = profile.model_copy(deep=True)
+    if use_proposal:
+        if issue.proposed_value is None or len(issue.affected_fields) != 1:
+            return None
+        field = issue.affected_fields[0]
+        setattr(candidate.profile_data.fields, field, issue.proposed_value)
+        invalidate_issues(candidate, {field})
+        if candidate.profile_data.keyword_state == "CURRENT":
+            candidate.profile_data.keyword_state = "STALE"
+    values = issue_values(candidate, issue)
+    if not values or any(
+        v.status != "CONFIRMED" or not v.value or v.deferred or v.not_applicable for v in values
+    ):
+        return None
+    collection = (
+        candidate.profile_data.conflicts
+        if issue.kind == "CONFLICT" else candidate.profile_data.scope_issues
+    )
+    index = next(i for i, current in enumerate(collection) if current.id == issue.id)
+    collection[index] = collection[index].model_copy(update={
+        "status": "RESOLVED",
+        "resolution_reason": message.text,
+        "resolution_source_ids": [message.id],
+        "resolved_by": "USER",
+        "fingerprint": issue_fingerprint(candidate, issue.affected_fields),
+    })
+    candidate.profile_data.unresolved_questions = open_questions(candidate)
+    candidate.profile_data.readiness = evaluate_readiness(candidate)
+    candidate.status = (
+        "READY_FOR_REVIEW" if candidate.profile_data.readiness.can_review else "IN_PROGRESS"
+    )
+    return candidate
+
+
+def invalidate_issues(profile: Profile, changed_fields: set) -> None:
+    for collection in (profile.profile_data.conflicts, profile.profile_data.scope_issues):
+        for index, issue in enumerate(collection):
+            if changed_fields.intersection(issue.affected_fields):
+                collection[index] = issue.model_copy(update={
+                    "status": "OPEN",
+                    "fingerprint": issue_fingerprint(profile, issue.affected_fields),
+                    "resolution_reason": None,
+                    "resolution_source_ids": [],
+                    "resolved_by": None,
+                    "proposed_value": None,
+                })
 
 
 def _restore_explicit_topic(profile: Profile, sources: dict) -> bool:
@@ -177,6 +253,10 @@ def apply_analysis(current: Profile, result: Analysis, messages: list[Message]) 
     candidate = current.model_copy(deep=True)
     sources = {message.id: message for message in messages}
     changed_fields = set()
+    proposals = {}
+    disputed_fields = {
+        name for issue in result.conflicts + result.scope_issues for name in issue.affected_fields
+    }
     for patch in result.patches:
         previous = getattr(candidate.profile_data.fields, patch.field)
         if previous == patch.value:
@@ -193,20 +273,34 @@ def apply_analysis(current: Profile, result: Analysis, messages: list[Message]) 
         confirmed = any(value.status == "CONFIRMED" for value in old_values)
         explicit = patch.operation == "REPLACE" and "CORRECT" in result.acts
         accepted = patch.operation == "ACCEPT" and "ANSWER" in result.acts
-        if confirmed and not explicit and not accepted:
-            _merge_issue(
-                candidate,
-                Issue(
-                    kind="CONFLICT",
-                    affected_fields=[patch.field],
-                    description="Cần làm rõ thay thế hay bổ sung giá trị đã xác nhận.",
-                    evidence_source_ids=[s for v in values for s in v.source_message_ids],
-                ),
-            )
+        augmented = (
+            patch.operation == "AUGMENT"
+            and patch.field not in disputed_fields
+            and isinstance(previous, FieldValue) and isinstance(patch.value, FieldValue)
+            and bool(previous.value) and patch.value.status == "CONFIRMED"
+            and (patch.value.value or "").startswith(previous.value)
+            and {"ANSWER", "CORRECT"}.intersection(result.acts)
+        )
+        if patch.operation == "AUGMENT" and not augmented:
+            continue
+        if (
+            [normalize_value(v) for v in old_values] == [normalize_value(v) for v in values]
+            and all(v.status == "CONFIRMED" for v in old_values)
+        ):
+            continue
+        if confirmed and not (explicit or accepted or augmented):
+            # A guarded overwrite is not evidence of a contradiction.
+            if values and all(v.status == "CONFIRMED" and v.value for v in values):
+                proposals[patch.field] = patch.value
             continue
         if confirmed and any(value.status != "CONFIRMED" for value in values):
             continue
-        if accepted:
+        if augmented:
+            replacement = patch.value.model_copy(update={
+                "source_message_ids": previous.source_message_ids + patch.value.source_message_ids,
+                "source_quotes": previous.source_quotes + patch.value.source_quotes,
+            })
+        elif accepted:
             if isinstance(previous, list) or isinstance(patch.value, list):
                 raise ValueError("Accept constraint proposals individually through explicit edits")
             if previous.value != patch.value.value:
@@ -248,27 +342,19 @@ def apply_analysis(current: Profile, result: Analysis, messages: list[Message]) 
     ):
         changed_fields.add("topic")
 
-    for collection in (candidate.profile_data.conflicts, candidate.profile_data.scope_issues):
-        for index, issue in enumerate(collection):
-            if changed_fields.intersection(issue.affected_fields):
-                collection[index] = issue.model_copy(
-                    update={
-                        "status": "OPEN",
-                        "fingerprint": issue_fingerprint(candidate, issue.affected_fields),
-                        "resolution_reason": None,
-                        "resolution_source_ids": [],
-                        "resolved_by": None,
-                    }
-                )
+    invalidate_issues(candidate, changed_fields)
     for issue in result.conflicts + result.scope_issues:
         if issue.kind == "CONFLICT" and issue not in result.conflicts:
             raise ValueError("Issue kind and collection disagree")
         if issue.kind == "SCOPE" and issue not in result.scope_issues:
             raise ValueError("Issue kind and collection disagree")
+        if not issue.evidence_source_ids:
+            continue
         for source_id in issue.evidence_source_ids:
             if source_id not in sources or sources[source_id].role != "USER":
                 raise ValueError("Issue evidence must refer to user messages")
-        _merge_issue(candidate, issue)
+        proposed = proposals.get(issue.affected_fields[0]) if len(issue.affected_fields) == 1 else None
+        _merge_issue(candidate, issue.model_copy(update={"proposed_value": proposed}))
 
     if candidate.profile_data == current.profile_data:
         return current
@@ -295,4 +381,14 @@ def source_ids(profile):
             ids.update(field.source_message_ids)
     for issue in profile.profile_data.conflicts + profile.profile_data.scope_issues:
         ids.update(issue.evidence_source_ids + issue.resolution_source_ids)
+        proposal = issue.proposed_value
+        for field in proposal if isinstance(proposal, list) else ([proposal] if proposal else []):
+            ids.update(field.source_message_ids)
     return ids
+
+
+def normalize_value(field: FieldValue) -> tuple:
+    return (
+        " ".join((field.value or "").casefold().split()).rstrip("."),
+        field.deferred, field.not_applicable, field.clarification_needed,
+    )

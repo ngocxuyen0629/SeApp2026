@@ -16,7 +16,9 @@ from filelock import FileLock
 from .models import (
     Analysis,
     Attempt,
+    Issue,
     Message,
+    PendingDecision,
     PendingTurn,
     Profile,
     Reply,
@@ -24,8 +26,9 @@ from .models import (
     TurnResult,
     now,
 )
-from .intents import REGENERATE_KEYWORDS
-from .rules import _validate_source, canonical_payload, source_ids, unresolved_required_fields
+from .intents import REGENERATE_KEYWORDS, decision_answer
+from .rendering import decision_question
+from .rules import _validate_source, canonical_payload, chat_budget_exhausted, issue_fingerprint, source_ids
 
 SCHEMA = """
 CREATE TABLE sessions(id TEXT PRIMARY KEY, revision INTEGER NOT NULL, metadata TEXT NOT NULL,
@@ -302,13 +305,15 @@ class SqliteSessionStore:
             if existing["status"] == "CANCELLED":
                 raise ValueError("Cancelled turn cannot be retried")
             return self._view()
-        if session.pending_turn or (
-            session.user_message_count >= 20
-            and text.strip().casefold() != REGENERATE_KEYWORDS
-            and not unresolved_required_fields(session.current_profile)
-        ):
+        if session.pending_turn or chat_budget_exhausted(session, text):
             raise ValueError("Pending turn or message budget exhausted")
-        message = Message(sequence=self.next_sequence(), role="USER", text=text)
+        decision = session.pending_decision
+        answer = decision_answer(text)
+        reply_to = (
+            decision.assistant_message_id
+            if decision and answer and answer[1] == decision.profile_version else None
+        )
+        message = Message(sequence=self.next_sequence(), role="USER", text=text, reply_to=reply_to)
         updated = session.model_copy(deep=True)
         updated.pending_turn = PendingTurn(
             client_turn_id=turn_id,
@@ -393,6 +398,9 @@ class SqliteSessionStore:
             for field in value if isinstance(value, list) else [value]:
                 _validate_source(field, sources)
         for issue in profile.profile_data.conflicts + profile.profile_data.scope_issues:
+            proposal = issue.proposed_value
+            for value in proposal if isinstance(proposal, list) else ([proposal] if proposal else []):
+                _validate_source(value, sources)
             for source_id in issue.evidence_source_ids + issue.resolution_source_ids:
                 if source_id not in sources or sources[source_id].role != "USER":
                     raise ValueError("Invalid issue provenance")
@@ -440,6 +448,8 @@ class SqliteSessionStore:
         expected_revision,
         outcome=None,
         reply_data: Reply | None = None,
+        decision: Issue | None = None,
+        preserve_decision: bool = False,
     ):
         turn_id = session.pending_turn.client_turn_id
         existing = self.completed_result(session, turn_id)
@@ -469,6 +479,12 @@ class SqliteSessionStore:
             updated.pending_question = next_question
             if updated.current_profile.id != session.current_profile.id:
                 updated.last_reviewed_version = None
+            if not preserve_decision or updated.current_profile.id != session.current_profile.id:
+                updated.pending_decision = None
+            if decision:
+                reply += "\n\n" + decision_question(updated.current_profile.version, decision)
+                if len(reply.encode()) > 32768:
+                    raise ValueError("Reply exceeds 32 KiB")
             message = Message(
                 sequence=self.next_sequence(),
                 role="ASSISTANT",
@@ -476,6 +492,13 @@ class SqliteSessionStore:
                 related_profile_id=updated.current_profile.id,
                 reply=reply_data,
             )
+            if decision:
+                updated.pending_decision = PendingDecision(
+                    profile_version=updated.current_profile.version,
+                    assistant_message_id=message.id,
+                    issue_id=decision.id,
+                    issue_fingerprint=issue_fingerprint(updated.current_profile, decision.affected_fields),
+                )
             self._insert_message(message, turn_id)
             self._write(
                 "UPDATE turns SET status='COMPLETED',candidate=NULL,analysis=NULL,last_error=NULL,"
@@ -580,6 +603,7 @@ class SqliteSessionStore:
             updated.current_profile = self._snapshot(session, candidate)
             if updated.current_profile.id != session.current_profile.id:
                 updated.last_reviewed_version = None
+                updated.pending_decision = None
             if reviewed:
                 updated.last_reviewed_version = updated.current_profile.version
             if command.name in {"skip", "resolve"}:

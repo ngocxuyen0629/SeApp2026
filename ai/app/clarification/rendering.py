@@ -1,8 +1,8 @@
 import json
 
-from .models import Profile, QuestionTarget, Reply
+from .models import FieldValue, Issue, Profile, QuestionTarget, Reply
 from .profile_guidance import QUESTIONS, clarification_reason, open_questions
-from .rules import REQUIRED_FIELDS, evaluate_readiness, unresolved_required_fields
+from .rules import REQUIRED_FIELDS, evaluate_readiness, issue_values, unresolved_required_fields
 
 GUIDANCE = {
     "research_problem": (
@@ -198,8 +198,11 @@ def render_problem_profile(profile: Profile) -> str:
         "constraints": "Ràng buộc",
     }
     lines = [
-        "Hồ sơ đã được xác nhận." if profile.status == "CONFIRMED"
-        else "Đủ thông tin để xem lại và xác nhận phạm vi tìm tài liệu.",
+        "Đã lưu Problem Profile. Bạn có thể chuyển sang bước tìm tài liệu."
+        if profile.status == "CONFIRMED"
+        else "Đủ thông tin để xem lại và xác nhận phạm vi tìm tài liệu."
+        if evaluate_readiness(profile).can_confirm
+        else "Đây là bản nháp theo thông tin hiện có.",
         "",
         "**Problem Profile**",
         "",
@@ -216,11 +219,53 @@ def render_problem_profile(profile: Profile) -> str:
             lines.append(f"- **{label}** — {', '.join(confirmed)}")
         elif any(value.deferred for value in values):
             lines.append(f"- **{label}** — Để sau")
+        else:
+            pending = [value.value for value in values if value.value and not value.not_applicable]
+            if pending:
+                lines.append(f"- **{label}** — {', '.join(pending)} (chưa xác nhận)")
     if not fields.outcome_measure.value and not fields.outcome_measure.deferred and not fields.outcome_measure.not_applicable:
         lines.append("- **Thước đo** — Có thể chọn sau khi đọc tài liệu")
-    if profile.status != "CONFIRMED":
-        lines.extend(["", "Mở **Understand** để xem lại, chỉnh sửa nếu cần, rồi chọn **Confirm profile**."])
     return "\n".join(lines)
+
+
+def render_issue(profile: Profile, issue: Issue) -> str:
+    existing = [v.value for v in issue_values(profile, issue) if v.value]
+    proposal = issue.proposed_value
+    proposed = (
+        [v.value for v in proposal if v.value] if isinstance(proposal, list)
+        else [proposal.value] if isinstance(proposal, FieldValue) and proposal.value else []
+    )
+    lines = [render_problem_profile(profile), "", "**Phạm vi cần làm rõ**", ""]
+    if existing:
+        lines.append(f"- Đang lưu: {'; '.join(existing)}")
+    if proposed:
+        lines.append(f"- Đề xuất thay đổi: {'; '.join(proposed)}")
+    if issue.description and issue.description != "Cần làm rõ thay thế hay bổ sung giá trị đã xác nhận.":
+        lines.append(f"- Điểm cần làm rõ: {issue.description}")
+    return "\n".join(lines)
+
+
+def decision_question(version: int, decision: Issue) -> str:
+    alternative = (
+        f", **Chọn đề xuất bản {version}** để đổi sang nội dung trên"
+        if decision.proposed_value is not None else ""
+    )
+    return (
+        f"Bạn muốn giữ hay điều chỉnh phạm vi? Hãy trả lời **Giữ phạm vi bản {version}**"
+        f"{alternative}, hoặc nêu phạm vi bạn muốn sửa."
+    )
+
+
+def limit_main_reply(text: str, *, limit: int = 31000) -> tuple[str, bool]:
+    encoded = text.encode("utf-8")
+    if len(encoded) <= limit:
+        return text, False
+    preview = encoded[:limit].decode("utf-8", errors="ignore").rsplit("\n", 1)[0]
+    return (
+        preview + "\n\nHồ sơ dài hơn phần hiển thị trong chat. "
+        "Mở Problem Profile để xem đầy đủ trước khi xác nhận.",
+        True,
+    )
 
 
 def render_review(profile: Profile) -> str:
@@ -275,6 +320,9 @@ def render_review(profile: Profile) -> str:
 
 def render_export(profile: Profile) -> str:
     payload = profile.model_dump(mode="json")
+    for collection in ("conflicts", "scope_issues"):
+        for issue in payload["profile_data"][collection]:
+            issue.pop("proposed_value", None)
     payload["profile_data"]["search_keywords"] = (
         profile.profile_data.search_keywords.limited().model_dump()
     )

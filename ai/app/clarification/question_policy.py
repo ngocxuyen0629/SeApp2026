@@ -59,9 +59,12 @@ def choose_question(session: Session, candidate: Profile) -> QuestionTarget | No
                 + str(issue.id)
                 + ",".join(sorted(str(source) for source in issue.evidence_source_ids))
             )
-            targets.append(
-                (issue.affected_fields[0], issue.kind, hashlib.sha256(context.encode()).hexdigest())
-            )
+            field, reason = issue.affected_fields[0], issue.kind
+            fingerprint = hashlib.sha256(context.encode()).hexdigest()
+            pending = session.pending_question
+            if pending and (pending.field, pending.reason, pending.context_revision) == (field, reason, fingerprint):
+                return pending
+            return QuestionTarget(field=field, reason=reason, context_revision=fingerprint)
     fields = candidate.profile_data.fields
     intervention = fields.phenomenon_or_intervention
     for name in required:

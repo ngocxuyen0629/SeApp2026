@@ -110,6 +110,7 @@ class Issue(Model):
     resolution_reason: Text | None = None
     resolution_source_ids: list[UUID] = Field(default_factory=list, max_length=100)
     resolved_by: Literal["USER"] | None = None
+    proposed_value: FieldValue | list[FieldValue] | None = None
 
     @model_validator(mode="after")
     def resolution(self):
@@ -204,7 +205,7 @@ class Message(Model):
 class Patch(Model):
     field: FieldName
     value: FieldValue | list[FieldValue]
-    operation: Literal["PROPOSE", "REPLACE", "ACCEPT"] = "PROPOSE"
+    operation: Literal["PROPOSE", "REPLACE", "ACCEPT", "AUGMENT"] = "PROPOSE"
 
     @model_validator(mode="after")
     def shape(self):
@@ -261,6 +262,13 @@ class PendingTurn(Model):
     last_error: str | None = Field(default=None, max_length=8000)
 
 
+class PendingDecision(Model):
+    profile_version: Version
+    assistant_message_id: UUID
+    issue_id: UUID | None = None
+    issue_fingerprint: str | None = None
+
+
 class Session(Model):
     id: UUID = Field(default_factory=uuid4)
     current_profile: Profile = Field(default_factory=Profile)
@@ -278,6 +286,7 @@ class Session(Model):
         "WAITING_USER"
     )
     last_reviewed_version: Version | None = None
+    pending_decision: PendingDecision | None = None
 
     @model_validator(mode="after")
     def project_matches(self):

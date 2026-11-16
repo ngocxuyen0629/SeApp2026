@@ -7,19 +7,27 @@ from langgraph.graph import END, START, StateGraph
 from pydantic import ValidationError
 
 from .context import build_context
-from .intents import REGENERATE_KEYWORDS, requested_suggestion_count, wants_question_help
+from .intents import (
+    AFFIRMATIONS, EXPLAIN_DECISION, REGENERATE_KEYWORDS, decision_answer, normalized_answer,
+    requested_suggestion_count, wants_question_help,
+)
 from .llm import LlmOutputError, PermanentLlmError, call_with_retry, validate_composition
 from .models import Analysis, Attempt, Composition, FieldValue, Patch, Reply, Session
 from .profile_guidance import EXPLORATION_FIELDS
 from .question_policy import choose_question, normalize_question_history
 from .rendering import (
     local_reply,
+    limit_main_reply,
     question_text,
+    render_issue,
     render_problem_profile,
     render_review,
     render_suggestions,
 )
-from .rules import REQUIRED_FIELDS, apply_analysis, evaluate_readiness
+from .rules import (
+    REQUIRED_FIELDS, apply_analysis, evaluate_readiness, issue_fingerprint,
+    resolve_chat_issue,
+)
 from .search import keywords_current
 
 class GraphState(TypedDict, total=False):
@@ -126,6 +134,38 @@ class TurnEngine:
             return {"session": self.session}
         question = self.session.pending_question
         message = self.session.recent_messages[-1]
+        profile = self.session.current_profile
+        decision = self.session.pending_decision
+        answer = decision_answer(message.text)
+        normalized = normalized_answer(message.text)
+        if (
+            answer or (decision and normalized in AFFIRMATIONS | EXPLAIN_DECISION)
+            or (not question and normalized in AFFIRMATIONS)
+        ):
+            candidate = profile
+            explanation = []
+            if answer:
+                action, version = answer
+                if (
+                    decision and decision.issue_id and version == decision.profile_version == profile.version
+                    and message.reply_to == decision.assistant_message_id
+                ):
+                    data = profile.profile_data
+                    issue = next((
+                        i for i in data.conflicts + data.scope_issues
+                        if i.id == decision.issue_id and i.status == "OPEN"
+                    ), None)
+                    if issue and decision.issue_fingerprint == issue_fingerprint(profile, issue.affected_fields):
+                        candidate = resolve_chat_issue(
+                            profile, issue, message, use_proposal=action == "chọn đề xuất"
+                        ) or profile
+                if candidate is profile and profile.status != "CONFIRMED":
+                    explanation = ["Hãy trả lời theo câu hỏi dành cho hồ sơ hiện tại."]
+            self.session = self.store.save_candidate(
+                self.session, candidate, Analysis(acts=["ASK_EXPLANATION"], explanations=explanation),
+                expected_revision=self.session.revision,
+            )
+            return {"session": self.session}
         analysis = None
         regenerate = message.text.strip().casefold() == REGENERATE_KEYWORDS
         if regenerate:
@@ -133,14 +173,7 @@ class TurnEngine:
         elif question and wants_question_help(message.text):
             analysis = Analysis(acts=["ASK_SUGGESTIONS"])
         # An exact affirmation of the pending proposal does not need model interpretation.
-        if question and message.text.strip().casefold().rstrip(".!") in {
-            "đúng",
-            "đúng vậy",
-            "đồng ý",
-            "xác nhận",
-            "yes",
-            "ok",
-        }:
+        if question and normalized in AFFIRMATIONS and not message.text.rstrip().endswith("?"):
             previous = getattr(self.session.current_profile.profile_data.fields, question.field)
             if (
                 question.reason == "UNCERTAIN"
@@ -206,6 +239,30 @@ class TurnEngine:
                 candidate = apply_analysis(
                     self.session.current_profile, analysis, list(context.source_index.values())
                 )
+                if decision and decision.issue_id and decision.profile_version == profile.version:
+                    changed = {
+                        patch.field for patch in analysis.patches
+                        if patch.operation == "REPLACE" and "CORRECT" in analysis.acts
+                        and isinstance(patch.value, FieldValue)
+                        and message.id in patch.value.source_message_ids
+                        and getattr(candidate.profile_data.fields, patch.field).value
+                        != getattr(profile.profile_data.fields, patch.field).value
+                    }
+                    if changed:
+                        data = candidate.profile_data
+                        for issue in data.conflicts + data.scope_issues:
+                            if (
+                                issue.id == decision.issue_id and issue.status == "OPEN"
+                                and set(issue.affected_fields) <= changed
+                                and not any(
+                                    set(new.affected_fields).intersection(issue.affected_fields)
+                                    for new in analysis.conflicts + analysis.scope_issues
+                                )
+                            ):
+                                candidate = resolve_chat_issue(
+                                    candidate, issue, message, use_proposal=False
+                                ) or candidate
+                                break
             except ValueError as error:
                 if "exceeds" in str(error):
                     raise PermanentLlmError("Candidate exceeds profile size limit") from None
@@ -283,6 +340,7 @@ class TurnEngine:
                         "target": focus,
                         "outcome": None,
                         "reply_data": local_reply(focus, candidate),
+                        "preserve_decision": True,
                     },
                 }
             reply = f"{suggestion_count} hướng gợi ý từ hồ sơ hiện có (chưa xác nhận):\n"
@@ -304,6 +362,7 @@ class TurnEngine:
                         options=composition.options,
                         explanation=composition.explanation,
                     ),
+                    "preserve_decision": True,
                 },
             }
         regenerate = (
@@ -311,7 +370,22 @@ class TurnEngine:
             and evaluate_readiness(candidate).can_confirm
         )
         explanation_only = analysis.acts == ["ASK_EXPLANATION"] and not regenerate
-        target = self.session.pending_question if explanation_only else choose_question(self.session, candidate)
+        target = choose_question(self.session, candidate)
+        data = candidate.profile_data
+        issue = next((i for i in data.conflicts + data.scope_issues if i.status == "OPEN"), None)
+        if issue:
+            issue_text, shortened = limit_main_reply(render_issue(candidate, issue))
+            return {
+                "session": self.session,
+                "prepared": {
+                    "candidate": candidate,
+                    "reply": issue_text,
+                    "target": target,
+                    "outcome": None,
+                    "reply_data": Reply(kind="REVIEW", explanation="\n".join(analysis.explanations)),
+                    "decision": None if shortened else issue,
+                },
+            }
         ready = evaluate_readiness(candidate).can_confirm
         if explanation_only and ready:
             target = None
@@ -324,7 +398,6 @@ class TurnEngine:
                 target
                 and (
                     self.settings.compose_questions
-                    or target.reason in {"CONFLICT", "SCOPE"}
                     or target.field in (*REQUIRED_FIELDS, *EXPLORATION_FIELDS)
                 )
             )
@@ -391,15 +464,15 @@ class TurnEngine:
                     question = question_text(target, candidate)
         else:
             question = question_text(target, candidate) if target else render_review(candidate)
+        decision = None
         if ready and target is None:
             question = render_problem_profile(candidate)
-        elif explanation_only and target and target.reason in {"CONFLICT", "SCOPE"}:
-            question = (
-                "Hồ sơ còn một quyết định cần lưu trước khi xác nhận. "
-                "Mở **Understand** để xem Problem Profile, sửa thông tin nếu cần rồi chọn **Resolve**."
-            )
-            reply_data = Reply(kind="NOTICE")
-        reply = "\n".join(filter(None, [explanation, question]))
+        elif target:
+            # REVIEW uses the full main text, with the existing quick replies.
+            reply_data.kind = "REVIEW"
+        reply, shortened = limit_main_reply(question)
+        if shortened:
+            decision = None
         reply_data.explanation = explanation
         if self.settings.offline:
             reply = "FAKE/OFFLINE\n" + reply
@@ -411,6 +484,7 @@ class TurnEngine:
                 "target": target,
                 "outcome": outcome,
                 "reply_data": reply_data,
+                "decision": decision,
             },
         }
 
@@ -425,6 +499,8 @@ class TurnEngine:
             outcome=prepared["outcome"],
             expected_revision=self.session.revision,
             reply_data=prepared.get("reply_data"),
+            decision=prepared.get("decision"),
+            preserve_decision=prepared.get("preserve_decision", False),
         )
         self.session = result.session
         return {"session": result.session, "result": result}

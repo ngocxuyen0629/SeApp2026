@@ -1,9 +1,9 @@
 import time
 
 from .context import build_context
-from .intents import REGENERATE_KEYWORDS
+from .intents import decision_answer
 from .models import Message, TurnResult
-from .rules import unresolved_required_fields
+from .rules import chat_budget_exhausted
 
 
 class ClarificationService:
@@ -27,22 +27,19 @@ class ClarificationService:
             raise ValueError("Có lượt đang chờ: dùng /retry, /cancel hoặc /exit")
         if not text.strip() or len(text) > 8000:
             raise ValueError("Input phải có 1–8000 ký tự")
-        if (
-            session.user_message_count >= 20
-            and text.strip().casefold() != REGENERATE_KEYWORDS
-            and not unresolved_required_fields(session.current_profile)
-        ):
+        if chat_budget_exhausted(session, text):
             raise ValueError("Đã hết 20 lượt; dùng /set, /resolve, /review, /confirm")
         if not self.settings.offline:
             self.settings.require_api_key()
-        probe = session.model_copy(deep=True)
-        probe.recent_messages = (
-            probe.recent_messages
-            + [Message(sequence=self.store.next_sequence(), role="USER", text=text)]
-        )[-6:]
-        started = time.perf_counter()
-        build_context(probe, phase="analyze")
-        self.graph.turn_engine.timings["context_s"] += time.perf_counter() - started
+        if not decision_answer(text):
+            probe = session.model_copy(deep=True)
+            probe.recent_messages = (
+                probe.recent_messages
+                + [Message(sequence=self.store.next_sequence(), role="USER", text=text)]
+            )[-6:]
+            started = time.perf_counter()
+            build_context(probe, phase="analyze")
+            self.graph.turn_engine.timings["context_s"] += time.perf_counter() - started
         session = self.store.accept_turn(
             session, client_turn_id, text, expected_revision=session.revision
         )

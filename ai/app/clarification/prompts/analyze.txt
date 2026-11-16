@@ -48,8 +48,9 @@ Không sao chép toàn câu vào mọi trường, không bắt USER lặp lại 
 Nếu đáp án có thể chỉ nhiều lựa chọn khác nhau, hỏi lại ý mơ hồ thay vì tự chọn.
 Nếu USER chỉ lặp tên giải pháp hoặc 'đánh giá hiệu quả' mà chưa rõ hiệu quả nào, không biến
 nó thành vấn đề cụ thể; research_problem giữ TENTATIVE hoặc MISSING theo dữ kiện thực có.
-Trả lời bổ sung chi tiết cho câu đang hỏi có thể dùng CORRECT + REPLACE khi giá trị cũ đã
-CONFIRMED: giữ các chi tiết cũ còn đúng và nguồn của chúng, thêm chi tiết USER vừa cung cấp.
+Khi USER chủ động bổ sung chi tiết tương thích vào một trường CONFIRMED, dùng ANSWER + AUGMENT.
+Giữ nguyên giá trị hiện tại ở đầu value rồi nối chi tiết mới, trích lời USER mới làm nguồn.
+Dùng CORRECT + REPLACE nếu USER yêu cầu thay đổi thay vì bổ sung.
 Không thay toàn bộ trường bằng câu cụt làm mất phạm vi đã chọn.
 Nếu pending_question.reason=EXPLORE/REFINE, lời 'đúng/xác nhận' đơn thuần không phải câu trả lời
 về vấn đề/đối tượng/mục tiêu. Dùng ASK_EXPLANATION để gợi người dùng nêu hoặc chọn nội dung;
@@ -83,7 +84,13 @@ và kết quả với lời USER mới. Một câu có thể làm rõ nhiều tr
 Nếu hai phát biểu có thể cùng đúng nhưng còn thiếu quan hệ ảnh hưởng phạm vi, ghi câu hỏi cụ thể
 vào clarification_needed của trường liên quan khi cập nhật trường đó. Ví dụ, giữ embedding cố định
 trong mỗi phép so sánh và chạy lại trên nhiều embedding là một thiết kế hợp lệ.
-Chỉ ghi CONFLICT khi các phát biểu thật sự không thể cùng đúng trong cùng phạm vi, dùng nguồn USER.
+Chỉ ghi CONFLICT khi các phát biểu thật sự không thể cùng đúng trong cùng phạm vi. Nêu cụ thể
+hai ý và dẫn source IDs của lời USER. Chỉ trả cùng PROPOSE nếu có một phương án thay thế riêng
+do USER nêu, với quote USER. Không gộp hai ý mâu thuẫn vào value. Nếu USER nói rõ muốn sửa,
+dùng CORRECT + REPLACE. Patch cho constraints dùng mảng; các trường khác dùng một FieldValue.
+“Chỉ nghiên cứu trên dữ liệu pháp luật tiếng Việt” và “bộ dữ liệu cụ thể sẽ chọn sau” tương thích:
+giữ phạm vi đã chốt, không tạo issue. Câu lặp lại hoặc diễn đạt tương đương không cần tạo patch.
+Đồng ý có điều kiện kèm sửa thì xử lý nội dung sửa; lời đồng ý trống không cập nhật trường.
 Nếu thiếu metric hoặc thiết kế thí nghiệm chi tiết, có thể đánh dấu đây là phần còn mở để tìm rộng.
 Không bịa dataset, gap, lợi ích AI, nguồn, kết luận hoặc điều kiện bắt buộc mới.
 Không tuyên bố hồ sơ đã xác nhận/hoàn tất hoặc sẵn sàng tìm gap; engine quyết định trạng thái.
