@@ -4,16 +4,17 @@ import time
 from typing import TypedDict
 
 from langgraph.graph import END, START, StateGraph
+from pydantic import ValidationError
 
 from .context import build_context
-from .intents import requested_suggestion_count
-from .llm import PermanentLlmError, call_with_retry, validate_composition
+from .intents import REGENERATE_KEYWORDS, requested_suggestion_count, wants_question_help
+from .llm import LlmOutputError, PermanentLlmError, call_with_retry, validate_composition
 from .models import Analysis, Attempt, Composition, FieldValue, Patch, Reply, Session
 from .profile_guidance import EXPLORATION_FIELDS
 from .question_policy import choose_question, normalize_question_history
 from .rendering import local_reply, question_text, render_review, render_suggestions
 from .rules import REQUIRED_FIELDS, apply_analysis, evaluate_readiness
-
+from .search import keywords_current
 
 class GraphState(TypedDict, total=False):
     session: Session
@@ -45,6 +46,7 @@ class TurnEngine:
         last = None
         attempt_started = None
         error_type = None
+        error_code = None
         elapsed_ms = None
 
         def outcome(status):
@@ -56,6 +58,7 @@ class TurnEngine:
                     "input_tokens": usage.get("input_tokens"),
                     "output_tokens": usage.get("output_tokens"),
                     "error_type": error_type if status == "ERROR" else None,
+                    "error_code": error_code if status == "ERROR" else None,
                     "provider_error_type": error_info.get("provider_error_type"),
                     "http_status": error_info.get("http_status"),
                     "elapsed_ms": elapsed_ms
@@ -65,7 +68,7 @@ class TurnEngine:
             )
 
         def record():
-            nonlocal last, attempt_started, error_type, elapsed_ms
+            nonlocal last, attempt_started, error_type, error_code, elapsed_ms
             previous = outcome("ERROR") if last else None
             last = Attempt(episode=episode, logical_call=phase, attempt=len(used) + 1)
             try:
@@ -76,11 +79,19 @@ class TurnEngine:
                 raise RuntimeError("Attempt was not persisted; stop and reopen session") from error
             used.append(last)
             attempt_started = time.perf_counter()
-            error_type, elapsed_ms = None, None
+            error_type, error_code, elapsed_ms = None, None, None
 
         def record_error(error):
-            nonlocal error_type, elapsed_ms
+            nonlocal error_type, error_code, elapsed_ms
             error_type = type(error).__name__
+            if isinstance(error, LlmOutputError):
+                error_code = error.code
+            elif isinstance(error, ValidationError):
+                error_code = "SCHEMA"
+            elif isinstance(error, TimeoutError):
+                error_code = "TIMEOUT"
+            elif isinstance(error, (ConnectionError, OSError)):
+                error_code = "GATEWAY"
             elapsed_ms = (time.perf_counter() - attempt_started) * 1000
 
         try:
@@ -110,6 +121,11 @@ class TurnEngine:
         question = self.session.pending_question
         message = self.session.recent_messages[-1]
         analysis = None
+        regenerate = message.text.strip().casefold() == REGENERATE_KEYWORDS
+        if regenerate:
+            analysis = Analysis(acts=["ASK_EXPLANATION"])
+        elif question and wants_question_help(message.text):
+            analysis = Analysis(acts=["ASK_SUGGESTIONS"])
         # An exact affirmation of the pending proposal does not need model interpretation.
         if question and message.text.strip().casefold().rstrip(".!") in {
             "đúng",
@@ -225,7 +241,7 @@ class TurnEngine:
             try:
                 composition, outcome = await self._call("COMPOSE", synthesize)
             except (ValueError, TimeoutError, ConnectionError, OSError):
-                focus = choose_question(self.session, candidate)
+                focus = self.session.pending_question or choose_question(self.session, candidate)
                 text = self.session.recent_messages[-1].text.casefold()
                 labels = {
                     "domain": ("domain", "lĩnh vực"),
@@ -284,17 +300,17 @@ class TurnEngine:
                     ),
                 },
             }
-        explanation_only = analysis.acts == ["ASK_EXPLANATION"]
-        target = (
-            self.session.pending_question
-            if explanation_only
-            else choose_question(self.session, candidate)
+        regenerate = (
+            self.session.recent_messages[-1].text.strip().casefold() == REGENERATE_KEYWORDS
+            and evaluate_readiness(candidate).can_confirm
         )
+        explanation_only = analysis.acts == ["ASK_EXPLANATION"] and not regenerate
+        target = self.session.pending_question if explanation_only else choose_question(self.session, candidate)
         explanation = "\n".join(analysis.explanations)
         reply_data = local_reply(target, candidate)
         outcome = None
         needs_keywords = (
-            candidate.profile_data.keyword_state != "CURRENT"
+            not keywords_current(candidate)
             and evaluate_readiness(candidate).can_confirm
         )
         if not explanation_only and (
@@ -302,6 +318,7 @@ class TurnEngine:
                 target
                 and (
                     self.settings.compose_questions
+                    or target.reason in {"CONFLICT", "SCOPE"}
                     or target.field in (*REQUIRED_FIELDS, *EXPLORATION_FIELDS)
                 )
             )
@@ -319,18 +336,19 @@ class TurnEngine:
                 composition = Composition.model_validate(raw)
                 if target is None and (composition.question or composition.options):
                     raise ValueError("Compose cannot ask without a target")
-                if needs_keywords and target is None and not composition.search_keywords.core_terms:
-                    raise ValueError("LLM returned no core keywords")
+                if needs_keywords and target is None and not composition.search_keywords.limited().core_terms:
+                    raise LlmOutputError("MISSING_KEYWORDS", "LLM returned no core keywords")
                 self.timings["validation_s"] += time.perf_counter() - started
                 return composition
 
             try:
                 composition, outcome = await self._call("COMPOSE", operation)
                 explanation = composition.explanation or explanation
-                if needs_keywords and composition.search_keywords.core_terms:
+                if needs_keywords and composition.search_keywords.limited().core_terms:
                     candidate = candidate.model_copy(deep=True)
                     candidate.profile_data.search_keywords = composition.search_keywords.limited()
                     candidate.profile_data.keyword_state = "CURRENT"
+                    candidate.profile_data.keyword_version = candidate.version
                 question = (
                     composition.question or question_text(target, candidate)
                     if target

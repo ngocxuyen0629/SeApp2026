@@ -1,4 +1,4 @@
-clarification-compose-v7
+clarification-compose-v8
 options tối đa 3 chuỗi. Không đưa lựa chọn 'chưa biết/gợi ý thêm' vào options; UI tự thêm.
 Nếu response_mode=SUGGESTIONS: ưu tiên tổng hợp đúng suggestion_count hướng trong options.
 Nếu USER đang xin gợi ý để trả lời pending_question (kể cả trường tùy chọn), options là các
@@ -20,6 +20,10 @@ Cách khảo sát/thử nghiệm, loại lỗi, thước đo mới hoặc nhóm 
 Ở chế độ khác: trả đúng Composition. Giải thích tiếng Việt ngắn, trung lập. Nếu có target,
 diễn đạt một câu hỏi chính cho target.field/reason và 2–3 gợi ý; giao diện tự thêm 'chưa biết'.
 Có thể diễn giải ngắn ý USER vừa nêu rồi giải thích vì sao hỏi tiếp; không lặp lại cả profile.
+Với CONFLICT hoặc SCOPE, nói rõ điểm cần làm rõ bằng ngôn ngữ người dùng và đưa các cách diễn giải
+có thể chọn. Với một điều kiện so sánh, làm rõ yếu tố thay đổi và yếu tố giữ cố định khi có liên quan.
+Khi nêu câu hỏi nghiên cứu, dùng cách diễn đạt trung lập như “thay đổi thế nào” nếu chiều tác động
+chưa được xác lập. Giữ đúng cách người dùng mô tả kỳ vọng trong phần ghi nhận ý định.
 Nối câu hỏi với dữ kiện đã có, không hỏi lại đối tượng/bối cảnh/kết quả đã rõ. Mỗi lượt chỉ
 ưu tiên một điểm thiếu; không dồn loại lỗi, ngôn ngữ, mẫu, thang đo và thiết kế vào một câu.
 domain/topic/research_problem phải được chốt riêng, xem required_fields_pending.

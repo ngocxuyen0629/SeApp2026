@@ -22,6 +22,8 @@ export interface ProjectSummary {
 }
 
 export interface ProfileField {
+  deferred?: boolean
+  notApplicable?: boolean
   key: string
   label: string
   hint: string
@@ -214,6 +216,8 @@ export interface ProfileMeta {
   canConfirm: boolean
   blocking: string[]
   lastReviewedVersion: number | null
+  openQuestions?: string[]
+  issues?: { id: string; description: string; fingerprint: string }[]
 }
 
 /** What the clarifying agent is waiting for, and the search terms the profile has produced so far. */
@@ -222,6 +226,7 @@ export interface Clarification {
   pending: { field: string; reason: string } | null
   pendingTurn: { clientTurnId: string; phase: string } | null
   searchQuery: string | null
+  keywordState?: 'MISSING' | 'CURRENT' | 'STALE'
   keywords: { core: string[]; synonyms: string[]; optional: string[] }
 }
 

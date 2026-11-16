@@ -172,6 +172,9 @@ def apply_command(service, session, command):
         if candidate.status == "CONFIRMED":
             candidate.status = "NEEDS_REVIEW"
         candidate.profile_data.readiness = evaluate_readiness(candidate)
+        target = session.pending_question
+        if target and target.reason in {"CONFLICT", "SCOPE"}:
+            target = choose_question(session, candidate)
         text = "Đã lưu quyết định của bạn; dùng /review rồi /confirm."
     elif name == "confirm":
         store.validate_profile(profile)

@@ -2,6 +2,8 @@
 
 import re
 
+REGENERATE_KEYWORDS = "tạo lại từ khóa tìm kiếm"
+
 
 def requested_suggestion_count(text: str, acts=()) -> int | None:
     text = " ".join(text.casefold().split())
@@ -32,3 +34,7 @@ def requested_suggestion_count(text: str, acts=()) -> int | None:
     return max(
         1, min(3, {"một": 1, "hai": 2, "ba": 3}.get(token, int(token) if token.isdigit() else 3))
     )
+
+
+def wants_question_help(text: str) -> bool:
+    return text.strip().casefold().rstrip(".!?") in {"chưa biết", "chưa rõ", "không biết"}

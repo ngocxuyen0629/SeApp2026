@@ -20,6 +20,12 @@ class PermanentLlmError(ValueError):
     pass
 
 
+class LlmOutputError(ValueError):
+    def __init__(self, code: str, message: str):
+        super().__init__(message)
+        self.code = code
+
+
 def generation_schema(model, *, suggestion_count=None, allow_question=True):
     """Keep array bounds local so the gateway tool schema stays broadly compatible."""
 
@@ -79,9 +85,12 @@ def validate_analysis(raw: object, context: LlmContext) -> Analysis:
     from .rules import apply_analysis
 
     if not isinstance(raw, dict) or not set(Analysis.model_fields).issubset(raw):
-        raise ValueError("Analysis must contain every schema field")
+        raise LlmOutputError("SCHEMA", "Analysis must contain every schema field")
     analysis = Analysis.model_validate(raw)
-    apply_analysis(context.profile, analysis, list(context.source_index.values()))
+    try:
+        apply_analysis(context.profile, analysis, list(context.source_index.values()))
+    except ValueError as error:
+        raise LlmOutputError("PROFILE_PATCH", str(error)) from error
     return analysis
 
 
@@ -89,7 +98,7 @@ def validate_composition(
     raw: object, target: QuestionTarget | None, *, suggestion_count: int | None = None
 ) -> Composition:
     if not isinstance(raw, dict) or not set(Composition.model_fields).issubset(raw):
-        raise ValueError("Composition must contain every schema field")
+        raise LlmOutputError("SCHEMA", "Composition must contain every schema field")
     value = Composition.model_validate(raw)
     if suggestion_count is not None:
         if target is not None or value.question or len(value.options) != suggestion_count:
@@ -221,14 +230,14 @@ class GatewayLlmClient:
         if finish in {"content_filter", "safety"}:
             raise PermanentLlmError("LLM gateway refused this request")
         if finish in {"length", "max_tokens"}:
-            raise ValueError("LLM output was truncated")
+            raise LlmOutputError("TRUNCATED", "LLM output was truncated")
         if raw.tool_calls:
             data = raw.tool_calls[0]["args"]
         else:
             # Some gateways ignore a forced tool_choice and answer with the JSON as plain text.
             data = _json_from_text(raw.content)
             if data is None:
-                raise ValueError("LLM did not return the required structured tool call")
+                raise LlmOutputError("STRUCTURED_OUTPUT", "LLM did not return the required structured tool call")
         if context.phase == "analyze":
             return validate_analysis(data, context)
         return validate_composition(

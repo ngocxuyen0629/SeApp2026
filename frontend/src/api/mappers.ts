@@ -29,7 +29,15 @@ export interface DirectionDto {
 export interface ClarificationReply { kind?: string; question?: string | null; options?: string[]; explanation?: string | null }
 export interface ClarificationView {
   sessionId: string; revision: number; runStatus: string
-  profile?: { version: number; clarificationStatus: string; profileData?: { fields?: Record<string, ProfileFieldDto>; search_keywords?: KeywordsDto } } | null
+  profile?: { version: number; clarificationStatus: string; profileData?: {
+    fields?: Record<string, ProfileFieldDto>
+    search_keywords?: KeywordsDto
+    keyword_state?: Clarification['keywordState']
+    keyword_version?: number | null
+    unresolved_questions?: string[]
+    conflicts?: NonNullable<ProfileMeta['issues']>
+    scope_issues?: NonNullable<ProfileMeta['issues']>
+  } } | null
   pendingQuestion?: { questionId?: string; field: string; reason: string } | null
   initialSearchQuery?: string | null
   readiness?: { search_ready?: boolean; can_review?: boolean; can_confirm?: boolean; blocking_reasons?: string[] }
@@ -39,7 +47,7 @@ export interface ClarificationView {
   displayText?: string | null
 }
 export interface KeywordsDto { core_terms?: unknown[]; synonyms?: unknown[]; optional_terms?: unknown[] }
-export interface ProfileFieldDto { value: unknown; status?: string; origin?: string }
+export interface ProfileFieldDto { value: unknown; status?: string; origin?: string; deferred?: boolean; not_applicable?: boolean }
 export interface ClarificationMessageDto {
   id: string; sequence: number; role: string; text: string | null; reply?: ClarificationReply | null; timestamp: string
 }
@@ -167,7 +175,8 @@ export function toProfile(view: ClarificationView | null): ProfileField[] {
     const [label, hint] = FIELD_LABELS[key] ?? [key, '']
     const value = Array.isArray(f.value) ? f.value.map((v) => (typeof v === 'object' && v ? (v as { value?: string }).value ?? '' : String(v))).join('; ') : f.value == null ? '' : String(f.value)
     const source: Provenance = f.origin === 'USER' ? 'user' : 'ai'
-    return { key, label, hint, value, status: FIELD_STATUS[f.status ?? 'MISSING'] ?? 'missing', source }
+    return { key, label, hint, value, status: FIELD_STATUS[f.status ?? 'MISSING'] ?? 'missing', source,
+      deferred: f.deferred, notApplicable: f.not_applicable }
   })
 }
 
@@ -226,9 +235,14 @@ export function toHistory(e: HistoryEventDto): HistoryEvent {
 export function toProfileMeta(view: ClarificationView | null): ProfileMeta | null {
   if (!view?.profile) return null
   const r = view.readiness ?? {}
+  const data = view.profile.profileData
+  const issues = [...(data?.conflicts ?? []), ...(data?.scope_issues ?? [])]
   return {
     version: view.profile.version, status: view.profile.clarificationStatus, searchReady: !!r.search_ready,
     canReview: !!r.can_review, canConfirm: !!r.can_confirm, blocking: r.blocking_reasons ?? [],
+    openQuestions: (data?.unresolved_questions ?? []).map((question) =>
+      question.replace(/^\[[a-z_]+\]\s*/, '')),
+    issues,
     lastReviewedVersion: view.lastReviewedVersion ?? null,
   }
 }
@@ -272,11 +286,15 @@ const terms = (list: unknown[] | undefined): string[] => (list ?? []).map(termTe
 
 export function toClarification(view: ClarificationView | null): Clarification | null {
   if (!view) return null
-  const k = view.profile?.profileData?.search_keywords
+  const data = view.profile?.profileData
+  const keywordState = data?.keyword_state === 'CURRENT' && data.keyword_version !== view.profile?.version
+    ? 'STALE' : data?.keyword_state
+  const k = keywordState === 'STALE' || keywordState === 'MISSING' ? undefined : data?.search_keywords
   return {
     pending: view.pendingQuestion ? { field: view.pendingQuestion.field, reason: view.pendingQuestion.reason } : null,
     pendingTurn: view.pendingTurn ?? null,
     searchQuery: view.initialSearchQuery ?? null,
+    keywordState,
     keywords: { core: terms(k?.core_terms), synonyms: terms(k?.synonyms), optional: terms(k?.optional_terms) },
   }
 }

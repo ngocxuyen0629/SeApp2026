@@ -8,6 +8,7 @@ from .intents import requested_suggestion_count
 from .models import Analysis, Composition, LlmContext, Profile, Session
 from .profile_guidance import clarification_reason, open_questions
 from .rules import evaluate_readiness, source_ids, unresolved_required_fields
+from .search import keywords_current
 
 SCHEMAS = {"analyze": Analysis.model_json_schema(), "compose": Composition.model_json_schema()}
 PROMPTS = {
@@ -49,7 +50,7 @@ def build_context(
     }
     if phase == "compose":
         mandatory["generate_keywords"] = (
-            profile.profile_data.keyword_state != "CURRENT"
+            not keywords_current(profile)
             and evaluate_readiness(profile).can_confirm
         )
         analysis = session.pending_turn.analysis if session.pending_turn else None

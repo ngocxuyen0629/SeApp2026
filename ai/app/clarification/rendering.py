@@ -79,7 +79,13 @@ def question_text(
     if target is None:
         return "Dùng /review để xem hồ sơ; /set hoặc /resolve để làm rõ phần còn thiếu."
     if target.reason in {"CONFLICT", "SCOPE"}:
-        return f"Bạn muốn làm rõ {target.field} như thế nào để xử lý {target.reason}? (chưa biết)"
+        issues = profile.profile_data.conflicts + profile.profile_data.scope_issues if profile else []
+        descriptions = dict.fromkeys(
+            issue.description for issue in issues
+            if issue.kind == target.reason and issue.status == "OPEN"
+            and target.field in issue.affected_fields and issue.description
+        )
+        return "\n".join([*descriptions, "Bạn muốn giữ hay điều chỉnh phạm vi nào?"])
     if target.reason == "REFINE" and profile:
         value = getattr(profile.profile_data.fields, target.field)
         return (

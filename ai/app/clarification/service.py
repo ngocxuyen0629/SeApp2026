@@ -1,6 +1,7 @@
 import time
 
 from .context import build_context
+from .intents import REGENERATE_KEYWORDS
 from .models import Message, TurnResult
 from .rules import unresolved_required_fields
 
@@ -26,8 +27,10 @@ class ClarificationService:
             raise ValueError("Có lượt đang chờ: dùng /retry, /cancel hoặc /exit")
         if not text.strip() or len(text) > 8000:
             raise ValueError("Input phải có 1–8000 ký tự")
-        if session.user_message_count >= 20 and not unresolved_required_fields(
-            session.current_profile
+        if (
+            session.user_message_count >= 20
+            and text.strip().casefold() != REGENERATE_KEYWORDS
+            and not unresolved_required_fields(session.current_profile)
         ):
             raise ValueError("Đã hết 20 lượt; dùng /set, /resolve, /review, /confirm")
         if not self.settings.offline:

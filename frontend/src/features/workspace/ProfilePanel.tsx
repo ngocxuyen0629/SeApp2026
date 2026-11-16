@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import clsx from 'clsx'
 import { ArrowRight, CheckCircle2, Loader2, Pencil } from 'lucide-react'
-import { confirmProfile, describeError, reviewProfile, setProfileField } from '@/api/client'
+import { confirmProfile, describeError, regenerateKeywordsRequest, resolveProfileIssue, reviewProfile, setProfileField } from '@/api/client'
 import { describeBlocking } from '@/api/mappers'
 import { Badge } from '@/components/ui'
 import { FIELD_STATUS, PROVENANCE } from '@/lib/labels'
@@ -17,11 +17,13 @@ const LIST_FIELDS = new Set(['constraints'])
  * "confirmed" unless the user did it; confirming records intent, it does not check the science.
  */
 export function ProfilePanel({ onAsk, compact = false }: { onAsk?: (text: string) => void; compact?: boolean }) {
-  const { bundle, refresh } = useProject()
+  const { bundle, refresh, thinking } = useProject()
   const [editing, setEditing] = useState<string | null>(null)
   const [draft, setDraft] = useState('')
   const [busy, setBusy] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [resolving, setResolving] = useState<string | null>(null)
+  const [resolution, setResolution] = useState('')
   if (!bundle) return null
   const { profile, profileMeta: meta, clarification } = bundle
   const projectId = bundle.project.id
@@ -53,6 +55,8 @@ export function ProfilePanel({ onAsk, compact = false }: { onAsk?: (text: string
   const confirmed = meta?.status === 'CLARIFIED'
   const kw = clarification?.keywords
   const hasTerms = !!kw && (kw.core.length > 0 || kw.synonyms.length > 0 || kw.optional.length > 0)
+  const brief = profile.filter((field) => field.value && field.status === 'confirmed' && !field.deferred && !field.notApplicable)
+  const keywordState = clarification?.keywordState
 
   return (
     <div className="space-y-3">
@@ -63,17 +67,57 @@ export function ProfilePanel({ onAsk, compact = false }: { onAsk?: (text: string
       {meta && (
         <section aria-label="Profile status" className={CARD}>
           <div className="flex flex-wrap items-center gap-2">
-            <h2 className="font-sans text-base font-semibold tracking-normal">Problem profile</h2>
+            <h2 className="font-sans text-base font-semibold tracking-normal">Research brief</h2>
             {!compact && <span className="tabular rounded-md bg-sunken px-2 py-0.5 font-mono text-[0.7rem] text-ink-soft">v{meta.version}</span>}
             <Badge tone={confirmed ? 'ok' : 'info'} icon={confirmed ? CheckCircle2 : undefined}>
               {confirmed ? 'Confirmed by you' : meta.status === 'NEEDS_REVIEW' ? 'Needs your review' : 'Draft'}
             </Badge>
           </div>
+          {brief.length > 0 && (
+            <dl className="mt-3 space-y-1.5 text-sm">
+              {brief.map((field) => (
+                <div key={field.key}>
+                  <dt className="inline font-medium">{field.label}{' '}</dt>
+                  <dd className="inline text-ink-soft">{field.value}</dd>
+                </div>
+              ))}
+            </dl>
+          )}
+          {!!meta.openQuestions?.length && (
+            <div className="mt-3 text-sm">
+              <h3 className="font-semibold">Open questions</h3>
+              <ul className="list-disc pl-5 text-ink-soft">
+                {meta.openQuestions.map((question) => <li key={question}>{question}</li>)}
+              </ul>
+            </div>
+          )}
           {!confirmed && meta.blocking.length > 0 && (
             <div className="mt-2.5">
               <p className="text-xs font-semibold">Before you can confirm</p>
               <ul className="mt-0.5 list-disc space-y-0.5 pl-5 text-sm text-ink-soft">
-                {meta.blocking.map((b) => <li key={b}>{describeBlocking(b)}</li>)}
+                {meta.blocking.map((code) => {
+                  const issue = meta.issues?.find(({ id }) => code === `CONFLICT:${id}` || code === `SCOPE:${id}`)
+                  if (!issue) return <li key={code}>{describeBlocking(code)}</li>
+                  return <li key={code}>
+                    {issue.description}
+                    {resolving === issue.id ? (
+                      <form className="my-2 space-y-2" onSubmit={async (event) => {
+                        event.preventDefault()
+                        if (resolution.trim() && await run(issue.id, () => resolveProfileIssue(projectId, issue.id, issue.fingerprint, resolution.trim()))) setResolving(null)
+                      }}>
+                        <label className="block">
+                          How did you resolve this?
+                          <textarea required value={resolution} onChange={(event) => setResolution(event.target.value)}
+                            className="mt-1 block w-full rounded-lg border border-line bg-canvas px-2 py-1" />
+                        </label>
+                        <button disabled={busy !== null || !resolution.trim()} className="mr-3 text-brand disabled:opacity-50">Save resolution</button>
+                        <button type="button" onClick={() => setResolving(null)}>Cancel</button>
+                      </form>
+                    ) : issue.fingerprint && (
+                      <button type="button" className="ml-2 text-brand" onClick={() => { setResolution(''); setResolving(issue.id) }}>Resolve</button>
+                    )}
+                  </li>
+                })}
               </ul>
             </div>
           )}
@@ -157,13 +201,13 @@ export function ProfilePanel({ onAsk, compact = false }: { onAsk?: (text: string
         })}
       </ol>
 
-      {hasTerms && (
+      {(hasTerms || clarification?.searchQuery) && (
         <details open={!compact}>
         <summary className="cursor-pointer py-2 text-xs font-medium text-ink-soft">Search terms &amp; query</summary>
         <section aria-label="Search terms" className={CARD}>
           <h3 className="font-sans text-sm font-semibold tracking-normal">Search terms so far</h3>
           <p className="mt-0.5 text-xs text-ink-faint">What I will look for once the profile is confirmed.</p>
-          {([['Core', kw!.core, 'bg-brand-soft text-brand'], ['Synonyms', kw!.synonyms, 'bg-sunken text-ink-soft'], ['Optional', kw!.optional, 'bg-sunken text-ink-faint']] as const)
+          {([['Core', kw?.core ?? [], 'bg-brand-soft text-brand'], ['Synonyms', kw?.synonyms ?? [], 'bg-sunken text-ink-soft'], ['Optional', kw?.optional ?? [], 'bg-sunken text-ink-faint']] as const)
             .filter(([, list]) => list.length > 0)
             .map(([label, list, cls]) => (
               <div key={label} className="mt-2.5">
@@ -181,6 +225,16 @@ export function ProfilePanel({ onAsk, compact = false }: { onAsk?: (text: string
           )}
         </section>
         </details>
+      )}
+      {meta?.canConfirm && (keywordState === 'STALE' || keywordState === 'MISSING') && (
+        <div className={CARD}>
+          <p className="text-sm text-ink-soft">Suggested keywords {keywordState === 'STALE' ? 'need refreshing' : 'are unavailable'}. Search can use the current scope.</p>
+          {onAsk && !clarification?.pendingTurn && (
+            <button type="button" disabled={thinking} className="mt-2 text-sm font-medium text-brand disabled:opacity-50" onClick={() => onAsk(regenerateKeywordsRequest)}>
+              Regenerate keywords
+            </button>
+          )}
+        </div>
       )}
     </div>
   )

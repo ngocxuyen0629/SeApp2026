@@ -6,6 +6,7 @@ from .models import FieldValue, Profile, QuestionTarget, Session
 from .profile_guidance import EXPLORATION_FIELDS, clarification_reason
 from .rules import (
     REQUIRED_GROUPS,
+    evaluate_readiness,
     issue_fingerprint,
     unresolved_required_fields,
 )
@@ -45,8 +46,10 @@ def normalize_question_history(session: Session, candidate: Profile | None = Non
 
 def choose_question(session: Session, candidate: Profile) -> QuestionTarget | None:
     required = unresolved_required_fields(candidate)
-    if session.question_count >= 8 and not required:
-        return None
+    needs_scope = any(
+        reason.endswith(":target|context")
+        for reason in evaluate_readiness(candidate).blocking_reasons
+    )
     targets = []
     legacy_contexts = {}
     for issue in candidate.profile_data.conflicts + candidate.profile_data.scope_issues:
@@ -73,8 +76,8 @@ def choose_question(session: Session, candidate: Profile) -> QuestionTarget | No
             else "MISSING"
         )
         targets.append((name, reason, _question_context(value)))
-    # Search eligibility does not mean the outcome and scope have been clarified.
-    for name in EXPLORATION_FIELDS:
+    # Ask for enough scope to search. Keep other details open in the review.
+    for name in EXPLORATION_FIELDS[:2] if needs_scope else ():
         value = getattr(fields, name)
         refine = clarification_reason(name, value)
         if value.deferred or value.not_applicable or (value.status == "CONFIRMED" and not refine):

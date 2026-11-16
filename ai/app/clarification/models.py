@@ -242,6 +242,7 @@ class Attempt(Model):
     input_tokens: Counter | None = None
     output_tokens: Counter | None = None
     error_type: str | None = Field(default=None, max_length=100)
+    error_code: str | None = Field(default=None, max_length=100)
     provider_error_type: str | None = Field(default=None, max_length=100)
     http_status: int | None = Field(default=None, ge=100, le=599)
     elapsed_ms: float | None = Field(default=None, ge=0)

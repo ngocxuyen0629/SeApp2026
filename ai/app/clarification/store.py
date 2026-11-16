@@ -24,6 +24,7 @@ from .models import (
     TurnResult,
     now,
 )
+from .intents import REGENERATE_KEYWORDS
 from .rules import _validate_source, canonical_payload, source_ids, unresolved_required_fields
 
 SCHEMA = """
@@ -303,6 +304,7 @@ class SqliteSessionStore:
             return self._view()
         if session.pending_turn or (
             session.user_message_count >= 20
+            and text.strip().casefold() != REGENERATE_KEYWORDS
             and not unresolved_required_fields(session.current_profile)
         ):
             raise ValueError("Pending turn or message budget exhausted")
@@ -314,7 +316,8 @@ class SqliteSessionStore:
             base_profile_id=session.current_profile.id,
             base_profile_version=session.current_profile.version,
         )
-        updated.user_message_count += 1
+        if text.strip().casefold() != REGENERATE_KEYWORDS:
+            updated.user_message_count += 1
         if not updated.original_idea:
             updated.original_idea = text
         updated.run_status = "PROCESSING"
@@ -402,7 +405,15 @@ class SqliteSessionStore:
             or candidate.project_id != session.project_id
         ):
             raise ValueError("Candidate does not match base profile")
-        if canonical_payload(candidate) == canonical_payload(session.current_profile):
+        if (
+            candidate.profile_data.keyword_state == "CURRENT"
+            and candidate.profile_data.keyword_version != candidate.version
+        ):
+            candidate.profile_data.keyword_state = "STALE"
+        if (
+            canonical_payload(candidate) == canonical_payload(session.current_profile)
+            and candidate.profile_data.keyword_version == session.current_profile.profile_data.keyword_version
+        ):
             return session.current_profile
         candidate.id = uuid4()
         candidate.version += 1
@@ -453,8 +464,6 @@ class SqliteSessionStore:
                 not session.pending_question
                 or next_question.question_id != session.pending_question.question_id
             ):
-                if session.question_count >= 8 and not unresolved_required_fields(candidate):
-                    raise ValueError("Question budget exhausted")
                 updated.question_count += 1
                 updated.asked_questions.append(next_question)
             updated.pending_question = next_question
@@ -573,11 +582,12 @@ class SqliteSessionStore:
                 updated.last_reviewed_version = None
             if reviewed:
                 updated.last_reviewed_version = updated.current_profile.version
-            if command.name == "skip":
+            if command.name in {"skip", "resolve"}:
                 updated.pending_question = next_question
-            if next_question:
-                if updated.question_count >= 8 and not unresolved_required_fields(candidate):
-                    raise ValueError("Question budget exhausted")
+            if next_question and (
+                not session.pending_question
+                or next_question.question_id != session.pending_question.question_id
+            ):
                 updated.question_count += 1
                 updated.asked_questions.append(next_question)
                 updated.pending_question = next_question

@@ -249,6 +249,8 @@ export async function selectDirection(projectId: string, directionId: string, se
 
 // ---- clarification (M2) ---------------------------------------------------------------------
 
+export const regenerateKeywordsRequest = 'Tạo lại từ khóa tìm kiếm'
+
 /** Sends one user message to the clarifying agent, opening the project's session first when it does not exist. */
 async function clarify(projectId: string, text: string): Promise<ClarificationView> {
   const base = `/projects/${projectId}/clarification`
@@ -294,8 +296,8 @@ async function findPapers(bundle: ProjectBundle, options?: SearchOptions): Promi
   const query = options?.query?.trim() || bundle.clarification?.searchQuery?.trim() || bundle.project.originalIdea
   const filters = options ? { fromPublicationDate: options.published_after ?? undefined, newest: options.newest, perPage: options.limit } : {}
   let res = await apiRequest<SearchDto>('POST', `/projects/${id}/literature-searches`, { query, ...filters })
-  // A long boolean query can match nothing on some sources; the plain idea is a safe second try
-  if (res.results.length === 0 && !options?.query && query !== bundle.project.originalIdea) {
+  // A confirmed scope may differ from the original idea after the user edits the brief.
+  if (res.results.length === 0 && !options?.query && !bundle.profileMeta?.searchReady && query !== bundle.project.originalIdea) {
     res = await apiRequest<SearchDto>('POST', `/projects/${id}/literature-searches`, { query: bundle.project.originalIdea, ...filters })
   }
   return linkCandidates(bundle, res.results.map((r) => r.paper.id))
@@ -504,7 +506,7 @@ async function executeAgent(bundle: ProjectBundle, text: string, requestedGapId?
     const r = await demo.askAgent(bundle, COMMANDS.has(t) || !clarifying ? intent : 'help', clarifying && !COMMANDS.has(t))
     return { message: r.message, tab: r.tab as ResultsTab | undefined, reload: r.reload, report: !!r.tab && ['matrix', 'gaps', 'directions'].includes(r.tab) }
   }
-  if (clarifying && !COMMANDS.has(t) && !requestedGapId) {
+  if ((clarifying || t === regenerateKeywordsRequest.toLowerCase()) && !COMMANDS.has(t) && !requestedGapId) {
     try {
       const view = await clarify(bundle.project.id, text)
       return { message: replyFromView(view, `a${Date.now()}`), reload: true }
@@ -602,6 +604,9 @@ export async function advanceStage(projectId: string, stage: StageId, completion
 export async function setProfileField(projectId: string, field: string, value: string | string[]): Promise<void> {
   if (demoEnabled()) return demo.setProfileField(projectId, field, value)
   await apiRequest('POST', `/projects/${projectId}/clarification/actions`, { action: 'set', field, value })
+}
+export async function resolveProfileIssue(projectId: string, issueId: string, issueFingerprint: string, reason: string): Promise<void> {
+  await apiRequest('POST', `/projects/${projectId}/clarification/actions`, { action: 'resolve', issueId, issueFingerprint, reason })
 }
 export async function reviewProfile(projectId: string, profileVersion: number): Promise<void> {
   if (demoEnabled()) return demo.reviewProfile(projectId)
