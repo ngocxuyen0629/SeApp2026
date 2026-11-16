@@ -191,7 +191,7 @@ export async function getProject(id: string): Promise<ProjectBundle | null> {
     clarification: toClarification(session),
     journey: journey ? toJourney(journey) : null,
     messages: [
-      ...items.map((m, i) => ({ ...toChatMessage(m, i === items.length - 1), timestamp: m.timestamp })),
+      ...items.map((m) => ({ ...toChatMessage(m), timestamp: m.timestamp })),
       ...(turns ?? []).flatMap((t): ChatMessage[] => [
         { id: `${t.id}-user`, role: 'user', text: t.userText, timestamp: t.createdAt },
         { id: t.id, role: 'agent', text: t.text, resultTab: t.section, timestamp: t.createdAt },

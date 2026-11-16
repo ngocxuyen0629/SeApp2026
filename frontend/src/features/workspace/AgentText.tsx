@@ -20,7 +20,8 @@ export function AgentExplanation({ text }: { text: string }) {
 }
 
 /** Model output is untrusted: render Markdown, never raw HTML or remote images. */
-export const AgentText = memo(function AgentText({ text }: { text: string }) {
+export const AgentText = memo(function AgentText({ text, options }: { text: string; options?: string[] }) {
+  const extraOptions = [...new Set(options)].filter((option) => option && !text.includes(option))
   return (
     <div className="agent-markdown">
       <Markdown skipHtml remarkPlugins={[remarkGfm, remarkMath]}
@@ -32,6 +33,7 @@ export const AgentText = memo(function AgentText({ text }: { text: string }) {
           pre: ({ children }) => <pre tabIndex={0} aria-label="Code block">{children}</pre>,
           table: ({ children }) => <div role="region" aria-label="Scrollable table" tabIndex={0} className="agent-table"><table>{children}</table></div>,
         }}>{text}</Markdown>
+      {extraOptions.length > 0 && <ul>{extraOptions.map((option) => <li key={option}>{option}</li>)}</ul>}
     </div>
   )
 })

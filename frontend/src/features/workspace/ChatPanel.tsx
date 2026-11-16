@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties, type FormEvent, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import clsx from 'clsx'
 import { Send, Sparkles } from 'lucide-react'
 import { useProject } from '@/store/project'
@@ -47,7 +47,6 @@ export function ChatPanel({ onSend, onOpenTool, children }: { onSend: (text: str
   }, [messages, thinking, hasResults])
 
   const last = messages[messages.length - 1]
-  const options = last?.role === 'agent' && !thinking ? last.options : undefined
   const reviewing = clarifying && !thinking && !pendingTurn && (bundle?.profileMeta?.canConfirm || (last?.role === 'user' && messages.some((m) => m.role === 'agent')))
   const send = (text: string) => { if (text.trim() && !thinking && !pendingTurn) { onSend(text.trim()); setDraft('') } }
   const submit = (e: FormEvent) => { e.preventDefault(); if (!commands.submit()) send(draft) }
@@ -81,7 +80,7 @@ export function ChatPanel({ onSend, onOpenTool, children }: { onSend: (text: str
           <div key={m.id} data-report-turn={m.resultTab ? '' : undefined} className={clsx('agent-turn flex', m.role === 'user' && 'justify-end')}>
             {m.role === 'agent' && <Avatar />}
             <div className={m.role === 'user' ? 'bg-brand max-w-[85%] whitespace-pre-wrap rounded-2xl rounded-br-md px-4 py-2.5 text-sm font-medium leading-relaxed text-white' : 'min-w-0 flex-1 py-1 text-base text-ink'}>
-              {m.role === 'agent' ? <AgentText text={m.text} /> : m.text}
+              {m.role === 'agent' ? <AgentText text={m.text} options={m.options} /> : m.text}
               {m.explain && <AgentExplanation text={m.explain} />}
               {m.resultTab && onOpenTool && <button type="button" onClick={() => onOpenTool(m.resultTab!)} className="mt-3 min-h-10 rounded-lg border border-line px-3 text-xs text-brand hover:bg-sunken">Xem chi tiết hiện tại / kiểm chứng</button>}
             </div>
@@ -94,18 +93,6 @@ export function ChatPanel({ onSend, onOpenTool, children }: { onSend: (text: str
               <span className="typing-dot" /><span className="typing-dot" /><span className="typing-dot" />
             </div>
           </div>
-        )}
-        {options && (
-          <ul className="flex flex-wrap gap-2 pl-[2.375rem]">
-            {options.map((o, i) => (
-              <li key={o} className="card-in" style={{ '--i': i } as CSSProperties}>
-                <button type="button" onClick={() => send(o)} disabled={!!pendingTurn}
-                  className="rounded-full border border-brand/30 bg-brand-soft px-3.5 py-1.5 text-left text-sm text-brand transition-[transform,background-color,color] duration-200 hover:-translate-y-0.5 hover:bg-brand hover:text-ink active:scale-95 disabled:opacity-40">
-                  {o}
-                </button>
-              </li>
-            ))}
-          </ul>
         )}
         {pendingTurn && (
           <div className="rounded-xl border border-warn/30 bg-warn-bg px-3 py-3 text-sm text-ink" role="alert">

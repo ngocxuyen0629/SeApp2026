@@ -121,14 +121,13 @@ export function toDirection(d: DirectionDto, rank: number): Direction {
 
 // ---- clarification --------------------------------------------------------------------------
 
-/** One chat bubble from a stored conversation message; assistant options come from its structured reply. */
-export function toChatMessage(m: ClarificationMessageDto, isLast: boolean): ChatMessage {
+/** One chat bubble from a stored conversation message. */
+export function toChatMessage(m: ClarificationMessageDto): ChatMessage {
   const agent = m.role !== 'USER'
   const content = clarificationContent(m.text, m.reply)
   return {
     id: m.id, role: agent ? 'agent' : 'user', text: agent ? content.text : (m.text ?? ''),
-    // Quick replies only make sense on the newest question
-    options: agent && isLast ? content.options : undefined,
+    options: agent ? content.options : undefined,
     explain: agent ? content.explain : undefined,
   }
 }
@@ -138,7 +137,9 @@ function clarificationContent(displayText: string | null | undefined, reply: Cla
   const structured = question && (!reply?.kind || reply.kind === 'QUESTION')
   const text = stripOfflineBanner((structured ? question : displayText ?? question ?? '').trim())
   const explanation = reply?.explanation?.trim()
-  const options = reply?.options?.length ? [...reply.options] : undefined
+  // A formatted suggestions reply already carries the directions in its body.
+  const hasFormattedSuggestions = reply?.kind === 'SUGGESTIONS' && !!displayText?.trim()
+  const options = !hasFormattedSuggestions && reply?.options?.length ? [...reply.options] : undefined
   // The AI puts this fallback only in displayText; keep it reachable when displaying the structured question.
   const unknown = 'Chưa biết — hãy gợi ý thêm theo hồ sơ hiện có'
   if (structured && options && displayText?.includes(unknown) && !text.includes(unknown) && !options.includes(unknown)) options.push(unknown)
