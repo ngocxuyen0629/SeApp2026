@@ -86,6 +86,17 @@ def validate_analysis(raw: object, context: LlmContext) -> Analysis:
 
     if not isinstance(raw, dict) or not set(Analysis.model_fields).issubset(raw):
         raise LlmOutputError("SCHEMA", "Analysis must contain every schema field")
+    if isinstance(raw["patches"], list):
+        patches = []
+        for patch in raw["patches"]:
+            if isinstance(patch, dict):
+                value = patch.get("value")
+                if patch.get("field") == "constraints" and isinstance(value, dict):
+                    patch = {**patch, "value": [value]}
+                elif patch.get("field") != "constraints" and isinstance(value, list) and len(value) == 1:
+                    patch = {**patch, "value": value[0]}
+            patches.append(patch)
+        raw = {**raw, "patches": patches}
     analysis = Analysis.model_validate(raw)
     try:
         apply_analysis(context.profile, analysis, list(context.source_index.values()))
