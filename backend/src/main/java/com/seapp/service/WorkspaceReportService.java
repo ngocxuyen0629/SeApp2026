@@ -3,6 +3,7 @@ package com.seapp.service;
 import java.net.URI;
 import java.time.Instant;
 import java.util.*;
+import java.util.function.Consumer;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -27,6 +28,7 @@ import tools.jackson.databind.ObjectMapper;
 public class WorkspaceReportService {
     private final ProjectAccessService access;
     private final PaperService papers;
+    private final LiteratureSearchService literature;
     private final ProjectPaperRepository selections;
     private final GapDiscoveryService gaps;
     private final WorkspaceChatTurnRepository turns;
@@ -41,7 +43,8 @@ public class WorkspaceReportService {
         }
     }
     private record Snapshot(String table, String context) { }
-    private record Prepared(Turn existing, Snapshot snapshot) { }
+    public record Prepared(Turn existing, Snapshot snapshot) { }
+    public record PaperReport(Turn existing, String table) { }
 
     public List<Turn> messages(UUID userId, UUID projectId) {
         return tx.execute(s -> {
@@ -51,21 +54,35 @@ public class WorkspaceReportService {
     }
 
     public Turn reply(UUID userId, UUID projectId, UUID requestId, String text, String section, String executionNote) {
-        Prepared prepared = tx.execute(s -> {
+        var prepared = prepareReport(userId, projectId, requestId, text, section);
+        return finishReport(userId, projectId, requestId, text, section, executionNote, prepared, null);
+    }
+
+    public Prepared prepareReport(UUID userId, UUID projectId, UUID requestId, String text, String section) {
+        return tx.execute(s -> {
             access.requireOwned(userId, projectId);
             var existing = turns.findByProjectIdAndRequestId(projectId, requestId);
             return existing.isPresent() ? new Prepared(replay(existing.get(), text, section), null)
                     : new Prepared(null, snapshot(userId, projectId, section));
         });
+    }
+
+    public Turn finishReport(UUID userId, UUID projectId, UUID requestId, String text, String section,
+                             String executionNote, Prepared prepared, Consumer<String> onText) {
         if (prepared.existing() != null) return prepared.existing();
         String analysis;
         try {
             // No database connection or row lock spans the model call.
-            var response = ai.report(projectId, json.valueToTree(Map.of("question", text, "section", section,
-                    "snapshot", prepared.snapshot().table(), "context", prepared.snapshot().context(), "execution_note", executionNote)));
-            analysis = response == null ? "" : response.path("analysis").asText("");
+            var body = json.valueToTree(Map.of("question", text, "section", section,
+                    "snapshot", prepared.snapshot().table(), "context", prepared.snapshot().context(), "execution_note", executionNote));
+            if (onText == null) {
+                var response = ai.report(projectId, body);
+                analysis = response == null ? "" : response.path("analysis").asText("");
+            } else {
+                analysis = ai.streamResearchReport(projectId, body, json, onText);
+            }
             if (analysis.isBlank()) throw new RestClientException("Empty report");
-        } catch (RestClientException e) {
+        } catch (RestClientException | tools.jackson.core.JacksonException e) {
             analysis = "Chưa tạo được phần nhận xét AI. Bảng dưới đây là dữ liệu đã lưu; không tự chạy lại thao tác phân tích.";
         }
         String content = "## " + switch (section) {
@@ -76,6 +93,48 @@ public class WorkspaceReportService {
         } + "\n\n" + analysis + "\n\n" + prepared.snapshot().table()
                 + "\n\n> Bảng là ảnh chụp dữ liệu tại thời điểm trả lời. Nhận xét AI không thay thế việc kiểm tra nguồn."
                 + (executionNote.isBlank() ? "" : "\n\nKết quả thao tác: " + executionNote);
+        return save(userId, projectId, requestId, text, section, content);
+    }
+
+    public PaperReport preparePaperReport(UUID userId, UUID projectId, UUID requestId, String text, UUID searchId) {
+        access.requireOwned(userId, projectId);
+        var existing = turns.findByProjectIdAndRequestId(projectId, requestId);
+        if (existing.isPresent()) return new PaperReport(replay(existing.get(), text, "papers"), null);
+
+        var search = literature.getById(userId, searchId);
+        if (!projectId.equals(search.projectId())) throw new ResourceNotFoundException("Literature search not found");
+        if (search.results().isEmpty()) return new PaperReport(null, "OpenAlex chưa trả về bài báo phù hợp.");
+
+        var table = new StringBuilder("| Bài báo | Năm | Nơi công bố | Nguồn |\n| --- | --- | --- | --- |\n");
+        search.results().stream().limit(20).map(result -> result.paper()).forEach(paper -> {
+            String url = sourceUrl(paper.sourceUrl());
+            if (url == null && paper.doi() != null) url = sourceUrl("https://doi.org/" + paper.doi());
+            String source = url == null ? cell(paper.sourceProvider()) : "[Mở nguồn](" + url + ")";
+            table.append("| ").append(cell(paper.title()))
+                    .append(" | ").append(cell(Objects.toString(paper.publicationYear(), null)))
+                    .append(" | ").append(cell(paper.publicationVenue()))
+                    .append(" | ").append(source).append(" |\n");
+        });
+        table.append("\nHiển thị ").append(Math.min(20, search.results().size()))
+                .append("/").append(search.results().size()).append(" bài báo từ lượt tìm này.");
+        return new PaperReport(null, table.toString());
+    }
+
+    public Turn finishPaperReport(UUID userId, UUID projectId, UUID requestId, String text,
+                                  String executionNote, PaperReport report, Consumer<String> onText) {
+        if (report.existing() != null) return report.existing();
+        String summary;
+        try {
+            var body = json.valueToTree(Map.of("question", text, "table", report.table(), "execution_note", executionNote));
+            summary = ai.streamPaperSummary(projectId, body, json, onText);
+        } catch (RestClientException | tools.jackson.core.JacksonException e) {
+            summary = "Chưa tạo được phần tóm tắt AI. Kết quả tìm bài đã được ghi ở dưới.";
+        }
+        String content = "## Kết quả tìm bài báo\n\n" + summary + "\n\n" + report.table() + "\n\n" + cell(executionNote);
+        return save(userId, projectId, requestId, text, "papers", content);
+    }
+
+    private Turn save(UUID userId, UUID projectId, UUID requestId, String text, String section, String content) {
         return tx.execute(s -> {
             var project = access.requireOwned(userId, projectId);
             em.lock(project, LockModeType.PESSIMISTIC_WRITE);

@@ -52,6 +52,7 @@ class WorkspaceReportServiceTest {
     @Autowired org.springframework.web.context.WebApplicationContext web;
     @Autowired com.seapp.security.JwtUtils jwt;
     @MockitoBean ClarificationClient ai;
+    @MockitoBean LiteratureSearchService literature;
     UUID user;
     UUID project;
 
@@ -134,6 +135,59 @@ class WorkspaceReportServiceTest {
                 .doesNotContain("0 / 0 / 0");
         verify(ai).report(eq(project), argThat(body -> body.path("section").asText().equals("directions")
                 && body.path("context").asText().contains("Measure a longer interval")));
+    }
+
+    @Test void streamsOnlyTheNarrativeAndPersistsTheCompleteSearchSnapshot() {
+        var searchId = UUID.randomUUID();
+        var requestId = UUID.randomUUID();
+        var paper = new com.seapp.dto.paper.PaperDto(UUID.randomUUID(), "Evidence | title", null, null,
+                2025, "Test journal", "https://example.org/source", "OpenAlex", "example", null, "metadata_only", java.util.List.of());
+        when(literature.getById(user, searchId)).thenReturn(new com.seapp.dto.LiteratureSearchResponse(
+                searchId, project, "fixture", com.seapp.enums.SearchStatus.COMPLETED, 1,
+                java.util.List.of(new com.seapp.dto.SearchResultItem(paper, null, 1)), null, null));
+        when(ai.streamPaperSummary(eq(project), any(), same(json), any())).thenAnswer(call -> {
+            call.<java.util.function.Consumer<String>>getArgument(3).accept("Tóm tắt");
+            call.<java.util.function.Consumer<String>>getArgument(3).accept(" tài liệu.");
+            return "Tóm tắt tài liệu.";
+        });
+
+        var deltas = new java.util.ArrayList<String>();
+        var report = service.preparePaperReport(user, project, requestId, "/papers", searchId);
+        var saved = service.finishPaperReport(user, project, requestId, "/papers", "Đã thêm 1 bài.", report, deltas::add);
+        assertThat(deltas).containsExactly("Tóm tắt", " tài liệu.");
+        assertThat(saved.text()).contains("Tóm tắt tài liệu.", "| Bài báo |", "Evidence \\| title", "https://example.org/source");
+        assertThat(service.messages(user, project)).containsExactly(saved);
+        var replay = service.preparePaperReport(user, project, requestId, "/papers", searchId);
+        assertThat(service.finishPaperReport(user, project, requestId, "/papers", "reuse", replay, deltas::add)).isEqualTo(saved);
+        verify(ai, times(1)).streamPaperSummary(eq(project), any(), same(json), any());
+    }
+
+    @Test void streamsResearchReportWithServerTableAndSavedTurn() throws Exception {
+        when(ai.streamResearchReport(eq(project), any(), same(json), any())).thenAnswer(call -> {
+            call.<java.util.function.Consumer<String>>getArgument(3).accept("Nhận xét trực tiếp.");
+            return "Nhận xét trực tiếp.";
+        });
+        var mvc = org.springframework.test.web.servlet.setup.MockMvcBuilders.webAppContextSetup(web)
+                .apply(org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity()).build();
+        var token = jwt.generateToken(users.findById(user).orElseThrow());
+        var response = mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                .post("/api/projects/" + project + "/chat/report/stream")
+                .header("Authorization", "Bearer " + token)
+                .contentType("application/json").accept("text/event-stream")
+                .content(json.writeValueAsString(java.util.Map.of("requestId", UUID.randomUUID(),
+                        "text", "/compare", "section", "matrix", "executionNote", "Already analyzed"))))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isOk())
+                .andReturn().getResponse();
+        var events = response.getContentAsString(java.nio.charset.StandardCharsets.UTF_8).lines()
+                .filter(line -> line.startsWith("data: "))
+                .map(line -> json.readTree(line.substring(6))).toList();
+        assertThat(events).hasSize(2);
+        assertThat(events.getFirst().path("delta").asText()).isEqualTo("Nhận xét trực tiếp.");
+        assertThat(events.getLast().path("type").asText()).isEqualTo("done");
+        assertThat(events.getLast().path("turn").path("text").asText())
+                .isEqualTo(service.messages(user, project).getFirst().text())
+                .contains("| Bài báo |", "Nhận xét trực tiếp.");
+        verify(ai, never()).report(any(), any());
     }
 
     @Test void escapesSourceTextAndRejectsUnsafeSourceLinks() {

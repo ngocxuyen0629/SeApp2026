@@ -1,12 +1,15 @@
 import { beforeEach, expect, it, vi } from 'vitest'
 
-vi.mock('../src/api/http', () => ({ apiRequest: vi.fn(), ApiError: class extends Error {} }))
+vi.mock('../src/api/http', () => ({ apiRequest: vi.fn(), apiEventStream: vi.fn(), ApiError: class extends Error {} }))
 vi.mock('../src/api/demo', () => ({ demoEnabled: () => false, demo: {} }))
-import { apiRequest } from '../src/api/http'
+import { apiEventStream, apiRequest } from '../src/api/http'
 import { askAgent, getProject, intentOf } from '../src/api/client'
 import type { ProjectBundle } from '../src/types'
 
-beforeEach(() => { vi.mocked(apiRequest).mockReset() })
+beforeEach(() => {
+  vi.mocked(apiRequest).mockReset()
+  vi.mocked(apiEventStream).mockReset()
+})
 
 it('keeps M4/M5 load failures distinct from legitimately empty data', async () => {
   vi.mocked(apiRequest).mockImplementation(async (_method, path) => {
@@ -250,4 +253,79 @@ it('escapes source metadata as text and never turns an unsafe source URL into a 
   expect(reply.message.text).toContain('\\<script\\>')
   expect(reply.message.text).toContain('\\$notMath\\$')
   expect(reply.message.text).not.toContain('[Mở nguồn]')
+})
+
+it('streams the slash-paper narrative after the real search and returns the saved table', async () => {
+  vi.mocked(apiRequest).mockResolvedValueOnce({ id: 'search-1', results: [{ paper: { id: 'new' } }] })
+    .mockResolvedValueOnce(undefined)
+  vi.mocked(apiEventStream).mockImplementationOnce(async (_path, _body, receive) => {
+    receive({ type: 'text', delta: 'Một nghiên cứu' })
+    receive({ type: 'done', turn: { id: 'saved', text: 'Một nghiên cứu\n\n| Bài báo | Năm |', section: 'papers', createdAt: '2026-11-19' } })
+  })
+  const updates = vi.fn()
+  const result = await askAgent(bundle, '/papers', undefined, updates)
+  expect(updates.mock.calls.map(([update]) => update)).toEqual([
+    { type: 'status', text: 'Đang tìm bài báo trên OpenAlex…' },
+    { type: 'status', text: 'OpenAlex trả về 1 bài báo. Đang thêm ứng viên…' },
+    { type: 'status', text: 'Đang viết tóm tắt kết quả…' },
+    { type: 'text', delta: 'Một nghiên cứu' },
+  ])
+  expect(result).toMatchObject({ tab: 'papers', reload: true, message: { id: 'saved', text: expect.stringContaining('| Bài báo | Năm |') } })
+  expect(apiRequest).toHaveBeenCalledTimes(2)
+})
+
+it('emits actual compare progress and streams the saved report without a second analysis', async () => {
+  const selected = { ...bundle, papers: [{ id: 'p1', selection: 'selected' }, { id: 'p2', selection: 'selected' }] } as ProjectBundle
+  vi.mocked(apiRequest).mockResolvedValue(undefined)
+  vi.mocked(apiEventStream).mockImplementationOnce(async (_path, _body, receive) => {
+    receive({ type: 'text', delta: 'Các phương pháp' })
+    receive({ type: 'done', turn: { id: 'matrix-turn', section: 'matrix', text: 'Bảng đã lưu', createdAt: '2026-11-19' } })
+  })
+  const update = vi.fn()
+  const result = await askAgent(selected, '/compare', undefined, update)
+  expect(update.mock.calls.map(([event]) => event)).toEqual([
+    { type: 'status', text: 'Đang phân tích bài 1/2…' },
+    { type: 'status', text: 'Đang phân tích bài 2/2 · 1 bài đã xong…' },
+    { type: 'status', text: 'Đang chuẩn bị bảng và viết báo cáo…' },
+    { type: 'text', delta: 'Các phương pháp' },
+  ])
+  expect(result.message).toMatchObject({ id: 'matrix-turn', resultTab: 'matrix' })
+  expect(apiRequest).toHaveBeenCalledTimes(2)
+})
+
+it('keeps the Clarify reply atomic and shows the current operation', async () => {
+  vi.mocked(apiRequest).mockResolvedValueOnce({ displayText: 'Câu hỏi tiếp theo?', reply: null })
+  const update = vi.fn()
+  const result = await askAgent({ ...bundle, project: { ...bundle.project, stages: [] } }, 'Sinh viên năm nhất', undefined, update)
+  expect(update.mock.calls.map(([event]) => event)).toEqual([
+    { type: 'status', text: 'Đang cập nhật hồ sơ nghiên cứu và chuẩn bị câu hỏi…' },
+  ])
+  expect(result.message.text).toBe('Câu hỏi tiếp theo?')
+  expect(apiEventStream).not.toHaveBeenCalled()
+})
+
+it.each([
+  ['/gaps', 'gaps', 'Đang đối chiếu các bài đã phân tích để tìm khoảng trống…'],
+  ['/directions', 'directions', 'Đang chuẩn bị bảng và viết báo cáo…'],
+])('shows the active operation and streams the saved %s report', async (command, section, status) => {
+  const populated = { ...bundle, analyses: [{}], directions: [{}] } as ProjectBundle
+  vi.mocked(apiRequest).mockResolvedValueOnce([])
+  vi.mocked(apiEventStream).mockImplementationOnce(async (_path, _body, receive) => {
+    receive({ type: 'done', turn: { id: 'research-turn', section, text: 'Bảng đã lưu', createdAt: '2026-11-19' } })
+  })
+  const update = vi.fn()
+  const result = await askAgent(populated, command, undefined, update)
+  expect(update).toHaveBeenCalledWith({ type: 'status', text: status })
+  expect(result.message).toMatchObject({ id: 'research-turn', resultTab: section })
+})
+
+it('shows planner and citation lookup as separate operations', async () => {
+  vi.mocked(apiRequest).mockResolvedValueOnce({ action: 'explore_citations', paper_id: 'paper', relation: 'citations', limit: 5 })
+    .mockResolvedValueOnce([])
+  const update = vi.fn()
+  await askAgent(bundle, 'Xem các bài trích dẫn', undefined, update)
+  expect(update.mock.calls.map(([event]) => event.text)).toEqual([
+    'Đang đọc yêu cầu và xác định thao tác…',
+    'Đang tra mạng lưới trích dẫn…',
+  ])
 })

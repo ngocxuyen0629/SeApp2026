@@ -275,7 +275,7 @@ describe('project page in the frame', () => {
     await userEvent.type(input, 'so sánh về phương pháp')
     expect(screen.queryByRole('listbox')).toBeNull()
     await userEvent.keyboard('{Enter}')
-    expect(client.askAgent).toHaveBeenCalledWith(expect.anything(), '/compare so sánh về phương pháp', undefined)
+    expect(client.askAgent).toHaveBeenCalledWith(expect.anything(), '/compare so sánh về phương pháp', undefined, expect.any(Function))
     expect(await screen.findByRole('table')).toBeInTheDocument()
     expect(screen.queryByRole('region', { name: 'Compare tools' })).toBeNull()
   })
@@ -303,7 +303,7 @@ describe('project page in the frame', () => {
     expect(client.askAgent).not.toHaveBeenCalled()
     await userEvent.keyboard('{Enter}')
     expect(client.askAgent).toHaveBeenCalledTimes(1)
-    expect(client.askAgent).toHaveBeenCalledWith(expect.anything(), '/compare', undefined)
+    expect(client.askAgent).toHaveBeenCalledWith(expect.anything(), '/compare', undefined, expect.any(Function))
   })
 
   it('dismisses slash suggestions on Escape without sending text, and can reopen them', async () => {
@@ -347,12 +347,29 @@ describe('project page in the frame', () => {
   })
 
   it('sends a complete Papers command with the Send button', async () => {
-    client.askAgent.mockResolvedValueOnce({ message: { id: 'papers', role: 'agent', text: 'Đã tìm bài.' }, tab: 'papers' })
+    let complete!: () => void
+    client.askAgent.mockImplementationOnce((_bundle, _text, _gap, update) => {
+      update?.({ type: 'status', text: 'Đang tìm bài báo trên OpenAlex…' })
+      update?.({ type: 'status', text: 'Đang viết tóm tắt kết quả…' })
+      update?.({ type: 'text', delta: '**Đã định dạng**\n\n**Còn dang dở' })
+      return new Promise((resolve) => {
+        complete = () => resolve({ message: { id: 'papers', role: 'agent', resultTab: 'papers',
+          text: '| Bài báo | Năm |\n| --- | --- |\n| Bài mẫu | 2026 |' }, tab: 'papers' })
+      })
+    })
     app('/projects/p1')
     await userEvent.type(await screen.findByRole('textbox', { name: 'Message' }), '/papers')
     await userEvent.click(screen.getByRole('button', { name: 'Send', exact: true }))
     expect(await screen.findByRole('region', { name: 'Papers', exact: true })).toBeVisible()
-    expect(client.askAgent).toHaveBeenCalledWith(expect.anything(), '/papers', undefined)
+    expect(await screen.findByText('Đang viết tóm tắt kết quả…')).toHaveAttribute('role', 'status')
+    await userEvent.click(screen.getByText('Các bước vừa chạy'))
+    expect(screen.getByText('Đang tìm bài báo trên OpenAlex…')).toBeVisible()
+    expect(screen.getByText('Đã định dạng').tagName).toBe('STRONG')
+    expect(screen.getByText('**Còn dang dở')).toBeVisible()
+    complete()
+    expect(await screen.findByRole('table')).toHaveTextContent('Bài mẫu')
+    expect(screen.queryByText('**Còn dang dở')).toBeNull()
+    expect(client.askAgent).toHaveBeenCalledTimes(1)
   })
 
   it('falls back to Chat for an unknown tab', async () => {

@@ -47,7 +47,7 @@ function Frame() {
   const send = async (text: string, verificationGapId?: string) => {
     setError('')
     const searching = parseChatCommand(text)?.tab === 'papers'
-    if (searching) navigate('papers')
+    if (searching && !window.matchMedia?.('(max-width: 1023px)').matches) navigate('papers')
     try {
       const next = await sendMessage(text, verificationGapId)
       if (next && next !== 'chat' && !(searching && next === 'papers')) navigate(next)

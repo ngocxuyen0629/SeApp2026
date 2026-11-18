@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type CSSProperties, type FormEvent, type ReactNode } from 'react'
 import clsx from 'clsx'
-import { Send, Sparkles } from 'lucide-react'
+import { ChevronDown, Send, Sparkles } from 'lucide-react'
 import { useProject } from '@/store/project'
 import { describeError } from '@/api/client'
 import { AgentExplanation, AgentText } from './AgentText'
@@ -20,7 +20,7 @@ function loadDraft(projectId: string | undefined): string {
 }
 
 export function ChatPanel({ onSend, onOpenTool, children }: { onSend: (text: string) => void; onOpenTool?: (tab: ResultsTab) => void; children?: ReactNode }) {
-  const { bundle, thinking, retryClarification, cancelClarification } = useProject()
+  const { bundle, thinking, liveReply, retryClarification, cancelClarification } = useProject()
   const messages = bundle?.messages ?? []
   const clarifying = !!bundle && bundle.project.stages?.find((s) => s.id === 'clarify')?.status !== 'completed'
   const projectId = bundle?.project.id
@@ -46,6 +46,17 @@ export function ChatPanel({ onSend, onOpenTool, children }: { onSend: (text: str
     else scroller.scrollTop = scroller.scrollHeight
   }, [messages, thinking, hasResults])
 
+  useEffect(() => {
+    const scroller = end.current?.closest<HTMLElement>('[data-chat-scroll]')
+    if (liveReply && scroller && scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 160) {
+      scroller.scrollTop = scroller.scrollHeight
+    }
+  }, [liveReply])
+
+  const liveText = liveReply?.text ?? ''
+  const paragraphEnd = liveText.lastIndexOf('\n\n')
+  const completed = paragraphEnd < 0 ? '' : liveText.slice(0, paragraphEnd)
+  const writing = paragraphEnd < 0 ? liveText : liveText.slice(paragraphEnd + 2)
   const last = messages[messages.length - 1]
   const options = last?.role === 'agent' && !thinking ? last.options : undefined
   const reviewing = clarifying && !thinking && !pendingTurn && (bundle?.profileMeta?.canConfirm || (last?.role === 'user' && messages.some((m) => m.role === 'agent')))
@@ -83,11 +94,39 @@ export function ChatPanel({ onSend, onOpenTool, children }: { onSend: (text: str
             <div className={m.role === 'user' ? 'bg-brand max-w-[85%] whitespace-pre-wrap rounded-2xl rounded-br-md px-4 py-2.5 text-sm font-medium leading-relaxed text-white' : 'min-w-0 flex-1 py-1 text-base text-ink'}>
               {m.role === 'agent' ? <AgentText text={m.text} /> : m.text}
               {m.explain && <AgentExplanation text={m.explain} />}
-              {m.resultTab && onOpenTool && <button type="button" onClick={() => onOpenTool(m.resultTab!)} className="mt-3 min-h-10 rounded-lg border border-line px-3 text-xs text-brand hover:bg-sunken">Xem chi tiết hiện tại / kiểm chứng</button>}
+              {m.resultTab && onOpenTool && <button type="button" onClick={() => onOpenTool(m.resultTab!)} className="mt-3 min-h-10 rounded-lg border border-line px-3 text-xs text-brand hover:bg-sunken">{m.resultTab === 'papers' ? 'Mở danh sách bài báo' : 'Xem chi tiết hiện tại / kiểm chứng'}</button>}
             </div>
           </div>
         ))}
-        {thinking && (
+        {thinking && liveReply && (
+          <div className="flex items-start">
+            <Avatar />
+            <div className="min-w-0 flex-1 py-1">
+              <div className="mb-2 rounded-xl border border-line bg-sunken px-3 py-2">
+                <div role="status" className="flex items-center gap-2 text-sm font-medium text-brand">
+                  <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-brand motion-safe:animate-pulse" />
+                  {liveReply.status}
+                </div>
+                {liveReply.steps.length > 1 && (
+                  <details className="group mt-1 text-xs text-ink-soft">
+                    <summary className="inline-flex cursor-pointer items-center gap-1 rounded py-1">
+                      <ChevronDown aria-hidden="true" size={12} className="group-open:rotate-180" />
+                      Các bước vừa chạy
+                    </summary>
+                    <ol className="mt-1 list-disc space-y-1 pl-4">
+                      {liveReply.steps.slice(0, -1).map((step, index) => <li key={index}>{step}</li>)}
+                    </ol>
+                  </details>
+                )}
+              </div>
+              <div aria-live="off">
+                {completed && <AgentText text={completed} />}
+                {writing && <p className="whitespace-pre-wrap break-words text-base leading-relaxed text-ink">{writing}</p>}
+              </div>
+            </div>
+          </div>
+        )}
+        {thinking && !liveReply && (
           <div className="msg-in flex items-center" role="status" aria-label="The AI is thinking">
             <Avatar />
             <div className="border border-line bg-surface flex gap-1 rounded-2xl rounded-tl-md px-4 py-3.5 text-brand">

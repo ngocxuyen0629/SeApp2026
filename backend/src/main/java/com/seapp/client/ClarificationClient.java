@@ -1,9 +1,13 @@
 package com.seapp.client;
 
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
 import java.net.http.HttpClient;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.UUID;
 import java.util.List;
+import java.util.function.Consumer;
 import com.seapp.dto.PaperMetadata;
 
 import org.springframework.beans.factory.annotation.Value;
@@ -11,6 +15,9 @@ import org.springframework.http.MediaType;
 import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
+import org.springframework.web.client.RestClientException;
+
+import tools.jackson.databind.ObjectMapper;
 
 import tools.jackson.databind.JsonNode;
 
@@ -54,6 +61,38 @@ public class ClarificationClient {
     public JsonNode report(UUID projectId, JsonNode body) {
         return restClient.post().uri(sessions(projectId) + "/report").contentType(MediaType.APPLICATION_JSON)
                 .body(body).retrieve().body(JsonNode.class);
+    }
+
+    public String streamPaperSummary(UUID projectId, JsonNode body, ObjectMapper json, Consumer<String> onText) {
+        return streamNarrative(projectId, "/paper-summary/stream", body, json, onText);
+    }
+
+    public String streamResearchReport(UUID projectId, JsonNode body, ObjectMapper json, Consumer<String> onText) {
+        return streamNarrative(projectId, "/report/stream", body, json, onText);
+    }
+
+    private String streamNarrative(UUID projectId, String path, JsonNode body, ObjectMapper json, Consumer<String> onText) {
+        return restClient.post().uri(sessions(projectId) + path)
+                .contentType(MediaType.APPLICATION_JSON).body(body).exchange((request, response) -> {
+                    if (!response.getStatusCode().is2xxSuccessful()) {
+                        throw new RestClientException("Report narrative unavailable");
+                    }
+                    try (var reader = new BufferedReader(new InputStreamReader(response.getBody(), StandardCharsets.UTF_8))) {
+                        StringBuilder summary = new StringBuilder();
+                        for (String line; (line = reader.readLine()) != null;) {
+                            var event = json.readTree(line);
+                            if ("done".equals(event.path("type").asText()) && !summary.toString().isBlank()) {
+                                return summary.toString().strip();
+                            }
+                            if (!"text".equals(event.path("type").asText()) || !event.path("delta").isString()) break;
+                            String delta = event.path("delta").asText();
+                            if (summary.length() + delta.length() > 12000) break;
+                            summary.append(delta);
+                            onText.accept(delta);
+                        }
+                    }
+                    throw new RestClientException("Report narrative ended early");
+                });
     }
 
     public List<PaperMetadata> sources(UUID projectId, JsonNode body) {

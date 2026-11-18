@@ -80,6 +80,49 @@ function refreshSession(usedToken: string | null): Promise<boolean> {
   return refreshing
 }
 
+/** Reads the single-line JSON data events emitted by the authenticated chat stream. */
+export async function apiEventStream(path: string, body: object, receive: (event: unknown) => void) {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), 90000)
+  const send = (token: string | null) => fetch(`${BASE}${path}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream',
+      ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+    body: JSON.stringify(body),
+    signal: controller.signal,
+  })
+  try {
+    const token = getToken()
+    let response = await send(token)
+    if (response.status === 401 && token && await refreshSession(token) && getToken() !== token) {
+      await response.body?.cancel()
+      response = await send(getToken())
+    }
+    if (response.status === 401) window.dispatchEvent(new Event(SESSION_EXPIRED_EVENT))
+    if (!response.ok || !response.body || !response.headers.get('content-type')?.startsWith('text/event-stream')) {
+      throw new ApiError('Chưa tải được phần tóm tắt trực tiếp.', response.status)
+    }
+    const reader = response.body.pipeThrough(new TextDecoderStream()).getReader()
+    let pending = ''
+    try {
+      for (;;) {
+        const { done, value } = await reader.read()
+        if (done) break
+        pending += value
+        let newline: number
+        while ((newline = pending.indexOf('\n')) >= 0) {
+          const line = pending.slice(0, newline).trimEnd()
+          pending = pending.slice(newline + 1)
+          if (line.startsWith('data: ')) receive(JSON.parse(line.slice(6)))
+        }
+      }
+    } finally { reader.releaseLock() }
+  } finally {
+    clearTimeout(timer)
+    controller.abort()
+  }
+}
+
 /** Authenticated call (Bearer JWT). Renews an expired token once and retries. Resolves to `data`; 204 resolves to undefined. */
 export async function apiRequest<T>(method: string, path: string, body?: object): Promise<T> {
   const send = (token: string | null) => fetchEnvelope<T>(path, {
