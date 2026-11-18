@@ -38,7 +38,7 @@ export interface ChatMessage {
   options?: string[]
   explain?: string
   timestamp?: string
-  resultTab?: 'matrix' | 'gaps' | 'directions'
+  resultTab?: 'papers' | 'matrix' | 'gaps' | 'directions'
 }
 
 export type ExtractionLevel = 'full_text' | 'abstract_only' | 'metadata_only'

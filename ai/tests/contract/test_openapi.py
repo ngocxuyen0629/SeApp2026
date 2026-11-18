@@ -21,6 +21,8 @@ def test_openapi_paths_and_methods_are_unchanged():
         "/api/v1/clarification/projects/{project_id}/sessions": ["post"],
         "/api/v1/clarification/projects/{project_id}/sessions/plan": ["post"],
         "/api/v1/clarification/projects/{project_id}/sessions/report": ["post"],
+        "/api/v1/clarification/projects/{project_id}/sessions/report/stream": ["post"],
+        "/api/v1/clarification/projects/{project_id}/sessions/paper-summary/stream": ["post"],
         "/api/v1/clarification/projects/{project_id}/sessions/sources": ["post"],
         "/api/v1/clarification/projects/{project_id}/sessions/{session_id}": ["get"],
         "/api/v1/clarification/projects/{project_id}/sessions/{session_id}/turns": ["post"],

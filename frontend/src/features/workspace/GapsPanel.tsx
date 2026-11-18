@@ -136,7 +136,7 @@ export function GapsPanel({ wide, onAsk, compact = false }: { wide: boolean; onA
 }
 
 function GapDetail({ gap: g, onAsk }: { gap: Gap; onAsk: (text: string, verificationGapId?: string) => void }) {
-  const { bundle, reviewGap, verifyGap, thinking } = useProject()
+  const { bundle, reviewGap, verifyGap, thinking, liveReply } = useProject()
   const [busy, setBusy] = useState(false)
   const [verifying, setVerifying] = useState(false)
   const [feedback, setFeedback] = useState<{ error: boolean; text: string } | null>(null)
@@ -164,7 +164,7 @@ function GapDetail({ gap: g, onAsk }: { gap: Gap; onAsk: (text: string, verifica
         className="mt-3 min-h-11 rounded-full border border-brand px-4 py-2 text-sm font-medium text-brand disabled:opacity-50">
         {verifying ? 'Verifying…' : 'Verify this gap'}
       </button>}
-      {verifying && <p role="status" className="mt-2 text-sm text-ink-soft">Checking live sources. This can take a few minutes; the previous report stays available.</p>}
+      {verifying && <p role="status" className="mt-2 text-sm text-ink-soft">{liveReply?.status || 'Đang chuẩn bị kiểm chứng khoảng trống…'}</p>}
       <p className="mt-3 text-xs font-medium text-brand">{origin === 'explicit_limitation' ? 'Author-stated limitation' : origin === 'system_inference' ? 'AI-inferred opportunity · not a proven gap' : 'Claim origin not reported'}</p>
       {g.verificationBrief?.claim && <Block title="Claim to check"><p className="text-sm text-ink-soft">{g.verificationBrief.claim}</p></Block>}
       {g.verificationBrief?.scope && <Block title="Research scope"><dl className="space-y-1 text-sm text-ink-soft">

@@ -40,7 +40,10 @@ beforeEach(() => { vi.mocked(apiRequest).mockReset() })
 
 it('preserves unknown M6 scores and their rationale after verify', async () => {
   vi.mocked(apiRequest).mockResolvedValue(report())
-  const result = await verifyGap('post', 'gap')
+  const update = vi.fn()
+  const result = await verifyGap('post', 'gap', update)
+  expect(update).toHaveBeenCalledWith({ type: 'status', text: 'Đang tìm nguồn và đối chiếu bằng chứng cho khoảng trống…' })
+  expect(apiRequest).toHaveBeenCalledTimes(1)
   expect(result.directions[0].novelty).toEqual({ value: null, rationale: 'Unknown novelty' })
   expect(result.directions[0].impact.value).toBeNull()
   expect(result.directions[0].feasibility.value).toBe(4)

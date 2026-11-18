@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useReducer,
 import {
   askAgent, cancelClarification as cancelClarificationApi, getProject, patchPaper, persistDirection,
   retryClarification as retryClarificationApi, reviewGap as reviewGapApi, selectDirection,
-  verifyGap as verifyGapApi, type ResultsTab,
+  verifyGap as verifyGapApi, type AgentUpdate, type ResultsTab,
 } from '@/api/client'
 import type { GAP_VERDICT } from '@/api/mappers'
 import type { ChatMessage, Direction, Paper, ProjectBundle } from '@/types'
@@ -16,17 +16,29 @@ type Action =
   | { type: 'direction'; id: string; selection: Direction['selection'] }
   | { type: 'message'; message: ChatMessage }
   | { type: 'thinking'; value: boolean }
+  | { type: 'agent-update'; update: AgentUpdate }
+
+interface LiveReply { status: string; steps: string[]; text: string }
 
 interface State {
   status: 'loading' | 'ready' | 'missing'
   bundle: ProjectBundle | null
   thinking: boolean
+  liveReply?: LiveReply
 }
 
 function reducer(state: State, a: Action): State {
   if (a.type === 'loading') return { status: 'loading', bundle: null, thinking: false }
   if (a.type === 'loaded') return { status: a.bundle ? 'ready' : 'missing', bundle: a.bundle, thinking: false }
-  if (a.type === 'thinking') return { ...state, thinking: a.value }
+  if (a.type === 'thinking') return { ...state, thinking: a.value, liveReply: undefined }
+  if (a.type === 'agent-update') {
+    const previous = state.liveReply ?? { status: '', steps: [], text: '' }
+    if (a.update.type === 'status' && previous.status === a.update.text) return state
+    const liveReply = a.update.type === 'status'
+      ? { ...previous, status: a.update.text, steps: [...previous.steps.slice(-7), a.update.text] }
+      : { ...previous, text: previous.text + a.update.delta }
+    return { ...state, liveReply }
+  }
   const b = state.bundle
   if (a.type === 'refreshed') {
     if (!a.bundle) return state
@@ -39,7 +51,7 @@ function reducer(state: State, a: Action): State {
     case 'direction':
       return { ...state, bundle: { ...b, directions: b.directions.map((d) => (d.id === a.id ? { ...d, selection: a.selection } : d)) } }
     case 'message':
-      return { ...state, bundle: { ...b, messages: [...b.messages, a.message] } }
+      return { ...state, liveReply: undefined, bundle: { ...b, messages: [...b.messages, a.message] } }
   }
 }
 
@@ -47,6 +59,7 @@ interface ProjectApi {
   status: State['status']
   bundle: ProjectBundle | null
   thinking: boolean
+  liveReply?: LiveReply
   updatePaper: (id: string, patch: Partial<Pick<Paper, 'selection' | 'readStatus'>>) => void
   setDirection: (id: string, selection: Direction['selection']) => void
   verifyGap: (id: string) => Promise<void>
@@ -103,7 +116,7 @@ export function ProjectProvider({ projectId, children }: { projectId: string; ch
   const verifyGap = useCallback<ProjectApi['verifyGap']>(async (id) => {
     dispatch({ type: 'thinking', value: true })
     try {
-      const result = await verifyGapApi(projectId, id)
+      const result = await verifyGapApi(projectId, id, (update) => dispatch({ type: 'agent-update', update }))
       dispatch({ type: 'message', message: { id: `m6-${Date.now()}`, role: 'agent',
         text: `Đã đối chiếu “${result.gap.title}” với ${result.paperCount} nguồn tài liệu. Báo cáo đã lưu trong mục Gaps.` } })
       await refresh()
@@ -122,6 +135,7 @@ export function ProjectProvider({ projectId, children }: { projectId: string; ch
   const retryClarification = useCallback<ProjectApi['retryClarification']>(async (clientTurnId) => {
     dispatch({ type: 'thinking', value: true })
     try {
+      dispatch({ type: 'agent-update', update: { type: 'status', text: 'Đang tiếp tục lượt làm rõ trước đó…' } })
       await retryClarificationApi(projectId, clientTurnId)
       await reloadClarification()
     } finally {
@@ -132,6 +146,7 @@ export function ProjectProvider({ projectId, children }: { projectId: string; ch
   const cancelClarification = useCallback<ProjectApi['cancelClarification']>(async () => {
     dispatch({ type: 'thinking', value: true })
     try {
+      dispatch({ type: 'agent-update', update: { type: 'status', text: 'Đang hủy lượt làm rõ trước đó…' } })
       await cancelClarificationApi(projectId)
       await reloadClarification()
     } finally {
@@ -146,7 +161,7 @@ export function ProjectProvider({ projectId, children }: { projectId: string; ch
     dispatch({ type: 'message', message: user })
     dispatch({ type: 'thinking', value: true })
     try {
-      const reply = await askAgent(b, text, verificationGapId)
+      const reply = await askAgent(b, text, verificationGapId, (update) => dispatch({ type: 'agent-update', update }))
       dispatch({ type: 'message', message: reply.message })
       if (reply.reload) await refresh()
       return reply.message.resultTab ? 'chat' : reply.tab
@@ -156,8 +171,8 @@ export function ProjectProvider({ projectId, children }: { projectId: string; ch
   }, [refresh])
 
   const api = useMemo<ProjectApi>(
-    () => ({ status, bundle: state.bundle, thinking: state.thinking, refresh, updatePaper, setDirection, verifyGap, reviewGap, retryClarification, cancelClarification, sendMessage }),
-    [status, state.bundle, state.thinking, refresh, updatePaper, setDirection, verifyGap, reviewGap, retryClarification, cancelClarification, sendMessage],
+    () => ({ status, bundle: state.bundle, thinking: state.thinking, liveReply: state.liveReply, refresh, updatePaper, setDirection, verifyGap, reviewGap, retryClarification, cancelClarification, sendMessage }),
+    [status, state.bundle, state.thinking, state.liveReply, refresh, updatePaper, setDirection, verifyGap, reviewGap, retryClarification, cancelClarification, sendMessage],
   )
   return <Ctx.Provider value={api}>{children}</Ctx.Provider>
 }
