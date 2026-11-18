@@ -64,9 +64,12 @@ describe('Clarification in the shared chat', () => {
   it('shows every message chronologically without clarification cards, steps or field labels', () => {
     set(bundle({ messages: convo, clarification: { pending: { field: 'outcome_measure', reason: 'MISSING' }, searchQuery: null, keywords: { core: [], synonyms: [], optional: [] } } }))
     const { container } = render(<ChatPanel onSend={vi.fn()} />)
-    expect([...container.querySelectorAll('.agent-turn')].map((turn) => turn.querySelector('.agent-markdown')?.textContent ?? turn.textContent)).toEqual(convo.map((m) => m.text))
+    expect([...container.querySelectorAll('.agent-turn')].map((turn) => turn.querySelector('.agent-markdown')?.textContent ?? turn.textContent)).toEqual([
+      ...convo.slice(0, -1).map((m) => m.text),
+      'I will not assume a measure for you.\nWhat would count as working better?',
+    ])
     expect(screen.getByText('University undergraduates')).toBeVisible()
-    expect(screen.getByText('I will not assume a measure for you.')).not.toBeVisible()
+    expect(screen.getByText('I will not assume a measure for you.')).toBeVisible()
     expect(screen.queryByRole('region', { name: 'Starting idea' })).toBeNull()
     expect(screen.queryByRole('list', { name: 'Clarifying steps' })).toBeNull()
     expect(screen.queryByText('Missing · Measure')).toBeNull()

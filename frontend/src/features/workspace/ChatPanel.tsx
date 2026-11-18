@@ -3,7 +3,7 @@ import clsx from 'clsx'
 import { Send, Sparkles } from 'lucide-react'
 import { useProject } from '@/store/project'
 import { describeError } from '@/api/client'
-import { AgentExplanation, AgentText } from './AgentText'
+import { AgentText } from './AgentText'
 import type { ResultsTab } from '@/api/client'
 import { useSlashCommands } from './SlashCommands'
 
@@ -81,8 +81,7 @@ export function ChatPanel({ onSend, onOpenTool, children }: { onSend: (text: str
           <div key={m.id} data-report-turn={m.resultTab ? '' : undefined} className={clsx('agent-turn flex', m.role === 'user' && 'justify-end')}>
             {m.role === 'agent' && <Avatar />}
             <div className={m.role === 'user' ? 'bg-brand max-w-[85%] whitespace-pre-wrap rounded-2xl rounded-br-md px-4 py-2.5 text-sm font-medium leading-relaxed text-white' : 'min-w-0 flex-1 py-1 text-base text-ink'}>
-              {m.role === 'agent' ? <AgentText text={m.text} /> : m.text}
-              {m.explain && <AgentExplanation text={m.explain} />}
+              {m.role === 'agent' ? <AgentText text={m.explain ? `${m.explain}\n\n${m.text}` : m.text} /> : m.text}
               {m.resultTab && onOpenTool && <button type="button" onClick={() => onOpenTool(m.resultTab!)} className="mt-3 min-h-10 rounded-lg border border-line px-3 text-xs text-brand hover:bg-sunken">Xem chi tiết hiện tại / kiểm chứng</button>}
             </div>
           </div>

@@ -13,21 +13,22 @@ const explanation = 'Cần làm rõ **cách đo**.'
 const full = `${explanation}\n${question}`
 const structured = { kind: 'QUESTION', question, explanation, options: ['Nhớ sai', 'Bỏ sót'] }
 
-it('renders Markdown and math in open and historical Clarify questions and explanations', () => {
+it('renders explanations before open and historical questions, with Markdown and math', () => {
   store.bundle = { project: { id: 'diagnosis', originalIdea: 'Sleep and memory' }, messages: [
-    { id: 'u', role: 'user', text: 'Sleep and memory' },
+    { id: 'u', role: 'user', text: 'Vì sao cần làm rõ vấn đề nghiên cứu?' },
     { id: 'a1', role: 'agent', text: question, explain: explanation }, { id: 'u1', role: 'user', text: 'Nhớ sai' },
     { id: 'a2', role: 'agent', text: question, explain: explanation },
   ] }
   const { container } = render(<ChatPanel onSend={() => {}} />)
   const turns = container.querySelectorAll('.agent-turn')
   const card = turns[3]
-  expect(card.querySelector('strong')).toHaveTextContent('trí nhớ')
   expect(card.querySelector('ol')?.children).toHaveLength(2)
   expect(card.querySelector('.katex')).not.toBeNull()
-  expect(card.querySelectorAll('strong')).toHaveLength(2)
-  expect(turns[1].querySelector('.agent-markdown strong')).toHaveTextContent('trí nhớ')
-  expect(turns[1].querySelectorAll('.agent-markdown strong')).toHaveLength(2)
+  for (const turn of [turns[1], card]) {
+    expect(Array.from(turn.querySelectorAll('.agent-markdown strong'), (node) => node.textContent)).toEqual(['cách đo', 'trí nhớ'])
+    expect(turn.querySelector('details')).toBeNull()
+  }
+  expect(screen.queryByText('Giải thích thêm')).not.toBeInTheDocument()
 })
 
 it('prefers structured questions on both live replies and reload without repeating explanation', () => {
@@ -152,12 +153,9 @@ it.each([false, true])('keeps the suggestion list and full-text buttons (clarify
   const { container, rerender } = render(<ChatPanel onSend={onSend} />)
   for (const option of options) expect(container.textContent?.split(option).length).toBe(3)
   const explanationText = screen.getByText('Đây là ví dụ, chưa phải thước đo đã chọn.')
-  expect(explanationText).not.toBeVisible()
-  const disclosure = screen.getByText('Giải thích thêm')
-  fireEvent.click(disclosure)
   expect(explanationText).toBeVisible()
-  fireEvent.click(disclosure)
-  expect(explanationText).not.toBeVisible()
+  expect(container.querySelector('.agent-markdown p')).toBe(explanationText)
+  expect(screen.queryByText('Giải thích thêm')).not.toBeInTheDocument()
   expect(container.querySelector('.agent-markdown ol')?.children).toHaveLength(3)
   expect(container.textContent).toContain('Bạn có thể chọn một hướng, kết hợp hoặc yêu cầu điều chỉnh.')
   fireEvent.click(screen.getByRole('button', { name: options[1], exact: true }))
@@ -167,4 +165,23 @@ it.each([false, true])('keeps the suggestion list and full-text buttons (clarify
   for (const option of options) expect(container.textContent?.split(option).length).toBe(2)
   expect(container.querySelector('.agent-markdown ol')?.children).toHaveLength(3)
   expect(screen.queryByRole('button', { name: options[1], exact: true })).toBeNull()
+})
+
+it.each([
+  ['QUESTION', 'Bạn muốn tìm hiểu vấn đề nào? Bạn có thể chọn hoặc sửa một ví dụ.'],
+  ['SUGGESTIONS', '3 hướng gợi ý từ hồ sơ hiện có (chưa xác nhận):'],
+  ['QUESTION', 'Về việc sinh viên trì hoãn làm bài, bạn muốn tìm hiểu điều gì cụ thể?'],
+])('renders a routine %s with its original text and choices but no explanation block', (kind, text) => {
+  const options = ['Một khó khăn cụ thể', 'Một yếu tố liên quan', 'Một điểm cần so sánh']
+  const displayText = `${text}\n\n${options.map((option, i) => `${i + 1}. ${option}`).join('\n')}`
+  const reply = { kind, question: kind === 'QUESTION' ? text : null, options, explanation: '' }
+  const live = replyFromView({ displayText, reply } as ClarificationView, 'a')
+  const saved = toChatMessage({ id: 'a', sequence: 1, role: 'ASSISTANT', text: displayText, reply, timestamp: '' }, true)
+  expect(saved).toEqual(live)
+  store.bundle = { project: { id: 'p', originalIdea: text }, messages: [saved] }
+  const { container } = render(<ChatPanel onSend={() => {}} />)
+  expect(container.querySelector('.agent-markdown p')).toHaveTextContent(text)
+  expect(container.querySelectorAll('.agent-markdown li')).toHaveLength(kind === 'SUGGESTIONS' ? 3 : 0)
+  expect(container.querySelector('details')).toBeNull()
+  for (const option of options) expect(screen.getByRole('button', { name: option, exact: true })).toBeVisible()
 })
