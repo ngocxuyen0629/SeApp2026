@@ -11,8 +11,8 @@ import { ApiError, apiEventStream, apiRequest } from './http'
 import { demo, demoEnabled } from './demo'
 import { parseChatCommand } from '@/lib/chatCommands'
 import {
-  DIRECTION_OUT, GAP_VERDICT, JOURNEY_STAGE_OUT, replyFromView, toChatMessage, toDirection, toGap, toHistory, toJourney, toProfile,
-  toProfileMeta, toClarification,
+  DIRECTION_OUT, GAP_STATUS, GAP_VERDICT, JOURNEY_STAGE_OUT, replyFromView, toChatMessage, toDirection, toGap, toHistory, toJourney, toProfile,
+  toProfileMeta, toClarification, toGapType,
   type ClarificationMessageDto, type ClarificationView, type DirectionDto, type GapDto, type HistoryEventDto, type JourneyDto,
 } from './mappers'
 
@@ -700,25 +700,17 @@ interface AssessmentDto { value: number | null; rationale: string }
 interface ReportPaperDto { provider: string; externalId: string | null; title: string; year: number | null; venue: string | null; doi: string | null; url: string | null; stance: string; claim: string; quote: string | null; confidence: number | null; evidenceId: string | null }
 interface DirectionReportDto { id: string; title: string; researchQuestion: string; rationale: string; method: string; resources: string[]; contribution: string; uncertainties: string[]; novelty: number | null; noveltyRationale: string; feasibility: number | null; feasibilityRationale: string; impact: number | null; impactRationale: string; selection: string }
 interface VerificationReportDto {
-  gapId: string; gapTitle: string; gapDescription: string; status: string; reasoningSummary: string; knownLimitations: string[]
+  gapId: string; gapTitle: string; gapDescription: string; gapType?: string; status: string; reasoningSummary: string; knownLimitations: string[]
   insufficientEvidence: boolean; novelty: AssessmentDto | null; feasibility: AssessmentDto | null; impact: AssessmentDto | null
   papers: ReportPaperDto[]; directions: DirectionReportDto[]
 }
 interface SelectDirectionResponse { selection: string }
 
-const GAP_STATUS: Record<string, Gap['status']> = {
-  PROPOSED: 'candidate', UNDER_VERIFICATION: 'needs_verification', EVIDENCE_SUPPORTED: 'evidence_supported',
-  UNSUPPORTED: 'refuted', CONTRADICTED: 'refuted', NEEDS_REVIEW: 'needs_verification',
-}
-const GAP_TYPE: Record<string, Gap['type']> = {
-  POPULATION: 'Population', CONTEXT: 'Context', METHODOLOGICAL: 'Methodological', EVALUATION: 'Evaluation / Outcome',
-  DATASET: 'Dataset', REPRODUCIBILITY: 'Replication',
-}
 const DIRECTION_STATUS: Record<string, Direction['selection']> = { SELECTED: 'selected', PROPOSED: 'proposed', REJECTED: 'dismissed', ALTERNATIVE: 'proposed' }
 
 function toGapListItem(g: GapSummaryDto): Gap {
   return {
-    id: g.id, title: g.title, description: g.description, type: GAP_TYPE[g.gapType] ?? 'Extension',
+    id: g.id, title: g.title, description: g.description, type: toGapType(g.gapType),
     status: GAP_STATUS[g.verificationStatus] ?? 'candidate', reasoning: '', links: [], relatedPaperIds: [],
     checks: [], counterSearches: [], knownLimitations: [], questions: [],
     iterations: { used: 0, max: 1 }, updatedAt: g.createdAt,
@@ -728,7 +720,7 @@ function toGapListItem(g: GapSummaryDto): Gap {
 function mapReport(r: VerificationReportDto): { gap: Gap; directions: Direction[]; paperCount: number } {
   const gap: Gap = {
     id: r.gapId, title: r.gapTitle, description: r.gapDescription,
-    type: 'Extension', status: GAP_STATUS[r.status] ?? 'needs_verification',
+    type: toGapType(r.gapType), status: GAP_STATUS[r.status] ?? 'needs_verification',
     reasoning: r.reasoningSummary,
     links: r.papers.filter((p) => p.evidenceId).map((p) => ({
       evidenceId: p.evidenceId!, relation: p.stance === 'CONTRADICTING' ? 'contradicting' : p.stance === 'SUPPORTING' ? 'supporting' : 'contextual',

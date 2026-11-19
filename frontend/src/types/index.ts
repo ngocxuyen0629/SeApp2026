@@ -102,7 +102,7 @@ export interface PaperAnalysis {
 
 export type GapType =
   | 'Population' | 'Context' | 'Methodological' | 'Evaluation / Outcome'
-  | 'Dataset' | 'Replication' | 'Extension' | 'Theoretical' | 'Application' | 'Other'
+  | 'Dataset' | 'Replication' | 'Theoretical' | 'Application' | 'Other'
 export type GapStatus = 'candidate' | 'needs_verification' | 'evidence_supported' | 'refuted'
 
 export interface GapEvidenceLink {
