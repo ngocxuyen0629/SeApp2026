@@ -117,6 +117,36 @@ it('selects an already open tool directly without creating another tab or losing
   await openTool('Understand')
   await openTool('Papers')
   expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['Papers', 'Understand'])
+  expect(screen.getByRole('button', { name: 'Open Papers' })).toHaveAttribute('data-open', 'true')
   expect(screen.getByRole('button', { name: 'Open Papers' })).toHaveAttribute('aria-pressed', 'true')
+  expect(screen.getByRole('button', { name: 'Open Understand' })).toHaveAttribute('data-open', 'true')
+  expect(screen.getByRole('button', { name: 'Open Understand' })).toHaveAttribute('aria-pressed', 'false')
+  expect(screen.getByRole('button', { name: 'Open Compare' })).toHaveAttribute('data-open', 'false')
   expect(screen.getByLabelText('papers filter')).toHaveValue('RCT')
+})
+
+it.each(['Understand', 'Papers', 'Compare', 'Gaps', 'Directions', 'Activity'])(
+  'closes %s when its toolbar button is pressed again while selected', async (name) => {
+    const view = dock()
+    await openTool(name)
+    expect(screen.getByRole('tab', { name })).toHaveAttribute('aria-selected', 'true')
+    await openTool(name)
+    expect(screen.queryByRole('tablist')).toBeNull()
+    expect(screen.getByRole('button', { name: `Open ${name}` })).toHaveAttribute('data-open', 'false')
+    view.unmount()
+    dock()
+    expect(screen.queryByRole('tablist')).toBeNull()
+  },
+)
+
+it('reveals a hidden tool before closing it from the toolbar and selects its neighbour on close', async () => {
+  dock()
+  await openTool('Understand')
+  await openTool('Papers')
+  await userEvent.click(screen.getByRole('button', { name: 'Hide tools' }))
+  await openTool('Papers')
+  expect(screen.getByRole('tab', { name: 'Papers' })).toHaveAttribute('aria-selected', 'true')
+  await openTool('Papers')
+  expect(screen.queryByRole('tab', { name: 'Papers' })).toBeNull()
+  expect(screen.getByRole('tab', { name: 'Understand' })).toHaveAttribute('aria-selected', 'true')
 })

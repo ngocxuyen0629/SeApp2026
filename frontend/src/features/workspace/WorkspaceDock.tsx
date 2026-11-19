@@ -23,8 +23,10 @@ export function WorkspaceDock({ ref, projectId, requested, defaultUnderstand, on
   const [hidden, setHidden] = useState(false)
   const [mobileTab, setMobileTab] = useState<ResultsTab | 'chat'>(() => DOCK_TABS.find((t) => t === requested) ?? 'chat')
   const chatButton = useRef<HTMLButtonElement>(null)
+  const tabBar = useRef<HTMLDivElement>(null)
   const requestedRef = useRef(requested)
   const visible = !hidden && layout.tabs.length > 0
+  const mobileView = hidden || mobileTab === 'chat' ? 'chat' : 'tool'
 
   useEffect(() => {
     try { localStorage.setItem(key, JSON.stringify(layout)) } catch { /* Tabs remain usable without storage. */ }
@@ -50,21 +52,30 @@ export function WorkspaceDock({ ref, projectId, requested, defaultUnderstand, on
     if (next) { setMobileTab(next); document.getElementById(`dock-tab-${next}`)?.focus() }
     else { setMobileTab('chat'); chatButton.current?.focus() }
   }
+  function toggle(tab: ResultsTab) {
+    // The responsive layout can hide the dock while its selected tab is still open.
+    if (visible && layout.active === tab && tabBar.current && getComputedStyle(tabBar.current).display !== 'none') {
+      close(tab)
+      return
+    }
+    open(tab)
+    onNavigate(tab)
+  }
 
   return <div className="flex min-h-0 flex-1 flex-col">
     <div className="workspace-toolbar mx-3 mb-3 flex shrink-0 flex-wrap items-center gap-1 rounded-xl border border-line bg-surface p-1 lg:mx-5">
-    <nav aria-label="Project views" className="flex min-w-0 flex-1 basis-full items-center overflow-x-auto md:basis-0">
+    <nav aria-label="Project views" data-mobile={mobileView} className="flex min-w-0 flex-1 basis-full items-center overflow-x-auto md:basis-0">
       <button ref={chatButton} type="button" aria-pressed={mobileTab === 'chat'} onClick={() => { setMobileTab('chat'); setHidden(true); onNavigate('chat') }} className="dock-launcher"><MessageSquare aria-hidden size={15} />Chat</button>
-      {DOCK_TABS.map((tab) => <button key={tab} type="button" aria-label={`Open ${DOCK_LABELS[tab]}`} aria-pressed={visible && layout.active === tab} className="dock-launcher" onClick={() => { open(tab); onNavigate(tab) }}>{DOCK_LABELS[tab]}</button>)}
+      {DOCK_TABS.map((tab) => <button key={tab} type="button" aria-label={`Open ${DOCK_LABELS[tab]}`} aria-pressed={visible && layout.active === tab} data-open={layout.tabs.includes(tab)} className="dock-launcher" onClick={() => toggle(tab)}>{DOCK_LABELS[tab]}</button>)}
     </nav>
     <div className="ml-auto flex min-w-0 max-w-full flex-wrap items-center justify-end gap-1">
       {toolbar}
       {layout.tabs.length > 0 && <button type="button" aria-label={hidden ? 'Show tools' : 'Hide tools'} title={hidden ? 'Show tools' : 'Hide tools'} onClick={() => { setHidden(!hidden); setMobileTab(hidden ? layout.active ?? layout.tabs[0] : 'chat') }} className="dock-launcher"><PanelLeftClose aria-hidden size={16} /></button>}
     </div>
     </div>
-    <div className="workspace-dock" data-tools={visible} data-mobile={hidden || mobileTab === 'chat' ? 'chat' : 'tool'}>
+    <div className="workspace-dock" data-tools={visible} data-mobile={mobileView}>
       <section aria-label="Chat" className="dock-chat min-h-0 min-w-0 overflow-hidden rounded-xl border border-line bg-surface">{children}</section>
-      <div className="dock-tabbar" hidden={!visible} role="tablist" aria-label="Research tools">
+      <div ref={tabBar} className="dock-tabbar" hidden={!visible} role="tablist" aria-label="Research tools">
         {layout.tabs.map((tab, index, tabs) => <div key={tab} className="dock-tab" data-active={layout.active === tab}>
           <button type="button" role="tab" id={`dock-tab-${tab}`} aria-controls={`dock-panel-${tab}`} aria-selected={layout.active === tab} tabIndex={layout.active === tab ? 0 : -1}
             onKeyDown={(e) => {

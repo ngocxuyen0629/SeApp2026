@@ -164,7 +164,7 @@ describe('project page in the frame', () => {
     expect(screen.queryByRole('separator')).toBeNull()
   })
 
-  it('opens Papers beside chat inside the app and preserves the chat draft on return', async () => {
+  it('toggles Papers from the toolbar and preserves the chat draft on return', async () => {
     app('/projects/p1')
     const input = await screen.findByRole('textbox', { name: 'Message' })
     await userEvent.type(input, 'Keep this draft')
@@ -174,7 +174,8 @@ describe('project page in the frame', () => {
     expect(input).toBeVisible()
     expect(screen.getByRole('region', { name: 'Chat', exact: true })).toHaveClass('dock-chat')
     expect(screen.queryByRole('complementary', { name: 'Research profile' })).toBeNull()
-    await userEvent.click(screen.getByRole('button', { name: 'Close Papers' }))
+    await openTool('Papers')
+    expect(screen.queryByRole('region', { name: 'Papers', exact: true })).toBeNull()
     expect(input).toBeVisible()
     expect(input).toHaveValue('Keep this draft')
     expect(within(nav).getByRole('button', { name: 'Chat' })).toHaveFocus()
