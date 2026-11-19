@@ -8,6 +8,8 @@ public record GapVerificationReportResponse(
         UUID gapId,
         String gapTitle,
         String gapDescription,
+        /** Backend {@code GapType} enum name. */
+        String gapType,
         String status,
         String reasoningSummary,
         List<String> knownLimitations,

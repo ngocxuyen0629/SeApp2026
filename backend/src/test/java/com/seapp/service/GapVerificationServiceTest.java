@@ -175,6 +175,7 @@ class GapVerificationServiceTest {
 
         assertThat(report.status()).isEqualTo("CONTRADICTED");
         assertThat(report.gapTitle()).isEqualTo("No LLM screening");
+        assertThat(report.gapType()).isEqualTo("METHODOLOGICAL");
         assertThat(report.papers()).hasSize(2);
         assertThat(report.papers().get(0).evidenceId()).isNotNull();
         assertThat(report.directions()).hasSize(1);
@@ -286,6 +287,7 @@ class GapVerificationServiceTest {
         assertThat(report.papers().get(0).evidenceId()).isNotEqualTo(report.papers().get(1).evidenceId());
         var reloaded = service.getReport(userId, projectId, gapId);
         assertThat(reloaded.insufficientEvidence()).isTrue();
+        assertThat(reloaded.gapType()).isEqualTo("METHODOLOGICAL");
         assertThat(reloaded.novelty()).isNull();
         assertThat(reloaded.papers()).isEqualTo(report.papers());
     }
