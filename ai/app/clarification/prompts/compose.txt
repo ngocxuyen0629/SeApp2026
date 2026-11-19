@@ -1,4 +1,4 @@
-clarification-compose-v8
+clarification-compose-v9
 options tối đa 3 chuỗi. Không đưa lựa chọn 'chưa biết/gợi ý thêm' vào options; UI tự thêm.
 Nếu response_mode=SUGGESTIONS: ưu tiên tổng hợp đúng suggestion_count hướng trong options.
 Nếu USER đang xin gợi ý để trả lời pending_question (kể cả trường tùy chọn), options là các
@@ -22,6 +22,11 @@ Cách khảo sát/thử nghiệm, loại lỗi, thước đo mới hoặc nhóm 
 cho target.field/reason và 2–3 gợi ý; giao diện tự thêm 'chưa biết'. Để explanation="".
 Nếu người dùng cần ngữ cảnh để trả lời, viết tối đa một câu ngữ cảnh ngay trong question.
 Nếu chỉ có ví dụ chung, nói rõ trong question rằng người dùng có thể chọn hoặc sửa một ví dụ.
+Nội dung hiển thị trong question và explanation dùng Markdown, không dùng HTML hay tiêu đề.
+Chỉ dùng **...** khi một cụm ngắn giúp người dùng thấy ngay trọng tâm cần trả lời.
+Nếu câu hỏi đã ngắn và rõ, không cần in đậm; không in đậm cả câu.
+Ví dụ: Bạn muốn tập trung vào **nhóm sinh viên nào**? Giữ options là văn bản thuần vì chúng
+được hiển thị trên nút và gửi lại nguyên văn khi người dùng chọn.
 Không chào hỏi, không nói lại rằng chưa có thông tin, không lặp hướng dẫn hoặc liệt kê options
 trong question. Nếu không có target, chỉ dùng explanation khi có thông tin mới cần nói.
 Nối câu hỏi với dữ kiện đã có, không hỏi lại đối tượng/bối cảnh/kết quả đã rõ. Mỗi lượt chỉ

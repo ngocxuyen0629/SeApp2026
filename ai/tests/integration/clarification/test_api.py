@@ -1,5 +1,6 @@
 from uuid import uuid4
 
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
@@ -34,6 +35,58 @@ def test_clarification_is_mounted_in_the_ai_app(monkeypatch, tmp_path):
     )
     assert created.status_code == 201
     assert created.json()["offline"] is True
+
+
+@pytest.mark.parametrize("has_pending_question", [False, True])
+def test_clarification_help_does_not_show_profile_review(monkeypatch, tmp_path, has_pending_question):
+    from unittest.mock import AsyncMock
+
+    from app.clarification.offline import OfflineLlmClient
+
+    greeting = "hello bạn có thể làm được gì"
+    explanation = "Mình có thể giúp bạn làm rõ ý tưởng nghiên cứu."
+    headers = {"X-Service-Key": "test-key"}
+    base = f"/api/v1/clarification/projects/{uuid4()}/sessions"
+    session_id = str(uuid4())
+    with _client(monkeypatch, tmp_path) as client:
+        created = client.post(base, headers=headers, json={"sessionId": session_id, "originalIdea": greeting})
+        assert created.status_code == 201
+        view = created.json()
+        url = f"{base}/{session_id}"
+
+        def send(text):
+            response = client.post(f"{url}/turns", headers=headers, json={
+                "clientTurnId": str(uuid4()), "expectedRevision": view["revision"], "text": text,
+            })
+            assert response.status_code == 200
+            return response.json()
+
+        if has_pending_question:
+            view = send("domain=education; topic=AI tutoring")
+            assert view["pendingQuestion"] is not None
+        monkeypatch.setattr(OfflineLlmClient, "analyze", AsyncMock(return_value={
+            "acts": ["ASK_EXPLANATION"], "explanations": [explanation],
+        }))
+        compose = AsyncMock(side_effect=AssertionError("Help should not call the model to compose"))
+        monkeypatch.setattr(OfflineLlmClient, "compose", compose)
+        reply = send(greeting)
+        assert reply["pendingQuestion"] == view["pendingQuestion"]
+        assert reply["profile"]["id"] == view["profile"]["id"]
+        assert reply["reply"]["kind"] == ("QUESTION" if has_pending_question else "NOTICE")
+        assert explanation in reply["displayText"]
+        assert "can_review=" not in reply["displayText"]
+        compose.assert_not_awaited()
+
+        if not has_pending_question:
+            assert reply["displayText"] == f"FAKE/OFFLINE\n{explanation}"
+            saved = client.get(f"{url}/messages", headers=headers).json()["items"][-1]
+            assert saved["text"] == reply["displayText"]
+            review = client.post(f"{url}/actions", headers=headers, json={
+                "action": "review", "commandId": str(uuid4()), "expectedRevision": reply["revision"],
+                "profileVersion": reply["profile"]["version"],
+            })
+            assert review.status_code == 200
+            assert review.json()["lastReviewedVersion"] == reply["profile"]["version"]
 
 
 def test_router_owns_pools_for_the_app_lifespan(monkeypatch, tmp_path):
