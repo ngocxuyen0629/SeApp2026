@@ -34,17 +34,6 @@ public class EvidenceMapper {
         }
     }
 
-    public String toJson(Map<String, Object> map) {
-        if (map == null || map.isEmpty()) {
-            return null;
-        }
-        try {
-            return objectMapper.writeValueAsString(map);
-        } catch (Exception e) {
-            return null;
-        }
-    }
-
     public EvidenceSummaryDto toSummaryDto(Evidence e, int gapLinksCount, int directionLinksCount) {
         if (e == null) return null;
         Paper paper = e.getPaper();
