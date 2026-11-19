@@ -18,9 +18,5 @@ public interface GapEvidenceRepository extends JpaRepository<GapEvidence, UUID> 
 
     Optional<GapEvidence> findByGapIdAndEvidenceIdAndRelationshipType(UUID gapId, UUID evidenceId, RelationType relationshipType);
 
-    boolean existsByGapIdAndEvidenceIdAndRelationshipType(UUID gapId, UUID evidenceId, RelationType relationshipType);
-
-    void deleteByGapIdAndEvidenceIdAndRelationshipType(UUID gapId, UUID evidenceId, RelationType relationshipType);
-
     int countByEvidenceId(UUID evidenceId);
 }
