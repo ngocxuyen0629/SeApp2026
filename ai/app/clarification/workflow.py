@@ -48,10 +48,10 @@ class TurnEngine:
         if self.on_event:
             self.on_event({"type": "status", "text": text})
 
-    def context(self, *, phase, candidate=None):
+    def context(self, *, phase, candidate=None, target=None):
         started = time.perf_counter()
         try:
-            return build_context(self.session, phase=phase, candidate=candidate)
+            return build_context(self.session, phase=phase, candidate=candidate, target=target)
         finally:
             self.timings["context_s"] += time.perf_counter() - started
 
@@ -424,7 +424,7 @@ class TurnEngine:
             )
             or needs_keywords
         ):
-            context = self.context(phase="compose", candidate=candidate)
+            context = self.context(phase="compose", candidate=candidate, target=target)
 
             async def operation():
                 started = time.perf_counter()

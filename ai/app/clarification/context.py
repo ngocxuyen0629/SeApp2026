@@ -5,7 +5,7 @@ from importlib.resources import files
 from typing import Literal
 
 from .intents import requested_suggestion_count
-from .models import Analysis, Composition, LlmContext, Profile, Session
+from .models import Analysis, Composition, LlmContext, Profile, QuestionTarget, Session
 from .profile_guidance import clarification_reason, open_questions
 from .rules import evaluate_readiness, source_ids, unresolved_required_fields
 from .search import keywords_current
@@ -17,8 +17,17 @@ PROMPTS = {
 }
 
 
+MAX_CONTEXT_CHARS = 24000
+
+
+def target_suffix(phase, target):
+    if phase == "analyze":
+        return ""
+    return "\nengine_target=" + (target.model_dump_json() if target else "null")
+
+
 def build_context(
-    session: Session, *, phase: Literal["analyze", "compose"], candidate: Profile | None = None
+    session: Session, *, phase: Literal["analyze", "compose"], candidate: Profile | None = None, target: QuestionTarget | None = None
 ) -> LlmContext:
     profile = candidate or session.current_profile
     current = session.recent_messages[-1:]
@@ -77,21 +86,22 @@ def build_context(
 
     selected = current[:]
     prompt = PROMPTS[phase]
-    if len(encode(selected)) + len(prompt) > 24000:
+    budget = MAX_CONTEXT_CHARS - len(target_suffix(phase, target))
+    if len(encode(selected)) + len(prompt) > budget:
         raise ValueError("Mandatory context exceeds 24000 characters; use local edits/export")
     for message in reversed(session.recent_messages[:-1]):
         trial = [message] + selected
-        if len(trial) <= 6 and len(encode(trial)) + len(prompt) <= 24000:
+        if len(trial) <= 6 and len(encode(trial)) + len(prompt) <= budget:
             selected = trial
     # Optional history may be cited only when it was actually sent.
     sources.update({m.id: m for m in selected})
     payload = encode(selected)
-    while len(payload) + len(prompt) > 24000 and len(selected) > 1:
+    while len(payload) + len(prompt) > budget and len(selected) > 1:
         removed = selected.pop(0)
         if removed.id not in required_ids:
             sources.pop(removed.id, None)
         payload = encode(selected)
-    if len(payload) + len(prompt) > 24000:
+    if len(payload) + len(prompt) > budget:
         raise ValueError("Mandatory context exceeds 24000 characters")
     return LlmContext(
         messages=selected,

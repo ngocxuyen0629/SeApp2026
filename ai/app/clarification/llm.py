@@ -12,6 +12,7 @@ from langchain_core.messages import HumanMessage, SystemMessage
 from pydantic_core import from_json
 
 from ..core.llm.factory import create_chat_model
+from .context import MAX_CONTEXT_CHARS, target_suffix
 from .models import Analysis, Composition, LlmContext, QuestionTarget
 
 T = TypeVar("T")
@@ -202,13 +203,9 @@ class GatewayLlmClient:
 
         self.last_usage = {}
         self.last_error_info = {}
-        suffix = (
-            "\nengine_target=" + (target.model_dump_json() if target else "null")
-            if context.phase == "compose"
-            else ""
-        )
+        suffix = target_suffix(context.phase, target)
         # Keep the context builder's conservative budget (including schema).
-        if len(context.payload) + len(suffix) + len(context.system_prompt) > 24000:
+        if len(context.payload) + len(suffix) + len(context.system_prompt) > MAX_CONTEXT_CHARS:
             raise PermanentLlmError("Mandatory context exceeds 24000 characters")
         prompt_data = json.loads(context.payload)
         if context.phase == "compose":
