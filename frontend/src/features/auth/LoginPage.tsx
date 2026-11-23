@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Link, Navigate, useLocation, type Location } from 'react-router-dom'
-import clsx from 'clsx'
 import { CircleAlert, Eye, EyeOff, LoaderCircle } from 'lucide-react'
 import { EMAIL_RE, MIN_PASSWORD, useAuth } from '@/store/auth'
 import { Button } from '@/components/ui'
 import { AuthShell, Field, inputCls } from './AuthShell'
+import { PasswordInput } from './PasswordInput'
 
 type Errors = { email?: string; password?: string }
 
@@ -107,10 +107,10 @@ export function LoginPage() {
         </Field>
         <Field id="password" label="Password" error={errors.password}>
           <div className="relative">
-            <input id="password" type={show ? 'text' : 'password'} autoComplete="current-password" value={password}
+            <PasswordInput id="password" type={show ? 'text' : 'password'} autoComplete="current-password" value={password} withReveal
               onChange={(e) => change('password', e.target.value)}
               aria-invalid={!!errors.password} aria-describedby={errors.password ? 'password-error' : undefined}
-              className={clsx(inputCls(!!errors.password), 'pr-11')} />
+              className={inputCls(!!errors.password)} />
             <button type="button" onClick={() => setShow((s) => !s)} aria-pressed={show}
               aria-label={show ? 'Hide password' : 'Show password'}
               className="absolute right-0.5 top-0.5 flex size-10 items-center justify-center rounded-md text-ink-soft hover:bg-sunken hover:text-ink">

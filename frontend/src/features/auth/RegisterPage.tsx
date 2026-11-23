@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Link, Navigate, useLocation, type Location } from 'react-router-dom'
-import clsx from 'clsx'
 import { Eye, EyeOff, LoaderCircle } from 'lucide-react'
 import { EMAIL_RE, MIN_PASSWORD, useAuth } from '@/store/auth'
 import { Button } from '@/components/ui'
 import { AuthShell, Field, inputCls } from './AuthShell'
+import { PasswordInput } from './PasswordInput'
 
 type Errors = { name?: string; email?: string; password?: string; confirm?: string }
 
@@ -62,11 +62,20 @@ export function RegisterPage() {
     ...(Object.entries(errors).filter(([, m]) => m) as [string, string][]),
   ]
 
-  const input = (id: keyof Errors, props: React.InputHTMLAttributes<HTMLInputElement>) => (
-    <input id={id} value={form[id]} onChange={(e) => change(id, e.target.value)}
-      aria-invalid={!!errors[id]} aria-describedby={errors[id] ? `${id}-error` : undefined}
-      className={inputCls(!!errors[id])} {...props} />
-  )
+  const input = (id: keyof Errors, props: React.InputHTMLAttributes<HTMLInputElement>) => {
+    const control = {
+      ...props,
+      id,
+      value: form[id],
+      onChange: (event: React.ChangeEvent<HTMLInputElement>) => change(id, event.target.value),
+      'aria-invalid': !!errors[id],
+      'aria-describedby': errors[id] ? `${id}-error` : undefined,
+      className: inputCls(!!errors[id]),
+    }
+    return id === 'password' || id === 'confirm'
+      ? <PasswordInput {...control} withReveal={id === 'password'} />
+      : <input {...control} />
+  }
 
   return (
     <AuthShell headline={<>Start your next literature review <em className="text-aurora">here.</em></>}>
@@ -101,7 +110,7 @@ export function RegisterPage() {
         </Field>
         <Field id="password" label="Password" error={errors.password}>
           <div className="relative">
-            {input('password', { type: show ? 'text' : 'password', autoComplete: 'new-password', className: clsx(inputCls(!!errors.password), 'pr-11') })}
+            {input('password', { type: show ? 'text' : 'password', autoComplete: 'new-password' })}
             <button type="button" onClick={() => setShow((s) => !s)} aria-pressed={show}
               aria-label={show ? 'Hide password' : 'Show password'}
               className="absolute right-0.5 top-0.5 flex size-10 items-center justify-center rounded-md text-ink-soft hover:bg-sunken hover:text-ink">
