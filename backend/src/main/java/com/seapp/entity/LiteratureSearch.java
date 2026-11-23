@@ -35,6 +35,9 @@ public class LiteratureSearch {
     @Column(name = "query_text", nullable = false, columnDefinition = "TEXT")
     private String queryText;
 
+    @Column(name = "after_clarification", nullable = false)
+    private boolean afterClarification;
+
     @Builder.Default
     @JdbcTypeCode(SqlTypes.NAMED_ENUM)
     @Enumerated(EnumType.STRING)

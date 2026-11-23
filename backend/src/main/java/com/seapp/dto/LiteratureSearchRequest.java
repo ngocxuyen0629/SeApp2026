@@ -1,6 +1,6 @@
 package com.seapp.dto;
 
-import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.PositiveOrZero;
 
 import java.util.UUID;
 import java.time.LocalDate;
@@ -13,9 +13,11 @@ public record LiteratureSearchRequest(
         Integer page,
         String provider,
         @PastOrPresent LocalDate fromPublicationDate,
-        Boolean newest
+        Boolean newest,
+        Boolean mostCited,
+        @PositiveOrZero Integer minCitations
 ) {
     public LiteratureSearchRequest(String query, UUID problemProfileId, Integer perPage, Integer page, String provider) {
-        this(query, problemProfileId, perPage, page, provider, null, null);
+        this(query, problemProfileId, perPage, page, provider, null, null, null, null);
     }
 }

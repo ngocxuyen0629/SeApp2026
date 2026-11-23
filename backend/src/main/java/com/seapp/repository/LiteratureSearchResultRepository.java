@@ -9,5 +9,5 @@ import java.util.UUID;
 public interface LiteratureSearchResultRepository extends JpaRepository<LiteratureSearchResult, LiteratureSearchResult.LiteratureSearchResultId> {
     List<LiteratureSearchResult> findBySearchId(UUID searchId);
 
-    List<LiteratureSearchResult> findBySearch_Id(UUID searchId);
+    List<LiteratureSearchResult> findBySearch_IdOrderByRankPositionAsc(UUID searchId);
 }

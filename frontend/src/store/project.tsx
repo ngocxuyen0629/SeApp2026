@@ -1,8 +1,8 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useReducer, useRef, type ReactNode } from 'react'
+import { createContext, useCallback, useContext, useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from 'react'
 import {
-  askAgent, cancelClarification as cancelClarificationApi, getProject, patchPaper, persistDirection,
+  askAgent, cancelClarification as cancelClarificationApi, confirmProfile, describeError, getProject, patchPaper, persistDirection,
   retryClarification as retryClarificationApi, reviewGap as reviewGapApi, selectDirection,
-  verifyGap as verifyGapApi, type AgentUpdate, type ResultsTab,
+  searchAfterClarification, verifyGap as verifyGapApi, type AgentUpdate, type ResultsTab,
 } from '@/api/client'
 import type { GAP_VERDICT } from '@/api/mappers'
 import type { ChatMessage, Direction, Paper, ProjectBundle } from '@/types'
@@ -72,6 +72,9 @@ interface ProjectApi {
   reviewGap: (id: string, verdict: keyof typeof GAP_VERDICT) => Promise<void>
   retryClarification: (clientTurnId: string) => Promise<void>
   cancelClarification: () => Promise<void>
+  confirmProfileAndSearch: (version: number, onSearchStart: () => void) => Promise<void>
+  automaticSearchError?: string
+  retryAutomaticSearch: () => Promise<void>
   /** Saved report replies stay in chat; explicit navigation replies can still open review controls. */
   sendMessage: (text: string, verificationGapId?: string, initialIdea?: boolean, activeGapId?: string) => Promise<ResultsTab | 'chat' | undefined>
 }
@@ -82,6 +85,9 @@ export function ProjectProvider({ projectId, children }: { projectId: string; ch
   const [state, dispatch] = useReducer(reducer, { status: 'loading', bundle: null, thinking: false })
   const bundleRef = useRef<ProjectBundle | null>(null)
   bundleRef.current = state.bundle
+  const automaticSearchInProgress = useRef(false)
+  const confirmationInProgress = useRef(false)
+  const [automaticSearchError, setAutomaticSearchError] = useState<string>()
 
   useEffect(() => {
     let live = true
@@ -94,6 +100,51 @@ export function ProjectProvider({ projectId, children }: { projectId: string; ch
   const refresh = useCallback(async () => {
     try { dispatch({ type: 'refreshed', bundle: await getProject(projectId) }) } catch { /* keep what is on screen */ }
   }, [projectId])
+
+  const runAutomaticSearch = useCallback(async (bundle: ProjectBundle) => {
+    if (automaticSearchInProgress.current) return
+    automaticSearchInProgress.current = true
+    setAutomaticSearchError(undefined)
+    dispatch({ type: 'thinking', value: true })
+    try {
+      const message = await searchAfterClarification(bundle, (update) => dispatch({ type: 'agent-update', update }))
+      if (!bundleRef.current?.messages.some(item => item.id === message.id)) dispatch({ type: 'message', message })
+      await refresh()
+    } catch (error) {
+      setAutomaticSearchError(describeError(error))
+    } finally {
+      automaticSearchInProgress.current = false
+      dispatch({ type: 'thinking', value: false })
+    }
+  }, [refresh])
+
+  const confirmProfileAndSearch = useCallback<ProjectApi['confirmProfileAndSearch']>(async (version, onSearchStart) => {
+    const before = bundleRef.current
+    if (!before || confirmationInProgress.current) return
+    confirmationInProgress.current = true
+    dispatch({ type: 'thinking', value: true })
+    try {
+      await confirmProfile(projectId, version, true)
+      const latest = await getProject(projectId)
+      if (!latest) return
+      dispatch({ type: 'refreshed', bundle: latest })
+      if (latest.automaticSearchRequested && !latest.messages.some(message => message.automaticPaperReport)) {
+        onSearchStart()
+        await runAutomaticSearch(latest)
+      }
+    } finally {
+      confirmationInProgress.current = false
+      dispatch({ type: 'thinking', value: false })
+    }
+  }, [projectId, runAutomaticSearch])
+
+  const retryAutomaticSearch = useCallback(async () => {
+    if (bundleRef.current) await runAutomaticSearch(bundleRef.current)
+  }, [runAutomaticSearch])
+
+  const automaticSearchNotice = automaticSearchError ?? (!state.thinking && state.bundle?.automaticSearchRequested
+    && !state.bundle.loadErrors?.chat && !state.bundle.messages.some(message => message.automaticPaperReport)
+    ? 'Lượt tìm bài tự động chưa hoàn tất.' : undefined)
 
   const updatePaper = useCallback<ProjectApi['updatePaper']>((id, patch) => {
     const before = bundleRef.current?.papers.find((p) => p.id === id)
@@ -184,8 +235,8 @@ export function ProjectProvider({ projectId, children }: { projectId: string; ch
   }, [projectId, refresh])
 
   const api = useMemo<ProjectApi>(
-    () => ({ status, bundle: state.bundle, thinking: state.thinking, liveReply: state.liveReply, refresh, updatePaper, setDirection, verifyGap, reviewGap, retryClarification, cancelClarification, sendMessage }),
-    [status, state.bundle, state.thinking, state.liveReply, refresh, updatePaper, setDirection, verifyGap, reviewGap, retryClarification, cancelClarification, sendMessage],
+    () => ({ status, bundle: state.bundle, thinking: state.thinking, liveReply: state.liveReply, refresh, updatePaper, setDirection, verifyGap, reviewGap, retryClarification, cancelClarification, sendMessage, confirmProfileAndSearch, automaticSearchError: automaticSearchNotice, retryAutomaticSearch }),
+    [status, state.bundle, state.thinking, state.liveReply, refresh, updatePaper, setDirection, verifyGap, reviewGap, retryClarification, cancelClarification, sendMessage, confirmProfileAndSearch, automaticSearchNotice, retryAutomaticSearch],
   )
   return <Ctx.Provider value={api}>{children}</Ctx.Provider>
 }

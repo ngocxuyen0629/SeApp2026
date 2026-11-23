@@ -26,7 +26,7 @@ export function ChatPanel({ onSend, onOpenTool, onStartIdea, retryStart, childre
   retryStart?: boolean
   children?: ReactNode
 }) {
-  const { bundle, thinking, liveReply, retryClarification, cancelClarification } = useProject()
+  const { bundle, thinking, liveReply, retryClarification, cancelClarification, automaticSearchError, retryAutomaticSearch } = useProject()
   const messages = bundle?.messages ?? []
   const clarifying = !!bundle && bundle.project.stages?.find((s) => s.id === 'clarify')?.status !== 'completed'
   const projectId = bundle?.project.id
@@ -116,6 +116,11 @@ export function ChatPanel({ onSend, onOpenTool, onStartIdea, retryStart, childre
             </div>
           </div>
         ))}
+        {automaticSearchError && <div role="alert" className="rounded-lg border border-line bg-surface p-3 text-sm">
+          <p>{automaticSearchError}</p>
+          <button type="button" disabled={thinking} onClick={() => void retryAutomaticSearch()}
+            className="mt-2 min-h-10 rounded-lg border border-line px-3 text-brand">Thử lại tìm bài</button>
+        </div>}
         {thinking && liveReply && (
           <div className="flex items-start">
             <Avatar />

@@ -8,7 +8,7 @@ import type { Gap, ProjectBundle, ProjectSummary, StageState } from '../src/type
 const client = vi.hoisted(() => ({
   listProjects: vi.fn(), getProject: vi.fn(), askAgent: vi.fn(), patchPaper: vi.fn(),
   advanceStage: vi.fn(), reviewGap: vi.fn(), selectDirection: vi.fn(), setProfileField: vi.fn(), reviewProfile: vi.fn(),
-  confirmProfile: vi.fn(), verifyEvidence: vi.fn(), saveNote: vi.fn(), removePaper: vi.fn(), renameProject: vi.fn(), deleteProject: vi.fn(),
+  confirmProfile: vi.fn(), searchAfterClarification: vi.fn(), verifyEvidence: vi.fn(), saveNote: vi.fn(), removePaper: vi.fn(), renameProject: vi.fn(), deleteProject: vi.fn(),
   createProject: vi.fn(), describeError: (e: unknown) => (e instanceof Error ? e.message : 'failed'),
   listSearches: vi.fn(), listAgentRuns: vi.fn(), getAgentSteps: vi.fn(),
 }))
@@ -77,6 +77,38 @@ beforeEach(() => {
 })
 
 describe('workspace frame', () => {
+  it('confirms the profile before starting an automatic paper report and can retry the search alone', async () => {
+    const before = bundleOf({ ...P1, currentStage: 'clarify', stages: stages(0) })
+    before.profileMeta = { version: 3, canConfirm: true, status: 'IN_PROGRESS', blocking: [] } as ProjectBundle['profileMeta']
+    before.profile = [{ key: 'topic', label: 'Topic', value: 'Sleep and memory', status: 'confirmed' }] as ProjectBundle['profile']
+    const after = { ...before, project: P1, automaticSearchRequested: true,
+      profileMeta: { ...before.profileMeta!, status: 'CLARIFIED' as const } }
+    client.getProject.mockResolvedValue(before)
+    client.confirmProfile.mockImplementationOnce(async () => { client.getProject.mockResolvedValue(after) })
+    client.searchAfterClarification.mockRejectedValueOnce(new Error('OpenAlex unavailable')).mockResolvedValueOnce({
+      id: 'report', role: 'agent', text: 'Tự động tìm bài sau khi xác nhận hồ sơ', resultTab: 'papers', automaticPaperReport: true,
+    })
+    app('/projects/p1?tab=profile')
+    await userEvent.click(await screen.findByRole('button', { name: 'Xác nhận hồ sơ và tìm bài' }))
+    await waitFor(() => expect(client.confirmProfile).toHaveBeenCalledExactlyOnceWith('p1', 3, true))
+    await waitFor(() => expect(client.searchAfterClarification).toHaveBeenCalledTimes(1))
+    expect(await screen.findByText('OpenAlex unavailable', undefined, { timeout: 5000 })).toBeVisible()
+    expect(client.confirmProfile.mock.invocationCallOrder[0]).toBeLessThan(client.searchAfterClarification.mock.invocationCallOrder[0])
+    await userEvent.click(screen.getByRole('button', { name: 'Thử lại tìm bài' }))
+    expect(await screen.findByText('Tự động tìm bài sau khi xác nhận hồ sơ')).toBeVisible()
+    expect(client.searchAfterClarification).toHaveBeenCalledTimes(2)
+    expect(client.confirmProfile).toHaveBeenCalledTimes(1)
+    expect(client.askAgent).not.toHaveBeenCalled()
+  }, 10000)
+
+  it('restores a pending automatic search after reload without running it again', async () => {
+    client.getProject.mockResolvedValue({ ...bundleOf(P1), automaticSearchRequested: true })
+    app('/projects/p1')
+    expect(await screen.findByRole('button', { name: 'Thử lại tìm bài' }, { timeout: 5000 })).toBeVisible()
+    expect(client.searchAfterClarification).not.toHaveBeenCalled()
+    expect(client.confirmProfile).not.toHaveBeenCalled()
+  }, 10000)
+
   it('resumes the idea saved before sign-in and creates only one project', async () => {
     const idea = 'Feedback for debugging Python'
     sessionStorage.setItem('seapp.start-idea', idea)

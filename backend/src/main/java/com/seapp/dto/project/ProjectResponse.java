@@ -17,6 +17,7 @@ public record ProjectResponse(
         int paperCount,
         int gapCount,
         List<StageResponse> stages,
+        boolean automaticSearchRequested,
         Instant createdAt,
         Instant updatedAt) {
 }

@@ -36,6 +36,9 @@ import com.seapp.repository.ResearchProjectRepository;
 
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.LockModeType;
+import jakarta.persistence.PersistenceContext;
 
 @Slf4j
 @Service
@@ -50,6 +53,8 @@ public class WorkflowEngineService {
     private final PaperAnalysisRepository paperAnalysisRepository;
     private final ResearchGapRepository researchGapRepository;
     private final ResearchDirectionRepository researchDirectionRepository;
+    @PersistenceContext
+    private EntityManager entityManager;
 
     public record GuardCheckResult(boolean isPassed, String message) {
         public static GuardCheckResult pass() {
@@ -129,6 +134,7 @@ public class WorkflowEngineService {
     @Transactional
     public JourneyProgressResponse advanceStage(UUID userId, UUID projectId, AdvanceStageRequest req) {
         ResearchProject project = projectAccessService.requireOwned(userId, projectId);
+        if (req.stage() == JourneyStage.IDEA_CLARIFICATION) entityManager.lock(project, LockModeType.PESSIMISTIC_WRITE);
 
         ResearchJourneyStage currentStageEntity = journeyStageRepository.findByProjectIdAndStage(projectId, req.stage())
                 .orElseThrow(() -> new ApiException(ErrorCode.RESOURCE_NOT_FOUND, "Không tìm thấy chặng nghiên cứu: " + req.stage(), HttpStatus.NOT_FOUND));
@@ -190,6 +196,7 @@ public class WorkflowEngineService {
             return false;
         }
         ResearchProject project = projectOpt.get();
+        if (stage == JourneyStage.IDEA_CLARIFICATION) entityManager.lock(project, LockModeType.PESSIMISTIC_WRITE);
 
         Optional<ResearchJourneyStage> stageOpt = journeyStageRepository.findByProjectIdAndStage(projectId, stage);
         if (stageOpt.isEmpty()) {

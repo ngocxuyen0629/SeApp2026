@@ -13,6 +13,7 @@ import com.seapp.dto.gap.GapReference;
 import com.seapp.dto.paper.AnalysisFieldDto;
 import com.seapp.dto.paper.EvidenceDto;
 import com.seapp.entity.WorkspaceChatTurn;
+import com.seapp.entity.LiteratureSearch;
 import com.seapp.exception.ApiException;
 import com.seapp.exception.ErrorCode;
 import com.seapp.exception.ResourceNotFoundException;
@@ -27,6 +28,7 @@ import tools.jackson.databind.ObjectMapper;
 @Service
 @RequiredArgsConstructor
 public class WorkspaceReportService {
+    private static final String AUTOMATIC_PAPER_SEARCH = "Tự động tìm bài sau khi xác nhận hồ sơ";
     private final ProjectAccessService access;
     private final PaperService papers;
     private final LiteratureSearchService literature;
@@ -107,13 +109,15 @@ public class WorkspaceReportService {
         if (!projectId.equals(search.projectId())) throw new ResourceNotFoundException("Literature search not found");
         if (search.results().isEmpty()) return new PaperReport(null, "OpenAlex chưa trả về bài báo phù hợp.");
 
-        var table = new StringBuilder("| Bài báo | Năm | Nơi công bố | Nguồn |\n| --- | --- | --- | --- |\n");
-        search.results().stream().limit(20).map(result -> result.paper()).forEach(paper -> {
+        var table = new StringBuilder("| Bài báo | Năm | Trích dẫn | Nơi công bố | Nguồn |\n| --- | --- | ---: | --- | --- |\n");
+        search.results().stream().limit(20).forEach(result -> {
+            var paper = result.paper();
             String url = sourceUrl(paper.sourceUrl());
             if (url == null && paper.doi() != null) url = sourceUrl("https://doi.org/" + paper.doi());
             String source = url == null ? cell(paper.sourceProvider()) : "[Mở nguồn](" + url + ")";
             table.append("| ").append(cell(paper.title()))
                     .append(" | ").append(cell(Objects.toString(paper.publicationYear(), null)))
+                    .append(" | ").append(cell(Objects.toString(result.citationCount(), null)))
                     .append(" | ").append(cell(paper.publicationVenue()))
                     .append(" | ").append(source).append(" |\n");
         });
@@ -127,13 +131,27 @@ public class WorkspaceReportService {
         if (report.existing() != null) return report.existing();
         String summary;
         try {
-            var body = json.valueToTree(Map.of("question", text, "table", report.table(), "execution_note", executionNote));
+            var body = json.valueToTree(Map.of("question", text.isEmpty() ? AUTOMATIC_PAPER_SEARCH : text,
+                    "table", report.table(), "execution_note", executionNote));
             summary = ai.streamPaperSummary(projectId, body, json, onText);
         } catch (RestClientException | tools.jackson.core.JacksonException e) {
             summary = "Chưa tạo được phần tóm tắt AI. Kết quả tìm bài đã được ghi ở dưới.";
         }
-        String content = "## Kết quả tìm bài báo\n\n" + summary + "\n\n" + report.table() + "\n\n" + cell(executionNote);
+        String title = text.isEmpty() ? AUTOMATIC_PAPER_SEARCH : "Kết quả tìm bài báo";
+        String content = "## " + title + "\n\n" + summary + "\n\n" + report.table() + "\n\n" + cell(executionNote);
         return save(userId, projectId, requestId, text, "papers", content, null);
+    }
+
+    public Turn finishAutomaticPaperReport(UUID userId, UUID projectId, UUID searchId, String query, int count,
+                                           PaperReport prepared, Consumer<String> onText) {
+        if (prepared.existing() != null) return prepared.existing();
+        String note = "Đã tìm theo truy vấn “" + query + "”. Có " + count + " bài báo từ lượt tìm này.";
+        return tx.execute(status -> {
+            em.find(LiteratureSearch.class, searchId, LockModeType.PESSIMISTIC_WRITE);
+            var existing = turns.findByProjectIdAndRequestId(projectId, searchId);
+            if (existing.isPresent()) return replay(existing.get(), "", "papers");
+            return finishPaperReport(userId, projectId, searchId, "", note, prepared, onText);
+        });
     }
 
     private Turn save(UUID userId, UUID projectId, UUID requestId, String text, String section, String content,

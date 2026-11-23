@@ -33,6 +33,7 @@ interface StageDto { stage: string; status: string; completionNote: string | nul
 interface ProjectDto {
   id: string; title: string; originalIdea: string; domain: string | null; currentStage: string
   paperCount: number; gapCount: number; stages: StageDto[]; updatedAt: string
+  automaticSearchRequested?: boolean
 }
 interface PaperDto {
   id: string; title: string; doi: string | null; abstractText: string | null; publicationYear: number | null
@@ -192,6 +193,7 @@ export async function getProject(id: string): Promise<ProjectBundle | null> {
   const items = messages?.items ?? []
   return {
     loadErrors,
+    automaticSearchRequested: project.automaticSearchRequested,
     project: summary,
     profile: toProfile(session),
     profileMeta: toProfileMeta(session),
@@ -200,8 +202,9 @@ export async function getProject(id: string): Promise<ProjectBundle | null> {
     messages: [
       ...items.map((m) => ({ ...toChatMessage(m), timestamp: m.timestamp })),
       ...(turns ?? []).flatMap((t): ChatMessage[] => [
-        { id: `${t.id}-user`, role: 'user', text: t.userText, timestamp: t.createdAt },
-        { id: t.id, role: 'agent', text: t.text, resultTab: t.section, timestamp: t.createdAt, gapReferences: t.gapReferences ?? undefined },
+        ...(t.userText ? [{ id: `${t.id}-user`, role: 'user' as const, text: t.userText, timestamp: t.createdAt }] : []),
+        { id: t.id, role: 'agent', text: t.text, resultTab: t.section, timestamp: t.createdAt, gapReferences: t.gapReferences ?? undefined,
+          ...(t.section === 'papers' && !t.userText ? { automaticPaperReport: true } : {}) },
       ]),
     ].sort((a, b) => chatTimestamp(a.timestamp).localeCompare(chatTimestamp(b.timestamp))),
     papers: details.map((d) => toPaper(d, ranks.get(d.paper.id))), analyses, evidence,
@@ -336,34 +339,47 @@ export async function cancelClarification(projectId: string): Promise<void> {
 
 // ---- agent actions --------------------------------------------------------------------------
 
-interface SearchOptions { query?: string | null; published_after?: string | null; newest?: boolean; limit?: number }
+interface SearchOptions {
+  query?: string | null
+  published_after?: string | null
+  newest?: boolean
+  most_cited?: boolean
+  min_citations?: number | null
+  limit?: number
+}
 
 /** Searches literature and reports the number actually linked, not merely attempted. */
 async function findPapers(bundle: ProjectBundle, options?: SearchOptions, update?: UpdateAgent) {
   const id = bundle.project.id
   // The confirmed profile's own search query is better than the raw idea; fall back to the idea when there is none
-  const query = options?.query?.trim() || bundle.clarification?.searchQuery?.trim() || bundle.project.originalIdea
-  const filters = options ? { fromPublicationDate: options.published_after ?? undefined, newest: options.newest, perPage: options.limit } : {}
+  let query = options?.query?.trim() || bundle.clarification?.searchQuery?.trim() || bundle.project.originalIdea
+  const filters = options ? {
+    fromPublicationDate: options.published_after ?? undefined, newest: options.newest, perPage: options.limit,
+    ...(options.most_cited ? { mostCited: true } : {}),
+    ...(options.min_citations != null ? { minCitations: options.min_citations } : {}),
+  } : {}
   update?.({ type: 'status', text: 'Đang tìm bài báo trên OpenAlex…' })
   let res = await apiRequest<SearchDto>('POST', `/projects/${id}/literature-searches`, { query, ...filters })
   // A confirmed scope may differ from the original idea after the user edits the brief.
   if (res.results.length === 0 && !options?.query && !bundle.profileMeta?.searchReady && query !== bundle.project.originalIdea) {
     update?.({ type: 'status', text: 'Đang thử lại trên OpenAlex với ý tưởng ban đầu…' })
-    res = await apiRequest<SearchDto>('POST', `/projects/${id}/literature-searches`, { query: bundle.project.originalIdea, ...filters })
+    query = bundle.project.originalIdea
+    res = await apiRequest<SearchDto>('POST', `/projects/${id}/literature-searches`, { query, ...filters })
   }
   update?.({ type: 'status', text: res.results.length
     ? `OpenAlex trả về ${res.results.length} bài báo. Đang thêm ứng viên…`
     : 'OpenAlex không trả về bài báo phù hợp.' })
-  return { ...await linkCandidates(bundle, res.results.map((r) => r.paper.id)), searchId: res.id }
+  return { ...await linkCandidates(bundle, res.results.map((r) => r.paper.id)), searchId: res.id,
+    retrieved: res.results.length, query }
 }
 
 async function linkCandidates(bundle: ProjectBundle, ids: string[]): Promise<{ added: number; failed: number }> {
   const known = new Set(bundle.papers.map((p) => p.id))
   const fresh = [...new Set(ids)].filter((pid) => !known.has(pid))
   const id = bundle.project.id
-  const linked = await Promise.allSettled(fresh.map((pid) => apiRequest('POST', `/projects/${id}/papers/${pid}`)))
-  const added = linked.filter((r) => r.status === 'fulfilled').length
-  return { added, failed: fresh.length - added }
+  const linked = await Promise.allSettled(fresh.map((pid) => apiRequest<{ newlyLinked?: boolean }>('POST', `/projects/${id}/papers/${pid}`)))
+  const added = linked.filter((r) => r.status === 'fulfilled' && r.value?.newlyLinked !== false).length
+  return { added, failed: linked.filter((r) => r.status === 'rejected').length }
 }
 
 /** Extracts the matrix fields of every included paper that has not been analysed yet, one at a time. */
@@ -416,13 +432,11 @@ type WorkspacePlan =
   | { action: 'respond'; message: string }
 
 async function searchReply(bundle: ProjectBundle, options?: SearchOptions, live?: LiveAgent): Promise<AgentReply> {
-  const { added, failed, searchId } = await findPapers(bundle, options, live?.update)
+  const { added, failed, searchId, retrieved, query } = await findPapers(bundle, options, live?.update)
   const scope = options?.published_after ? ` từ ngày ${options.published_after}` : ''
-  const note = failed ? ` Chưa thêm được ${failed} bài báo; hãy tải lại dự án để kiểm tra trước khi thử lại.` : ''
-  const text = added > 0
-    ? `Tìm thấy và đã thêm ${added} bài báo mới${scope} cho “${options?.query || bundle.project.originalIdea}”. Bạn có thể chọn hoặc loại bài báo để chuẩn bị so sánh.${note}`
-    : failed > 0 ? `Tìm thấy ${failed} bài báo mới nhưng chưa thêm được vào dự án.${note}`
-      : `Đã tìm lại nhưng không tìm thấy bài báo mới${scope} cho ý tưởng này.`
+  const ranking = options?.most_cited ? ', xếp theo lượt trích dẫn giảm dần' : ''
+  const note = failed ? ` Có ${failed} bài chưa thêm được vào dự án.` : ''
+  const text = `OpenAlex trả về ${retrieved} bài báo${scope} cho “${query}”${ranking}. ${added} bài mới được thêm vào dự án.${note}`
   if (live && searchId) {
     live.update({ type: 'status', text: 'Đang viết tóm tắt kết quả…' })
     try {
@@ -726,9 +740,26 @@ export async function reviewProfile(projectId: string, profileVersion: number): 
   await apiRequest('POST', `/projects/${projectId}/clarification/actions`, { action: 'review', profileVersion })
 }
 /** Confirms the profile version displayed in Understand. */
-export async function confirmProfile(projectId: string, profileVersion: number): Promise<void> {
-  if (demoEnabled()) return demo.confirmProfile(projectId)
-  await apiRequest('POST', `/projects/${projectId}/clarification/actions`, { action: 'confirm', profileVersion })
+export async function confirmProfile(projectId: string, profileVersion: number, findPapers = false): Promise<void> {
+  if (demoEnabled()) return demo.confirmProfile(projectId, findPapers)
+  await apiRequest('POST', `/projects/${projectId}/clarification/actions`, { action: 'confirm', profileVersion,
+    ...(findPapers ? { findPapers: true } : {}) })
+}
+
+export async function searchAfterClarification(bundle: ProjectBundle, update: UpdateAgent): Promise<ChatMessage> {
+  update({ type: 'status', text: 'Đang tìm bài theo hồ sơ đã xác nhận…' })
+  if (demoEnabled()) {
+    const reply = await askAgent(bundle, 'Find papers', undefined, update)
+    return { ...reply.message, automaticPaperReport: true }
+  }
+  let turn: WorkspaceTurnDto | undefined
+  await apiEventStream(`/projects/${bundle.project.id}/chat/clarification-search/stream`, {}, (raw) => {
+    const event = raw as { type?: string; delta?: string; turn?: WorkspaceTurnDto } | null
+    if (event?.type === 'text' && typeof event.delta === 'string') update({ type: 'text', delta: event.delta })
+    if (event?.type === 'done' && event.turn?.section === 'papers') turn = event.turn
+  }, 180000)
+  if (!turn) throw new ApiError('Luồng tìm bài bị gián đoạn. Bạn có thể thử lại.', 502)
+  return { id: turn.id, role: 'agent', text: turn.text, resultTab: 'papers', timestamp: turn.createdAt, automaticPaperReport: true }
 }
 
 const VERIFY_OUT = { verified: 'VERIFIED', rejected: 'REJECTED', unchecked: 'UNVERIFIED' } as const

@@ -32,11 +32,16 @@ public class AiScholarClient {
     }
 
     public List<PaperMetadata> search(String provider, String query, int perPage, int page) {
-        return search(provider, query, perPage, page, null, false);
+        return search(provider, query, perPage, page, null, false, false, null);
     }
 
     public List<PaperMetadata> search(String provider, String query, int perPage, int page,
                                      LocalDate fromPublicationDate, boolean newest) {
+        return search(provider, query, perPage, page, fromPublicationDate, newest, false, null);
+    }
+
+    public List<PaperMetadata> search(String provider, String query, int perPage, int page,
+                                     LocalDate fromPublicationDate, boolean newest, boolean mostCited, Integer minCitations) {
         PaperMetadata[] arr = restClient.get()
                 .uri(b -> {
                     b.path("/api/v1/papers/search")
@@ -46,6 +51,8 @@ public class AiScholarClient {
                         .queryParam("page", page > 0 ? page : 1);
                     if (fromPublicationDate != null) b.queryParam("from_publication_date", fromPublicationDate);
                     if (newest) b.queryParam("newest", true);
+                    if (mostCited) b.queryParam("most_cited", true);
+                    if (minCitations != null) b.queryParam("min_citations", minCitations);
                     return b.build();
                 })
                 .retrieve()

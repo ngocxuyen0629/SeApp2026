@@ -25,6 +25,21 @@ it('keeps M4/M5 load failures distinct from legitimately empty data', async () =
   expect(bundle?.gaps).toEqual([])
 })
 
+it('restores an automatically saved paper report without a blank user message', async () => {
+  vi.mocked(apiRequest).mockImplementation(async (_method, path) => {
+    if (path === '/projects/project') return {
+      id: 'project', title: 'Test', currentStage: 'LITERATURE_DISCOVERY', stages: [],
+    }
+    if (path.endsWith('/chat/messages')) return [{ id: 'auto', userText: '', section: 'papers',
+      text: 'Tự động tìm bài sau khi xác nhận hồ sơ', createdAt: '2026-11-23T08:00:00Z' }]
+    if (path.endsWith('/papers') || path.endsWith('/gaps') || path.endsWith('/directions')) return []
+    return null
+  })
+  expect((await getProject('project'))?.messages).toMatchObject([
+    { id: 'auto', role: 'agent', text: 'Tự động tìm bài sau khi xác nhận hồ sơ', resultTab: 'papers' },
+  ])
+})
+
 it('searches with the profile query and falls back to the plain idea when that finds nothing', async () => {
   const { askAgent } = await import('../src/api/client')
   const sent: string[] = []
@@ -38,7 +53,7 @@ it('searches with the profile query and falls back to the plain idea when that f
   } as never
   const reply = await askAgent(bundle, 'Find papers')
   expect(sent).toEqual(['("a" OR "b") AND "c"', 'plain idea'])
-  expect(reply.message.text).toContain('1 bài báo mới')
+  expect(reply.message.text).toContain('1 bài mới được thêm')
 })
 
 const bundle = {
@@ -104,7 +119,7 @@ it('reports a real search in Vietnamese without an extra model request, even dur
   const pending = { ...bundle, project: { ...bundle.project, stages: [{ id: 'clarify', status: 'in_progress' }] } } as ProjectBundle
   const result = await askAgent(pending, 'Tìm bài báo')
   expect(result).toMatchObject({ tab: 'papers', reload: true })
-  expect(result.message.text).toContain('1 bài báo mới')
+  expect(result.message.text).toContain('1 bài mới được thêm')
   expect(result.message.text).toContain('Sleep and memory')
   expect(apiRequest).toHaveBeenCalledTimes(2)
   expect(apiRequest).toHaveBeenNthCalledWith(1, 'POST', '/projects/p/literature-searches', { query: 'Sleep and memory' })
@@ -113,7 +128,7 @@ it('reports a real search in Vietnamese without an extra model request, even dur
 
 it('reports empty searches and search failures in Vietnamese', async () => {
   vi.mocked(apiRequest).mockResolvedValueOnce({ results: [] })
-  expect((await askAgent(bundle, 'Tìm bài báo')).message.text).toContain('không tìm thấy bài báo mới')
+  expect((await askAgent(bundle, 'Tìm bài báo')).message.text).toContain('OpenAlex trả về 0 bài báo')
   vi.mocked(apiRequest).mockRejectedValueOnce(new Error('source unavailable'))
   expect((await askAgent(bundle, 'Tìm bài báo')).message.text).toContain('Tìm tài liệu chưa thành công')
 })
@@ -220,6 +235,23 @@ it('passes the planned date cutoff and newest ordering to the actual search with
     query: 'Sleep and memory', fromPublicationDate: '2024-11-15', newest: true, perPage: 100,
   })
   expect(apiRequest).toHaveBeenCalledTimes(2)
+})
+
+it('sends citation controls and distinguishes retrieved papers from already-linked papers', async () => {
+  vi.mocked(apiRequest).mockResolvedValueOnce({
+    action: 'search_papers', published_after: '2023-11-23', newest: false, most_cited: true, min_citations: 20, limit: 5,
+  }).mockResolvedValueOnce({ results: [{ paper: { id: 'known' } }, { paper: { id: 'linked-elsewhere' } }] })
+    .mockResolvedValueOnce({ newlyLinked: false })
+  const reply = await askAgent({ ...bundle, papers: [{ id: 'known' }] } as ProjectBundle,
+    'Lấy 5 bài có ít nhất 20 cite trong ba năm gần đây, xếp cite cao trước')
+  expect(apiRequest).toHaveBeenNthCalledWith(2, 'POST', '/projects/p/literature-searches', {
+    query: 'Sleep and memory', fromPublicationDate: '2023-11-23', newest: false,
+    mostCited: true, minCitations: 20, perPage: 5,
+  })
+  expect(apiRequest).toHaveBeenCalledTimes(3)
+  expect(reply.message.text).toContain('OpenAlex trả về 2 bài báo')
+  expect(reply.message.text).toContain('0 bài mới được thêm')
+  expect(reply.message.text).not.toContain('chưa thêm được vào dự án')
 })
 
 it('does not fall back to a keyword mutation when planning fails or the model names an unknown paper', async () => {

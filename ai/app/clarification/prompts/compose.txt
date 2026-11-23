@@ -24,11 +24,9 @@ Cách khảo sát/thử nghiệm, loại lỗi, thước đo mới hoặc nhóm 
 cho target.field/reason và 2–3 gợi ý; giao diện tự thêm 'chưa biết'. Để explanation="".
 Nếu người dùng cần ngữ cảnh để trả lời, viết tối đa một câu ngữ cảnh ngay trong question.
 Nếu chỉ có ví dụ chung, nói rõ trong question rằng người dùng có thể chọn hoặc sửa một ví dụ.
-Nội dung hiển thị trong question và explanation dùng Markdown, không dùng HTML hay tiêu đề.
-Chỉ dùng **...** khi một cụm ngắn giúp người dùng thấy ngay trọng tâm cần trả lời.
-Nếu câu hỏi đã ngắn và rõ, không cần in đậm; không in đậm cả câu.
-Ví dụ: Bạn muốn tập trung vào **nhóm sinh viên nào**? Giữ options là văn bản thuần vì chúng
-được hiển thị nguyên văn trong tin nhắn.
+Áp dụng hướng dẫn sau cho nội dung hiển thị trong question và explanation:
+{chat_markdown}
+Giữ options là văn bản thuần vì chúng được hiển thị nguyên văn trong nút lựa chọn.
 Không chào hỏi, không nói lại rằng chưa có thông tin, không lặp hướng dẫn hoặc liệt kê options
 trong question. Nếu không có target, chỉ dùng explanation khi có thông tin mới cần nói.
 Với CONFLICT hoặc SCOPE, nói rõ điểm cần làm rõ bằng ngôn ngữ người dùng và đưa các cách diễn giải

@@ -6,6 +6,8 @@ from importlib.resources import files
 from itertools import chain
 from typing import Literal
 
+from ..core.response_style import CHAT_MARKDOWN
+
 from .intents import requested_suggestion_count
 from .models import Analysis, Composition, LlmContext, Profile, QuestionTarget, Session
 from .profile_guidance import clarification_reason, open_questions
@@ -15,6 +17,7 @@ from .search import keywords_current
 SCHEMAS = {"analyze": Analysis.model_json_schema(), "compose": Composition.model_json_schema()}
 PROMPTS = {
     phase: files(f"{__package__}.prompts").joinpath(f"{phase}.txt").read_text(encoding="utf-8")
+    .replace("{chat_markdown}", CHAT_MARKDOWN)
     for phase in SCHEMAS
 }
 

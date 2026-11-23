@@ -40,6 +40,7 @@ export interface ChatMessage {
   options?: string[]
   gapOptions?: { id: string; title: string }[]
   gapReferences?: ChatMessage['gapOptions']
+  automaticPaperReport?: boolean
   explain?: string
   timestamp?: string
   resultTab?: 'papers' | 'matrix' | 'gaps' | 'directions'
@@ -234,6 +235,7 @@ export interface Clarification {
 }
 
 export interface ProjectBundle {
+  automaticSearchRequested?: boolean
   loadErrors?: { matrix?: boolean; gaps?: boolean; gapsReason?: string; verification?: boolean; chat?: boolean }
   project: ProjectSummary
   profile: ProfileField[]

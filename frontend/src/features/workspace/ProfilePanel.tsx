@@ -17,8 +17,10 @@ const LIST_FIELDS = new Set(['constraints'])
  * The problem profile: what is known about the idea, who said it, and how sure the system is. Nothing here is
  * "confirmed" unless the user did it; confirming records intent, it does not check the science.
  */
-export function ProfilePanel({ onAsk, compact = false }: { onAsk?: (text: string) => void; compact?: boolean }) {
-  const { bundle, refresh, thinking } = useProject()
+export function ProfilePanel({ onAsk, onAutomaticSearch, compact = false }: {
+  onAsk?: (text: string) => void; onAutomaticSearch?: () => void; compact?: boolean
+}) {
+  const { bundle, refresh, thinking, confirmProfileAndSearch } = useProject()
   const [editing, setEditing] = useState<string | null>(null)
   const [draft, setDraft] = useState('')
   const [busy, setBusy] = useState<string | null>(null)
@@ -29,12 +31,12 @@ export function ProfilePanel({ onAsk, compact = false }: { onAsk?: (text: string
   const { profile, profileMeta: meta, clarification } = bundle
   const projectId = bundle.project.id
 
-  const run = async (key: string, action: () => Promise<void>) => {
+  const run = async (key: string, action: () => Promise<void>, reload = true) => {
     setBusy(key)
     setError(null)
     try {
       await action()
-      await refresh()
+      if (reload) await refresh()
       return true
     } catch (e) {
       setError(describeError(e))
@@ -54,6 +56,7 @@ export function ProfilePanel({ onAsk, compact = false }: { onAsk?: (text: string
   }
 
   const confirmed = meta?.status === 'CLARIFIED'
+  const searchOnConfirm = onAutomaticSearch && (bundle.journey?.current ?? bundle.project.currentStage) === 'clarify'
   const kw = clarification?.keywords
   const hasTerms = !!kw && (kw.core.length > 0 || kw.synonyms.length > 0 || kw.optional.length > 0)
   const brief = profile.filter((field) => field.value && field.status === 'confirmed' && !field.deferred && !field.notApplicable)
@@ -125,15 +128,18 @@ export function ProfilePanel({ onAsk, compact = false }: { onAsk?: (text: string
           {!confirmed && (
             <div className="mt-3 flex flex-wrap items-center gap-2">
               <button type="button" disabled={!meta.canConfirm || busy !== null || thinking || !!clarification?.pendingTurn}
-                onClick={() => run('confirm', () => confirmProfile(projectId, meta.version))}
+                onClick={() => searchOnConfirm
+                  ? run('confirm', () => confirmProfileAndSearch(meta.version, onAutomaticSearch), false)
+                  : run('confirm', () => confirmProfile(projectId, meta.version))}
                 className="btn-aurora inline-flex h-9 items-center gap-1.5 rounded-full px-4 text-sm font-semibold text-night disabled:opacity-40">
-                {busy === 'confirm' && <Loader2 aria-hidden size={14} className="animate-spin" />}Confirm profile
+                {busy === 'confirm' && <Loader2 aria-hidden size={14} className="animate-spin" />}
+                {searchOnConfirm ? 'Xác nhận hồ sơ và tìm bài' : 'Confirm profile'}
               </button>
               <p className="text-xs text-ink-faint">Confirming records what you intend to study. It does not check the science.</p>
             </div>
           )}
           {confirmed && onAsk && (
-            <button type="button" onClick={() => onAsk('Find papers')}
+            <button type="button" onClick={() => onAsk('Find papers')} disabled={thinking}
               className="btn-aurora mt-3 inline-flex h-10 items-center gap-2 rounded-full px-5 text-sm font-semibold">
               Find papers with this profile <ArrowRight aria-hidden size={15} />
             </button>

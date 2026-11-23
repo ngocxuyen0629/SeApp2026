@@ -13,6 +13,7 @@ import org.springframework.web.bind.annotation.*;
 import com.seapp.dto.ApiResponse;
 import com.seapp.security.CustomUserDetails;
 import com.seapp.service.WorkspaceReportService;
+import com.seapp.service.LiteratureSearchService;
 import com.seapp.service.WorkspaceReportService.Turn;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
@@ -25,6 +26,7 @@ import lombok.RequiredArgsConstructor;
 @RequiredArgsConstructor
 public class WorkspaceReportController {
     private final WorkspaceReportService reports;
+    private final LiteratureSearchService literature;
     private final ObjectMapper json;
     public record Request(@NotNull UUID requestId, @NotBlank @Size(max = 8000) String text,
             @NotNull @Pattern(regexp = "matrix|gaps|directions") String section,
@@ -54,6 +56,15 @@ public class WorkspaceReportController {
         var report = reports.preparePaperReport(user.getId(), projectId, request.requestId(), request.text(), request.searchId());
         stream(response, onText -> reports.finishPaperReport(user.getId(), projectId, request.requestId(), request.text(),
                 request.executionNote(), report, onText));
+    }
+
+    @PostMapping(value = "/clarification-search/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    public void searchAfterClarification(@AuthenticationPrincipal CustomUserDetails user, @PathVariable UUID projectId,
+                                         HttpServletResponse response) throws IOException {
+        var search = literature.searchAfterClarification(user.getId(), projectId);
+        var report = reports.preparePaperReport(user.getId(), projectId, search.id(), "", search.id());
+        stream(response, onText -> reports.finishAutomaticPaperReport(user.getId(), projectId, search.id(),
+                search.query(), search.resultCount(), report, onText));
     }
 
     private void stream(HttpServletResponse response, Function<Consumer<String>, Turn> finish) throws IOException {

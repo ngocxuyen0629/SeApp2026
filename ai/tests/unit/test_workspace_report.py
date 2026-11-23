@@ -1,4 +1,5 @@
 import asyncio
+import json
 from unittest.mock import AsyncMock, Mock
 
 import pytest
@@ -13,10 +14,13 @@ def request():
 
 
 def test_report_receives_the_request_and_exact_snapshot_without_tools():
-    model = Mock(ainvoke=AsyncMock(return_value=AIMessage(content='{"analysis":"Chưa có thông tin phương pháp."}')))
+    analysis = "### Phương pháp\n\n- **Chưa có thông tin phương pháp.**"
+    model = Mock(ainvoke=AsyncMock(return_value=AIMessage(content=json.dumps({"analysis": analysis}))))
     response = asyncio.run(write_report(request(), model))
-    assert response.analysis == 'Chưa có thông tin phương pháp.'
-    payload = model.ainvoke.call_args.args[0][1].content
+    assert response.analysis == analysis
+    system, user = model.ainvoke.call_args.args[0]
+    assert "tiêu đề nhỏ" in system.content
+    payload = user.content
     assert '/compare' in payload and 'Not reported' in payload
     model.bind_tools.assert_not_called()
 

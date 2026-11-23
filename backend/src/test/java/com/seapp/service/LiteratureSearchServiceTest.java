@@ -25,13 +25,17 @@ import com.seapp.dto.LiteratureSearchResponse;
 import com.seapp.dto.LiteratureSearchSummary;
 import com.seapp.dto.PaperMetadata;
 import com.seapp.entity.ResearchProject;
+import com.seapp.entity.ProblemProfile;
 import com.seapp.entity.User;
+import com.seapp.enums.ClarificationStatus;
+import com.seapp.enums.JourneyStage;
 import com.seapp.enums.SearchStatus;
 import com.seapp.enums.UserRole;
 import com.seapp.exception.ResourceNotFoundException;
 import com.seapp.repository.LiteratureSearchRepository;
 import com.seapp.repository.LiteratureSearchResultRepository;
 import com.seapp.repository.PaperRepository;
+import com.seapp.repository.ProblemProfileRepository;
 import com.seapp.repository.ResearchProjectRepository;
 import com.seapp.repository.UserRepository;
 
@@ -64,6 +68,9 @@ class LiteratureSearchServiceTest {
     @Autowired
     private UserRepository userRepository;
 
+    @Autowired
+    private ProblemProfileRepository profiles;
+
     private User owner;
     private User stranger;
     private ResearchProject project;
@@ -95,6 +102,49 @@ class LiteratureSearchServiceTest {
                         "10.1000/one", "https://example.org/1", "Tóm tắt 1", 5, "{\"cited_by_count\":5}"),
                 new PaperMetadata("openalex", "W2", "Paper thứ hai", List.of("B"), 2024, "NeurIPS",
                         "10.1000/two", "https://example.org/2", "Tóm tắt 2", 9, "{\"cited_by_count\":9}")));
+    }
+
+    @Test
+    void automaticSearchUsesConfirmedQueryAndReusesResultsOnRetry() {
+        project.setCurrentStage(JourneyStage.LITERATURE_DISCOVERY);
+        projectRepository.saveAndFlush(project);
+        String query = "(sleep OR rest) AND memory";
+        var confirmed = profiles.saveAndFlush(ProblemProfile.builder().project(project).version(1)
+                .clarificationStatus(ClarificationStatus.CLARIFIED).profileData(java.util.Map.of("keywords", query)).build());
+        assertThatThrownBy(() -> literatureSearchService.searchAfterClarification(owner.getId(), project.getId()))
+                .isInstanceOf(com.seapp.exception.ApiException.class);
+        project.setAutomaticLiteratureProfileId(confirmed.getId());
+        projectRepository.saveAndFlush(project);
+        mockProviderReturnsTwoPapers();
+
+        var first = literatureSearchService.searchAfterClarification(owner.getId(), project.getId());
+        var replay = literatureSearchService.searchAfterClarification(owner.getId(), project.getId());
+
+        assertThat(first.query()).isEqualTo(query);
+        assertThat(replay.id()).isEqualTo(first.id());
+        assertThat(replay.results()).hasSize(2);
+        org.mockito.Mockito.verify(aiScholarClient).search(eq("openalex"), eq(query), anyInt(), anyInt());
+        assertThat(searchRepository.findByProjectIdOrderByCreatedAtDesc(project.getId())).hasSize(1);
+    }
+
+    @Test
+    void keepsProviderRankAndCitationCountsEvenWithOlderPaperMetadata() {
+        paperRepository.save(com.seapp.entity.Paper.builder().title("Existing paper").doi("10.1000/one")
+                .authors("[]").citationCount(1).build());
+        var cutoff = java.time.LocalDate.of(2023, 11, 23);
+        when(aiScholarClient.search("openalex", "sleep", 5, 1, cutoff, false, true, 20)).thenReturn(List.of(
+                new PaperMetadata("openalex", "W1", "Existing paper", List.of(), 2025, "Journal",
+                        "10.1000/one", null, null, 80, null),
+                new PaperMetadata("openalex", "W2", "New paper", List.of(), 2024, "Journal",
+                        "10.1000/two", null, null, 20, null)));
+
+        var request = new LiteratureSearchRequest("sleep", null, 5, 1, "openalex", cutoff, false, true, 20);
+        var search = literatureSearchService.search(owner.getId(), project.getId(), request);
+        var reloaded = literatureSearchService.getById(owner.getId(), search.id());
+
+        assertThat(reloaded.results()).extracting(com.seapp.dto.SearchResultItem::citationCount).containsExactly(80, 20);
+        assertThat(reloaded.results()).extracting(com.seapp.dto.SearchResultItem::rankPosition).containsExactly(1, 2);
+        assertThat(reloaded.results().getFirst().paper().citationCount()).isEqualTo(1);
     }
 
     @Test

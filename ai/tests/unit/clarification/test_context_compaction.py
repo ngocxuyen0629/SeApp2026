@@ -4,6 +4,13 @@ from app.clarification import context
 from app.clarification.models import Message, QuestionTarget, Reply, Session
 
 
+def test_both_clarification_prompts_allow_flexible_markdown():
+    for phase in ("analyze", "compose"):
+        prompt = context.build_context(Session(), phase=phase).system_prompt
+        assert "tiêu đề nhỏ" in prompt and "danh sách" in prompt
+        assert "không in đậm cả câu" not in prompt
+
+
 def test_compaction_preserves_selected_option_and_reserves_target(monkeypatch):
     older = Message(sequence=1, role="ASSISTANT", text="x" * 5000,
                     reply=Reply(kind="SUGGESTIONS", options=["one", "two", "three"]))

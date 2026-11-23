@@ -75,13 +75,16 @@ public class ClarificationService {
             throw new ApiException(ErrorCode.INVALID_REQUEST, "Thiếu nội dung thao tác");
         }
         ObjectNode body = ((ObjectNode) request).deepCopy();
+        JsonNode findPapers = body.remove("findPapers");
+        boolean searchOnAdvance = findPapers != null && findPapers.asBoolean(false)
+                && "confirm".equals(body.path("action").asText());
         if (!body.hasNonNull("commandId")) {
             body.put("commandId", UUID.randomUUID().toString());
         }
         if (!body.hasNonNull("expectedRevision")) {
             body.put("expectedRevision", currentRevision(projectId));
         }
-        return mirror(projectId, call(() -> client.post(projectId, projectId, "actions", body)));
+        return mirror(projectId, call(() -> client.post(projectId, projectId, "actions", body)), searchOnAdvance);
     }
 
     public JsonNode retry(UUID userId, UUID projectId, UUID clientTurnId, Integer expectedRevision) {
@@ -169,6 +172,10 @@ public class ClarificationService {
 
     /** Stores the profile snapshot of a session view (idempotent per project and version). */
     private JsonNode mirror(UUID projectId, JsonNode view) {
+        return mirror(projectId, view, false);
+    }
+
+    private JsonNode mirror(UUID projectId, JsonNode view, boolean searchOnAdvance) {
         JsonNode profile = view == null ? null : view.path("profile");
         if (profile == null || profile.isMissingNode() || profile.isNull() || !profile.hasNonNull("version")) {
             return view;
@@ -190,7 +197,10 @@ public class ClarificationService {
                 profileRepository.save(row);
                 // Only a confirmed profile completes the stage; a draft must not skip the conversation
                 if (status == ClarificationStatus.CLARIFIED) {
-                    workflow.autoAdvanceIfEligible(projectId, JourneyStage.IDEA_CLARIFICATION);
+                    boolean advanced = workflow.autoAdvanceIfEligible(projectId, JourneyStage.IDEA_CLARIFICATION);
+                    if (advanced && searchOnAdvance) {
+                        projectAccess.requireOwnedProject(projectId).setAutomaticLiteratureProfileId(row.getId());
+                    }
                 }
             });
         } catch (RuntimeException ex) {
