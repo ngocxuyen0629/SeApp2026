@@ -63,15 +63,6 @@ export const inputCls = (invalid: boolean) => clsx(
   'h-11 w-full rounded-md border bg-surface px-3 text-sm text-ink placeholder:text-ink-faint',
   invalid ? 'border-bad' : 'border-line-strong')
 
-export function PasswordAccentHint({ field, value }: { field: 'password' | 'confirm'; value: string }) {
-  const hasAccents = /[đĐ]|\p{Script=Latin}\p{Mark}/u.test(value.normalize('NFD'))
-  return (
-    <p id={`${field}-accent-hint`} role="status" className="text-sm text-ink-soft">
-      {hasAccents && <span className="mt-1 block">Password contains accented characters. Switch to EN if you meant to type without accents.</span>}
-    </p>
-  )
-}
-
 export function Field({ id, label, error, children }: { id: string; label: string; error?: string; children: ReactNode }) {
   return (
     <div>
