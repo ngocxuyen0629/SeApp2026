@@ -262,9 +262,17 @@ export async function selectDirection(projectId: string, directionId: string, se
 export const regenerateKeywordsRequest = 'Tạo lại từ khóa tìm kiếm'
 
 /** Sends one user message to the clarifying agent, opening the project's session first when it does not exist. */
-async function clarify(projectId: string, text: string, update?: UpdateAgent, expectedRevision?: number): Promise<ClarificationView> {
+async function clarify(projectId: string, text: string, update?: UpdateAgent,
+  { expectedRevision, initialIdea }: { expectedRevision?: number; initialIdea?: boolean } = {}): Promise<ClarificationView> {
   const base = `/projects/${projectId}/clarification`
-  const clientTurnId = globalThis.crypto?.randomUUID?.()
+  let clientTurnId: string | undefined = globalThis.crypto?.randomUUID?.()
+  if (initialIdea && clientTurnId) {
+    try {
+      const key = `seapp.initial-turn.${projectId}`
+      clientTurnId = sessionStorage.getItem(key) ?? clientTurnId
+      sessionStorage.setItem(key, clientTurnId)
+    } catch { /* The current request still has an id when storage is unavailable. */ }
+  }
   const turn = () => update
     ? clarificationEvents(`${base}/turns`, { text, clientTurnId, expectedRevision }, update)
     : apiRequest<ClarificationView>('POST', `${base}/turns`, { text, clientTurnId, expectedRevision })
@@ -273,6 +281,7 @@ async function clarify(projectId: string, text: string, update?: UpdateAgent, ex
       return await turn()
     } catch (error) {
       if (!(error instanceof ApiError) || error.status !== 404) throw error
+      update?.({ type: 'status', text: 'Đang chuẩn bị phiên làm rõ…' })
       await apiRequest('POST', `${base}/session`)
       return turn()
     }
@@ -322,6 +331,7 @@ export function retryClarification(projectId: string, clientTurnId: string, expe
 
 export async function cancelClarification(projectId: string): Promise<void> {
   await apiRequest('POST', `/projects/${projectId}/clarification/actions`, { action: 'cancel' })
+  try { sessionStorage.removeItem(`seapp.initial-turn.${projectId}`) } catch { /* Storage may be unavailable. */ }
 }
 
 // ---- agent actions --------------------------------------------------------------------------
@@ -556,7 +566,7 @@ export function intentOf(text: string): Intent {
  */
 export async function askAgent(bundle: ProjectBundle, text: string, requestedGapId?: string, update?: UpdateAgent, initialIdea = false, activeGapId?: string): Promise<AgentReply> {
   const live = update && !demoEnabled() ? { question: text, update } : undefined
-  if (initialIdea && !demoEnabled()) return clarificationReply(bundle.project.id, text, live?.update)
+  if (initialIdea && !demoEnabled()) return clarificationReply(bundle.project.id, text, live?.update, { initialIdea })
   const command = parseChatCommand(text)
   if (text.trimStart().startsWith('/') && !command) throw new ApiError('Lệnh không hợp lệ. Gõ / để xem các lệnh có sẵn.', 400)
   if (command && !command.request) return { message: { id: `a${Date.now()}`, role: 'agent', text: 'Đã mở mục bạn chọn.' }, tab: command.tab }
@@ -585,12 +595,15 @@ export async function askAgent(bundle: ProjectBundle, text: string, requestedGap
   }
 }
 
-async function clarificationReply(projectId: string, text: string, update?: UpdateAgent, expectedRevision?: number): Promise<AgentReply> {
-  update?.({ type: 'status', text: 'Đang cập nhật hồ sơ nghiên cứu và chuẩn bị câu hỏi…' })
+async function clarificationReply(projectId: string, text: string, update?: UpdateAgent,
+  options: { expectedRevision?: number; initialIdea?: boolean } = {}): Promise<AgentReply> {
+  update?.({ type: 'status', text: options.initialIdea
+    ? 'Đang chuẩn bị phiên làm rõ…' : 'Đang cập nhật hồ sơ nghiên cứu và chuẩn bị câu hỏi…' })
   try {
-    const view = await clarify(projectId, text, update, expectedRevision)
+    const view = await clarify(projectId, text, update, options)
     return { message: replyFromView(view, `a${Date.now()}`), reload: true }
   } catch (error) {
+    if (options.initialIdea) throw error
     return { message: { id: `a${Date.now()}`, role: 'agent', text: describeError(error) }, reload: true }
   }
 }
@@ -609,7 +622,7 @@ async function executeAgent(bundle: ProjectBundle, text: string, requestedGapId?
     return { message: r.message, tab: r.tab as ResultsTab | undefined, reload: r.reload, report: !!r.tab && ['matrix', 'gaps', 'directions'].includes(r.tab) }
   }
   if ((clarifying || confirmsProfile || t === regenerateKeywordsRequest.toLowerCase()) && !COMMANDS.has(t) && !requestedGapId) {
-    return clarificationReply(bundle.project.id, text, live?.update, confirmsProfile ? bundle.clarification?.revision : undefined)
+    return clarificationReply(bundle.project.id, text, live?.update, { expectedRevision: confirmsProfile ? bundle.clarification?.revision : undefined })
   }
 
   if (!clarifying && !COMMANDS.has(t) && !requestedGapId) {

@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate, useOutletContext, useParams, useSearchParams } from 'react-router-dom'
 import { FolderOpen } from 'lucide-react'
 import { ProjectProvider, useProject } from '@/store/project'
@@ -34,6 +34,13 @@ function Frame() {
   const currentStage = bundle?.journey?.current ?? bundle?.project.currentStage
   const clarifying = currentStage === 'idea' || currentStage === 'clarify'
   const title = bundle?.project.title
+  const originalIdea = bundle?.project.originalIdea
+  const startIdea = useCallback(async () => {
+    if (!originalIdea) return
+    setError('')
+    try { await sendMessage(originalIdea, undefined, true) }
+    catch (e) { setError(describeError(e)) }
+  }, [originalIdea, sendMessage])
   const setProjectTitle = outlet?.setProjectTitle
   useEffect(() => {
     setProjectTitle?.(title ?? null)
@@ -45,9 +52,9 @@ function Frame() {
     started.current = true
     replace(location.pathname + location.search, { replace: true, state: null })
     if (clarifying && !bundle.messages.length && !bundle.clarification?.pendingTurn) {
-      void sendMessage(bundle.project.originalIdea, undefined, true).catch((e) => setError(describeError(e)))
+      void startIdea()
     }
-  }, [bundle, clarifying, location, replace, sendMessage])
+  }, [bundle, clarifying, location, replace, startIdea])
 
   const navigate = (tab: ResultsTab | 'chat') => {
     if (tab !== 'chat') dock.current?.open(tab)
@@ -93,7 +100,7 @@ function Frame() {
             : <section aria-label={`${tab === 'matrix' ? 'Compare' : tab === 'gaps' ? 'Gaps' : tab === 'directions' ? 'Directions' : 'Activity'} tools`}><ChatResults tab={tab} onAsk={send} onNavigate={navigate} onGapSelected={setSelectedGapId} /></section>
       )}>
           <Suspense fallback={<div aria-busy="true" aria-label="Loading conversation" className="skeleton m-4 h-24" />}>
-            <ChatPanel onSend={send} onOpenTool={navigate} />
+            <ChatPanel onSend={send} onOpenTool={navigate} onStartIdea={clarifying ? startIdea : undefined} retryStart={!!error} />
           </Suspense>
       </WorkspaceDock>
     </div>

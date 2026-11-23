@@ -15,6 +15,7 @@ type Action =
   | { type: 'paper'; id: string; patch: Partial<Pick<Paper, 'selection' | 'readStatus'>> }
   | { type: 'direction'; id: string; selection: Direction['selection'] }
   | { type: 'message'; message: ChatMessage }
+  | { type: 'discard-message'; id: string }
   | { type: 'thinking'; value: boolean }
   | { type: 'agent-update'; update: AgentUpdate }
 
@@ -52,6 +53,8 @@ function reducer(state: State, a: Action): State {
       return { ...state, bundle: { ...b, directions: b.directions.map((d) => (d.id === a.id ? { ...d, selection: a.selection } : d)) } }
     case 'message':
       return { ...state, liveReply: undefined, bundle: { ...b, messages: [...b.messages, a.message] } }
+    case 'discard-message':
+      return { ...state, bundle: { ...b, messages: b.messages.filter((message) => message.id !== a.id) } }
   }
 }
 
@@ -168,10 +171,17 @@ export function ProjectProvider({ projectId, children }: { projectId: string; ch
       dispatch({ type: 'message', message: reply.message })
       if (reply.reload) await refresh()
       return reply.message.resultTab ? 'chat' : reply.tab
+    } catch (error) {
+      if (initialIdea) {
+        dispatch({ type: 'discard-message', id: user.id })
+        const latest = await getProject(projectId).catch(() => null)
+        if (latest) dispatch({ type: 'loaded', bundle: latest })
+      }
+      throw error
     } finally {
       dispatch({ type: 'thinking', value: false })
     }
-  }, [refresh])
+  }, [projectId, refresh])
 
   const api = useMemo<ProjectApi>(
     () => ({ status, bundle: state.bundle, thinking: state.thinking, liveReply: state.liveReply, refresh, updatePaper, setDirection, verifyGap, reviewGap, retryClarification, cancelClarification, sendMessage }),

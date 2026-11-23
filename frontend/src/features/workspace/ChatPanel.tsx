@@ -19,7 +19,13 @@ function loadDraft(projectId: string | undefined): string {
   try { return localStorage.getItem(`seapp.draft.${projectId}`) ?? '' } catch { return '' }
 }
 
-export function ChatPanel({ onSend, onOpenTool, children }: { onSend: (text: string, gapId?: string) => void; onOpenTool?: (tab: ResultsTab) => void; children?: ReactNode }) {
+export function ChatPanel({ onSend, onOpenTool, onStartIdea, retryStart, children }: {
+  onSend: (text: string, gapId?: string) => void
+  onOpenTool?: (tab: ResultsTab) => void
+  onStartIdea?: () => void
+  retryStart?: boolean
+  children?: ReactNode
+}) {
   const { bundle, thinking, liveReply, retryClarification, cancelClarification } = useProject()
   const messages = bundle?.messages ?? []
   const clarifying = !!bundle && bundle.project.stages?.find((s) => s.id === 'clarify')?.status !== 'completed'
@@ -80,16 +86,16 @@ export function ChatPanel({ onSend, onOpenTool, children }: { onSend: (text: str
 
       <div data-chat-scroll className="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-4 lg:px-6" aria-live="polite">
       <div className="mx-auto w-full max-w-3xl space-y-6">
-        {messages.length === 0 && !thinking && (
+        {messages.length === 0 && !thinking && !pendingTurn && (
           <div className="mx-auto mt-10 flex max-w-sm flex-col items-center text-center">
             <Avatar />
             <p className="mt-3 font-display text-2xl text-ink">Let’s sharpen your idea</p>
             <p className="mt-1.5 text-sm text-ink-soft">
               I will ask a few short questions so I can find the right papers. You can answer “I don’t know yet” to any of them.
             </p>
-            <button type="button" onClick={() => send(bundle?.project.originalIdea ?? '')} disabled={!bundle?.project.originalIdea || !!pendingTurn}
+            <button type="button" onClick={onStartIdea ?? (() => send(bundle?.project.originalIdea ?? ''))} disabled={!bundle?.project.originalIdea}
               className="btn-aurora mt-5 inline-flex h-11 items-center rounded-full px-6 text-sm font-semibold disabled:opacity-40">
-              Start with my idea
+              {retryStart ? 'Thử lại lượt đầu' : 'Start with my idea'}
             </button>
           </div>
         )}

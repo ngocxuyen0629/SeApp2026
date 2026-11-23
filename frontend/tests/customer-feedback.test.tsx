@@ -2,7 +2,7 @@
 import { render, screen, fireEvent } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { toChatMessage, replyFromView, type ClarificationView } from '../src/api/mappers'
-import { ApiError, apiRequest } from '../src/api/http'
+import { ApiError, apiEventStream, apiRequest } from '../src/api/http'
 import { describeError } from '../src/api/client'
 import { ChatPanel } from '../src/features/workspace/ChatPanel'
 const store = vi.hoisted(() => ({ bundle: null as any, thinking: false }))
@@ -131,6 +131,36 @@ it('only logs out after a definite refresh rejection, and preserves 204 response
   window.removeEventListener('seapp:session-expired', expired)
   vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(null, { status: 204 })))
   expect(await apiRequest('DELETE', '/projects/test')).toBeUndefined()
+})
+
+it('allows a streaming request to receive a JSON missing-session error', async () => {
+  const fetchMock = vi.fn(async (_url: string, init: RequestInit) => {
+    const acceptsJson = new Headers(init.headers).get('Accept')?.includes('application/json')
+    return Response.json({ message: 'SESSION_NOT_FOUND' }, { status: acceptsJson ? 404 : 401 })
+  })
+  vi.stubGlobal('fetch', fetchMock)
+  await expect(apiEventStream('/projects/p/clarification/turns/stream', { text: 'idea' }, vi.fn()))
+    .rejects.toMatchObject({ status: 404, message: 'SESSION_NOT_FOUND' })
+  expect(fetchMock).toHaveBeenCalledTimes(1)
+})
+
+it('keeps sign-in when a streaming request still returns 401 after a successful refresh', async () => {
+  localStorage.setItem('seapp.session', JSON.stringify({ token: 'old', refreshToken: 'refresh', email: 'test@example.test', name: 'Test' }))
+  const expired = vi.fn()
+  window.addEventListener('seapp:session-expired', expired)
+  try {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response(null, { status: 401 }))
+      .mockResolvedValueOnce(Response.json({ data: { accessToken: 'new', refreshToken: 'next' } }))
+      .mockResolvedValueOnce(new Response(null, { status: 401 }))
+    vi.stubGlobal('fetch', fetchMock)
+    await expect(apiEventStream('/projects/p/clarification/turns/stream', { text: 'idea' }, vi.fn()))
+      .rejects.toMatchObject({ status: 401 })
+    expect(fetchMock).toHaveBeenCalledTimes(3)
+    expect(expired).not.toHaveBeenCalled()
+  } finally {
+    window.removeEventListener('seapp:session-expired', expired)
+  }
 })
 
 it('keeps SUGGESTIONS display content even if an older reply includes a question field', () => {

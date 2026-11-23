@@ -1,5 +1,5 @@
-import { lazy, Suspense, useEffect, useRef, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { lazy, Suspense, useEffect, useRef, useState, type FormEvent } from 'react'
+import { useNavigate } from 'react-router-dom'
 import clsx from 'clsx'
 import { ArrowDown, ArrowRight, Hand, Quote, SearchCheck, ShieldCheck } from 'lucide-react'
 import { useAuth } from '@/store/auth'
@@ -7,6 +7,7 @@ import { Aurora } from '@/components/motion/Aurora'
 import { Magnetic } from '@/components/motion/Magnetic'
 import { SplitText } from '@/components/motion/SplitText'
 import { canHover } from '@/components/motion/env'
+import { readStartIdea, saveStartIdea } from '@/lib/startIdea'
 import { HERO_BG } from './constants'
 
 // three.js is large; keep it out of the main bundle and load it only for the hero.
@@ -27,10 +28,21 @@ const POINTS = [
 
 export function Hero() {
   const { user } = useAuth()
+  const navigate = useNavigate()
+  const [idea, setIdea] = useState(readStartIdea)
+  const [draftError, setDraftError] = useState(false)
   const root = useRef<HTMLElement>(null)
   const [webgl] = useState(hasWebGL)
   const [ready, setReady] = useState(false)
   const [touched, setTouched] = useState(false)
+
+  const start = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    const text = idea.trim()
+    if (!text) return
+    if (saveStartIdea(text)) navigate('/projects?start=idea')
+    else setDraftError(true)
+  }
 
   // A pool of light that follows the pointer across the whole hero.
   const follow = (e: React.PointerEvent) => {
@@ -65,21 +77,25 @@ export function Hero() {
             SEApp reads papers with you, lines them up in a comparison matrix and surfaces research gaps — with the quote behind every answer.
           </p>
 
-          <div className="mt-9 flex flex-wrap items-center gap-4">
-            <Magnetic>
-              <Link to={user ? '/projects' : '/login'}
-                className="group inline-flex h-13 items-center gap-2.5 rounded-full bg-peach px-7 text-[0.95rem] font-semibold text-night no-underline shadow-[0_10px_40px_-10px_rgb(255_196_164/0.7)] transition-[background-color,box-shadow] duration-300 hover:bg-pink hover:shadow-[0_14px_50px_-8px_rgb(251_162_208/0.8)] active:scale-[0.97]">
-                {user ? 'Open your workspace' : 'Sign in to start'}
-                <ArrowRight aria-hidden size={17} className="transition-transform duration-300 group-hover:translate-x-1" />
-              </Link>
-            </Magnetic>
-            <Magnetic strength={0.2}>
-              <a href="#journey"
-                className="inline-flex h-13 items-center gap-2 rounded-full border border-white/25 px-6 text-[0.95rem] font-medium text-white no-underline transition-colors duration-300 hover:border-white/60 hover:bg-white/10">
-                <ArrowDown aria-hidden size={16} /> See how it works
-              </a>
-            </Magnetic>
-          </div>
+          <form className="mt-7 max-w-md" onSubmit={start}>
+            <label htmlFor="landing-idea" className="text-sm font-medium text-white">Your research idea</label>
+            <textarea id="landing-idea" rows={2} required maxLength={8000} value={idea}
+              onChange={(event) => { setIdea(event.target.value); setDraftError(false) }}
+              placeholder="What would you like to investigate?"
+              className="mt-2 block w-full resize-y rounded-xl border border-white/30 bg-white/10 px-4 py-3 text-base text-white placeholder:text-white/65 focus-visible:outline-2 focus-visible:outline-peach" />
+            {draftError && <p role="alert" className="mt-2 text-sm text-pink">Could not save the idea in this tab. Sign in to start from your workspace.</p>}
+            <div className="mt-4 flex flex-wrap items-center gap-3">
+              <button type="submit" disabled={!idea.trim()}
+                className="inline-flex h-12 items-center gap-2 rounded-full bg-peach px-6 text-sm font-semibold text-night hover:bg-pink disabled:opacity-55">
+                {user ? 'Start research' : 'Sign in and continue'} <ArrowRight aria-hidden size={17} />
+              </button>
+              <Magnetic strength={0.2}>
+                <a href="#journey" className="inline-flex h-12 items-center gap-2 rounded-full border border-white/25 px-5 text-sm font-medium text-white no-underline hover:bg-white/10">
+                  <ArrowDown aria-hidden size={16} /> See how it works
+                </a>
+              </Magnetic>
+            </div>
+          </form>
 
           <ul className="mt-12 space-y-3">
             {POINTS.map(({ icon: Icon, text, color }) => (

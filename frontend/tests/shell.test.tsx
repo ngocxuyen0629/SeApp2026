@@ -58,7 +58,10 @@ function app(path: string, state?: object) {
 
 beforeEach(() => {
   localStorage.clear()
+  sessionStorage.clear()
   vi.clearAllMocks()
+  client.askAgent.mockReset()
+  client.createProject.mockReset()
   vi.stubGlobal('ResizeObserver', class {
     observe() {}
     disconnect() {}
@@ -74,6 +77,33 @@ beforeEach(() => {
 })
 
 describe('workspace frame', () => {
+  it('resumes the idea saved before sign-in and creates only one project', async () => {
+    const idea = 'Feedback for debugging Python'
+    sessionStorage.setItem('seapp.start-idea', idea)
+    const project = { ...P1, originalIdea: idea, currentStage: 'clarify' as const, stages: stages(0) }
+    client.createProject.mockResolvedValueOnce(project)
+    client.getProject.mockResolvedValue(bundleOf(project))
+    client.askAgent.mockResolvedValueOnce({ message: { id: 'a', role: 'agent', text: 'Bạn muốn đo kết quả nào?' } })
+    app('/projects?start=idea')
+    await waitFor(() => expect(client.askAgent).toHaveBeenCalledTimes(1))
+    expect(await screen.findByText('Bạn muốn đo kết quả nào?', undefined, { timeout: 5000 })).toBeVisible()
+    expect(client.createProject).toHaveBeenCalledExactlyOnceWith(idea, true)
+    expect(client.askAgent).toHaveBeenCalledExactlyOnceWith(expect.anything(), idea, undefined, expect.any(Function), true, undefined)
+    expect(sessionStorage.getItem('seapp.start-idea')).toBeNull()
+  }, 10000)
+
+  it('lets the user retry a failed first turn in the same project', async () => {
+    client.getProject.mockResolvedValue(bundleOf({ ...P1, currentStage: 'clarify', stages: stages(0) }))
+    client.askAgent.mockRejectedValueOnce(new Error('Lượt đầu bị gián đoạn'))
+      .mockResolvedValueOnce({ message: { id: 'a', role: 'agent', text: 'Bạn muốn đo kết quả nào?' } })
+    app('/projects/p1', { startClarification: true })
+    expect(await screen.findByRole('alert')).toHaveTextContent('Lượt đầu bị gián đoạn')
+    await userEvent.click(await screen.findByRole('button', { name: 'Thử lại lượt đầu' }, { timeout: 5000 }))
+    expect(await screen.findByText('Bạn muốn đo kết quả nào?', undefined, { timeout: 5000 })).toBeVisible()
+    expect(client.askAgent).toHaveBeenCalledTimes(2)
+    expect(client.createProject).not.toHaveBeenCalled()
+  }, 10000)
+
   it('opens the new project chat and streams the initial idea exactly once', async () => {
     client.getProject.mockResolvedValue(bundleOf({ ...P1, currentStage: 'clarify', stages: stages(0) }))
     client.askAgent.mockImplementationOnce((_bundle, _text, _gap, update) => {

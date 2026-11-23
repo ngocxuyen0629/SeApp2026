@@ -170,6 +170,35 @@ it('opens a missing session and streams the original idea without treating it as
   expect(vi.mocked(apiEventStream).mock.calls[0][1]).toEqual(vi.mocked(apiEventStream).mock.calls[1][1])
 })
 
+it('reuses the first turn id after an interrupted stream and gives a cancelled turn a new id', async () => {
+  const values = new Map<string, string>()
+  vi.stubGlobal('sessionStorage', {
+    getItem: (key: string) => values.get(key) ?? null,
+    setItem: (key: string, value: string) => values.set(key, value),
+    removeItem: (key: string) => values.delete(key),
+  })
+  try {
+    const { cancelClarification } = await import('../src/api/client')
+    vi.mocked(apiEventStream)
+      .mockResolvedValueOnce(undefined)
+      .mockResolvedValueOnce(undefined)
+      .mockImplementationOnce(async (_path, _body, emit) => {
+        emit({ type: 'done', view: { displayText: 'Câu hỏi đã lưu' } })
+      })
+    const send = () => askAgent(bundle, 'A first idea', undefined, vi.fn(), true)
+    await expect(send()).rejects.toMatchObject({ status: 0 })
+    await expect(send()).rejects.toMatchObject({ status: 0 })
+    await cancelClarification(bundle.project.id)
+    await expect(send()).resolves.toMatchObject({ message: { text: 'Câu hỏi đã lưu' } })
+    const ids = vi.mocked(apiEventStream).mock.calls.map(([, body]) => (body as { clientTurnId: string }).clientTurnId)
+    expect(ids[0]).toBeTruthy()
+    expect(ids[1]).toBe(ids[0])
+    expect(ids[2]).not.toBe(ids[0])
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})
+
 it('uses the model-selected IDs to select ten existing papers and compare instead of searching again', async () => {
   const papers = Array.from({ length: 12 }, (_, i) => ({ id: `paper-${i}`, selection: 'candidate' }))
   const ids = papers.slice(0, 10).map((p) => p.id)
