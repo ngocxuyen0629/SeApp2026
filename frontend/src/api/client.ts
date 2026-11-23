@@ -18,7 +18,7 @@ import {
 
 export type ResultsTab = 'profile' | 'papers' | 'matrix' | 'gaps' | 'directions' | 'activity'
 export interface AgentReply { message: ChatMessage; tab?: ResultsTab; reload?: boolean; report?: boolean }
-export type AgentUpdate = { type: 'status'; text: string } | { type: 'text'; delta: string }
+export type AgentUpdate = { type: 'status'; text: string } | { type: 'text'; delta: string } | { type: 'reset' }
 type UpdateAgent = (update: AgentUpdate) => void
 type LiveAgent = { question: string; update: UpdateAgent }
 interface WorkspaceTurnDto { id: string; userText: string; text: string; section: 'papers' | 'matrix' | 'gaps' | 'directions'; createdAt: string }
@@ -218,6 +218,7 @@ export async function getProject(id: string): Promise<ProjectBundle | null> {
 /** Starts a project from a one-line idea and opens its clarifying conversation with that idea as the first turn. */
 export async function createProject(
   input: string | { title: string; originalIdea: string; domain?: string },
+  deferClarification = false,
 ): Promise<ProjectSummary> {
   const text = (typeof input === 'string' ? input : input.originalIdea).trim()
   if (demoEnabled()) return demo.createProject(text)
@@ -226,7 +227,9 @@ export async function createProject(
     : { ...input, originalIdea: text }
   const created = await apiRequest<ProjectDto>('POST', '/projects', body)
   // The project exists either way; if the clarification service is down the user can still continue without it.
-  try { await clarify(created.id, text) } catch { /* surfaced later when the user writes in the chat */ }
+  if (!deferClarification) {
+    try { await clarify(created.id, text) } catch { /* surfaced later when the user writes in the chat */ }
+  }
   return toSummary(created)
 }
 
@@ -255,10 +258,12 @@ export async function selectDirection(projectId: string, directionId: string, se
 export const regenerateKeywordsRequest = 'Tạo lại từ khóa tìm kiếm'
 
 /** Sends one user message to the clarifying agent, opening the project's session first when it does not exist. */
-async function clarify(projectId: string, text: string, expectedRevision?: number): Promise<ClarificationView> {
+async function clarify(projectId: string, text: string, update?: UpdateAgent, expectedRevision?: number): Promise<ClarificationView> {
   const base = `/projects/${projectId}/clarification`
   const clientTurnId = globalThis.crypto?.randomUUID?.()
-  const turn = () => apiRequest<ClarificationView>('POST', `${base}/turns`, { text, clientTurnId, expectedRevision })
+  const turn = () => update
+    ? clarificationEvents(`${base}/turns`, { text, clientTurnId, expectedRevision }, update)
+    : apiRequest<ClarificationView>('POST', `${base}/turns`, { text, clientTurnId, expectedRevision })
   const submit = async () => {
     try {
       return await turn()
@@ -271,6 +276,7 @@ async function clarify(projectId: string, text: string, expectedRevision?: numbe
   try {
     return await submit()
   } catch (error) {
+    if (update) throw error // The turn may have committed after a disconnect; refresh rather than resending.
     if (!clientTurnId || !(error instanceof ApiError) ||
       (error.status !== 0 && !/\b(?:LLM_TIMEOUT|UPSTREAM_UNAVAILABLE):/.test(error.message))) throw error
 
@@ -280,8 +286,34 @@ async function clarify(projectId: string, text: string, expectedRevision?: numbe
   }
 }
 
-export function retryClarification(projectId: string, clientTurnId: string, expectedRevision?: number): Promise<ClarificationView> {
-  return apiRequest('POST', `/projects/${projectId}/clarification/retry`, { clientTurnId, expectedRevision })
+async function clarificationEvents(path: string, body: object, update: UpdateAgent): Promise<ClarificationView> {
+  let view: ClarificationView | undefined
+  await apiEventStream(`${path}/stream`, body, (raw) => {
+    const event = raw as { type?: string; text?: string; delta?: string; view?: ClarificationView; status?: number; code?: string; message?: string } | null
+    if (event?.type === 'status' && typeof event.text === 'string') update({ type: 'status', text: event.text })
+    if (event?.type === 'text' && typeof event.delta === 'string') update({ type: 'text', delta: event.delta })
+    if (event?.type === 'reset') update({ type: 'reset' })
+    if (event?.type === 'done') view = event.view
+    if (event?.type === 'error') {
+      const message = event.message || 'Lượt làm rõ bị gián đoạn.'
+      throw new ApiError(event.code ? `${event.code}: ${message}` : message, event.status ?? 502)
+    }
+  }, 330000).catch((error) => {
+    update({ type: 'reset' })
+    if (error instanceof ApiError) throw error
+    throw new ApiError('Luồng trả lời bị gián đoạn. Hãy kiểm tra lượt vừa gửi trước khi thử lại.', 0)
+  })
+  if (!view) {
+    update({ type: 'reset' })
+    throw new ApiError('Chưa nhận được kết quả cuối. Hãy kiểm tra lượt vừa gửi trước khi thử lại.', 0)
+  }
+  return view
+}
+
+export function retryClarification(projectId: string, clientTurnId: string, expectedRevision?: number, update?: UpdateAgent): Promise<ClarificationView> {
+  const path = `/projects/${projectId}/clarification/retry`
+  const body = { clientTurnId, expectedRevision }
+  return update ? clarificationEvents(path, body, update) : apiRequest('POST', path, body)
 }
 
 export async function cancelClarification(projectId: string): Promise<void> {
@@ -503,13 +535,14 @@ export function intentOf(text: string): Intent {
  * The agent: routes a message to the matching backend action. While the idea is still being clarified, anything
  * that is not one of the quick commands is an answer to the clarifying question.
  */
-export async function askAgent(bundle: ProjectBundle, text: string, requestedGapId?: string, update?: UpdateAgent): Promise<AgentReply> {
+export async function askAgent(bundle: ProjectBundle, text: string, requestedGapId?: string, update?: UpdateAgent, initialIdea = false): Promise<AgentReply> {
+  const live = update && !demoEnabled() ? { question: text, update } : undefined
+  if (initialIdea && !demoEnabled()) return clarificationReply(bundle.project.id, text, live?.update)
   const command = parseChatCommand(text)
   if (text.trimStart().startsWith('/') && !command) throw new ApiError('Lệnh không hợp lệ. Gõ / để xem các lệnh có sẵn.', 400)
   if (command && !command.request) return { message: { id: `a${Date.now()}`, role: 'agent', text: 'Đã mở mục bạn chọn.' }, tab: command.tab }
   const instruction = command?.request ? `${command.request}${command.args ? `. ${command.args}` : ''}` : text
   const action = { papers: 'search_papers', matrix: 'compare_papers', gaps: 'find_gaps', directions: 'show_directions' } as const
-  const live = update && !demoEnabled() ? { question: text, update } : undefined
   const result = command?.args && command.request && !demoEnabled()
     ? await runWorkspaceTool(bundle, instruction, action[command.tab as keyof typeof action], live)
     : command?.request ? await executeAgent(bundle, command.request, requestedGapId, live) : await executeAgent(bundle, instruction, requestedGapId, live)
@@ -529,6 +562,16 @@ export async function askAgent(bundle: ProjectBundle, text: string, requestedGap
     return { ...result, tab: undefined, message: { ...result.message,
       text: `${result.message.text}\n\nChưa tạo/lưu được tin nhắn có bảng. ${describeError(error)} Không tự chạy lại thao tác; hãy tải lại dự án để kiểm tra.`,
     } }
+  }
+}
+
+async function clarificationReply(projectId: string, text: string, update?: UpdateAgent, expectedRevision?: number): Promise<AgentReply> {
+  update?.({ type: 'status', text: 'Đang cập nhật hồ sơ nghiên cứu và chuẩn bị câu hỏi…' })
+  try {
+    const view = await clarify(projectId, text, update, expectedRevision)
+    return { message: replyFromView(view, `a${Date.now()}`), reload: true }
+  } catch (error) {
+    return { message: { id: `a${Date.now()}`, role: 'agent', text: describeError(error) }, reload: true }
   }
 }
 
@@ -558,13 +601,7 @@ async function executeAgent(bundle: ProjectBundle, text: string, requestedGapId?
     return { message: r.message, tab: r.tab as ResultsTab | undefined, reload: r.reload, report: !!r.tab && ['matrix', 'gaps', 'directions'].includes(r.tab) }
   }
   if ((clarifying || confirmsProfile || t === regenerateKeywordsRequest.toLowerCase()) && !COMMANDS.has(t) && !requestedGapId) {
-    try {
-      live?.update({ type: 'status', text: 'Đang cập nhật hồ sơ nghiên cứu và chuẩn bị câu hỏi…' })
-      const view = await clarify(bundle.project.id, text, confirmsProfile ? bundle.clarification?.revision : undefined)
-      return { message: replyFromView(view, `a${Date.now()}`), reload: true }
-    } catch (e) {
-      return reply(describeError(e), undefined, undefined, true)
-    }
+    return clarificationReply(bundle.project.id, text, live?.update, confirmsProfile ? bundle.clarification?.revision : undefined)
   }
 
   if (!clarifying && !COMMANDS.has(t) && !requestedGapId) {

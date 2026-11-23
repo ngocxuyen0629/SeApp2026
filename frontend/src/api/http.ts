@@ -81,9 +81,9 @@ function refreshSession(usedToken: string | null): Promise<boolean> {
 }
 
 /** Reads the single-line JSON data events emitted by the authenticated chat stream. */
-export async function apiEventStream(path: string, body: object, receive: (event: unknown) => void) {
+export async function apiEventStream(path: string, body: object, receive: (event: unknown) => void, timeout = 90000) {
   const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), 90000)
+  const timer = setTimeout(() => controller.abort(), timeout)
   const send = (token: string | null) => fetch(`${BASE}${path}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream',
@@ -100,7 +100,7 @@ export async function apiEventStream(path: string, body: object, receive: (event
     }
     if (response.status === 401) window.dispatchEvent(new Event(SESSION_EXPIRED_EVENT))
     if (!response.ok || !response.body || !response.headers.get('content-type')?.startsWith('text/event-stream')) {
-      throw new ApiError('Chưa tải được phần tóm tắt trực tiếp.', response.status)
+      throw new ApiError('Chưa tải được phản hồi trực tiếp.', response.status)
     }
     const reader = response.body.pipeThrough(new TextDecoderStream()).getReader()
     let pending = ''

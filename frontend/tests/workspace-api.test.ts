@@ -1,8 +1,10 @@
 import { beforeEach, expect, it, vi } from 'vitest'
 
-vi.mock('../src/api/http', () => ({ apiRequest: vi.fn(), apiEventStream: vi.fn(), ApiError: class extends Error {} }))
+vi.mock('../src/api/http', () => ({ apiRequest: vi.fn(), apiEventStream: vi.fn(), ApiError: class extends Error {
+  constructor(message: string, readonly status: number) { super(message) }
+} }))
 vi.mock('../src/api/demo', () => ({ demoEnabled: () => false, demo: {} }))
-import { apiEventStream, apiRequest } from '../src/api/http'
+import { ApiError, apiEventStream, apiRequest } from '../src/api/http'
 import { askAgent, getProject, intentOf } from '../src/api/client'
 import type { ProjectBundle } from '../src/types'
 
@@ -78,6 +80,48 @@ it('offers Vietnamese commands and keeps the clarification response unchanged', 
   vi.mocked(apiRequest).mockResolvedValueOnce({ displayText: 'Nội dung model: AI tutoring', reply: null })
   const pending = { ...bundle, project: { ...bundle.project, stages: [] } }
   expect((await askAgent(pending, 'Đối tượng là sinh viên')).message.text).toBe('Nội dung model: AI tutoring')
+})
+
+it('streams clarification drafts and only returns choices from the saved turn', async () => {
+  const pending = { ...bundle, project: { ...bundle.project, stages: [] } }
+  const update = vi.fn()
+  vi.mocked(apiEventStream).mockImplementationOnce(async (_path, _body, emit) => {
+    emit({ type: 'status', text: 'Đang soạn…' })
+    emit({ type: 'text', delta: 'Câu nháp' })
+    emit({ type: 'reset' })
+    emit({ type: 'done', view: { displayText: 'Câu đã lưu', reply: { kind: 'QUESTION', question: 'Câu đã lưu', options: ['Gợi ý'] } } })
+  })
+  expect((await askAgent(pending, 'Giúp tôi làm rõ', undefined, update)).message).toMatchObject({
+    text: 'Câu đã lưu', options: ['Gợi ý'],
+  })
+  expect(update.mock.calls.flat().map(({ type }) => type)).toEqual(['status', 'status', 'text', 'reset'])
+  expect(apiRequest).not.toHaveBeenCalled()
+})
+
+it('clears an interrupted clarification draft without replaying the mutation', async () => {
+  const pending = { ...bundle, project: { ...bundle.project, stages: [] } }
+  const update = vi.fn()
+  vi.mocked(apiEventStream).mockImplementationOnce(async (_path, _body, emit) => {
+    emit({ type: 'text', delta: 'Chưa lưu' })
+  })
+  const result = await askAgent(pending, 'Giúp tôi làm rõ', undefined, update)
+  expect(result.reload).toBe(true)
+  expect(result.message.text).not.toContain('Chưa lưu')
+  expect(update).toHaveBeenLastCalledWith({ type: 'reset' })
+  expect(apiEventStream).toHaveBeenCalledTimes(1)
+  expect(apiRequest).not.toHaveBeenCalled()
+})
+
+it('opens a missing session and streams the original idea without treating it as a tool command', async () => {
+  vi.mocked(apiEventStream).mockRejectedValueOnce(new ApiError('Missing session', 404))
+    .mockImplementationOnce(async (_path, _body, emit) => {
+      emit({ type: 'done', view: { displayText: 'Câu hỏi đã lưu' } })
+    })
+  const result = await askAgent(bundle, 'Tìm bài báo', undefined, vi.fn(), true)
+  expect(result.message.text).toBe('Câu hỏi đã lưu')
+  expect(apiRequest).toHaveBeenCalledExactlyOnceWith('POST', '/projects/p/clarification/session')
+  expect(apiEventStream).toHaveBeenCalledTimes(2)
+  expect(vi.mocked(apiEventStream).mock.calls[0][1]).toEqual(vi.mocked(apiEventStream).mock.calls[1][1])
 })
 
 it('uses the model-selected IDs to select ten existing papers and compare instead of searching again', async () => {
@@ -293,17 +337,6 @@ it('emits actual compare progress and streams the saved report without a second 
   expect(apiRequest).toHaveBeenCalledTimes(2)
 })
 
-it('keeps the Clarify reply atomic and shows the current operation', async () => {
-  vi.mocked(apiRequest).mockResolvedValueOnce({ displayText: 'Câu hỏi tiếp theo?', reply: null })
-  const update = vi.fn()
-  const result = await askAgent({ ...bundle, project: { ...bundle.project, stages: [] } }, 'Sinh viên năm nhất', undefined, update)
-  expect(update.mock.calls.map(([event]) => event)).toEqual([
-    { type: 'status', text: 'Đang cập nhật hồ sơ nghiên cứu và chuẩn bị câu hỏi…' },
-  ])
-  expect(result.message.text).toBe('Câu hỏi tiếp theo?')
-  expect(apiEventStream).not.toHaveBeenCalled()
-})
-
 it.each([
   ['/gaps', 'gaps', 'Đang đối chiếu các bài đã phân tích để tìm khoảng trống…'],
   ['/directions', 'directions', 'Đang chuẩn bị bảng và viết báo cáo…'],
@@ -311,11 +344,13 @@ it.each([
   const populated = { ...bundle, analyses: [{}], directions: [{}] } as ProjectBundle
   vi.mocked(apiRequest).mockResolvedValueOnce([])
   vi.mocked(apiEventStream).mockImplementationOnce(async (_path, _body, receive) => {
+    receive({ type: 'text', delta: 'Nhận xét đang viết' })
     receive({ type: 'done', turn: { id: 'research-turn', section, text: 'Bảng đã lưu', createdAt: '2026-11-19' } })
   })
   const update = vi.fn()
   const result = await askAgent(populated, command, undefined, update)
   expect(update).toHaveBeenCalledWith({ type: 'status', text: status })
+  expect(update).toHaveBeenCalledWith({ type: 'text', delta: 'Nhận xét đang viết' })
   expect(result.message).toMatchObject({ id: 'research-turn', resultTab: section })
 })
 

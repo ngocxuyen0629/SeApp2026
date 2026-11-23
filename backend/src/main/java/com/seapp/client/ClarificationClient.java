@@ -110,6 +110,26 @@ public class ClarificationClient {
                 .contentType(MediaType.APPLICATION_JSON).body(body).retrieve().body(JsonNode.class);
     }
 
+    public JsonNode streamTurn(UUID projectId, String action, JsonNode body, ObjectMapper json, Consumer<JsonNode> emit) {
+        return restClient.post().uri(sessions(projectId) + "/" + projectId + "/" + action + "/stream")
+                .contentType(MediaType.APPLICATION_JSON).body(body).exchange((request, response) -> {
+                    if (!response.getStatusCode().is2xxSuccessful()) {
+                        throw new RestClientException("Clarification stream unavailable");
+                    }
+                    try (var reader = new BufferedReader(new InputStreamReader(response.getBody(), StandardCharsets.UTF_8))) {
+                        for (String line; (line = reader.readLine()) != null;) {
+                            var event = json.readTree(line);
+                            switch (event.path("type").asText()) {
+                                case "status", "text", "reset" -> emit.accept(event);
+                                case "done", "error" -> { return event; }
+                                default -> throw new RestClientException("Invalid clarification event");
+                            }
+                        }
+                    }
+                    throw new RestClientException("Clarification stream ended early");
+                });
+    }
+
     public JsonNode getList(UUID projectId, UUID sessionId, String what, Integer afterSequence) {
         String uri = sessions(projectId) + "/" + sessionId + "/" + what
                 + (afterSequence == null ? "" : "?afterSequence=" + afterSequence);

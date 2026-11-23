@@ -147,7 +147,7 @@ class ApiRuntime:
         if session.revision != expected_revision:
             raise ApiProblem(409, "REVISION_CONFLICT", "Phiên đã thay đổi; hãy tải lại.", session)
 
-    def execute(self, store, session, operation, *, model=False):
+    def execute(self, store, session, operation, *, model=False, on_event=None):
         async def invoke():
             llm = None
             if model:
@@ -165,9 +165,10 @@ class ApiRuntime:
                         http_client=self.http_client,
                         http_async_client=self.http_async_client,
                         event_loop=self.llm_loop,
+                        on_event=on_event,
                     )
             service = ClarificationService(
-                build_graph(llm, store, self.settings), store, self.settings
+                build_graph(llm, store, self.settings, on_event), store, self.settings
             )
             try:
                 return await operation(service, session)
@@ -205,7 +206,7 @@ class ApiRuntime:
                 store.load(session.id),
             ) from None
 
-    def turn(self, project_id, session_id, request):
+    def turn(self, project_id, session_id, request, on_event=None):
         self.reject_secrets(request.text)
         with self.locked(project_id, session_id) as (store, session):
             existing = store.get_turn(request.client_turn_id)
@@ -230,10 +231,10 @@ class ApiRuntime:
             async def operation(service, current):
                 return await service.handle(current, request.client_turn_id, request.text)
 
-            result = self.execute(store, session, operation, model=True)
+            result = self.execute(store, session, operation, model=True, on_event=on_event)
             return self.view(store, result.session, result)
 
-    def retry(self, project_id, session_id, request):
+    def retry(self, project_id, session_id, request, on_event=None):
         with self.locked(project_id, session_id) as (store, session):
             existing = store.get_turn(request.client_turn_id)
             if existing and existing["kind"] == "LLM" and existing["status"] == "COMPLETED":
@@ -251,7 +252,7 @@ class ApiRuntime:
             async def operation(service, current):
                 return await service.retry(current)
 
-            result = self.execute(store, session, operation, model=True)
+            result = self.execute(store, session, operation, model=True, on_event=on_event)
             return self.view(store, result.session, result)
 
     def action(self, project_id, session_id, request: ActionRequest):

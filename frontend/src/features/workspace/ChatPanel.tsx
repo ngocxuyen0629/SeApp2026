@@ -118,6 +118,7 @@ export function ChatPanel({ onSend, onOpenTool, children }: { onSend: (text: str
                 )}
               </div>
               <div aria-live="off">
+                {liveText && <p className="mb-1 text-xs text-ink-soft">Bản nháp đang viết</p>}
                 {completed && <AgentText text={completed} />}
                 {writing && <p className="whitespace-pre-wrap break-words text-base leading-relaxed text-ink">{writing}</p>}
               </div>
