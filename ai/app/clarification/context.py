@@ -1,7 +1,9 @@
 """Bound serialized model input, retaining mandatory facts and exact source quotes."""
 
 import json
+import re
 from importlib.resources import files
+from itertools import chain
 from typing import Literal
 
 from .intents import requested_suggestion_count
@@ -27,7 +29,8 @@ def target_suffix(phase, target):
 
 
 def build_context(
-    session: Session, *, phase: Literal["analyze", "compose"], candidate: Profile | None = None, target: QuestionTarget | None = None
+    session: Session, *, phase: Literal["analyze", "compose"], candidate: Profile | None = None,
+    target: QuestionTarget | None = None, history=(),
 ) -> LlmContext:
     profile = candidate or session.current_profile
     current = session.recent_messages[-1:]
@@ -71,38 +74,74 @@ def build_context(
                 response_mode="SUGGESTIONS", suggestion_count=count, generate_keywords=False
             )
 
+    # Keep the meaning of an ordinal reply even when the long suggestion turn drops out.
+    if current and len(session.recent_messages) >= 2:
+        previous = session.recent_messages[-2]
+        choice = re.fullmatch(r"(?:hướng|phương án|lựa chọn|option)?\s*([1-3])(?:\s+đi)?[.!]?", current[0].text.strip(), re.I)
+        if choice and previous.role == "ASSISTANT" and previous.reply and previous.reply.options:
+            index = int(choice.group(1)) - 1
+            if index < len(previous.reply.options):
+                mandatory["referenced_option"] = {
+                    "number": index + 1, "text": previous.reply.options[index],
+                    "suggestion_message_id": str(previous.id),
+                }
+
+    memory = []
+
     def encode(messages):
+        # Recent messages already carry their IDs and exact text. Send older sources once.
+        ids = {message.id for message in messages}
+        excerpts = [entry for _, entry, source in memory if source.id not in ids]
+        memory_payload = {"history_excerpts": excerpts} if excerpts else {}
         return json.dumps(
-            mandatory
-            | {
-                "messages": [m.model_dump(mode="json") for m in messages],
+            mandatory | memory_payload | {
+                "messages": [message.model_dump(mode="json") for message in messages],
                 "source_index": {
                     str(key): value.model_dump(mode="json") for key, value in sources.items()
+                    if key not in ids
                 },
-            },
-            ensure_ascii=False,
-            separators=(",", ":"),
+            }, ensure_ascii=False, separators=(",", ":"),
         )
 
     selected = current[:]
     prompt = PROMPTS[phase]
-    budget = MAX_CONTEXT_CHARS - len(target_suffix(phase, target))
-    if len(encode(selected)) + len(prompt) > budget:
-        raise ValueError("Mandatory context exceeds 24000 characters; use local edits/export")
+    budget = MAX_CONTEXT_CHARS - len(prompt) - len(target_suffix(phase, target))
+    payload = encode(selected)
+    if len(payload) > budget:
+        raise ValueError("Mandatory context exceeds 24000 characters")
+    # Preserve a bounded extractive memory independently of the six-turn verbatim window.
+    # Quotes are historical evidence. The current profile remains authoritative.
+    if current:
+        terms = set(re.findall(r"\w{3,}", current[0].text.casefold()))
+        ranked = []
+        for message in chain(history, session.recent_messages[:-1]):
+            if message.id in sources or message.kind == "CANCEL":
+                continue
+            passages = re.split(r"(?<=[.!?])\s+|\n+", message.text.strip())
+            def relevance(passage):
+                return len(terms.intersection(re.findall(r"\w{3,}", passage.casefold())))
+            if message.reply:
+                passages.extend(message.reply.options)
+            passage = max(passages, key=relevance)
+            # Keep contiguous verbatim spans, including the end of a long decision.
+            spans = [passage] if len(passage) <= 480 else [passage[:320], passage[-160:]]
+            entry = {"message_id": str(message.id), "role": message.role, "quotes": spans}
+            ranked.append((relevance(passage), message.role == "USER", message.sequence, entry, message))
+
+        allowance = min(3600, (budget - len(payload)) // 3)
+        for _, _, sequence, entry, message in sorted(ranked, key=lambda item: item[:3], reverse=True):
+            memory.append((sequence, entry, message))
+            if len(encode(selected)) - len(payload) > allowance:
+                memory.pop()
+        memory.sort(key=lambda item: item[0])
+        payload = encode(selected)
     for message in reversed(session.recent_messages[:-1]):
         trial = [message] + selected
-        if len(trial) <= 6 and len(encode(trial)) + len(prompt) <= budget:
-            selected = trial
-    # Optional history may be cited only when it was actually sent.
-    sources.update({m.id: m for m in selected})
-    payload = encode(selected)
-    while len(payload) + len(prompt) > budget and len(selected) > 1:
-        removed = selected.pop(0)
-        if removed.id not in required_ids:
-            sources.pop(removed.id, None)
-        payload = encode(selected)
-    if len(payload) + len(prompt) > budget:
-        raise ValueError("Mandatory context exceeds 24000 characters")
+        trial_payload = encode(trial)
+        if len(trial_payload) <= budget:
+            selected, payload = trial, trial_payload
+    sources.update({message.id: message for message in selected})
+    sources.update({message.id: message for _, _, message in memory})
     return LlmContext(
         messages=selected,
         source_index=sources,

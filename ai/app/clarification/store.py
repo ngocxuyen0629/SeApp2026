@@ -249,6 +249,15 @@ class SqliteSessionStore:
             for r in reversed(self.connection.execute(sql, (after_sequence, limit)).fetchall())
         ]
 
+    def history_before(self, sequence):
+        """Read earlier active turns in this session, including pre-compaction databases."""
+        rows = self.connection.execute(
+            "SELECT m.payload FROM messages m LEFT JOIN turns t ON t.id=m.turn_id "
+            "WHERE m.sequence < ? AND (t.status IS NULL OR t.status != 'CANCELLED') "
+            "ORDER BY m.sequence", (sequence,),
+        )
+        return (Message.model_validate_json(row[0]) for row in rows)
+
     def get_messages(self, ids):
         result = []
         for source_id in set(ids):

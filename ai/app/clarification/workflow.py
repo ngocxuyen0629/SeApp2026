@@ -51,7 +51,10 @@ class TurnEngine:
     def context(self, *, phase, candidate=None, target=None):
         started = time.perf_counter()
         try:
-            return build_context(self.session, phase=phase, candidate=candidate, target=target)
+            recent = self.session.recent_messages
+            history = self.store.history_before(recent[0].sequence) if recent else ()
+            return build_context(self.session, phase=phase, candidate=candidate, target=target,
+                                 history=history)
         finally:
             self.timings["context_s"] += time.perf_counter() - started
 
