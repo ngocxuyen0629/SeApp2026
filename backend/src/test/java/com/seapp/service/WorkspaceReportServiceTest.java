@@ -129,7 +129,12 @@ class WorkspaceReportServiceTest {
         directionRows.save(ResearchDirection.builder().project(p).gap(gap).title("Follow-up study")
                 .problemStatement("Does it last?").rationale("Measure a longer interval").proposedMethod("Longitudinal cohort").build());
         var gapReport = service.reply(user, project, UUID.randomUUID(), "/gaps", "gaps", "Existing candidates");
-        assertThat(gapReport.text()).contains("Long-term retention", "POTENTIAL\\_GAP", "PROPOSED", "Candidate only");
+        assertThat(gapReport.text()).contains("| 1 | Long-term retention |", "POTENTIAL\\_GAP", "PROPOSED", "Candidate only");
+        gap.setTitle("Updated title");
+        gapRows.saveAndFlush(gap);
+        em.clear();
+        assertThat(service.messages(user, project)).containsExactly(gapReport);
+        assertThat(gapReport.gapReferences()).containsExactly(new com.seapp.dto.gap.GapReference(gap.getId(), "Long-term retention"));
         var directionReport = service.reply(user, project, UUID.randomUUID(), "/directions rationale", "directions", "Existing directions");
         assertThat(directionReport.text()).contains("Follow-up study", "Does it last?", "Chưa đánh giá / Chưa đánh giá / Chưa đánh giá", "PROPOSED")
                 .doesNotContain("0 / 0 / 0");
@@ -141,10 +146,10 @@ class WorkspaceReportServiceTest {
         var searchId = UUID.randomUUID();
         var requestId = UUID.randomUUID();
         var paper = new com.seapp.dto.paper.PaperDto(UUID.randomUUID(), "Evidence | title", null, null,
-                2025, "Test journal", "https://example.org/source", "OpenAlex", "example", null, "metadata_only", java.util.List.of());
+                2025, "Test journal", "https://example.org/source", "OpenAlex", "example", 1, "metadata_only", java.util.List.of());
         when(literature.getById(user, searchId)).thenReturn(new com.seapp.dto.LiteratureSearchResponse(
                 searchId, project, "fixture", com.seapp.enums.SearchStatus.COMPLETED, 1,
-                java.util.List.of(new com.seapp.dto.SearchResultItem(paper, null, 1)), null, null));
+                java.util.List.of(new com.seapp.dto.SearchResultItem(paper, null, 1, 42)), null, null));
         when(ai.streamPaperSummary(eq(project), any(), same(json), any())).thenAnswer(call -> {
             call.<java.util.function.Consumer<String>>getArgument(3).accept("Tóm tắt");
             call.<java.util.function.Consumer<String>>getArgument(3).accept(" tài liệu.");
@@ -155,7 +160,8 @@ class WorkspaceReportServiceTest {
         var report = service.preparePaperReport(user, project, requestId, "/papers", searchId);
         var saved = service.finishPaperReport(user, project, requestId, "/papers", "Đã thêm 1 bài.", report, deltas::add);
         assertThat(deltas).containsExactly("Tóm tắt", " tài liệu.");
-        assertThat(saved.text()).contains("Tóm tắt tài liệu.", "| Bài báo |", "Evidence \\| title", "https://example.org/source");
+        assertThat(saved.text()).contains("Tóm tắt tài liệu.", "| Bài báo | Năm | Trích dẫn |", "Evidence \\| title",
+                "| 2025 | 42 | Test journal |", "https://example.org/source");
         assertThat(service.messages(user, project)).containsExactly(saved);
         var replay = service.preparePaperReport(user, project, requestId, "/papers", searchId);
         assertThat(service.finishPaperReport(user, project, requestId, "/papers", "reuse", replay, deltas::add)).isEqualTo(saved);
@@ -188,6 +194,24 @@ class WorkspaceReportServiceTest {
                 .isEqualTo(service.messages(user, project).getFirst().text())
                 .contains("| Bài báo |", "Nhận xét trực tiếp.");
         verify(ai, never()).report(any(), any());
+    }
+
+    @Test void savesAutomaticPaperReportWithoutAUserMessageAndReplaysIt() {
+        var searchId = UUID.randomUUID();
+        when(literature.getById(user, searchId)).thenReturn(new com.seapp.dto.LiteratureSearchResponse(
+                searchId, project, "sleep memory", com.seapp.enums.SearchStatus.COMPLETED,
+                0, java.util.List.of(), null, null));
+        when(ai.streamPaperSummary(eq(project), any(), same(json), any())).thenReturn("Chưa có bài phù hợp.");
+
+        var prepared = service.preparePaperReport(user, project, searchId, "", searchId);
+        var saved = service.finishAutomaticPaperReport(user, project, searchId, "sleep memory", 0, prepared, text -> {});
+        assertThat(saved.userText()).isEmpty();
+        assertThat(saved.text()).contains("Tự động tìm bài sau khi xác nhận hồ sơ", "sleep memory", "Chưa có bài phù hợp");
+        em.clear();
+        assertThat(service.messages(user, project)).containsExactly(saved);
+        var replay = service.preparePaperReport(user, project, searchId, "", searchId);
+        assertThat(service.finishAutomaticPaperReport(user, project, searchId, "sleep memory", 0, replay, text -> {})).isEqualTo(saved);
+        verify(ai, times(1)).streamPaperSummary(eq(project), any(), same(json), any());
     }
 
     @Test void escapesSourceTextAndRejectsUnsafeSourceLinks() {

@@ -103,8 +103,8 @@ class PaperServiceTest {
     void linkPaper_isIdempotent() {
         Paper paper = givenPaper();
 
-        paperService.linkPaper(owner.getId(), project.getId(), paper.getId());
-        paperService.linkPaper(owner.getId(), project.getId(), paper.getId());
+        assertThat(paperService.linkPaper(owner.getId(), project.getId(), paper.getId()).newlyLinked()).isTrue();
+        assertThat(paperService.linkPaper(owner.getId(), project.getId(), paper.getId()).newlyLinked()).isFalse();
 
         assertThat(paperService.list(owner.getId(), project.getId())).hasSize(1);
     }

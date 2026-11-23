@@ -69,9 +69,8 @@ function refreshSession(usedToken: string | null): Promise<boolean> {
         body: JSON.stringify({ refreshToken }),
       }, 30000)
       if (!res.ok || !json?.data?.accessToken) {
-        // Only a definite rejection ends the session; a network blip or server error should not log the user out.
-        if (res.status >= 500) throw new ApiError('Chưa gia hạn được phiên đăng nhập. Vui lòng thử lại sau.', res.status)
-        return false
+        if (res.status === 401 || res.status === 403) return false
+        throw new ApiError('Chưa gia hạn được phiên đăng nhập. Vui lòng thử lại sau.', res.ok ? 502 : res.status)
       }
       saveTokens(json.data.accessToken, json.data.refreshToken)
       return true
@@ -86,7 +85,7 @@ export async function apiEventStream(path: string, body: object, receive: (event
   const timer = setTimeout(() => controller.abort(), timeout)
   const send = (token: string | null) => fetch(`${BASE}${path}`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream',
+    headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream, application/json',
       ...(token ? { Authorization: `Bearer ${token}` } : {}) },
     body: JSON.stringify(body),
     signal: controller.signal,
@@ -94,12 +93,19 @@ export async function apiEventStream(path: string, body: object, receive: (event
   try {
     const token = getToken()
     let response = await send(token)
-    if (response.status === 401 && token && await refreshSession(token) && getToken() !== token) {
-      await response.body?.cancel()
-      response = await send(getToken())
+    if (response.status === 401 && token) {
+      if (!await refreshSession(token)) window.dispatchEvent(new Event(SESSION_EXPIRED_EVENT))
+      else if (getToken() !== token) {
+        await response.body?.cancel()
+        response = await send(getToken())
+      }
     }
-    if (response.status === 401) window.dispatchEvent(new Event(SESSION_EXPIRED_EVENT))
-    if (!response.ok || !response.body || !response.headers.get('content-type')?.startsWith('text/event-stream')) {
+    const contentType = response.headers.get('content-type')
+    if (!response.ok && contentType?.startsWith('application/json')) {
+      const error = await response.json().catch(() => null) as Envelope<unknown> | null
+      throw new ApiError(error?.message || 'Chưa tải được phản hồi trực tiếp.', response.status)
+    }
+    if (!response.ok || !response.body || !contentType?.startsWith('text/event-stream')) {
       throw new ApiError('Chưa tải được phản hồi trực tiếp.', response.status)
     }
     const reader = response.body.pipeThrough(new TextDecoderStream()).getReader()
@@ -133,11 +139,11 @@ export async function apiRequest<T>(method: string, path: string, body?: object)
   const used = getToken()
   let { res, json } = await send(used)
   if (res.status === 401 && used) {
-    if (await refreshSession(used) && getToken() && getToken() !== used) ({ res, json } = await send(getToken()))
-    if (res.status === 401) {
+    if (!await refreshSession(used)) {
       window.dispatchEvent(new Event(SESSION_EXPIRED_EVENT))
       throw new ApiError('Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.', 401)
     }
+    if (getToken() && getToken() !== used) ({ res, json } = await send(getToken()))
   }
   if (res.status === 204) return undefined as T
   if (!res.ok || !json) throw new ApiError(json?.message ?? `Yêu cầu chưa thành công (${res.status})`, res.status)

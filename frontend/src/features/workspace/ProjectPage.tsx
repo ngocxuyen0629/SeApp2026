@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate, useOutletContext, useParams, useSearchParams } from 'react-router-dom'
 import { FolderOpen } from 'lucide-react'
 import { ProjectProvider, useProject } from '@/store/project'
@@ -28,10 +28,19 @@ function Frame() {
   const [params, setParams] = useSearchParams()
   const asked = params.get('tab') ?? ''
   const [error, setError] = useState('')
+  const [activeTool, setActiveTool] = useState<ResultsTab | null>(null)
+  const [selectedGapId, setSelectedGapId] = useState<string>()
   const dock = useRef<WorkspaceDockHandle>(null)
   const currentStage = bundle?.journey?.current ?? bundle?.project.currentStage
   const clarifying = currentStage === 'idea' || currentStage === 'clarify'
   const title = bundle?.project.title
+  const originalIdea = bundle?.project.originalIdea
+  const startIdea = useCallback(async () => {
+    if (!originalIdea) return
+    setError('')
+    try { await sendMessage(originalIdea, undefined, true) }
+    catch (e) { setError(describeError(e)) }
+  }, [originalIdea, sendMessage])
   const setProjectTitle = outlet?.setProjectTitle
   useEffect(() => {
     setProjectTitle?.(title ?? null)
@@ -43,9 +52,9 @@ function Frame() {
     started.current = true
     replace(location.pathname + location.search, { replace: true, state: null })
     if (clarifying && !bundle.messages.length && !bundle.clarification?.pendingTurn) {
-      void sendMessage(bundle.project.originalIdea, undefined, true).catch((e) => setError(describeError(e)))
+      void startIdea()
     }
-  }, [bundle, clarifying, location, replace, sendMessage])
+  }, [bundle, clarifying, location, replace, startIdea])
 
   const navigate = (tab: ResultsTab | 'chat') => {
     if (tab !== 'chat') dock.current?.open(tab)
@@ -61,7 +70,7 @@ function Frame() {
     const searching = parseChatCommand(text)?.tab === 'papers'
     if (searching && !window.matchMedia?.('(max-width: 1023px)').matches) navigate('papers')
     try {
-      const next = await sendMessage(text, verificationGapId)
+      const next = await sendMessage(text, verificationGapId, undefined, activeTool === 'gaps' ? selectedGapId : undefined)
       if (next && next !== 'chat' && !(searching && next === 'papers')) navigate(next)
     } catch (e) { setError(describeError(e)) }
   }
@@ -85,13 +94,15 @@ function Frame() {
       <ProjectHeader />
       {error && <p role="alert" className="mx-5 mb-2 rounded-lg bg-bad-bg px-3 py-2 text-sm text-bad">{error}</p>}
       {bundle.loadErrors?.chat && <p role="alert" className="mx-5 mb-2 rounded-lg bg-warn-bg px-3 py-2 text-sm text-warn">Chưa tải được lịch sử phân tích. Các tin nhắn đã lưu không bị xóa. <button type="button" onClick={() => window.location.reload()} className="font-semibold underline">Tải lại trang</button></p>}
-      <WorkspaceDock ref={dock} projectId={bundle.project.id} requested={asked} defaultUnderstand={clarifying} onNavigate={navigate} toolbar={<JourneyBar onNavigate={navigate} />} renderTool={(tab) => (
-        tab === 'profile' ? <aside id="research-profile" aria-label="Research profile"><ProfilePanel compact onAsk={send} /></aside>
+      <WorkspaceDock ref={dock} projectId={bundle.project.id} requested={asked} defaultUnderstand={clarifying} onNavigate={navigate} onActiveTool={setActiveTool} toolbar={<JourneyBar onNavigate={navigate} />} renderTool={(tab) => (
+        tab === 'profile' ? <aside id="research-profile" aria-label="Research profile">
+          <ProfilePanel compact onAsk={send} onAutomaticSearch={() => { dock.current?.showChat(); navigate('chat') }} />
+        </aside>
           : tab === 'papers' ? <section aria-label="Papers"><PapersPanel onAsk={send} /></section>
-            : <section aria-label={`${tab === 'matrix' ? 'Compare' : tab === 'gaps' ? 'Gaps' : tab === 'directions' ? 'Directions' : 'Activity'} tools`}><ChatResults tab={tab} onAsk={send} onNavigate={navigate} /></section>
+            : <section aria-label={`${tab === 'matrix' ? 'Compare' : tab === 'gaps' ? 'Gaps' : tab === 'directions' ? 'Directions' : 'Activity'} tools`}><ChatResults tab={tab} onAsk={send} onNavigate={navigate} onGapSelected={setSelectedGapId} /></section>
       )}>
           <Suspense fallback={<div aria-busy="true" aria-label="Loading conversation" className="skeleton m-4 h-24" />}>
-            <ChatPanel onSend={send} onOpenTool={navigate} />
+            <ChatPanel onSend={send} onOpenTool={navigate} onStartIdea={clarifying ? startIdea : undefined} retryStart={!!error} />
           </Suspense>
       </WorkspaceDock>
     </div>

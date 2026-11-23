@@ -25,6 +25,21 @@ it('keeps M4/M5 load failures distinct from legitimately empty data', async () =
   expect(bundle?.gaps).toEqual([])
 })
 
+it('restores an automatically saved paper report without a blank user message', async () => {
+  vi.mocked(apiRequest).mockImplementation(async (_method, path) => {
+    if (path === '/projects/project') return {
+      id: 'project', title: 'Test', currentStage: 'LITERATURE_DISCOVERY', stages: [],
+    }
+    if (path.endsWith('/chat/messages')) return [{ id: 'auto', userText: '', section: 'papers',
+      text: 'Tự động tìm bài sau khi xác nhận hồ sơ', createdAt: '2026-11-23T08:00:00Z' }]
+    if (path.endsWith('/papers') || path.endsWith('/gaps') || path.endsWith('/directions')) return []
+    return null
+  })
+  expect((await getProject('project'))?.messages).toMatchObject([
+    { id: 'auto', role: 'agent', text: 'Tự động tìm bài sau khi xác nhận hồ sơ', resultTab: 'papers' },
+  ])
+})
+
 it('searches with the profile query and falls back to the plain idea when that finds nothing', async () => {
   const { askAgent } = await import('../src/api/client')
   const sent: string[] = []
@@ -38,13 +53,59 @@ it('searches with the profile query and falls back to the plain idea when that f
   } as never
   const reply = await askAgent(bundle, 'Find papers')
   expect(sent).toEqual(['("a" OR "b") AND "c"', 'plain idea'])
-  expect(reply.message.text).toContain('1 bài báo mới')
+  expect(reply.message.text).toContain('1 bài mới được thêm')
 })
 
 const bundle = {
   project: { id: 'p', originalIdea: 'Sleep and memory', stages: [{ id: 'clarify', status: 'completed' }] },
   papers: [], analyses: [], gaps: [], directions: [], messages: [],
 } as unknown as ProjectBundle
+
+it('lets the workspace planner resolve verification in natural chat', async () => {
+  const withGaps = { ...bundle, gaps: [{ id: 'g2', title: 'Second gap' }, { id: 'g1', title: 'First gap' }],
+    messages: [{ id: 'report-1', role: 'agent', resultTab: 'gaps', text: 'Saved report',
+      gapReferences: [{ id: 'g1', title: 'First gap' }, { id: 'g2', title: 'Second gap' }] }],
+  } as ProjectBundle
+  vi.mocked(apiRequest).mockResolvedValueOnce({ action: 'verify_gap', gap_id: null }).mockResolvedValueOnce([
+    { id: 'g3', title: 'New gap' }, { id: 'g2', title: 'Second gap' }, { id: 'g1', title: 'First gap' },
+  ])
+  const reply = await askAgent(withGaps, 'Kiểm chứng đi')
+  expect(apiRequest).toHaveBeenNthCalledWith(1, 'POST', '/projects/p/chat/plan', { text: 'Kiểm chứng đi', gapReportId: 'report-1' })
+  expect(apiRequest).toHaveBeenNthCalledWith(2, 'GET', '/projects/p/gaps')
+  expect(apiRequest).toHaveBeenCalledTimes(2)
+  expect(reply.message.gapOptions?.map(option => option.id)).toEqual(['g1', 'g2', 'g3'])
+  expect(reply.message.text).toContain('Bạn muốn kiểm chứng gap nào')
+})
+
+it('uses the open gap as planner context and refuses to verify a removed gap', async () => {
+  vi.mocked(apiRequest).mockResolvedValueOnce({ action: 'verify_gap', gap_id: 'removed' }).mockResolvedValueOnce([])
+  const reply = await askAgent(bundle, 'Kiểm chứng đi', undefined, undefined, false, 'removed')
+  expect(apiRequest).toHaveBeenNthCalledWith(1, 'POST', '/projects/p/chat/plan', { text: 'Kiểm chứng đi', activeGapId: 'removed' })
+  expect(apiRequest).toHaveBeenNthCalledWith(2, 'GET', '/projects/p/gaps')
+  expect(apiRequest).toHaveBeenCalledTimes(2)
+  expect(reply.message.text).toContain('không còn khả dụng')
+})
+
+it('keeps same-second gap report order and does not guess ordinals from a legacy report', async () => {
+  const refs = [{ id: 'g1', title: 'First gap' }]
+  vi.mocked(apiRequest).mockImplementation(async (_method, path) => {
+    if (path === '/projects/p') return {
+      id: 'p', title: 'Test', originalIdea: 'Idea', currentStage: 'GAP_DISCOVERY',
+      stages: [{ stage: 'IDEA_CLARIFICATION', status: 'COMPLETED' }],
+    }
+    if (path.endsWith('/chat/messages')) return [
+      { id: 'older', userText: 'old', text: 'Numbered', section: 'gaps', createdAt: '2026-11-23T08:00:00.123Z', gapReferences: refs },
+      { id: 'newer', userText: 'new', text: 'Legacy', section: 'gaps', createdAt: '2026-11-23T08:00:00.123456Z' },
+    ]
+    if (path.endsWith('/papers') || path.endsWith('/gaps') || path.endsWith('/directions')) return []
+    if (path.endsWith('/chat/plan')) return { action: 'verify_gap', gap_id: null }
+    return null
+  })
+  const reloaded = (await getProject('p'))!
+  expect(reloaded.messages.at(-1)?.id).toBe('newer')
+  await askAgent(reloaded, 'Kiểm chứng gap số 1')
+  expect(apiRequest).toHaveBeenCalledWith('POST', '/projects/p/chat/plan', { text: 'Kiểm chứng gap số 1' })
+})
 
 it.each([
   ['Tìm bài báo', 'papers'], ['So sánh bài báo', 'compare'],
@@ -58,7 +119,7 @@ it('reports a real search in Vietnamese without an extra model request, even dur
   const pending = { ...bundle, project: { ...bundle.project, stages: [{ id: 'clarify', status: 'in_progress' }] } } as ProjectBundle
   const result = await askAgent(pending, 'Tìm bài báo')
   expect(result).toMatchObject({ tab: 'papers', reload: true })
-  expect(result.message.text).toContain('1 bài báo mới')
+  expect(result.message.text).toContain('1 bài mới được thêm')
   expect(result.message.text).toContain('Sleep and memory')
   expect(apiRequest).toHaveBeenCalledTimes(2)
   expect(apiRequest).toHaveBeenNthCalledWith(1, 'POST', '/projects/p/literature-searches', { query: 'Sleep and memory' })
@@ -67,7 +128,7 @@ it('reports a real search in Vietnamese without an extra model request, even dur
 
 it('reports empty searches and search failures in Vietnamese', async () => {
   vi.mocked(apiRequest).mockResolvedValueOnce({ results: [] })
-  expect((await askAgent(bundle, 'Tìm bài báo')).message.text).toContain('không tìm thấy bài báo mới')
+  expect((await askAgent(bundle, 'Tìm bài báo')).message.text).toContain('OpenAlex trả về 0 bài báo')
   vi.mocked(apiRequest).mockRejectedValueOnce(new Error('source unavailable'))
   expect((await askAgent(bundle, 'Tìm bài báo')).message.text).toContain('Tìm tài liệu chưa thành công')
 })
@@ -124,6 +185,35 @@ it('opens a missing session and streams the original idea without treating it as
   expect(vi.mocked(apiEventStream).mock.calls[0][1]).toEqual(vi.mocked(apiEventStream).mock.calls[1][1])
 })
 
+it('reuses the first turn id after an interrupted stream and gives a cancelled turn a new id', async () => {
+  const values = new Map<string, string>()
+  vi.stubGlobal('sessionStorage', {
+    getItem: (key: string) => values.get(key) ?? null,
+    setItem: (key: string, value: string) => values.set(key, value),
+    removeItem: (key: string) => values.delete(key),
+  })
+  try {
+    const { cancelClarification } = await import('../src/api/client')
+    vi.mocked(apiEventStream)
+      .mockResolvedValueOnce(undefined)
+      .mockResolvedValueOnce(undefined)
+      .mockImplementationOnce(async (_path, _body, emit) => {
+        emit({ type: 'done', view: { displayText: 'Câu hỏi đã lưu' } })
+      })
+    const send = () => askAgent(bundle, 'A first idea', undefined, vi.fn(), true)
+    await expect(send()).rejects.toMatchObject({ status: 0 })
+    await expect(send()).rejects.toMatchObject({ status: 0 })
+    await cancelClarification(bundle.project.id)
+    await expect(send()).resolves.toMatchObject({ message: { text: 'Câu hỏi đã lưu' } })
+    const ids = vi.mocked(apiEventStream).mock.calls.map(([, body]) => (body as { clientTurnId: string }).clientTurnId)
+    expect(ids[0]).toBeTruthy()
+    expect(ids[1]).toBe(ids[0])
+    expect(ids[2]).not.toBe(ids[0])
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})
+
 it('uses the model-selected IDs to select ten existing papers and compare instead of searching again', async () => {
   const papers = Array.from({ length: 12 }, (_, i) => ({ id: `paper-${i}`, selection: 'candidate' }))
   const ids = papers.slice(0, 10).map((p) => p.id)
@@ -145,6 +235,23 @@ it('passes the planned date cutoff and newest ordering to the actual search with
     query: 'Sleep and memory', fromPublicationDate: '2024-11-15', newest: true, perPage: 100,
   })
   expect(apiRequest).toHaveBeenCalledTimes(2)
+})
+
+it('sends citation controls and distinguishes retrieved papers from already-linked papers', async () => {
+  vi.mocked(apiRequest).mockResolvedValueOnce({
+    action: 'search_papers', published_after: '2023-11-23', newest: false, most_cited: true, min_citations: 20, limit: 5,
+  }).mockResolvedValueOnce({ results: [{ paper: { id: 'known' } }, { paper: { id: 'linked-elsewhere' } }] })
+    .mockResolvedValueOnce({ newlyLinked: false })
+  const reply = await askAgent({ ...bundle, papers: [{ id: 'known' }] } as ProjectBundle,
+    'Lấy 5 bài có ít nhất 20 cite trong ba năm gần đây, xếp cite cao trước')
+  expect(apiRequest).toHaveBeenNthCalledWith(2, 'POST', '/projects/p/literature-searches', {
+    query: 'Sleep and memory', fromPublicationDate: '2023-11-23', newest: false,
+    mostCited: true, minCitations: 20, perPage: 5,
+  })
+  expect(apiRequest).toHaveBeenCalledTimes(3)
+  expect(reply.message.text).toContain('OpenAlex trả về 2 bài báo')
+  expect(reply.message.text).toContain('0 bài mới được thêm')
+  expect(reply.message.text).not.toContain('chưa thêm được vào dự án')
 })
 
 it('does not fall back to a keyword mutation when planning fails or the model names an unknown paper', async () => {

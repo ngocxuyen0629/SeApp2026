@@ -1,6 +1,8 @@
 package com.seapp.service;
 
 import com.seapp.exception.AiServiceException;
+import com.seapp.exception.ApiException;
+import com.seapp.exception.ErrorCode;
 import com.seapp.client.AiScholarClient;
 import com.seapp.dto.LiteratureSearchRequest;
 import com.seapp.dto.LiteratureSearchResponse;
@@ -13,11 +15,16 @@ import com.seapp.entity.Paper;
 import com.seapp.entity.ProblemProfile;
 import com.seapp.entity.ResearchProject;
 import com.seapp.enums.SearchStatus;
+import com.seapp.enums.ClarificationStatus;
 import com.seapp.repository.LiteratureSearchRepository;
 import com.seapp.repository.LiteratureSearchResultRepository;
 import com.seapp.repository.ProblemProfileRepository;
 import org.springframework.stereotype.Service;
+import org.springframework.http.HttpStatus;
 import org.springframework.transaction.annotation.Transactional;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.LockModeType;
+import jakarta.persistence.PersistenceContext;
 
 import java.time.Instant;
 import java.util.ArrayList;
@@ -33,6 +40,8 @@ public class LiteratureSearchService {
     private final LiteratureSearchResultRepository resultRepository;
     private final ProblemProfileRepository profileRepository;
     private final ProjectAccessService projectAccess;
+    @PersistenceContext
+    private EntityManager entityManager;
 
     public LiteratureSearchService(AiScholarClient aiScholarClient,
                                   PaperService paperService,
@@ -68,9 +77,39 @@ public class LiteratureSearchService {
                 throw new IllegalArgumentException("Query is required (no problem profile found)");
             }
         }
+        return execute(project, req, provider, query, profile, false);
+    }
 
+    @Transactional
+    public LiteratureSearchResponse searchAfterClarification(UUID userId, UUID projectId) {
+        var project = projectAccess.requireOwned(userId, projectId);
+        // Serialize the first automatic search, including a retry from another tab.
+        entityManager.refresh(project, LockModeType.PESSIMISTIC_WRITE);
+        var existing = searchRepository.findByProjectIdAndAfterClarificationTrue(projectId);
+        if (existing.isPresent()) return response(existing.get());
+
+        if (project.getAutomaticLiteratureProfileId() == null) {
+            throw new ApiException(ErrorCode.CONFLICT, "Cần xác nhận hồ sơ và chuyển sang bước tìm bài.", HttpStatus.CONFLICT);
+        }
+        var profile = profileRepository.findById(project.getAutomaticLiteratureProfileId())
+                .filter(p -> p.getClarificationStatus() == ClarificationStatus.CLARIFIED)
+                .orElseThrow(() -> new ApiException(ErrorCode.CONFLICT, "Không tìm thấy hồ sơ đã xác nhận.", HttpStatus.CONFLICT));
+        // Clarification mirrors its initialSearchQuery verbatim in the profile's keywords field.
+        Object keywords = profile.getProfileData().get("keywords");
+        String query = keywords instanceof String value && !value.isBlank() ? value : project.getOriginalIdea();
+        var request = new LiteratureSearchRequest(query, null, null, null, "openalex");
+        var result = execute(project, request, "openalex", query, profile, true);
+        for (var item : result.results()) {
+            paperService.linkPaper(userId, projectId, item.paper().id());
+        }
+        return result;
+    }
+
+    private LiteratureSearchResponse execute(ResearchProject project, LiteratureSearchRequest req, String provider,
+                                             String query, ProblemProfile profile, boolean afterClarification) {
         LiteratureSearch search = new LiteratureSearch();
         search.setProject(project);
+        search.setAfterClarification(afterClarification);
         if (profile != null) search.setProblemProfile(profile);
         search.setProvider(provider);
         search.setQueryText(query);
@@ -82,9 +121,11 @@ public class LiteratureSearchService {
         try {
             int perPage = req.perPage() == null ? 0 : req.perPage();
             int page = req.page() == null ? 1 : req.page();
-            List<PaperMetadata> metaList = req.fromPublicationDate() == null && !Boolean.TRUE.equals(req.newest())
+            boolean newest = Boolean.TRUE.equals(req.newest());
+            boolean mostCited = Boolean.TRUE.equals(req.mostCited());
+            List<PaperMetadata> metaList = req.fromPublicationDate() == null && !newest && !mostCited && req.minCitations() == null
                     ? aiScholarClient.search(provider, query, perPage, page)
-                    : aiScholarClient.search(provider, query, perPage, page, req.fromPublicationDate(), Boolean.TRUE.equals(req.newest()));
+                    : aiScholarClient.search(provider, query, perPage, page, req.fromPublicationDate(), newest, mostCited, req.minCitations());
             int rank = 1;
             for (PaperMetadata meta : metaList) {
                 Paper paper = paperService.upsertFromMetadata(meta);
@@ -92,12 +133,14 @@ public class LiteratureSearchService {
                 res.setSearch(search);
                 res.setPaper(paper);
                 res.setRankPosition(rank++);
+                res.setCitationCount(meta.citationCount());
                 resultRepository.save(res);
 
                 results.add(new SearchResultItem(
                         paperService.toDto(paper),
                         null,
-                        res.getRankPosition()
+                        res.getRankPosition(),
+                        res.getCitationCount()
                 ));
             }
             search.setStatus(SearchStatus.COMPLETED);
@@ -116,7 +159,7 @@ public class LiteratureSearchService {
 
         return new LiteratureSearchResponse(
                 search.getId(),
-                projectId,
+                project.getId(),
                 query,
                 search.getStatus(),
                 search.getResultCount(),
@@ -155,13 +198,18 @@ public class LiteratureSearchService {
         LiteratureSearch search = searchRepository.findById(searchId)
                 .orElseThrow(() -> new IllegalArgumentException("Search not found: " + searchId));
         projectAccess.requireOwned(userId, search.getProject().getId());
-        List<LiteratureSearchResult> resList = resultRepository.findBySearch_Id(searchId);
+        return response(search);
+    }
+
+    private LiteratureSearchResponse response(LiteratureSearch search) {
+        List<LiteratureSearchResult> resList = resultRepository.findBySearch_IdOrderByRankPositionAsc(search.getId());
         List<SearchResultItem> results = new ArrayList<>();
         for (LiteratureSearchResult r : resList) {
             results.add(new SearchResultItem(
                     paperService.toDto(r.getPaper()),
                     r.getRelevanceScore(),
-                    r.getRankPosition()
+                    r.getRankPosition(),
+                    r.getCitationCount()
             ));
         }
         return new LiteratureSearchResponse(

@@ -8,7 +8,7 @@ import type { Gap, ProjectBundle, ProjectSummary, StageState } from '../src/type
 const client = vi.hoisted(() => ({
   listProjects: vi.fn(), getProject: vi.fn(), askAgent: vi.fn(), patchPaper: vi.fn(),
   advanceStage: vi.fn(), reviewGap: vi.fn(), selectDirection: vi.fn(), setProfileField: vi.fn(), reviewProfile: vi.fn(),
-  confirmProfile: vi.fn(), verifyEvidence: vi.fn(), saveNote: vi.fn(), removePaper: vi.fn(), renameProject: vi.fn(), deleteProject: vi.fn(),
+  confirmProfile: vi.fn(), searchAfterClarification: vi.fn(), verifyEvidence: vi.fn(), saveNote: vi.fn(), removePaper: vi.fn(), renameProject: vi.fn(), deleteProject: vi.fn(),
   createProject: vi.fn(), describeError: (e: unknown) => (e instanceof Error ? e.message : 'failed'),
   listSearches: vi.fn(), listAgentRuns: vi.fn(), getAgentSteps: vi.fn(),
 }))
@@ -58,7 +58,10 @@ function app(path: string, state?: object) {
 
 beforeEach(() => {
   localStorage.clear()
+  sessionStorage.clear()
   vi.clearAllMocks()
+  client.askAgent.mockReset()
+  client.createProject.mockReset()
   vi.stubGlobal('ResizeObserver', class {
     observe() {}
     disconnect() {}
@@ -74,6 +77,65 @@ beforeEach(() => {
 })
 
 describe('workspace frame', () => {
+  it('confirms the profile before starting an automatic paper report and can retry the search alone', async () => {
+    const before = bundleOf({ ...P1, currentStage: 'clarify', stages: stages(0) })
+    before.profileMeta = { version: 3, canConfirm: true, status: 'IN_PROGRESS', blocking: [] } as ProjectBundle['profileMeta']
+    before.profile = [{ key: 'topic', label: 'Topic', value: 'Sleep and memory', status: 'confirmed' }] as ProjectBundle['profile']
+    const after = { ...before, project: P1, automaticSearchRequested: true,
+      profileMeta: { ...before.profileMeta!, status: 'CLARIFIED' as const } }
+    client.getProject.mockResolvedValue(before)
+    client.confirmProfile.mockImplementationOnce(async () => { client.getProject.mockResolvedValue(after) })
+    client.searchAfterClarification.mockRejectedValueOnce(new Error('OpenAlex unavailable')).mockResolvedValueOnce({
+      id: 'report', role: 'agent', text: 'Tự động tìm bài sau khi xác nhận hồ sơ', resultTab: 'papers', automaticPaperReport: true,
+    })
+    app('/projects/p1?tab=profile')
+    await userEvent.click(await screen.findByRole('button', { name: 'Xác nhận hồ sơ và tìm bài' }))
+    await waitFor(() => expect(client.confirmProfile).toHaveBeenCalledExactlyOnceWith('p1', 3, true))
+    await waitFor(() => expect(client.searchAfterClarification).toHaveBeenCalledTimes(1))
+    expect(await screen.findByText('OpenAlex unavailable', undefined, { timeout: 5000 })).toBeVisible()
+    expect(client.confirmProfile.mock.invocationCallOrder[0]).toBeLessThan(client.searchAfterClarification.mock.invocationCallOrder[0])
+    await userEvent.click(screen.getByRole('button', { name: 'Thử lại tìm bài' }))
+    expect(await screen.findByText('Tự động tìm bài sau khi xác nhận hồ sơ')).toBeVisible()
+    expect(client.searchAfterClarification).toHaveBeenCalledTimes(2)
+    expect(client.confirmProfile).toHaveBeenCalledTimes(1)
+    expect(client.askAgent).not.toHaveBeenCalled()
+  }, 10000)
+
+  it('restores a pending automatic search after reload without running it again', async () => {
+    client.getProject.mockResolvedValue({ ...bundleOf(P1), automaticSearchRequested: true })
+    app('/projects/p1')
+    expect(await screen.findByRole('button', { name: 'Thử lại tìm bài' }, { timeout: 5000 })).toBeVisible()
+    expect(client.searchAfterClarification).not.toHaveBeenCalled()
+    expect(client.confirmProfile).not.toHaveBeenCalled()
+  }, 10000)
+
+  it('resumes the idea saved before sign-in and creates only one project', async () => {
+    const idea = 'Feedback for debugging Python'
+    sessionStorage.setItem('seapp.start-idea', idea)
+    const project = { ...P1, originalIdea: idea, currentStage: 'clarify' as const, stages: stages(0) }
+    client.createProject.mockResolvedValueOnce(project)
+    client.getProject.mockResolvedValue(bundleOf(project))
+    client.askAgent.mockResolvedValueOnce({ message: { id: 'a', role: 'agent', text: 'Bạn muốn đo kết quả nào?' } })
+    app('/projects?start=idea')
+    await waitFor(() => expect(client.askAgent).toHaveBeenCalledTimes(1))
+    expect(await screen.findByText('Bạn muốn đo kết quả nào?', undefined, { timeout: 5000 })).toBeVisible()
+    expect(client.createProject).toHaveBeenCalledExactlyOnceWith(idea, true)
+    expect(client.askAgent).toHaveBeenCalledExactlyOnceWith(expect.anything(), idea, undefined, expect.any(Function), true, undefined)
+    expect(sessionStorage.getItem('seapp.start-idea')).toBeNull()
+  }, 10000)
+
+  it('lets the user retry a failed first turn in the same project', async () => {
+    client.getProject.mockResolvedValue(bundleOf({ ...P1, currentStage: 'clarify', stages: stages(0) }))
+    client.askAgent.mockRejectedValueOnce(new Error('Lượt đầu bị gián đoạn'))
+      .mockResolvedValueOnce({ message: { id: 'a', role: 'agent', text: 'Bạn muốn đo kết quả nào?' } })
+    app('/projects/p1', { startClarification: true })
+    expect(await screen.findByRole('alert')).toHaveTextContent('Lượt đầu bị gián đoạn')
+    await userEvent.click(await screen.findByRole('button', { name: 'Thử lại lượt đầu' }, { timeout: 5000 }))
+    expect(await screen.findByText('Bạn muốn đo kết quả nào?', undefined, { timeout: 5000 })).toBeVisible()
+    expect(client.askAgent).toHaveBeenCalledTimes(2)
+    expect(client.createProject).not.toHaveBeenCalled()
+  }, 10000)
+
   it('opens the new project chat and streams the initial idea exactly once', async () => {
     client.getProject.mockResolvedValue(bundleOf({ ...P1, currentStage: 'clarify', stages: stages(0) }))
     client.askAgent.mockImplementationOnce((_bundle, _text, _gap, update) => {
@@ -84,7 +146,7 @@ describe('workspace frame', () => {
     app('/projects/p1', { startClarification: true })
     expect(await screen.findByText('Câu hỏi nháp', undefined, { timeout: 5000 })).toBeVisible()
     expect(screen.getByText('Bản nháp đang viết')).toBeVisible()
-    expect(client.askAgent).toHaveBeenCalledExactlyOnceWith(expect.anything(), P1.originalIdea, undefined, expect.any(Function), true)
+    expect(client.askAgent).toHaveBeenCalledExactlyOnceWith(expect.anything(), P1.originalIdea, undefined, expect.any(Function), true, undefined)
   })
 
   it('shows the breadcrumb down to the open project and a search box', async () => {
@@ -289,7 +351,7 @@ describe('project page in the frame', () => {
     await userEvent.type(input, 'so sánh về phương pháp')
     expect(screen.queryByRole('listbox')).toBeNull()
     await userEvent.keyboard('{Enter}')
-    expect(client.askAgent).toHaveBeenCalledWith(expect.anything(), '/compare so sánh về phương pháp', undefined, expect.any(Function), undefined)
+    expect(client.askAgent).toHaveBeenCalledWith(expect.anything(), '/compare so sánh về phương pháp', undefined, expect.any(Function), undefined, undefined)
     expect(await screen.findByRole('table')).toBeInTheDocument()
     expect(screen.queryByRole('region', { name: 'Compare tools' })).toBeNull()
   })
@@ -317,7 +379,7 @@ describe('project page in the frame', () => {
     expect(client.askAgent).not.toHaveBeenCalled()
     await userEvent.keyboard('{Enter}')
     expect(client.askAgent).toHaveBeenCalledTimes(1)
-    expect(client.askAgent).toHaveBeenCalledWith(expect.anything(), '/compare', undefined, expect.any(Function), undefined)
+    expect(client.askAgent).toHaveBeenCalledWith(expect.anything(), '/compare', undefined, expect.any(Function), undefined, undefined)
   })
 
   it('dismisses slash suggestions on Escape without sending text, and can reopen them', async () => {

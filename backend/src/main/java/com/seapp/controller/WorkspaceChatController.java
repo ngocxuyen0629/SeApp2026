@@ -22,12 +22,12 @@ import tools.jackson.databind.JsonNode;
 public class WorkspaceChatController {
     private final WorkspaceChatService service;
     private final WorkspaceSourceService sources;
-    public record Message(@NotBlank @Size(max = 8000) String text) { }
+    public record Message(@NotBlank @Size(max = 8000) String text, UUID activeGapId, UUID gapReportId) { }
 
     @PostMapping("/plan")
     public ResponseEntity<ApiResponse<JsonNode>> plan(@AuthenticationPrincipal CustomUserDetails user,
             @PathVariable UUID projectId, @Valid @RequestBody Message message) {
-        return ApiResponse.success(service.plan(user.getId(), projectId, message.text()));
+        return ApiResponse.success(service.plan(user.getId(), projectId, message.text(), message.activeGapId(), message.gapReportId()));
     }
 
     @PostMapping("/sources")

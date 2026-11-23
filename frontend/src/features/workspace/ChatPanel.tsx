@@ -19,8 +19,14 @@ function loadDraft(projectId: string | undefined): string {
   try { return localStorage.getItem(`seapp.draft.${projectId}`) ?? '' } catch { return '' }
 }
 
-export function ChatPanel({ onSend, onOpenTool, children }: { onSend: (text: string) => void; onOpenTool?: (tab: ResultsTab) => void; children?: ReactNode }) {
-  const { bundle, thinking, liveReply, retryClarification, cancelClarification } = useProject()
+export function ChatPanel({ onSend, onOpenTool, onStartIdea, retryStart, children }: {
+  onSend: (text: string, gapId?: string) => void
+  onOpenTool?: (tab: ResultsTab) => void
+  onStartIdea?: () => void
+  retryStart?: boolean
+  children?: ReactNode
+}) {
+  const { bundle, thinking, liveReply, retryClarification, cancelClarification, automaticSearchError, retryAutomaticSearch } = useProject()
   const messages = bundle?.messages ?? []
   const clarifying = !!bundle && bundle.project.stages?.find((s) => s.id === 'clarify')?.status !== 'completed'
   const projectId = bundle?.project.id
@@ -59,7 +65,13 @@ export function ChatPanel({ onSend, onOpenTool, children }: { onSend: (text: str
   const writing = paragraphEnd < 0 ? liveText : liveText.slice(paragraphEnd + 2)
   const last = messages[messages.length - 1]
   const reviewing = clarifying && !thinking && !pendingTurn && (bundle?.profileMeta?.canConfirm || (last?.role === 'user' && messages.some((m) => m.role === 'agent')))
-  const send = (text: string) => { if (text.trim() && !thinking && !pendingTurn) { onSend(text.trim()); setDraft('') } }
+  const send = (text: string, gapId?: string) => {
+    if (text.trim() && !thinking && !pendingTurn) {
+      if (gapId) onSend(text.trim(), gapId)
+      else onSend(text.trim())
+      setDraft('')
+    }
+  }
   const submit = (e: FormEvent) => { e.preventDefault(); if (!commands.submit()) send(draft) }
   const recover = async (action: 'retry' | 'cancel') => {
     setRecoveryError('')
@@ -74,16 +86,16 @@ export function ChatPanel({ onSend, onOpenTool, children }: { onSend: (text: str
 
       <div data-chat-scroll className="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-4 lg:px-6" aria-live="polite">
       <div className="mx-auto w-full max-w-3xl space-y-6">
-        {messages.length === 0 && !thinking && (
+        {messages.length === 0 && !thinking && !pendingTurn && (
           <div className="mx-auto mt-10 flex max-w-sm flex-col items-center text-center">
             <Avatar />
             <p className="mt-3 font-display text-2xl text-ink">Let’s sharpen your idea</p>
             <p className="mt-1.5 text-sm text-ink-soft">
               I will ask a few short questions so I can find the right papers. You can answer “I don’t know yet” to any of them.
             </p>
-            <button type="button" onClick={() => send(bundle?.project.originalIdea ?? '')} disabled={!bundle?.project.originalIdea || !!pendingTurn}
+            <button type="button" onClick={onStartIdea ?? (() => send(bundle?.project.originalIdea ?? ''))} disabled={!bundle?.project.originalIdea}
               className="btn-aurora mt-5 inline-flex h-11 items-center rounded-full px-6 text-sm font-semibold disabled:opacity-40">
-              Start with my idea
+              {retryStart ? 'Thử lại lượt đầu' : 'Start with my idea'}
             </button>
           </div>
         )}
@@ -92,10 +104,23 @@ export function ChatPanel({ onSend, onOpenTool, children }: { onSend: (text: str
             {m.role === 'agent' && <Avatar />}
             <div className={m.role === 'user' ? 'bg-brand max-w-[85%] whitespace-pre-wrap rounded-2xl rounded-br-md px-4 py-2.5 text-sm font-medium leading-relaxed text-white' : 'min-w-0 flex-1 py-1 text-base text-ink'}>
               {m.role === 'agent' ? <AgentText text={m.explain && !m.text.includes(m.explain) ? `${m.explain}\n\n${m.text}` : m.text} options={m.options} /> : m.text}
+              {m === last && !!m.gapOptions?.length && <ul className="mt-3 flex flex-wrap gap-2" aria-label="Kiểm chứng gap">
+                {m.gapOptions.map((gap) => {
+                  const label = `Kiểm chứng: ${gap.title}`
+                  return <li key={gap.id}><button type="button" disabled={thinking || !!pendingTurn}
+                    onClick={() => send(label, gap.id)}
+                    className="min-h-10 rounded-lg border border-brand/30 bg-brand-soft px-3 py-1 text-left text-xs font-medium text-brand hover:underline disabled:opacity-50">{label}</button></li>
+                })}
+              </ul>}
               {m.resultTab && onOpenTool && <button type="button" onClick={() => onOpenTool(m.resultTab!)} className="mt-3 min-h-10 rounded-lg border border-line px-3 text-xs text-brand hover:bg-sunken">{m.resultTab === 'papers' ? 'Mở danh sách bài báo' : 'Xem chi tiết hiện tại / kiểm chứng'}</button>}
             </div>
           </div>
         ))}
+        {automaticSearchError && <div role="alert" className="rounded-lg border border-line bg-surface p-3 text-sm">
+          <p>{automaticSearchError}</p>
+          <button type="button" disabled={thinking} onClick={() => void retryAutomaticSearch()}
+            className="mt-2 min-h-10 rounded-lg border border-line px-3 text-brand">Thử lại tìm bài</button>
+        </div>}
         {thinking && liveReply && (
           <div className="flex items-start">
             <Avatar />

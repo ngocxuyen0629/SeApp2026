@@ -28,18 +28,25 @@ class OpenAlexClient:
         self.timeout = timeout
 
     async def search(self, query: str, per_page: int = 0, page: int = 1, *,
-                     from_publication_date: date | None = None, newest: bool = False) -> list[PaperMetadata]:
+                     from_publication_date: date | None = None, newest: bool = False,
+                     most_cited: bool = False, min_citations: int | None = None) -> list[PaperMetadata]:
         params: dict[str, object] = {
             "search": query,
             "per-page": per_page or self.per_page,
             "page": page or 1,
         }
+        filters = []
         if from_publication_date is not None or newest:
-            filters = [f"to_publication_date:{date.today().isoformat()}"]
-            if from_publication_date is not None:
-                filters.append(f"from_publication_date:{from_publication_date.isoformat()}")
+            filters.append(f"to_publication_date:{date.today().isoformat()}")
+        if from_publication_date is not None:
+            filters.append(f"from_publication_date:{from_publication_date.isoformat()}")
+        if min_citations:
+            filters.append(f"cited_by_count:>{min_citations - 1}")
+        if filters:
             params["filter"] = ",".join(filters)
-        if newest:
+        if most_cited:
+            params["sort"] = "cited_by_count:desc"
+        elif newest:
             params["sort"] = "publication_date:desc"
         if self.mailto:
             params["mailto"] = self.mailto

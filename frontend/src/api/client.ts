@@ -21,7 +21,11 @@ export interface AgentReply { message: ChatMessage; tab?: ResultsTab; reload?: b
 export type AgentUpdate = { type: 'status'; text: string } | { type: 'text'; delta: string } | { type: 'reset' }
 type UpdateAgent = (update: AgentUpdate) => void
 type LiveAgent = { question: string; update: UpdateAgent }
-interface WorkspaceTurnDto { id: string; userText: string; text: string; section: 'papers' | 'matrix' | 'gaps' | 'directions'; createdAt: string }
+interface WorkspaceTurnDto { id: string; userText: string; text: string; section: 'papers' | 'matrix' | 'gaps' | 'directions'; createdAt: string; gapReferences?: ChatMessage['gapOptions'] | null }
+
+function chatTimestamp(value = '') {
+  return value.replace(/(?:\.(\d+))?(?:Z|\+00:00)$/, (_, fraction = '') => `.${fraction.padEnd(9, '0')}Z`)
+}
 
 // ---- backend shapes -------------------------------------------------------------------------
 
@@ -29,6 +33,7 @@ interface StageDto { stage: string; status: string; completionNote: string | nul
 interface ProjectDto {
   id: string; title: string; originalIdea: string; domain: string | null; currentStage: string
   paperCount: number; gapCount: number; stages: StageDto[]; updatedAt: string
+  automaticSearchRequested?: boolean
 }
 interface PaperDto {
   id: string; title: string; doi: string | null; abstractText: string | null; publicationYear: number | null
@@ -188,6 +193,7 @@ export async function getProject(id: string): Promise<ProjectBundle | null> {
   const items = messages?.items ?? []
   return {
     loadErrors,
+    automaticSearchRequested: project.automaticSearchRequested,
     project: summary,
     profile: toProfile(session),
     profileMeta: toProfileMeta(session),
@@ -196,10 +202,11 @@ export async function getProject(id: string): Promise<ProjectBundle | null> {
     messages: [
       ...items.map((m) => ({ ...toChatMessage(m), timestamp: m.timestamp })),
       ...(turns ?? []).flatMap((t): ChatMessage[] => [
-        { id: `${t.id}-user`, role: 'user', text: t.userText, timestamp: t.createdAt },
-        { id: t.id, role: 'agent', text: t.text, resultTab: t.section, timestamp: t.createdAt },
+        ...(t.userText ? [{ id: `${t.id}-user`, role: 'user' as const, text: t.userText, timestamp: t.createdAt }] : []),
+        { id: t.id, role: 'agent', text: t.text, resultTab: t.section, timestamp: t.createdAt, gapReferences: t.gapReferences ?? undefined,
+          ...(t.section === 'papers' && !t.userText ? { automaticPaperReport: true } : {}) },
       ]),
-    ].sort((a, b) => (a.timestamp ?? '').localeCompare(b.timestamp ?? '')),
+    ].sort((a, b) => chatTimestamp(a.timestamp).localeCompare(chatTimestamp(b.timestamp))),
     papers: details.map((d) => toPaper(d, ranks.get(d.paper.id))), analyses, evidence,
     gaps: gapDtos.map((g) => {
       const base = toGap(g, evidence)
@@ -258,9 +265,17 @@ export async function selectDirection(projectId: string, directionId: string, se
 export const regenerateKeywordsRequest = 'Tạo lại từ khóa tìm kiếm'
 
 /** Sends one user message to the clarifying agent, opening the project's session first when it does not exist. */
-async function clarify(projectId: string, text: string, update?: UpdateAgent, expectedRevision?: number): Promise<ClarificationView> {
+async function clarify(projectId: string, text: string, update?: UpdateAgent,
+  { expectedRevision, initialIdea }: { expectedRevision?: number; initialIdea?: boolean } = {}): Promise<ClarificationView> {
   const base = `/projects/${projectId}/clarification`
-  const clientTurnId = globalThis.crypto?.randomUUID?.()
+  let clientTurnId: string | undefined = globalThis.crypto?.randomUUID?.()
+  if (initialIdea && clientTurnId) {
+    try {
+      const key = `seapp.initial-turn.${projectId}`
+      clientTurnId = sessionStorage.getItem(key) ?? clientTurnId
+      sessionStorage.setItem(key, clientTurnId)
+    } catch { /* The current request still has an id when storage is unavailable. */ }
+  }
   const turn = () => update
     ? clarificationEvents(`${base}/turns`, { text, clientTurnId, expectedRevision }, update)
     : apiRequest<ClarificationView>('POST', `${base}/turns`, { text, clientTurnId, expectedRevision })
@@ -269,6 +284,7 @@ async function clarify(projectId: string, text: string, update?: UpdateAgent, ex
       return await turn()
     } catch (error) {
       if (!(error instanceof ApiError) || error.status !== 404) throw error
+      update?.({ type: 'status', text: 'Đang chuẩn bị phiên làm rõ…' })
       await apiRequest('POST', `${base}/session`)
       return turn()
     }
@@ -318,38 +334,52 @@ export function retryClarification(projectId: string, clientTurnId: string, expe
 
 export async function cancelClarification(projectId: string): Promise<void> {
   await apiRequest('POST', `/projects/${projectId}/clarification/actions`, { action: 'cancel' })
+  try { sessionStorage.removeItem(`seapp.initial-turn.${projectId}`) } catch { /* Storage may be unavailable. */ }
 }
 
 // ---- agent actions --------------------------------------------------------------------------
 
-interface SearchOptions { query?: string | null; published_after?: string | null; newest?: boolean; limit?: number }
+interface SearchOptions {
+  query?: string | null
+  published_after?: string | null
+  newest?: boolean
+  most_cited?: boolean
+  min_citations?: number | null
+  limit?: number
+}
 
 /** Searches literature and reports the number actually linked, not merely attempted. */
 async function findPapers(bundle: ProjectBundle, options?: SearchOptions, update?: UpdateAgent) {
   const id = bundle.project.id
   // The confirmed profile's own search query is better than the raw idea; fall back to the idea when there is none
-  const query = options?.query?.trim() || bundle.clarification?.searchQuery?.trim() || bundle.project.originalIdea
-  const filters = options ? { fromPublicationDate: options.published_after ?? undefined, newest: options.newest, perPage: options.limit } : {}
+  let query = options?.query?.trim() || bundle.clarification?.searchQuery?.trim() || bundle.project.originalIdea
+  const filters = options ? {
+    fromPublicationDate: options.published_after ?? undefined, newest: options.newest, perPage: options.limit,
+    ...(options.most_cited ? { mostCited: true } : {}),
+    ...(options.min_citations != null ? { minCitations: options.min_citations } : {}),
+  } : {}
   update?.({ type: 'status', text: 'Đang tìm bài báo trên OpenAlex…' })
   let res = await apiRequest<SearchDto>('POST', `/projects/${id}/literature-searches`, { query, ...filters })
   // A confirmed scope may differ from the original idea after the user edits the brief.
   if (res.results.length === 0 && !options?.query && !bundle.profileMeta?.searchReady && query !== bundle.project.originalIdea) {
     update?.({ type: 'status', text: 'Đang thử lại trên OpenAlex với ý tưởng ban đầu…' })
-    res = await apiRequest<SearchDto>('POST', `/projects/${id}/literature-searches`, { query: bundle.project.originalIdea, ...filters })
+    query = bundle.project.originalIdea
+    res = await apiRequest<SearchDto>('POST', `/projects/${id}/literature-searches`, { query, ...filters })
   }
   update?.({ type: 'status', text: res.results.length
     ? `OpenAlex trả về ${res.results.length} bài báo. Đang thêm ứng viên…`
     : 'OpenAlex không trả về bài báo phù hợp.' })
-  return { ...await linkCandidates(bundle, res.results.map((r) => r.paper.id)), searchId: res.id }
+  return { ...await linkCandidates(bundle, res.results.map((r) => r.paper.id)), searchId: res.id,
+    retrieved: res.results.length, query }
 }
 
 async function linkCandidates(bundle: ProjectBundle, ids: string[]): Promise<{ added: number; failed: number }> {
   const known = new Set(bundle.papers.map((p) => p.id))
   const fresh = [...new Set(ids)].filter((pid) => !known.has(pid))
   const id = bundle.project.id
-  const linked = await Promise.allSettled(fresh.map((pid) => apiRequest('POST', `/projects/${id}/papers/${pid}`)))
-  const added = linked.filter((r) => r.status === 'fulfilled').length
-  return { added, failed: fresh.length - added }
+  const linked = await Promise.allSettled(fresh.map((pid) => apiRequest<{ newlyLinked?: boolean }>('POST', `/projects/${id}/papers/${pid}`)))
+  const added = linked.filter((r) => r.status === 'fulfilled' && r.value?.newlyLinked !== false).length
+  return { added, failed: linked.filter((r) => r.status === 'rejected').length }
 }
 
 /** Extracts the matrix fields of every included paper that has not been analysed yet, one at a time. */
@@ -398,16 +428,15 @@ type WorkspacePlan =
   | { action: 'explore_citations'; paper_id: string; relation: 'citations' | 'references'; limit: number }
   | { action: 'recommend_papers'; paper_ids: string[]; exclude_paper_ids: string[]; limit: number }
   | { action: 'find_gaps' | 'show_directions' }
+  | { action: 'verify_gap'; gap_id: string | null }
   | { action: 'respond'; message: string }
 
 async function searchReply(bundle: ProjectBundle, options?: SearchOptions, live?: LiveAgent): Promise<AgentReply> {
-  const { added, failed, searchId } = await findPapers(bundle, options, live?.update)
+  const { added, failed, searchId, retrieved, query } = await findPapers(bundle, options, live?.update)
   const scope = options?.published_after ? ` từ ngày ${options.published_after}` : ''
-  const note = failed ? ` Chưa thêm được ${failed} bài báo; hãy tải lại dự án để kiểm tra trước khi thử lại.` : ''
-  const text = added > 0
-    ? `Tìm thấy và đã thêm ${added} bài báo mới${scope} cho “${options?.query || bundle.project.originalIdea}”. Bạn có thể chọn hoặc loại bài báo để chuẩn bị so sánh.${note}`
-    : failed > 0 ? `Tìm thấy ${failed} bài báo mới nhưng chưa thêm được vào dự án.${note}`
-      : `Đã tìm lại nhưng không tìm thấy bài báo mới${scope} cho ý tưởng này.`
+  const ranking = options?.most_cited ? ', xếp theo lượt trích dẫn giảm dần' : ''
+  const note = failed ? ` Có ${failed} bài chưa thêm được vào dự án.` : ''
+  const text = `OpenAlex trả về ${retrieved} bài báo${scope} cho “${query}”${ranking}. ${added} bài mới được thêm vào dự án.${note}`
   if (live && searchId) {
     live.update({ type: 'status', text: 'Đang viết tóm tắt kết quả…' })
     try {
@@ -438,9 +467,12 @@ async function streamReport(projectId: string, section: WorkspaceTurnDto['sectio
   return turn
 }
 
-async function runWorkspaceTool(bundle: ProjectBundle, text: string, expected?: WorkspacePlan['action'], live?: LiveAgent): Promise<AgentReply> {
+async function runWorkspaceTool(bundle: ProjectBundle, text: string, expected?: WorkspacePlan['action'], live?: LiveAgent, activeGapId?: string): Promise<AgentReply> {
   live?.update({ type: 'status', text: 'Đang đọc yêu cầu và xác định thao tác…' })
-  const plan = await apiRequest<WorkspacePlan>('POST', `/projects/${bundle.project.id}/chat/plan`, { text })
+  const report = bundle.messages?.slice().reverse().find(message => message.resultTab === 'gaps')
+  const plan = await apiRequest<WorkspacePlan>('POST', `/projects/${bundle.project.id}/chat/plan`, {
+    text, ...(activeGapId ? { activeGapId } : {}), ...(report?.gapReferences?.length ? { gapReportId: report.id } : {}),
+  })
   if (expected && plan.action !== expected && plan.action !== 'respond') throw new ApiError('Yêu cầu phía sau không khớp với command đã chọn. Chưa thực hiện thao tác.', 400)
   switch (plan.action) {
     case 'search_papers': return searchReply(bundle, plan, live)
@@ -465,6 +497,17 @@ async function runWorkspaceTool(bundle: ProjectBundle, text: string, expected?: 
       return plan.paper_ids === null ? result : { ...result, reload: true }
     }
     case 'find_gaps': return executeAgent(bundle, 'Show research gaps', undefined, live)
+    case 'verify_gap': {
+      if (plan.gap_id) return executeAgent(bundle, text, plan.gap_id, live)
+      const current = await apiRequest<Pick<GapDto, 'id' | 'title'>[]>('GET', `/projects/${bundle.project.id}/gaps`)
+      const byId = new Map(current.map(gap => [gap.id, gap]))
+      const order = new Set([...(report?.gapReferences ?? []).map(gap => gap.id), ...byId.keys()])
+      const gapOptions = [...order].flatMap(id => byId.get(id) ?? []).slice(0, 20)
+      return { message: { id: `a${Date.now()}`, role: 'agent', gapOptions,
+        text: gapOptions.length
+          ? 'Bạn muốn kiểm chứng gap nào?' + (byId.size > gapOptions.length ? ' Bạn cũng có thể chọn thêm trong tab Gaps.' : '')
+          : 'Dự án chưa có gap để kiểm chứng. Hãy tìm khoảng trống trước.' } }
+    }
     case 'show_directions': return executeAgent(bundle, 'Suggest directions', undefined, live)
     case 'respond': return { message: { id: `a${Date.now()}`, role: 'agent', text: plan.message,
       options: ['Tìm bài báo', 'So sánh bài báo', 'Tìm khoảng trống nghiên cứu', 'Gợi ý hướng nghiên cứu'] } }
@@ -535,29 +578,30 @@ export function intentOf(text: string): Intent {
  * The agent: routes a message to the matching backend action. While the idea is still being clarified, anything
  * that is not one of the quick commands is an answer to the clarifying question.
  */
-export async function askAgent(bundle: ProjectBundle, text: string, requestedGapId?: string, update?: UpdateAgent, initialIdea = false): Promise<AgentReply> {
+export async function askAgent(bundle: ProjectBundle, text: string, requestedGapId?: string, update?: UpdateAgent, initialIdea = false, activeGapId?: string): Promise<AgentReply> {
   const live = update && !demoEnabled() ? { question: text, update } : undefined
-  if (initialIdea && !demoEnabled()) return clarificationReply(bundle.project.id, text, live?.update)
+  if (initialIdea && !demoEnabled()) return clarificationReply(bundle.project.id, text, live?.update, { initialIdea })
   const command = parseChatCommand(text)
   if (text.trimStart().startsWith('/') && !command) throw new ApiError('Lệnh không hợp lệ. Gõ / để xem các lệnh có sẵn.', 400)
   if (command && !command.request) return { message: { id: `a${Date.now()}`, role: 'agent', text: 'Đã mở mục bạn chọn.' }, tab: command.tab }
   const instruction = command?.request ? `${command.request}${command.args ? `. ${command.args}` : ''}` : text
   const action = { papers: 'search_papers', matrix: 'compare_papers', gaps: 'find_gaps', directions: 'show_directions' } as const
   const result = command?.args && command.request && !demoEnabled()
-    ? await runWorkspaceTool(bundle, instruction, action[command.tab as keyof typeof action], live)
-    : command?.request ? await executeAgent(bundle, command.request, requestedGapId, live) : await executeAgent(bundle, instruction, requestedGapId, live)
+    ? await runWorkspaceTool(bundle, instruction, action[command.tab as keyof typeof action], live, activeGapId)
+    : command?.request ? await executeAgent(bundle, command.request, requestedGapId, live) : await executeAgent(bundle, instruction, requestedGapId, live, activeGapId)
   if (!result.report || !result.tab || !['matrix', 'gaps', 'directions'].includes(result.tab)) return result
   const section = result.tab as Exclude<WorkspaceTurnDto['section'], 'papers'>
   live?.update({ type: 'status', text: 'Đang chuẩn bị bảng và viết báo cáo…' })
   try {
-    const turn = live
+    const turn: WorkspaceTurnDto = live
       ? await streamReport(bundle.project.id, section, live, result.message.text)
       : demoEnabled()
         ? await demo.researchReport(bundle.project.id, text, section, result.message.text)
         : await apiRequest<WorkspaceTurnDto>('POST', `/projects/${bundle.project.id}/chat/report`, {
           requestId: crypto.randomUUID(), text, section, executionNote: result.message.text,
         })
-    return { ...result, reload: true, message: { id: turn.id, role: 'agent', text: turn.text, resultTab: section, timestamp: turn.createdAt } }
+    return { ...result, reload: true, message: { id: turn.id, role: 'agent', text: turn.text, resultTab: section,
+      timestamp: turn.createdAt, gapReferences: turn.gapReferences ?? undefined } }
   } catch (error) {
     return { ...result, tab: undefined, message: { ...result.message,
       text: `${result.message.text}\n\nChưa tạo/lưu được tin nhắn có bảng. ${describeError(error)} Không tự chạy lại thao tác; hãy tải lại dự án để kiểm tra.`,
@@ -565,17 +609,20 @@ export async function askAgent(bundle: ProjectBundle, text: string, requestedGap
   }
 }
 
-async function clarificationReply(projectId: string, text: string, update?: UpdateAgent, expectedRevision?: number): Promise<AgentReply> {
-  update?.({ type: 'status', text: 'Đang cập nhật hồ sơ nghiên cứu và chuẩn bị câu hỏi…' })
+async function clarificationReply(projectId: string, text: string, update?: UpdateAgent,
+  options: { expectedRevision?: number; initialIdea?: boolean } = {}): Promise<AgentReply> {
+  update?.({ type: 'status', text: options.initialIdea
+    ? 'Đang chuẩn bị phiên làm rõ…' : 'Đang cập nhật hồ sơ nghiên cứu và chuẩn bị câu hỏi…' })
   try {
-    const view = await clarify(projectId, text, update, expectedRevision)
+    const view = await clarify(projectId, text, update, options)
     return { message: replyFromView(view, `a${Date.now()}`), reload: true }
   } catch (error) {
+    if (options.initialIdea) throw error
     return { message: { id: `a${Date.now()}`, role: 'agent', text: describeError(error) }, reload: true }
   }
 }
 
-async function executeAgent(bundle: ProjectBundle, text: string, requestedGapId?: string, live?: LiveAgent): Promise<AgentReply> {
+async function executeAgent(bundle: ProjectBundle, text: string, requestedGapId?: string, live?: LiveAgent, activeGapId?: string): Promise<AgentReply> {
   const t = text.toLowerCase().trim()
   const reply = (body: string, tab?: ResultsTab, options?: string[], reload?: boolean): AgentReply =>
     ({ message: { id: `a${Date.now()}`, role: 'agent', text: body, options }, tab, reload })
@@ -583,30 +630,18 @@ async function executeAgent(bundle: ProjectBundle, text: string, requestedGapId?
   const clarifying = bundle.project.stages.find((s) => s.id === 'clarify')?.status !== 'completed'
   const confirmsProfile = (clarifying || !!bundle.profileMeta) && /^xác nhận\s*[.!]*$/.test(t.replace(/\s+/g, ' '))
   const intent = requestedGapId ? 'gaps' : intentOf(text)
-  if (!clarifying && !requestedGapId) {
-    const plain = t.normalize('NFD').replace(/\p{M}/gu, '')
-    const mentionsGap = /\b(gaps?|khoang\s+trong)\b/.test(plain)
-    const asksToVerify = /\b(verify|verifying|verfy|kiem\s+chung|phan\s+bien)\b/.test(plain)
-    const asksForCounterEvidence = /\b(counter[\p{Pd}\s]*(evidence|search)|phan\s+chung)\b/u.test(plain)
-    const asksToCheckGap = mentionsGap && /\b((?:re)?check(?:ing)?|validat(?:e|ing))\b/.test(plain)
-    const namesVerification = (intent === 'gaps' || intent === 'help') && /\bverification\b/.test(plain)
-    if (asksForCounterEvidence || asksToCheckGap || namesVerification || (asksToVerify && (mentionsGap || intent === 'help'))) {
-      return reply('Hãy mở khoảng trống trong mục Gaps và chọn “Verify this gap” để kiểm chứng.', 'gaps')
-    }
-  }
-
   if (demoEnabled()) {
     if (requestedGapId) return reply('Dữ liệu mẫu: hãy mở một dự án thật để kiểm chứng khoảng trống.', 'gaps')
     const r = await demo.askAgent(bundle, COMMANDS.has(t) || !clarifying ? intent : 'help', clarifying && !COMMANDS.has(t))
     return { message: r.message, tab: r.tab as ResultsTab | undefined, reload: r.reload, report: !!r.tab && ['matrix', 'gaps', 'directions'].includes(r.tab) }
   }
   if ((clarifying || confirmsProfile || t === regenerateKeywordsRequest.toLowerCase()) && !COMMANDS.has(t) && !requestedGapId) {
-    return clarificationReply(bundle.project.id, text, live?.update, confirmsProfile ? bundle.clarification?.revision : undefined)
+    return clarificationReply(bundle.project.id, text, live?.update, { expectedRevision: confirmsProfile ? bundle.clarification?.revision : undefined })
   }
 
   if (!clarifying && !COMMANDS.has(t) && !requestedGapId) {
     try {
-      return await runWorkspaceTool(bundle, text, undefined, live)
+      return await runWorkspaceTool(bundle, text, undefined, live, activeGapId)
     } catch (error) {
       return reply(describeError(error), undefined, undefined, true)
     }
@@ -705,9 +740,26 @@ export async function reviewProfile(projectId: string, profileVersion: number): 
   await apiRequest('POST', `/projects/${projectId}/clarification/actions`, { action: 'review', profileVersion })
 }
 /** Confirms the profile version displayed in Understand. */
-export async function confirmProfile(projectId: string, profileVersion: number): Promise<void> {
-  if (demoEnabled()) return demo.confirmProfile(projectId)
-  await apiRequest('POST', `/projects/${projectId}/clarification/actions`, { action: 'confirm', profileVersion })
+export async function confirmProfile(projectId: string, profileVersion: number, findPapers = false): Promise<void> {
+  if (demoEnabled()) return demo.confirmProfile(projectId, findPapers)
+  await apiRequest('POST', `/projects/${projectId}/clarification/actions`, { action: 'confirm', profileVersion,
+    ...(findPapers ? { findPapers: true } : {}) })
+}
+
+export async function searchAfterClarification(bundle: ProjectBundle, update: UpdateAgent): Promise<ChatMessage> {
+  update({ type: 'status', text: 'Đang tìm bài theo hồ sơ đã xác nhận…' })
+  if (demoEnabled()) {
+    const reply = await askAgent(bundle, 'Find papers', undefined, update)
+    return { ...reply.message, automaticPaperReport: true }
+  }
+  let turn: WorkspaceTurnDto | undefined
+  await apiEventStream(`/projects/${bundle.project.id}/chat/clarification-search/stream`, {}, (raw) => {
+    const event = raw as { type?: string; delta?: string; turn?: WorkspaceTurnDto } | null
+    if (event?.type === 'text' && typeof event.delta === 'string') update({ type: 'text', delta: event.delta })
+    if (event?.type === 'done' && event.turn?.section === 'papers') turn = event.turn
+  }, 180000)
+  if (!turn) throw new ApiError('Luồng tìm bài bị gián đoạn. Bạn có thể thử lại.', 502)
+  return { id: turn.id, role: 'agent', text: turn.text, resultTab: 'papers', timestamp: turn.createdAt, automaticPaperReport: true }
 }
 
 const VERIFY_OUT = { verified: 'VERIFIED', rejected: 'REJECTED', unchecked: 'UNVERIFIED' } as const

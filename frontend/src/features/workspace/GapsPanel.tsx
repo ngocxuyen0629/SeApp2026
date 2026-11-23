@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import clsx from 'clsx'
 import { Check, ChevronRight } from 'lucide-react'
 import { describeError } from '@/api/client'
@@ -21,7 +21,10 @@ const RELATION: Record<string, { label: string; cls: string }> = {
  */
 type Which = 'all' | 'review' | 'supported' | 'refuted'
 
-export function GapsPanel({ wide, onAsk, compact = false }: { wide: boolean; onAsk: (text: string, verificationGapId?: string) => void; compact?: boolean }) {
+export function GapsPanel({ wide, onAsk, onGapSelected, compact = false }: {
+  wide: boolean; onAsk: (text: string, verificationGapId?: string) => void
+  onGapSelected?: (id: string | undefined) => void; compact?: boolean
+}) {
   const { bundle, thinking, refresh } = useProject()
   const all = bundle!.gaps
   const [which, setWhich] = useState<Which>('all')
@@ -34,7 +37,9 @@ export function GapsPanel({ wide, onAsk, compact = false }: { wide: boolean; onA
     .sort((a, b) => (newestFirst ? b.updatedAt.localeCompare(a.updatedAt) : a.title.localeCompare(b.title)))
   const [pickedId, setPickedId] = useState<string | null>(compact ? null : all[0]?.id ?? null)
   // null means the user collapsed the open gap (only possible in the stacked layout, where the detail sits under it)
-  const picked = pickedId === null && !wide ? undefined : (gaps.find((g) => g.id === pickedId) ?? gaps[0])
+  const explicitlyPicked = gaps.find((g) => g.id === pickedId)
+  const picked = explicitlyPicked ?? (wide ? gaps[0] : undefined)
+  useEffect(() => { onGapSelected?.(explicitlyPicked?.id) }, [explicitlyPicked?.id, onGapSelected])
 
   const supported = all.filter((g) => g.status === 'evidence_supported').length
   const refuted = all.filter((g) => g.status === 'refuted').length

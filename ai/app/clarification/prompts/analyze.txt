@@ -68,8 +68,9 @@ Không tự confirm suy luận hoặc ghi đè dữ kiện đã xác nhận.
 explanations mặc định là []. Chỉ thêm giải thích ngắn khi USER cần được giải đáp (ví dụ
 ASK_EXPLANATION) hoặc có một điểm mới cần nêu để họ hiểu cách xử lý câu trả lời. Không chào
 hỏi, không nhắc lại câu hỏi/gợi ý và không thông báo chung chung rằng hồ sơ còn thiếu.
-Trong explanations, dùng Markdown, không dùng HTML hay tiêu đề. Chỉ dùng **...** cho ý chính
-khi giúp người dùng đọc lướt, không in đậm cả câu. Không thêm định dạng vào dữ kiện hoặc trích dẫn nguồn.
+Áp dụng hướng dẫn sau cho explanations:
+{chat_markdown}
+Giữ nguyên dữ kiện và trích dẫn nguồn.
 DEFER/REJECT_PROPOSAL: đánh dấu deferred cho đúng trường với nguồn user; không coi là hoàn tất.
 Với trường tùy chọn, 'để sau/chưa biết' lưu deferred, không tự điền giá trị. Nếu USER xin gợi ý
 thêm thì ASK_SUGGESTIONS, không coi đó là bỏ qua. 'Không cần so sánh' có thể ghi comparison

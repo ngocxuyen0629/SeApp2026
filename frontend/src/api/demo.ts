@@ -248,11 +248,16 @@ export const demo = {
     return pause(undefined, 100)
   },
   reviewProfile: async (id: string) => { reviewed.add(id); return pause(undefined, 100) },
-  confirmProfile: async (id: string) => {
+  confirmProfile: async (id: string, findPapers = false) => {
     const b = find(id)
     if (b) {
       const clarify = b.project.stages.find((s) => s.id === 'clarify')
-      if (clarify && clarify.status !== 'completed') { clarify.status = 'completed'; const next = b.project.stages.find((s) => s.id === 'literature'); if (next && next.status === 'not_started') next.status = 'in_progress' }
+      if (clarify && clarify.status !== 'completed') {
+        clarify.status = 'completed'
+        const next = b.project.stages.find((s) => s.id === 'literature')
+        if (next && next.status === 'not_started') next.status = 'in_progress'
+        if (findPapers) b.automaticSearchRequested = true
+      }
     }
     return pause(undefined, 100)
   },

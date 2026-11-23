@@ -14,6 +14,9 @@ import java.util.stream.Collectors;
 
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.LockModeType;
+import jakarta.persistence.PersistenceContext;
 
 import com.seapp.dto.PaperMetadata;
 import com.seapp.dto.paper.AddPaperRequest;
@@ -53,6 +56,8 @@ public class PaperService {
     private final PaperMapper mapper;
     private final PaperRanker ranker;
     private final WorkflowEngineService workflow;
+    @PersistenceContext
+    private EntityManager entityManager;
 
     /** Adds a paper to the project, reusing an existing Paper row when the DOI / provider id matches. */
     public PaperDetailDto addPaper(UUID userId, UUID projectId, AddPaperRequest req) {
@@ -84,12 +89,14 @@ public class PaperService {
         Paper paper = paperRepository.findById(paperId)
                 .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy bài báo: " + paperId));
 
-        ProjectPaper link = projectPaperRepository.findByProjectIdAndPaperId(projectId, paper.getId())
-                .orElseGet(() -> projectPaperRepository.save(ProjectPaper.builder()
+        entityManager.lock(project, LockModeType.PESSIMISTIC_WRITE);
+        var existing = projectPaperRepository.findByProjectIdAndPaperId(projectId, paper.getId());
+        ProjectPaper link = existing.orElseGet(() -> projectPaperRepository.save(ProjectPaper.builder()
                         .project(project)
                         .paper(paper)
                         .build()));
-        return detailOf(link, null);
+        return new PaperDetailDto(mapper.toDto(paper), link.getRelevanceStatus(), link.getReadingStatus(),
+                link.getUserNote(), null, existing.isEmpty());
     }
 
     /** Updates the reading state / note of a paper inside the project. */

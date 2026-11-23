@@ -7,6 +7,28 @@ import pytest
 from app.workspace_report import PaperSummaryRequest, ReportRequest, stream_paper_summary, stream_research_report
 
 
+@pytest.mark.parametrize("stream, payload", [
+    (stream_paper_summary, PaperSummaryRequest(question="/papers", table="Bài mẫu", execution_note="1 bài.")),
+    (stream_research_report, ReportRequest(question="/compare", section="matrix", snapshot="Bài mẫu", execution_note="")),
+])
+def test_report_streams_allow_flexible_markdown_in_the_narrative(stream, payload):
+    text = "### Nhận xét\n\n- **Dữ liệu hiện có còn hạn chế.**"
+
+    class Model:
+        async def astream(self, messages):
+            self.prompt = messages[0].content
+            yield SimpleNamespace(text=text, response_metadata={})
+
+    model = Model()
+
+    async def collect():
+        return [json.loads(line) async for line in stream(payload, model)]
+
+    assert asyncio.run(collect()) == [{"type": "text", "delta": text}, {"type": "done"}]
+    assert "tiêu đề nhỏ" in model.prompt and "danh sách" in model.prompt
+    assert "văn bản thường" not in model.prompt
+
+
 @pytest.mark.parametrize("finish_reason", ["stop", "length"])
 def test_paper_summary_stream_distinguishes_completed_and_truncated_model_text(finish_reason):
     class Model:

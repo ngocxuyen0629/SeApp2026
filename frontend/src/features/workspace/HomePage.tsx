@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { Link, useLocation, useNavigate, useOutletContext } from 'react-router-dom'
 import clsx from 'clsx'
 import { ArrowRight, ArrowUp, FileText, FolderKanban, History, LayoutGrid, Lightbulb, List, Plus, Sparkles, TrendingUp } from 'lucide-react'
@@ -8,6 +8,7 @@ import { StageStepper } from '@/components/StageStepper'
 import { useAuth } from '@/store/auth'
 import { formatDate } from '@/lib/labels'
 import { progressOf, stageLabel, stepperItems } from '@/lib/progress'
+import { clearStartIdea, readStartIdea } from '@/lib/startIdea'
 import { STEP_HINT } from './JourneyBar'
 import type { ProjectSummary } from '@/types'
 
@@ -28,14 +29,16 @@ export function HomePage() {
   const { user } = useAuth()
   const { projects, refresh, query } = useOutletContext<WorkspaceContext>()
   const navigate = useNavigate()
-  const [idea, setIdea] = useState('')
+  const [idea, setIdea] = useState(readStartIdea)
   const [starting, setStarting] = useState(false)
   const [startError, setStartError] = useState<string | null>(null)
   const [filter, setFilter] = useState<Filter>('all')
   const [sort, setSort] = useState<Sort>('recent')
   const [layout, setLayout] = useState<'grid' | 'list'>('grid')
   const box = useRef<HTMLTextAreaElement>(null)
-  const { key } = useLocation()
+  const startingNow = useRef(false)
+  const resumed = useRef(false)
+  const { key, search } = useLocation()
   // Arriving here (or pressing "New project" again while here) puts the cursor in the idea box
   useEffect(() => { box.current?.focus() }, [key])
 
@@ -57,16 +60,33 @@ export function HomePage() {
     .filter((p) => !q || `${p.title} ${p.originalIdea} ${p.domain}`.toLowerCase().includes(q))
     .sort((a, b) => sort === 'progress' ? progressOf(b).percent - progressOf(a).percent : sort === 'title' ? a.title.localeCompare(b.title) : 0)
 
-  const start = async (text: string) => {
-    if (!text.trim() || starting) return
+  const start = useCallback(async (text: string) => {
+    if (!text.trim() || startingNow.current) return
+    startingNow.current = true
     setStarting(true)
     setStartError(null)
     try {
       const p = await createProject(text, true)
+      clearStartIdea()
       refresh()
       navigate(`/projects/${p.id}`, { state: { startClarification: true } })
-    } catch (e) { setStartError(e instanceof Error ? e.message : 'Could not start the project. Please try again.') /* stay on the page so the idea is not lost */ } finally { setStarting(false) }
-  }
+    } catch (e) {
+      setStartError(e instanceof Error ? e.message : 'Could not start the project. Please try again.')
+    } finally {
+      startingNow.current = false
+      setStarting(false)
+    }
+  }, [navigate, refresh])
+  useEffect(() => {
+    if (resumed.current) return
+    const params = new URLSearchParams(search)
+    if (params.get('start') !== 'idea') return
+    resumed.current = true
+    params.delete('start')
+    navigate({ search: params.toString() }, { replace: true })
+    const draft = readStartIdea()
+    if (draft) void start(draft)
+  }, [navigate, search, start])
   const submit = (e: FormEvent) => { e.preventDefault(); start(idea) }
   const latest = sorted[0]
   // What is waiting for the user, most recently touched first

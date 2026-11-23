@@ -39,6 +39,9 @@ public class ResearchProject {
     @Column(name = "current_stage", length = 30)
     private JourneyStage currentStage;
 
+    @Column(name = "automatic_literature_profile_id")
+    private UUID automaticLiteratureProfileId;
+
     @Builder.Default
     @JdbcTypeCode(SqlTypes.NAMED_ENUM)
     @Enumerated(EnumType.STRING)
