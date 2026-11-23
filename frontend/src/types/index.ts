@@ -38,6 +38,8 @@ export interface ChatMessage {
   text: string
   /** Quick-reply suggestions, always including an explicit "I don't know yet". */
   options?: string[]
+  gapOptions?: { id: string; title: string }[]
+  gapReferences?: ChatMessage['gapOptions']
   explain?: string
   timestamp?: string
   resultTab?: 'papers' | 'matrix' | 'gaps' | 'directions'

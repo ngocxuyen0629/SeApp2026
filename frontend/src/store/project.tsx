@@ -70,7 +70,7 @@ interface ProjectApi {
   retryClarification: (clientTurnId: string) => Promise<void>
   cancelClarification: () => Promise<void>
   /** Saved report replies stay in chat; explicit navigation replies can still open review controls. */
-  sendMessage: (text: string, verificationGapId?: string, initialIdea?: boolean) => Promise<ResultsTab | 'chat' | undefined>
+  sendMessage: (text: string, verificationGapId?: string, initialIdea?: boolean, activeGapId?: string) => Promise<ResultsTab | 'chat' | undefined>
 }
 
 const Ctx = createContext<ProjectApi | null>(null)
@@ -157,14 +157,14 @@ export function ProjectProvider({ projectId, children }: { projectId: string; ch
     }
   }, [projectId, reloadClarification])
 
-  const sendMessage = useCallback<ProjectApi['sendMessage']>(async (text, verificationGapId, initialIdea) => {
+  const sendMessage = useCallback<ProjectApi['sendMessage']>(async (text, verificationGapId, initialIdea, activeGapId) => {
     const b = bundleRef.current
     if (!b) return undefined
     const user: ChatMessage = { id: `u${Date.now()}`, role: 'user', text }
     dispatch({ type: 'message', message: user })
     dispatch({ type: 'thinking', value: true })
     try {
-      const reply = await askAgent(b, text, verificationGapId, (update) => dispatch({ type: 'agent-update', update }), initialIdea)
+      const reply = await askAgent(b, text, verificationGapId, (update) => dispatch({ type: 'agent-update', update }), initialIdea, activeGapId)
       dispatch({ type: 'message', message: reply.message })
       if (reply.reload) await refresh()
       return reply.message.resultTab ? 'chat' : reply.tab

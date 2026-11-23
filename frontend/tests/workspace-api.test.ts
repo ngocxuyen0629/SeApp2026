@@ -46,6 +46,52 @@ const bundle = {
   papers: [], analyses: [], gaps: [], directions: [], messages: [],
 } as unknown as ProjectBundle
 
+it('lets the workspace planner resolve verification in natural chat', async () => {
+  const withGaps = { ...bundle, gaps: [{ id: 'g2', title: 'Second gap' }, { id: 'g1', title: 'First gap' }],
+    messages: [{ id: 'report-1', role: 'agent', resultTab: 'gaps', text: 'Saved report',
+      gapReferences: [{ id: 'g1', title: 'First gap' }, { id: 'g2', title: 'Second gap' }] }],
+  } as ProjectBundle
+  vi.mocked(apiRequest).mockResolvedValueOnce({ action: 'verify_gap', gap_id: null }).mockResolvedValueOnce([
+    { id: 'g3', title: 'New gap' }, { id: 'g2', title: 'Second gap' }, { id: 'g1', title: 'First gap' },
+  ])
+  const reply = await askAgent(withGaps, 'Kiểm chứng đi')
+  expect(apiRequest).toHaveBeenNthCalledWith(1, 'POST', '/projects/p/chat/plan', { text: 'Kiểm chứng đi', gapReportId: 'report-1' })
+  expect(apiRequest).toHaveBeenNthCalledWith(2, 'GET', '/projects/p/gaps')
+  expect(apiRequest).toHaveBeenCalledTimes(2)
+  expect(reply.message.gapOptions?.map(option => option.id)).toEqual(['g1', 'g2', 'g3'])
+  expect(reply.message.text).toContain('Bạn muốn kiểm chứng gap nào')
+})
+
+it('uses the open gap as planner context and refuses to verify a removed gap', async () => {
+  vi.mocked(apiRequest).mockResolvedValueOnce({ action: 'verify_gap', gap_id: 'removed' }).mockResolvedValueOnce([])
+  const reply = await askAgent(bundle, 'Kiểm chứng đi', undefined, undefined, false, 'removed')
+  expect(apiRequest).toHaveBeenNthCalledWith(1, 'POST', '/projects/p/chat/plan', { text: 'Kiểm chứng đi', activeGapId: 'removed' })
+  expect(apiRequest).toHaveBeenNthCalledWith(2, 'GET', '/projects/p/gaps')
+  expect(apiRequest).toHaveBeenCalledTimes(2)
+  expect(reply.message.text).toContain('không còn khả dụng')
+})
+
+it('keeps same-second gap report order and does not guess ordinals from a legacy report', async () => {
+  const refs = [{ id: 'g1', title: 'First gap' }]
+  vi.mocked(apiRequest).mockImplementation(async (_method, path) => {
+    if (path === '/projects/p') return {
+      id: 'p', title: 'Test', originalIdea: 'Idea', currentStage: 'GAP_DISCOVERY',
+      stages: [{ stage: 'IDEA_CLARIFICATION', status: 'COMPLETED' }],
+    }
+    if (path.endsWith('/chat/messages')) return [
+      { id: 'older', userText: 'old', text: 'Numbered', section: 'gaps', createdAt: '2026-11-23T08:00:00.123Z', gapReferences: refs },
+      { id: 'newer', userText: 'new', text: 'Legacy', section: 'gaps', createdAt: '2026-11-23T08:00:00.123456Z' },
+    ]
+    if (path.endsWith('/papers') || path.endsWith('/gaps') || path.endsWith('/directions')) return []
+    if (path.endsWith('/chat/plan')) return { action: 'verify_gap', gap_id: null }
+    return null
+  })
+  const reloaded = (await getProject('p'))!
+  expect(reloaded.messages.at(-1)?.id).toBe('newer')
+  await askAgent(reloaded, 'Kiểm chứng gap số 1')
+  expect(apiRequest).toHaveBeenCalledWith('POST', '/projects/p/chat/plan', { text: 'Kiểm chứng gap số 1' })
+})
+
 it.each([
   ['Tìm bài báo', 'papers'], ['So sánh bài báo', 'compare'],
   ['Tìm khoảng trống nghiên cứu', 'gaps'], ['Gợi ý hướng nghiên cứu', 'directions'],

@@ -1,10 +1,14 @@
 package com.seapp.entity;
 
 import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
 import jakarta.persistence.*;
 import lombok.*;
 import org.hibernate.annotations.UuidGenerator;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
+import com.seapp.dto.gap.GapReference;
 
 @Entity
 @Table(name = "workspace_chat_turns", uniqueConstraints = @UniqueConstraint(columnNames = {"project_id", "request_id"}))
@@ -23,6 +27,9 @@ public class WorkspaceChatTurn {
     private String section;
     @Column(name = "response_text", nullable = false, columnDefinition = "TEXT")
     private String responseText;
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(name = "gap_references", columnDefinition = "jsonb")
+    private List<GapReference> gapReferences;
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
 }

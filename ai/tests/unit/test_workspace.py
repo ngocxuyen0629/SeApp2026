@@ -39,6 +39,37 @@ def test_unknown_paper_id_is_rejected_before_any_execution():
     assert error.value.code == "CHAT_PLAN_FAILED"
 
 
+def test_verify_gap_uses_project_id_or_requests_a_selection():
+    req = request().model_copy(update={"message": "Kiểm chứng gap thứ hai"})
+    selected_id = UUID(int=202)
+    req = WorkspaceRequest.model_validate({
+        **req.model_dump(),
+        "gaps": [{"id": UUID(int=201), "title": "Gap one"}, {"id": selected_id, "title": "Gap two"}],
+        "gap_report": [UUID(int=201), selected_id],
+    })
+    assert asyncio.run(plan_action(req, model("VerifyGap", {"gap_number": 2}))).gap_id == selected_id
+    conflict = model("VerifyGap", {"gap_number": 2, "gap_id": str(req.gaps[0].id)})
+    assert asyncio.run(plan_action(req, conflict)).gap_id is None
+    assert asyncio.run(plan_action(req, model("VerifyGap", {"gap_id": None}))).gap_id is None
+    removed = req.model_copy(update={"gaps": req.gaps[:1]})
+    assert asyncio.run(plan_action(removed, model("VerifyGap", {"gap_number": 2}))).gap_id is None
+    assert asyncio.run(plan_action(removed, model("VerifyGap", {"gap_number": 12}))).gap_id is None
+    with pytest.raises(ApiProblem) as error:
+        asyncio.run(plan_action(req, model("VerifyGap", {"gap_id": str(UUID(int=999))})))
+    assert error.value.code == "CHAT_PLAN_FAILED"
+
+
+def test_verify_gap_resolves_open_or_only_gap_without_guessing():
+    req = WorkspaceRequest(message="Kiểm chứng đi", original_idea="AI tutoring", papers=[],
+        gaps=[{"id": UUID(int=1), "title": "First"}, {"id": UUID(int=2), "title": "Second"}])
+    client = model("VerifyGap", {"use_open_or_only_gap": True})
+    assert asyncio.run(plan_action(req, client)).gap_id is None
+    opened = req.model_copy(update={"active_gap_id": UUID(int=2)})
+    assert asyncio.run(plan_action(opened, client)).gap_id == UUID(int=2)
+    only = req.model_copy(update={"gaps": req.gaps[:1]})
+    assert asyncio.run(plan_action(only, client)).model_dump() == {"action": "verify_gap", "gap_id": UUID(int=1)}
+
+
 def test_future_publication_cutoff_is_rejected():
     with pytest.raises(ApiProblem):
         asyncio.run(plan_action(request(), model("SearchPapers", {

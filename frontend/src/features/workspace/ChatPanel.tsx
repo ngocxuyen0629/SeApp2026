@@ -19,7 +19,7 @@ function loadDraft(projectId: string | undefined): string {
   try { return localStorage.getItem(`seapp.draft.${projectId}`) ?? '' } catch { return '' }
 }
 
-export function ChatPanel({ onSend, onOpenTool, children }: { onSend: (text: string) => void; onOpenTool?: (tab: ResultsTab) => void; children?: ReactNode }) {
+export function ChatPanel({ onSend, onOpenTool, children }: { onSend: (text: string, gapId?: string) => void; onOpenTool?: (tab: ResultsTab) => void; children?: ReactNode }) {
   const { bundle, thinking, liveReply, retryClarification, cancelClarification } = useProject()
   const messages = bundle?.messages ?? []
   const clarifying = !!bundle && bundle.project.stages?.find((s) => s.id === 'clarify')?.status !== 'completed'
@@ -59,7 +59,13 @@ export function ChatPanel({ onSend, onOpenTool, children }: { onSend: (text: str
   const writing = paragraphEnd < 0 ? liveText : liveText.slice(paragraphEnd + 2)
   const last = messages[messages.length - 1]
   const reviewing = clarifying && !thinking && !pendingTurn && (bundle?.profileMeta?.canConfirm || (last?.role === 'user' && messages.some((m) => m.role === 'agent')))
-  const send = (text: string) => { if (text.trim() && !thinking && !pendingTurn) { onSend(text.trim()); setDraft('') } }
+  const send = (text: string, gapId?: string) => {
+    if (text.trim() && !thinking && !pendingTurn) {
+      if (gapId) onSend(text.trim(), gapId)
+      else onSend(text.trim())
+      setDraft('')
+    }
+  }
   const submit = (e: FormEvent) => { e.preventDefault(); if (!commands.submit()) send(draft) }
   const recover = async (action: 'retry' | 'cancel') => {
     setRecoveryError('')
@@ -92,6 +98,14 @@ export function ChatPanel({ onSend, onOpenTool, children }: { onSend: (text: str
             {m.role === 'agent' && <Avatar />}
             <div className={m.role === 'user' ? 'bg-brand max-w-[85%] whitespace-pre-wrap rounded-2xl rounded-br-md px-4 py-2.5 text-sm font-medium leading-relaxed text-white' : 'min-w-0 flex-1 py-1 text-base text-ink'}>
               {m.role === 'agent' ? <AgentText text={m.explain && !m.text.includes(m.explain) ? `${m.explain}\n\n${m.text}` : m.text} options={m.options} /> : m.text}
+              {m === last && !!m.gapOptions?.length && <ul className="mt-3 flex flex-wrap gap-2" aria-label="Kiểm chứng gap">
+                {m.gapOptions.map((gap) => {
+                  const label = `Kiểm chứng: ${gap.title}`
+                  return <li key={gap.id}><button type="button" disabled={thinking || !!pendingTurn}
+                    onClick={() => send(label, gap.id)}
+                    className="min-h-10 rounded-lg border border-brand/30 bg-brand-soft px-3 py-1 text-left text-xs font-medium text-brand hover:underline disabled:opacity-50">{label}</button></li>
+                })}
+              </ul>}
               {m.resultTab && onOpenTool && <button type="button" onClick={() => onOpenTool(m.resultTab!)} className="mt-3 min-h-10 rounded-lg border border-line px-3 text-xs text-brand hover:bg-sunken">{m.resultTab === 'papers' ? 'Mở danh sách bài báo' : 'Xem chi tiết hiện tại / kiểm chứng'}</button>}
             </div>
           </div>

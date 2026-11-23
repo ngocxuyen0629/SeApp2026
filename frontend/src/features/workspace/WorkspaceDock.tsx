@@ -6,9 +6,10 @@ import { DOCK_TABS, readDock } from './dockLayout'
 export const DOCK_LABELS: Record<ResultsTab, string> = { profile: 'Understand', papers: 'Papers', matrix: 'Compare', gaps: 'Gaps', directions: 'Directions', activity: 'Activity' }
 
 export interface WorkspaceDockHandle { open: (tab: ResultsTab) => void }
-export function WorkspaceDock({ ref, projectId, requested, defaultUnderstand, onNavigate, renderTool, toolbar, children }: {
+export function WorkspaceDock({ ref, projectId, requested, defaultUnderstand, onNavigate, onActiveTool, renderTool, toolbar, children }: {
   ref?: Ref<WorkspaceDockHandle>; projectId: string; requested: string; defaultUnderstand: boolean
   onNavigate: (tab: ResultsTab | 'chat') => void
+  onActiveTool?: (tab: ResultsTab | null) => void
   renderTool: (tab: ResultsTab) => ReactNode; toolbar?: ReactNode; children: ReactNode
 }) {
   const key = `seapp.dock.v1.${projectId}`
@@ -27,6 +28,10 @@ export function WorkspaceDock({ ref, projectId, requested, defaultUnderstand, on
   const requestedRef = useRef(requested)
   const visible = !hidden && layout.tabs.length > 0
   const mobileView = hidden || mobileTab === 'chat' ? 'chat' : 'tool'
+  useEffect(() => {
+    const mobile = window.matchMedia?.('(max-width: 1023px)').matches
+    onActiveTool?.(visible || mobile ? layout.active : null)
+  }, [visible, layout.active, onActiveTool])
 
   useEffect(() => {
     try { localStorage.setItem(key, JSON.stringify(layout)) } catch { /* Tabs remain usable without storage. */ }

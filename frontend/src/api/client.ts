@@ -21,7 +21,11 @@ export interface AgentReply { message: ChatMessage; tab?: ResultsTab; reload?: b
 export type AgentUpdate = { type: 'status'; text: string } | { type: 'text'; delta: string } | { type: 'reset' }
 type UpdateAgent = (update: AgentUpdate) => void
 type LiveAgent = { question: string; update: UpdateAgent }
-interface WorkspaceTurnDto { id: string; userText: string; text: string; section: 'papers' | 'matrix' | 'gaps' | 'directions'; createdAt: string }
+interface WorkspaceTurnDto { id: string; userText: string; text: string; section: 'papers' | 'matrix' | 'gaps' | 'directions'; createdAt: string; gapReferences?: ChatMessage['gapOptions'] | null }
+
+function chatTimestamp(value = '') {
+  return value.replace(/(?:\.(\d+))?(?:Z|\+00:00)$/, (_, fraction = '') => `.${fraction.padEnd(9, '0')}Z`)
+}
 
 // ---- backend shapes -------------------------------------------------------------------------
 
@@ -197,9 +201,9 @@ export async function getProject(id: string): Promise<ProjectBundle | null> {
       ...items.map((m) => ({ ...toChatMessage(m), timestamp: m.timestamp })),
       ...(turns ?? []).flatMap((t): ChatMessage[] => [
         { id: `${t.id}-user`, role: 'user', text: t.userText, timestamp: t.createdAt },
-        { id: t.id, role: 'agent', text: t.text, resultTab: t.section, timestamp: t.createdAt },
+        { id: t.id, role: 'agent', text: t.text, resultTab: t.section, timestamp: t.createdAt, gapReferences: t.gapReferences ?? undefined },
       ]),
-    ].sort((a, b) => (a.timestamp ?? '').localeCompare(b.timestamp ?? '')),
+    ].sort((a, b) => chatTimestamp(a.timestamp).localeCompare(chatTimestamp(b.timestamp))),
     papers: details.map((d) => toPaper(d, ranks.get(d.paper.id))), analyses, evidence,
     gaps: gapDtos.map((g) => {
       const base = toGap(g, evidence)
@@ -398,6 +402,7 @@ type WorkspacePlan =
   | { action: 'explore_citations'; paper_id: string; relation: 'citations' | 'references'; limit: number }
   | { action: 'recommend_papers'; paper_ids: string[]; exclude_paper_ids: string[]; limit: number }
   | { action: 'find_gaps' | 'show_directions' }
+  | { action: 'verify_gap'; gap_id: string | null }
   | { action: 'respond'; message: string }
 
 async function searchReply(bundle: ProjectBundle, options?: SearchOptions, live?: LiveAgent): Promise<AgentReply> {
@@ -438,9 +443,12 @@ async function streamReport(projectId: string, section: WorkspaceTurnDto['sectio
   return turn
 }
 
-async function runWorkspaceTool(bundle: ProjectBundle, text: string, expected?: WorkspacePlan['action'], live?: LiveAgent): Promise<AgentReply> {
+async function runWorkspaceTool(bundle: ProjectBundle, text: string, expected?: WorkspacePlan['action'], live?: LiveAgent, activeGapId?: string): Promise<AgentReply> {
   live?.update({ type: 'status', text: 'Đang đọc yêu cầu và xác định thao tác…' })
-  const plan = await apiRequest<WorkspacePlan>('POST', `/projects/${bundle.project.id}/chat/plan`, { text })
+  const report = bundle.messages?.slice().reverse().find(message => message.resultTab === 'gaps')
+  const plan = await apiRequest<WorkspacePlan>('POST', `/projects/${bundle.project.id}/chat/plan`, {
+    text, ...(activeGapId ? { activeGapId } : {}), ...(report?.gapReferences?.length ? { gapReportId: report.id } : {}),
+  })
   if (expected && plan.action !== expected && plan.action !== 'respond') throw new ApiError('Yêu cầu phía sau không khớp với command đã chọn. Chưa thực hiện thao tác.', 400)
   switch (plan.action) {
     case 'search_papers': return searchReply(bundle, plan, live)
@@ -465,6 +473,17 @@ async function runWorkspaceTool(bundle: ProjectBundle, text: string, expected?: 
       return plan.paper_ids === null ? result : { ...result, reload: true }
     }
     case 'find_gaps': return executeAgent(bundle, 'Show research gaps', undefined, live)
+    case 'verify_gap': {
+      if (plan.gap_id) return executeAgent(bundle, text, plan.gap_id, live)
+      const current = await apiRequest<Pick<GapDto, 'id' | 'title'>[]>('GET', `/projects/${bundle.project.id}/gaps`)
+      const byId = new Map(current.map(gap => [gap.id, gap]))
+      const order = new Set([...(report?.gapReferences ?? []).map(gap => gap.id), ...byId.keys()])
+      const gapOptions = [...order].flatMap(id => byId.get(id) ?? []).slice(0, 20)
+      return { message: { id: `a${Date.now()}`, role: 'agent', gapOptions,
+        text: gapOptions.length
+          ? 'Bạn muốn kiểm chứng gap nào?' + (byId.size > gapOptions.length ? ' Bạn cũng có thể chọn thêm trong tab Gaps.' : '')
+          : 'Dự án chưa có gap để kiểm chứng. Hãy tìm khoảng trống trước.' } }
+    }
     case 'show_directions': return executeAgent(bundle, 'Suggest directions', undefined, live)
     case 'respond': return { message: { id: `a${Date.now()}`, role: 'agent', text: plan.message,
       options: ['Tìm bài báo', 'So sánh bài báo', 'Tìm khoảng trống nghiên cứu', 'Gợi ý hướng nghiên cứu'] } }
@@ -535,7 +554,7 @@ export function intentOf(text: string): Intent {
  * The agent: routes a message to the matching backend action. While the idea is still being clarified, anything
  * that is not one of the quick commands is an answer to the clarifying question.
  */
-export async function askAgent(bundle: ProjectBundle, text: string, requestedGapId?: string, update?: UpdateAgent, initialIdea = false): Promise<AgentReply> {
+export async function askAgent(bundle: ProjectBundle, text: string, requestedGapId?: string, update?: UpdateAgent, initialIdea = false, activeGapId?: string): Promise<AgentReply> {
   const live = update && !demoEnabled() ? { question: text, update } : undefined
   if (initialIdea && !demoEnabled()) return clarificationReply(bundle.project.id, text, live?.update)
   const command = parseChatCommand(text)
@@ -544,20 +563,21 @@ export async function askAgent(bundle: ProjectBundle, text: string, requestedGap
   const instruction = command?.request ? `${command.request}${command.args ? `. ${command.args}` : ''}` : text
   const action = { papers: 'search_papers', matrix: 'compare_papers', gaps: 'find_gaps', directions: 'show_directions' } as const
   const result = command?.args && command.request && !demoEnabled()
-    ? await runWorkspaceTool(bundle, instruction, action[command.tab as keyof typeof action], live)
-    : command?.request ? await executeAgent(bundle, command.request, requestedGapId, live) : await executeAgent(bundle, instruction, requestedGapId, live)
+    ? await runWorkspaceTool(bundle, instruction, action[command.tab as keyof typeof action], live, activeGapId)
+    : command?.request ? await executeAgent(bundle, command.request, requestedGapId, live) : await executeAgent(bundle, instruction, requestedGapId, live, activeGapId)
   if (!result.report || !result.tab || !['matrix', 'gaps', 'directions'].includes(result.tab)) return result
   const section = result.tab as Exclude<WorkspaceTurnDto['section'], 'papers'>
   live?.update({ type: 'status', text: 'Đang chuẩn bị bảng và viết báo cáo…' })
   try {
-    const turn = live
+    const turn: WorkspaceTurnDto = live
       ? await streamReport(bundle.project.id, section, live, result.message.text)
       : demoEnabled()
         ? await demo.researchReport(bundle.project.id, text, section, result.message.text)
         : await apiRequest<WorkspaceTurnDto>('POST', `/projects/${bundle.project.id}/chat/report`, {
           requestId: crypto.randomUUID(), text, section, executionNote: result.message.text,
         })
-    return { ...result, reload: true, message: { id: turn.id, role: 'agent', text: turn.text, resultTab: section, timestamp: turn.createdAt } }
+    return { ...result, reload: true, message: { id: turn.id, role: 'agent', text: turn.text, resultTab: section,
+      timestamp: turn.createdAt, gapReferences: turn.gapReferences ?? undefined } }
   } catch (error) {
     return { ...result, tab: undefined, message: { ...result.message,
       text: `${result.message.text}\n\nChưa tạo/lưu được tin nhắn có bảng. ${describeError(error)} Không tự chạy lại thao tác; hãy tải lại dự án để kiểm tra.`,
@@ -575,7 +595,7 @@ async function clarificationReply(projectId: string, text: string, update?: Upda
   }
 }
 
-async function executeAgent(bundle: ProjectBundle, text: string, requestedGapId?: string, live?: LiveAgent): Promise<AgentReply> {
+async function executeAgent(bundle: ProjectBundle, text: string, requestedGapId?: string, live?: LiveAgent, activeGapId?: string): Promise<AgentReply> {
   const t = text.toLowerCase().trim()
   const reply = (body: string, tab?: ResultsTab, options?: string[], reload?: boolean): AgentReply =>
     ({ message: { id: `a${Date.now()}`, role: 'agent', text: body, options }, tab, reload })
@@ -583,18 +603,6 @@ async function executeAgent(bundle: ProjectBundle, text: string, requestedGapId?
   const clarifying = bundle.project.stages.find((s) => s.id === 'clarify')?.status !== 'completed'
   const confirmsProfile = (clarifying || !!bundle.profileMeta) && /^xác nhận\s*[.!]*$/.test(t.replace(/\s+/g, ' '))
   const intent = requestedGapId ? 'gaps' : intentOf(text)
-  if (!clarifying && !requestedGapId) {
-    const plain = t.normalize('NFD').replace(/\p{M}/gu, '')
-    const mentionsGap = /\b(gaps?|khoang\s+trong)\b/.test(plain)
-    const asksToVerify = /\b(verify|verifying|verfy|kiem\s+chung|phan\s+bien)\b/.test(plain)
-    const asksForCounterEvidence = /\b(counter[\p{Pd}\s]*(evidence|search)|phan\s+chung)\b/u.test(plain)
-    const asksToCheckGap = mentionsGap && /\b((?:re)?check(?:ing)?|validat(?:e|ing))\b/.test(plain)
-    const namesVerification = (intent === 'gaps' || intent === 'help') && /\bverification\b/.test(plain)
-    if (asksForCounterEvidence || asksToCheckGap || namesVerification || (asksToVerify && (mentionsGap || intent === 'help'))) {
-      return reply('Hãy mở khoảng trống trong mục Gaps và chọn “Verify this gap” để kiểm chứng.', 'gaps')
-    }
-  }
-
   if (demoEnabled()) {
     if (requestedGapId) return reply('Dữ liệu mẫu: hãy mở một dự án thật để kiểm chứng khoảng trống.', 'gaps')
     const r = await demo.askAgent(bundle, COMMANDS.has(t) || !clarifying ? intent : 'help', clarifying && !COMMANDS.has(t))
@@ -606,7 +614,7 @@ async function executeAgent(bundle: ProjectBundle, text: string, requestedGapId?
 
   if (!clarifying && !COMMANDS.has(t) && !requestedGapId) {
     try {
-      return await runWorkspaceTool(bundle, text, undefined, live)
+      return await runWorkspaceTool(bundle, text, undefined, live, activeGapId)
     } catch (error) {
       return reply(describeError(error), undefined, undefined, true)
     }

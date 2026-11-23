@@ -129,7 +129,12 @@ class WorkspaceReportServiceTest {
         directionRows.save(ResearchDirection.builder().project(p).gap(gap).title("Follow-up study")
                 .problemStatement("Does it last?").rationale("Measure a longer interval").proposedMethod("Longitudinal cohort").build());
         var gapReport = service.reply(user, project, UUID.randomUUID(), "/gaps", "gaps", "Existing candidates");
-        assertThat(gapReport.text()).contains("Long-term retention", "POTENTIAL\\_GAP", "PROPOSED", "Candidate only");
+        assertThat(gapReport.text()).contains("| 1 | Long-term retention |", "POTENTIAL\\_GAP", "PROPOSED", "Candidate only");
+        gap.setTitle("Updated title");
+        gapRows.saveAndFlush(gap);
+        em.clear();
+        assertThat(service.messages(user, project)).containsExactly(gapReport);
+        assertThat(gapReport.gapReferences()).containsExactly(new com.seapp.dto.gap.GapReference(gap.getId(), "Long-term retention"));
         var directionReport = service.reply(user, project, UUID.randomUUID(), "/directions rationale", "directions", "Existing directions");
         assertThat(directionReport.text()).contains("Follow-up study", "Does it last?", "Chưa đánh giá / Chưa đánh giá / Chưa đánh giá", "PROPOSED")
                 .doesNotContain("0 / 0 / 0");

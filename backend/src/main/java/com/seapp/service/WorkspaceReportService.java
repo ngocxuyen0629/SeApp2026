@@ -9,6 +9,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.client.RestClientException;
 import com.seapp.client.ClarificationClient;
+import com.seapp.dto.gap.GapReference;
 import com.seapp.dto.paper.AnalysisFieldDto;
 import com.seapp.dto.paper.EvidenceDto;
 import com.seapp.entity.WorkspaceChatTurn;
@@ -37,12 +38,13 @@ public class WorkspaceReportService {
     private final TransactionTemplate tx;
     private final EntityManager em;
 
-    public record Turn(UUID id, String userText, String text, String section, Instant createdAt) {
+    public record Turn(UUID id, String userText, String text, String section, Instant createdAt,
+                       List<GapReference> gapReferences) {
         static Turn of(WorkspaceChatTurn t) {
-            return new Turn(t.getId(), t.getUserText(), t.getResponseText(), t.getSection(), t.getCreatedAt());
+            return new Turn(t.getId(), t.getUserText(), t.getResponseText(), t.getSection(), t.getCreatedAt(), t.getGapReferences());
         }
     }
-    private record Snapshot(String table, String context) { }
+    private record Snapshot(String table, String context, List<GapReference> gapReferences) { }
     public record Prepared(Turn existing, Snapshot snapshot) { }
     public record PaperReport(Turn existing, String table) { }
 
@@ -93,7 +95,7 @@ public class WorkspaceReportService {
         } + "\n\n" + analysis + "\n\n" + prepared.snapshot().table()
                 + "\n\n> Bảng là ảnh chụp dữ liệu tại thời điểm trả lời. Nhận xét AI không thay thế việc kiểm tra nguồn."
                 + (executionNote.isBlank() ? "" : "\n\nKết quả thao tác: " + executionNote);
-        return save(userId, projectId, requestId, text, section, content);
+        return save(userId, projectId, requestId, text, section, content, prepared.snapshot().gapReferences());
     }
 
     public PaperReport preparePaperReport(UUID userId, UUID projectId, UUID requestId, String text, UUID searchId) {
@@ -131,17 +133,19 @@ public class WorkspaceReportService {
             summary = "Chưa tạo được phần tóm tắt AI. Kết quả tìm bài đã được ghi ở dưới.";
         }
         String content = "## Kết quả tìm bài báo\n\n" + summary + "\n\n" + report.table() + "\n\n" + cell(executionNote);
-        return save(userId, projectId, requestId, text, "papers", content);
+        return save(userId, projectId, requestId, text, "papers", content, null);
     }
 
-    private Turn save(UUID userId, UUID projectId, UUID requestId, String text, String section, String content) {
+    private Turn save(UUID userId, UUID projectId, UUID requestId, String text, String section, String content,
+                      List<GapReference> gapReferences) {
         return tx.execute(s -> {
             var project = access.requireOwned(userId, projectId);
             em.lock(project, LockModeType.PESSIMISTIC_WRITE);
             var existing = turns.findByProjectIdAndRequestId(projectId, requestId);
             if (existing.isPresent()) return replay(existing.get(), text, section);
             return Turn.of(turns.saveAndFlush(WorkspaceChatTurn.builder().project(project).requestId(requestId)
-                    .userText(text).section(section).responseText(content).createdAt(Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MICROS)).build()));
+                    .userText(text).section(section).responseText(content).gapReferences(gapReferences)
+                    .createdAt(Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MICROS)).build()));
         });
     }
 
@@ -154,6 +158,7 @@ public class WorkspaceReportService {
 
     // shortcut: snapshots show 20 rows and 50 quotes with explicit counts; add paging for larger chat reports.
     private Snapshot snapshot(UUID userId, UUID projectId, String section) {
+        List<GapReference> gapReferences = null;
         var sources = new LinkedHashMap<UUID, EvidenceDto>();
         var table = new StringBuilder();
         var context = new ArrayList<Map<String, String>>();
@@ -190,11 +195,14 @@ public class WorkspaceReportService {
             }
             case "gaps" -> {
                 var rows = gaps.list(userId, projectId);
-                table.append("| Khoảng trống | Loại / xuất xứ | Trạng thái | Căn cứ |\n| --- | --- | --- | --- |\n");
-                for (var gap : rows.stream().limit(20).toList()) {
+                var displayed = rows.stream().limit(20).toList();
+                gapReferences = displayed.stream().map(gap -> new GapReference(gap.id(), gap.title())).toList();
+                table.append("| # | Khoảng trống | Loại / xuất xứ | Trạng thái | Căn cứ |\n| --- | --- | --- | --- | --- |\n");
+                int position = 0;
+                for (var gap : displayed) {
                     context.add(Map.of("gap", cell(gap.title()), "description", cell(gap.description()),
                             "reasoning", cell(gap.reasoningSummary()), "limitations", cell(String.join("; ", gap.knownLimitations()))));
-                    table.append("| ").append(cell(gap.title())).append(" | ").append(cell(gap.gapType() + " / " + gap.claimOrigin()))
+                    table.append("| ").append(++position).append(" | ").append(cell(gap.title())).append(" | ").append(cell(gap.gapType() + " / " + gap.claimOrigin()))
                             .append(" | ").append(cell(gap.verificationStatus().name())).append(" | ").append(cell(gap.reasoningSummary()));
                     for (var link : gap.evidenceLinks()) {
                         try { table.append(" [").append(reference(sources, papers.evidence(userId, projectId, link.evidenceId()))).append("]"); }
@@ -233,7 +241,7 @@ public class WorkspaceReportService {
             });
             table.append("\n\nHiển thị ").append(Math.min(50, sources.size())).append("/").append(sources.size()).append(" trích dẫn.\n");
         }
-        return new Snapshot(table.toString(), json.writeValueAsString(context));
+        return new Snapshot(table.toString(), json.writeValueAsString(context), gapReferences);
     }
 
     private static String score(Integer value) { return value == null ? "Chưa đánh giá" : value.toString(); }

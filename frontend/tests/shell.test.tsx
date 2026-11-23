@@ -84,7 +84,7 @@ describe('workspace frame', () => {
     app('/projects/p1', { startClarification: true })
     expect(await screen.findByText('Câu hỏi nháp', undefined, { timeout: 5000 })).toBeVisible()
     expect(screen.getByText('Bản nháp đang viết')).toBeVisible()
-    expect(client.askAgent).toHaveBeenCalledExactlyOnceWith(expect.anything(), P1.originalIdea, undefined, expect.any(Function), true)
+    expect(client.askAgent).toHaveBeenCalledExactlyOnceWith(expect.anything(), P1.originalIdea, undefined, expect.any(Function), true, undefined)
   })
 
   it('shows the breadcrumb down to the open project and a search box', async () => {
@@ -289,7 +289,7 @@ describe('project page in the frame', () => {
     await userEvent.type(input, 'so sánh về phương pháp')
     expect(screen.queryByRole('listbox')).toBeNull()
     await userEvent.keyboard('{Enter}')
-    expect(client.askAgent).toHaveBeenCalledWith(expect.anything(), '/compare so sánh về phương pháp', undefined, expect.any(Function), undefined)
+    expect(client.askAgent).toHaveBeenCalledWith(expect.anything(), '/compare so sánh về phương pháp', undefined, expect.any(Function), undefined, undefined)
     expect(await screen.findByRole('table')).toBeInTheDocument()
     expect(screen.queryByRole('region', { name: 'Compare tools' })).toBeNull()
   })
@@ -317,7 +317,7 @@ describe('project page in the frame', () => {
     expect(client.askAgent).not.toHaveBeenCalled()
     await userEvent.keyboard('{Enter}')
     expect(client.askAgent).toHaveBeenCalledTimes(1)
-    expect(client.askAgent).toHaveBeenCalledWith(expect.anything(), '/compare', undefined, expect.any(Function), undefined)
+    expect(client.askAgent).toHaveBeenCalledWith(expect.anything(), '/compare', undefined, expect.any(Function), undefined, undefined)
   })
 
   it('dismisses slash suggestions on Escape without sending text, and can reopen them', async () => {
