@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
-import { Link, useOutletContext, useParams, useSearchParams } from 'react-router-dom'
+import { Link, useLocation, useNavigate, useOutletContext, useParams, useSearchParams } from 'react-router-dom'
 import { FolderOpen } from 'lucide-react'
 import { ProjectProvider, useProject } from '@/store/project'
 import { describeError, type ResultsTab } from '@/api/client'
@@ -21,6 +21,9 @@ export function ProjectPage() {
 
 function Frame() {
   const { status, bundle, sendMessage } = useProject()
+  const location = useLocation()
+  const replace = useNavigate()
+  const started = useRef(false)
   const outlet = useOutletContext<WorkspaceContext | null>()
   const [params, setParams] = useSearchParams()
   const asked = params.get('tab') ?? ''
@@ -34,6 +37,15 @@ function Frame() {
     setProjectTitle?.(title ?? null)
     return () => setProjectTitle?.(null)
   }, [setProjectTitle, title])
+
+  useEffect(() => {
+    if (!bundle || !location.state?.startClarification || started.current) return
+    started.current = true
+    replace(location.pathname + location.search, { replace: true, state: null })
+    if (clarifying && !bundle.messages.length && !bundle.clarification?.pendingTurn) {
+      void sendMessage(bundle.project.originalIdea, undefined, true).catch((e) => setError(describeError(e)))
+    }
+  }, [bundle, clarifying, location, replace, sendMessage])
 
   const navigate = (tab: ResultsTab | 'chat') => {
     if (tab !== 'chat') dock.current?.open(tab)

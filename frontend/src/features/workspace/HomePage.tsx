@@ -62,9 +62,9 @@ export function HomePage() {
     setStarting(true)
     setStartError(null)
     try {
-      const p = await createProject(text)
+      const p = await createProject(text, true)
       refresh()
-      navigate(`/projects/${p.id}`)
+      navigate(`/projects/${p.id}`, { state: { startClarification: true } })
     } catch (e) { setStartError(e instanceof Error ? e.message : 'Could not start the project. Please try again.') /* stay on the page so the idea is not lost */ } finally { setStarting(false) }
   }
   const submit = (e: FormEvent) => { e.preventDefault(); start(idea) }

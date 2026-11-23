@@ -9,6 +9,7 @@ from urllib.parse import urlparse
 
 import httpx
 from langchain_core.messages import HumanMessage, SystemMessage
+from pydantic_core import from_json
 
 from ..core.llm.factory import create_chat_model
 from .models import Analysis, Composition, LlmContext, QuestionTarget
@@ -75,6 +76,26 @@ def _json_from_text(content: object) -> dict | None:
     return value if isinstance(value, dict) else None
 
 
+def preview_text(source: str, phase: str) -> str:
+    """Project only user-facing strings from incomplete tool arguments."""
+    source = source.lstrip()
+    if source.startswith("```"):
+        source = source.partition("\n")[2]
+    try:
+        data = from_json(source, allow_partial="trailing-strings")
+    except ValueError:
+        return ""
+    if not isinstance(data, dict):
+        return ""
+    if phase == "compose":
+        question = data.get("question")
+        return question if isinstance(question, str) else ""
+    if data.get("acts") != ["ASK_EXPLANATION"]:
+        return ""
+    explanations = data.get("explanations")
+    return "\n\n".join(text for text in explanations if isinstance(text, str)) if isinstance(explanations, list) else ""
+
+
 def validate_analysis(raw: object, context: LlmContext) -> Analysis:
     from .rules import apply_analysis
 
@@ -107,7 +128,7 @@ def validate_composition(
 
 class GatewayLlmClient:
     def __init__(self, settings, *, http_client=None, http_async_client=None,
-                 event_loop=None, _test_base_url=None):
+                 event_loop=None, on_event=None, _test_base_url=None):
         if _test_base_url:
             if urlparse(_test_base_url).hostname not in {"127.0.0.1", "localhost", "::1"}:
                 raise ValueError("Test endpoint must be loopback")
@@ -116,6 +137,7 @@ class GatewayLlmClient:
         self.http_client = http_client if http_client is not None else httpx.Client()
         self.http_async_client = http_async_client if http_async_client is not None else httpx.AsyncClient()
         self.event_loop = event_loop
+        self.on_event = on_event
         self.model = create_chat_model(
             base_url=_test_base_url or settings.base_url,
             api_key=settings.require_api_key(),
@@ -134,6 +156,26 @@ class GatewayLlmClient:
             "type": "function",
             "function": {"name": name, "description": description, "parameters": schema},
         }
+
+    async def _stream(self, runnable, messages, phase):
+        full, shown = None, ""
+        async for chunk in runnable.astream(messages):
+            full = chunk if full is None else full + chunk
+            calls = full.tool_call_chunks
+            source = (calls[0].get("args") or "") if calls else full.content
+            if isinstance(source, list):
+                source = "".join(part if isinstance(part, str) else part.get("text", "") for part in source)
+            text = preview_text(source, phase)
+            if text != shown:
+                if not text.startswith(shown):
+                    self.on_event({"type": "reset"})
+                    shown = ""
+                if text:
+                    self.on_event({"type": "text", "delta": text[len(shown):]})
+                shown = text
+        if full is None:
+            raise ConnectionError("Model stream ended without output")
+        return full
 
     async def _invoke(self, context, target=None):
         from langsmith import tracing_context
@@ -168,10 +210,14 @@ class GatewayLlmClient:
             runnable = self.model.bind(max_tokens=output_tokens).bind_tools(
                 [tool], tool_choice={"type": "function", "function": {"name": tool["function"]["name"]}}
             )
+            streaming = self.on_event and (context.phase == "analyze" or target is not None)
             with tracing_context(enabled=False):
                 async with asyncio.timeout(self.settings.timeout_seconds):
-                    invocation = runnable.ainvoke(
-                        [SystemMessage(context.system_prompt), HumanMessage(payload)],
+                    messages = [SystemMessage(context.system_prompt), HumanMessage(payload)]
+                    invocation = (
+                        self._stream(runnable, messages, context.phase)
+                        if streaming
+                        else runnable.ainvoke(messages)
                     )
                     # Request loops are short-lived; pooled sockets stay on the app's loop.
                     if self.event_loop is not None and self.event_loop is not asyncio.get_running_loop():
@@ -217,12 +263,22 @@ class GatewayLlmClient:
                     raise PermanentLlmError("Invalid Retry-After; retry manually") from None
             raise transient from None
         self.last_usage = dict(raw.usage_metadata or {})
+        if streaming and not raw.response_metadata.get("finish_reason"):
+            raise ValueError("Model stream ended without a finish reason")
         finish = str(raw.response_metadata.get("finish_reason", "stop")).lower()
         if finish in {"content_filter", "safety"}:
             raise PermanentLlmError("LLM gateway refused this request")
         if finish in {"length", "max_tokens"}:
             raise ValueError("LLM output was truncated")
-        if raw.tool_calls:
+        if streaming and raw.tool_call_chunks:
+            calls = raw.tool_call_chunks
+            if len(calls) != 1 or calls[0].get("name") != tool["function"]["name"]:
+                raise ValueError("Unexpected clarification tool")
+            try:
+                data = json.loads(calls[0].get("args") or "")
+            except ValueError:
+                raise ValueError("Model returned incomplete tool arguments") from None
+        elif raw.tool_calls:
             data = raw.tool_calls[0]["args"]
         else:
             # Some gateways ignore a forced tool_choice and answer with the JSON as plain text.

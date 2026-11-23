@@ -40,10 +40,10 @@ export function CreateProjectModal({ isOpen, onClose, onCreated }: CreateProject
         title: title.trim(),
         originalIdea: originalIdea.trim(),
         domain: domain.trim() || undefined,
-      })
+      }, true)
       onCreated?.(project)
       onClose()
-      navigate(`/projects/${project.id}`)
+      navigate(`/projects/${project.id}`, { state: { startClarification: true } })
     } catch (err) {
       if (err instanceof ApiError) {
         setError(err.message)

@@ -1,5 +1,8 @@
 """Internal HTTP API for SEApp M2, mounted into the AI service (`app.main`)."""
 
+import asyncio
+import json
+import logging
 import os
 import secrets
 import httpx
@@ -35,6 +38,44 @@ from ..workspace_report import (
 )
 from ..papers.discovery import SourceRequest, discover
 from ..papers.models import PaperMetadata
+
+
+def clarification_stream(operation):
+    async def events():
+        loop = asyncio.get_running_loop()
+        queue = asyncio.Queue()
+        connected = True
+
+        def send(event):
+            if connected:
+                queue.put_nowait(event)
+
+        def emit(event):
+            if connected:
+                loop.call_soon_threadsafe(send, event)
+
+        def run():
+            try:
+                view = operation(emit)
+                emit({"type": "done", "view": view.model_dump(mode="json", by_alias=True)})
+            except ApiProblem as error:
+                emit({"type": "error", "status": error.status, "code": error.code, "message": error.message})
+            except Exception as error:
+                logging.getLogger(__name__).error("Clarification stream failed: %s", type(error).__name__)
+                emit({"type": "error", "status": 502, "message": "Lượt làm rõ bị gián đoạn."})
+
+        # A disconnected tab must not cancel or re-run the persisted turn.
+        loop.run_in_executor(None, run)
+        try:
+            while True:
+                event = await queue.get()
+                yield json.dumps(event, ensure_ascii=False) + "\n"
+                if event["type"] in {"done", "error"}:
+                    break
+        finally:
+            connected = False
+
+    return StreamingResponse(events(), media_type="application/x-ndjson")
 
 
 def create_router(runtime: ApiRuntime) -> APIRouter:
@@ -129,6 +170,10 @@ def create_router(runtime: ApiRuntime) -> APIRouter:
     def turn(project_id: UUID, session_id: UUID, request: TurnRequest):
         return runtime.turn(project_id, session_id, request)
 
+    @router.post("/{session_id}/turns/stream")
+    def stream_turn(project_id: UUID, session_id: UUID, request: TurnRequest):
+        return clarification_stream(lambda emit: runtime.turn(project_id, session_id, request, emit))
+
     @router.post("/{session_id}/actions", response_model=SessionView)
     def action(project_id: UUID, session_id: UUID, request: ActionRequest):
         return runtime.action(project_id, session_id, request)
@@ -136,6 +181,10 @@ def create_router(runtime: ApiRuntime) -> APIRouter:
     @router.post("/{session_id}/retry", response_model=SessionView)
     def retry(project_id: UUID, session_id: UUID, request: RetryRequest):
         return runtime.retry(project_id, session_id, request)
+
+    @router.post("/{session_id}/retry/stream")
+    def stream_retry(project_id: UUID, session_id: UUID, request: RetryRequest):
+        return clarification_stream(lambda emit: runtime.retry(project_id, session_id, request, emit))
 
     @router.get("/{session_id}/messages", response_model=MessagePage)
     def messages(

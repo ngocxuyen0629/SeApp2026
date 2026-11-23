@@ -144,7 +144,7 @@ describe('HomePage', () => {
     const refresh = renderHome(projects)
     await userEvent.type(screen.getByLabelText('Your research idea'), 'Does sleep help memory?')
     await userEvent.click(screen.getByRole('button', { name: 'Start' }))
-    expect(client.createProject).toHaveBeenCalledWith('Does sleep help memory?')
+    expect(client.createProject).toHaveBeenCalledWith('Does sleep help memory?', true)
     expect(await screen.findByText('Project page')).toBeInTheDocument()
     expect(refresh).toHaveBeenCalled()
   })
