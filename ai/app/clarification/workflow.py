@@ -22,10 +22,15 @@ class GraphState(TypedDict, total=False):
 
 
 class TurnEngine:
-    def __init__(self, llm, store, settings):
+    def __init__(self, llm, store, settings, on_event=None):
         self.llm, self.store, self.settings = llm, store, settings
         self.session = None
+        self.on_event = on_event
         self.timings = {"context_s": 0.0, "model_s": 0.0, "validation_s": 0.0}
+
+    def status(self, text):
+        if self.on_event:
+            self.on_event({"type": "status", "text": text})
 
     def context(self, *, phase, candidate=None):
         started = time.perf_counter()
@@ -66,6 +71,8 @@ class TurnEngine:
 
         def record():
             nonlocal last, attempt_started, error_type, elapsed_ms
+            if self.on_event:
+                self.on_event({"type": "reset"})
             previous = outcome("ERROR") if last else None
             last = Attempt(episode=episode, logical_call=phase, attempt=len(used) + 1)
             try:
@@ -80,6 +87,8 @@ class TurnEngine:
 
         def record_error(error):
             nonlocal error_type, elapsed_ms
+            if self.on_event:
+                self.on_event({"type": "reset"})
             error_type = type(error).__name__
             elapsed_ms = (time.perf_counter() - attempt_started) * 1000
 
@@ -107,6 +116,7 @@ class TurnEngine:
         self.session = state["session"]
         if self.session.pending_turn.phase == "COMPOSE":
             return {"session": self.session}
+        self.status("Đang đọc yêu cầu và kiểm tra hồ sơ…")
         question = self.session.pending_question
         message = self.session.recent_messages[-1]
         analysis = None
@@ -203,6 +213,7 @@ class TurnEngine:
 
     async def compose(self, state):
         self.session = state["session"]
+        self.status("Đang chuẩn bị câu trả lời…")
         pending = self.session.pending_turn
         candidate = pending.candidate
         analysis = pending.analysis
@@ -387,6 +398,7 @@ class TurnEngine:
         }
 
     async def commit(self, state):
+        self.status("Đang lưu câu trả lời và hồ sơ…")
         prepared = state["prepared"]
         self.session = normalize_question_history(state["session"], prepared["candidate"])
         result = self.store.commit_turn(
@@ -402,8 +414,8 @@ class TurnEngine:
         return {"session": result.session, "result": result}
 
 
-def build_graph(llm, store, settings):
-    engine = TurnEngine(llm, store, settings)
+def build_graph(llm, store, settings, on_event=None):
+    engine = TurnEngine(llm, store, settings, on_event)
     graph = StateGraph(GraphState)
     graph.add_node("analyze", engine.analyze)
     graph.add_node("compose", engine.compose)

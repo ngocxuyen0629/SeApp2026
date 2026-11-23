@@ -3,6 +3,7 @@ package com.seapp.service;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 
 import org.springframework.http.HttpStatus;
@@ -63,10 +64,7 @@ public class ClarificationService {
     /** Sends a user message. {@code clientTurnId} and {@code expectedRevision} are filled in when absent. */
     public JsonNode turn(UUID userId, UUID projectId, String text, UUID clientTurnId, Integer expectedRevision) {
         owned(userId, projectId);
-        ObjectNode body = objectMapper.createObjectNode();
-        body.put("clientTurnId", (clientTurnId == null ? UUID.randomUUID() : clientTurnId).toString());
-        body.put("expectedRevision", revisionOr(projectId, expectedRevision));
-        body.put("text", text);
+        var body = turnBody(projectId, text, clientTurnId, expectedRevision);
         return mirror(projectId, call(() -> client.post(projectId, projectId, "turns", body)));
     }
 
@@ -88,10 +86,27 @@ public class ClarificationService {
 
     public JsonNode retry(UUID userId, UUID projectId, UUID clientTurnId, Integer expectedRevision) {
         owned(userId, projectId);
-        ObjectNode body = objectMapper.createObjectNode();
-        body.put("clientTurnId", clientTurnId.toString());
-        body.put("expectedRevision", revisionOr(projectId, expectedRevision));
+        var body = turnBody(projectId, null, clientTurnId, expectedRevision);
         return mirror(projectId, call(() -> client.post(projectId, projectId, "retry", body)));
+    }
+
+    public void streamTurn(UUID userId, UUID projectId, String text, UUID clientTurnId, Integer expectedRevision,
+                           Consumer<JsonNode> emit) {
+        owned(userId, projectId);
+        var body = turnBody(projectId, text, clientTurnId, expectedRevision);
+        var event = call(() -> client.streamTurn(projectId, text == null ? "retry" : "turns", body, objectMapper, emit));
+        if ("done".equals(event.path("type").asText())) {
+            mirror(projectId, event.path("view"));
+        }
+        emit.accept(event);
+    }
+
+    private ObjectNode turnBody(UUID projectId, String text, UUID clientTurnId, Integer expectedRevision) {
+        var body = objectMapper.createObjectNode();
+        body.put("clientTurnId", (clientTurnId == null ? UUID.randomUUID() : clientTurnId).toString());
+        body.put("expectedRevision", revisionOr(projectId, expectedRevision));
+        if (text != null) body.put("text", text);
+        return body;
     }
 
     public JsonNode messages(UUID userId, UUID projectId, Integer afterSequence) {

@@ -43,9 +43,9 @@ async function openTool(name: string) {
   await userEvent.click(await screen.findByRole('button', { name: `Open ${name}` }))
 }
 
-function app(path: string) {
+function app(path: string, state?: object) {
   render(
-    <MemoryRouter initialEntries={[path]}>
+    <MemoryRouter initialEntries={[state ? { pathname: path, state } : path]}>
       <Routes>
         <Route element={<Workspace />}>
           <Route path="projects" element={<HomePage />} />
@@ -74,6 +74,19 @@ beforeEach(() => {
 })
 
 describe('workspace frame', () => {
+  it('opens the new project chat and streams the initial idea exactly once', async () => {
+    client.getProject.mockResolvedValue(bundleOf({ ...P1, currentStage: 'clarify', stages: stages(0) }))
+    client.askAgent.mockImplementationOnce((_bundle, _text, _gap, update) => {
+      update({ type: 'status', text: 'Đang soạn…' })
+      update({ type: 'text', delta: 'Câu hỏi nháp' })
+      return new Promise(() => {})
+    })
+    app('/projects/p1', { startClarification: true })
+    expect(await screen.findByText('Câu hỏi nháp', undefined, { timeout: 5000 })).toBeVisible()
+    expect(screen.getByText('Bản nháp đang viết')).toBeVisible()
+    expect(client.askAgent).toHaveBeenCalledExactlyOnceWith(expect.anything(), P1.originalIdea, undefined, expect.any(Function), true)
+  })
+
   it('shows the breadcrumb down to the open project and a search box', async () => {
     app('/projects/p1')
     const crumbs = await screen.findByRole('navigation', { name: 'Breadcrumb' })
@@ -276,7 +289,7 @@ describe('project page in the frame', () => {
     await userEvent.type(input, 'so sánh về phương pháp')
     expect(screen.queryByRole('listbox')).toBeNull()
     await userEvent.keyboard('{Enter}')
-    expect(client.askAgent).toHaveBeenCalledWith(expect.anything(), '/compare so sánh về phương pháp', undefined, expect.any(Function))
+    expect(client.askAgent).toHaveBeenCalledWith(expect.anything(), '/compare so sánh về phương pháp', undefined, expect.any(Function), undefined)
     expect(await screen.findByRole('table')).toBeInTheDocument()
     expect(screen.queryByRole('region', { name: 'Compare tools' })).toBeNull()
   })
@@ -304,7 +317,7 @@ describe('project page in the frame', () => {
     expect(client.askAgent).not.toHaveBeenCalled()
     await userEvent.keyboard('{Enter}')
     expect(client.askAgent).toHaveBeenCalledTimes(1)
-    expect(client.askAgent).toHaveBeenCalledWith(expect.anything(), '/compare', undefined, expect.any(Function))
+    expect(client.askAgent).toHaveBeenCalledWith(expect.anything(), '/compare', undefined, expect.any(Function), undefined)
   })
 
   it('dismisses slash suggestions on Escape without sending text, and can reopen them', async () => {

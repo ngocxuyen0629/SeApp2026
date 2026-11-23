@@ -1,3 +1,9 @@
+import asyncio
+from types import SimpleNamespace
+
+from langchain_core.messages import AIMessageChunk
+
+from app.clarification.llm import GatewayLlmClient, preview_text
 from app.core.llm.structured import json_object_from_text, tool_arguments
 
 
@@ -35,3 +41,22 @@ def test_text_json_is_used_only_without_any_tool_call():
     assert tool_arguments(_Message(content='{"x": 1}'), "a") == {"x": 1}
     assert tool_arguments(_Message([{"name": "b", "args": {}}], content='{"x": 1}'), "a") is None
     assert tool_arguments(_Message([{"name": "a", "args": {}}, {"name": "a", "args": {}}]), "a") is None
+
+
+def test_stream_projects_only_question_deltas_before_tool_finishes():
+    events = []
+    client = SimpleNamespace(on_event=events.append)
+
+    async def chunks(_):
+        yield AIMessageChunk(content="", tool_call_chunks=[
+            {"name": "compose_clarification", "args": '{"question":"Nhóm', "index": 0, "id": "call"},
+        ])
+        assert events == [{"type": "text", "delta": "Nhóm"}]
+        yield AIMessageChunk(content="", tool_call_chunks=[
+            {"name": None, "args": ' nào?","options":["không stream"]}', "index": 0, "id": None},
+        ])
+
+    asyncio.run(GatewayLlmClient._stream(client, SimpleNamespace(astream=chunks), [], "compose"))
+    assert events == [{"type": "text", "delta": "Nhóm"}, {"type": "text", "delta": " nào?"}]
+    assert preview_text('{"acts":["ANSWER"],"explanations":["nội dung không công khai"', "analyze") == ""
+    assert preview_text('{"acts":["ASK_EXPLANATION"],"explanations":["Mình có', "analyze") == "Mình có"

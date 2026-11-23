@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -15,6 +16,7 @@ import org.junit.jupiter.api.Test;
 import com.seapp.ai.AiPaperAnalysis;
 import com.sun.net.httpserver.Headers;
 import com.sun.net.httpserver.HttpServer;
+import tools.jackson.databind.ObjectMapper;
 
 /**
  * uvicorn (h11) rejects the HTTP/2 cleartext upgrade the JDK client attempts by default, which made every
@@ -91,6 +93,29 @@ class AiClientHttpVersionTest {
         ClarificationClient client = new ClarificationClient(url(), 5, "secret-key");
         client.getSession(UUID.randomUUID(), UUID.randomUUID());
         assertPlainHttp1();
+        assertThat(seen.get().getFirst("X-Service-Key")).isEqualTo("secret-key");
+    }
+
+    @Test
+    void clarificationStreamRelaysDraftsAndReturnsTheSavedView() {
+        server.removeContext("/");
+        server.createContext("/", exchange -> {
+            seen.set(exchange.getRequestHeaders());
+            exchange.getRequestBody().readAllBytes();
+            exchange.getResponseHeaders().add("Content-Type", "application/x-ndjson");
+            exchange.sendResponseHeaders(200, 0);
+            try (var out = exchange.getResponseBody()) {
+                out.write("{\"type\":\"text\",\"delta\":\"Câu hỏi nháp\"}\n".getBytes(StandardCharsets.UTF_8));
+                out.flush();
+                out.write("{\"type\":\"done\",\"view\":{\"displayText\":\"Câu hỏi đã lưu\"}}\n".getBytes(StandardCharsets.UTF_8));
+            }
+        });
+        var json = new ObjectMapper();
+        var drafts = new ArrayList<String>();
+        var done = new ClarificationClient(url(), 5, "secret-key").streamTurn(UUID.randomUUID(), "turns",
+                json.createObjectNode(), json, event -> drafts.add(event.path("delta").asText()));
+        assertThat(drafts).containsExactly("Câu hỏi nháp");
+        assertThat(done.path("view").path("displayText").asText()).isEqualTo("Câu hỏi đã lưu");
         assertThat(seen.get().getFirst("X-Service-Key")).isEqualTo("secret-key");
     }
 

@@ -26,8 +26,10 @@ def test_openapi_paths_and_methods_are_unchanged():
         "/api/v1/clarification/projects/{project_id}/sessions/sources": ["post"],
         "/api/v1/clarification/projects/{project_id}/sessions/{session_id}": ["get"],
         "/api/v1/clarification/projects/{project_id}/sessions/{session_id}/turns": ["post"],
+        "/api/v1/clarification/projects/{project_id}/sessions/{session_id}/turns/stream": ["post"],
         "/api/v1/clarification/projects/{project_id}/sessions/{session_id}/actions": ["post"],
         "/api/v1/clarification/projects/{project_id}/sessions/{session_id}/retry": ["post"],
+        "/api/v1/clarification/projects/{project_id}/sessions/{session_id}/retry/stream": ["post"],
         "/api/v1/clarification/projects/{project_id}/sessions/{session_id}/messages": ["get"],
         "/api/v1/clarification/projects/{project_id}/sessions/{session_id}/profiles": ["get"],
     }

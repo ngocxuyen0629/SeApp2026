@@ -36,7 +36,7 @@ function reducer(state: State, a: Action): State {
     if (a.update.type === 'status' && previous.status === a.update.text) return state
     const liveReply = a.update.type === 'status'
       ? { ...previous, status: a.update.text, steps: [...previous.steps.slice(-7), a.update.text] }
-      : { ...previous, text: previous.text + a.update.delta }
+      : { ...previous, text: a.update.type === 'reset' ? '' : previous.text + a.update.delta }
     return { ...state, liveReply }
   }
   const b = state.bundle
@@ -70,7 +70,7 @@ interface ProjectApi {
   retryClarification: (clientTurnId: string) => Promise<void>
   cancelClarification: () => Promise<void>
   /** Saved report replies stay in chat; explicit navigation replies can still open review controls. */
-  sendMessage: (text: string, verificationGapId?: string) => Promise<ResultsTab | 'chat' | undefined>
+  sendMessage: (text: string, verificationGapId?: string, initialIdea?: boolean) => Promise<ResultsTab | 'chat' | undefined>
 }
 
 const Ctx = createContext<ProjectApi | null>(null)
@@ -136,8 +136,11 @@ export function ProjectProvider({ projectId, children }: { projectId: string; ch
     dispatch({ type: 'thinking', value: true })
     try {
       dispatch({ type: 'agent-update', update: { type: 'status', text: 'Đang tiếp tục lượt làm rõ trước đó…' } })
-      await retryClarificationApi(projectId, clientTurnId)
+      await retryClarificationApi(projectId, clientTurnId, undefined, (update) => dispatch({ type: 'agent-update', update }))
       await reloadClarification()
+    } catch (error) {
+      await reloadClarification().catch(() => {})
+      throw error
     } finally {
       dispatch({ type: 'thinking', value: false })
     }
@@ -154,14 +157,14 @@ export function ProjectProvider({ projectId, children }: { projectId: string; ch
     }
   }, [projectId, reloadClarification])
 
-  const sendMessage = useCallback<ProjectApi['sendMessage']>(async (text, verificationGapId) => {
+  const sendMessage = useCallback<ProjectApi['sendMessage']>(async (text, verificationGapId, initialIdea) => {
     const b = bundleRef.current
     if (!b) return undefined
     const user: ChatMessage = { id: `u${Date.now()}`, role: 'user', text }
     dispatch({ type: 'message', message: user })
     dispatch({ type: 'thinking', value: true })
     try {
-      const reply = await askAgent(b, text, verificationGapId, (update) => dispatch({ type: 'agent-update', update }))
+      const reply = await askAgent(b, text, verificationGapId, (update) => dispatch({ type: 'agent-update', update }), initialIdea)
       dispatch({ type: 'message', message: reply.message })
       if (reply.reload) await refresh()
       return reply.message.resultTab ? 'chat' : reply.tab

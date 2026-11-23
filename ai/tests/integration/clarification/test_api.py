@@ -1,3 +1,4 @@
+import json
 from uuid import uuid4
 
 import pytest
@@ -100,6 +101,30 @@ def test_router_owns_pools_for_the_app_lifespan(monkeypatch, tmp_path):
         assert client.get("/health/clarification").status_code == 200
     assert pool.is_closed
     assert runtime.http_async_client is None
+
+
+def test_clarification_stream_finishes_with_the_saved_turn(monkeypatch, tmp_path):
+    session = uuid4()
+    base = f"/api/v1/clarification/projects/{session}/sessions"
+    url = f"{base}/{session}"
+    headers = {"X-Service-Key": "test-key"}
+    with _client(monkeypatch, tmp_path) as client:
+        view = client.post(base, headers=headers, json={"sessionId": str(session), "originalIdea": "AI tutoring"}).json()
+        body = {"clientTurnId": str(uuid4()), "expectedRevision": view["revision"], "text": "Đối tượng là gì?"}
+        assert client.post(f"{url}/turns/stream", json=body).status_code == 401
+        stream = client.post(f"{url}/turns/stream", headers=headers, json=body)
+        events = [json.loads(line) for line in stream.text.splitlines()]
+        assert stream.status_code == 200
+        assert events[0]["type"] == "status"
+        assert events[-1]["type"] == "done"
+        assert [e["type"] for e in events].count("status") == 3
+        saved = client.get(f"{url}/messages", headers=headers).json()["items"]
+        assert saved[-1]["text"] == events[-1]["view"]["displayText"]
+        replay = client.post(f"{url}/retry/stream", headers=headers, json={
+            "clientTurnId": body["clientTurnId"], "expectedRevision": events[-1]["view"]["revision"],
+        })
+        assert json.loads(replay.text)["type"] == "done"
+        assert len(client.get(f"{url}/messages", headers=headers).json()["items"]) == len(saved)
 
 
 def test_workspace_planning_requires_internal_auth_and_never_uses_offline_model(monkeypatch, tmp_path):
