@@ -4,7 +4,7 @@ import clsx from 'clsx'
 import { CircleAlert, Eye, EyeOff, LoaderCircle } from 'lucide-react'
 import { EMAIL_RE, MIN_PASSWORD, useAuth } from '@/store/auth'
 import { Button } from '@/components/ui'
-import { AuthShell, Field, inputCls } from './AuthShell'
+import { AuthShell, Field, inputCls, PasswordAccentHint } from './AuthShell'
 
 type Errors = { email?: string; password?: string }
 
@@ -109,7 +109,7 @@ export function LoginPage() {
           <div className="relative">
             <input id="password" type={show ? 'text' : 'password'} autoComplete="current-password" value={password}
               onChange={(e) => change('password', e.target.value)}
-              aria-invalid={!!errors.password} aria-describedby={errors.password ? 'password-error' : undefined}
+              aria-invalid={!!errors.password} aria-describedby={errors.password ? 'password-error password-accent-hint' : 'password-accent-hint'}
               className={clsx(inputCls(!!errors.password), 'pr-11')} />
             <button type="button" onClick={() => setShow((s) => !s)} aria-pressed={show}
               aria-label={show ? 'Hide password' : 'Show password'}
@@ -117,6 +117,7 @@ export function LoginPage() {
               {show ? <EyeOff aria-hidden size={18} /> : <Eye aria-hidden size={18} />}
             </button>
           </div>
+          <PasswordAccentHint field="password" value={password} />
         </Field>
 
         <Button type="submit" variant="primary" className="h-11 w-full" disabled={busy}

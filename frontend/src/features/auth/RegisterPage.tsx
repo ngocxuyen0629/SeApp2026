@@ -4,7 +4,7 @@ import clsx from 'clsx'
 import { Eye, EyeOff, LoaderCircle } from 'lucide-react'
 import { EMAIL_RE, MIN_PASSWORD, useAuth } from '@/store/auth'
 import { Button } from '@/components/ui'
-import { AuthShell, Field, inputCls } from './AuthShell'
+import { AuthShell, Field, inputCls, PasswordAccentHint } from './AuthShell'
 
 type Errors = { name?: string; email?: string; password?: string; confirm?: string }
 
@@ -64,7 +64,10 @@ export function RegisterPage() {
 
   const input = (id: keyof Errors, props: React.InputHTMLAttributes<HTMLInputElement>) => (
     <input id={id} value={form[id]} onChange={(e) => change(id, e.target.value)}
-      aria-invalid={!!errors[id]} aria-describedby={errors[id] ? `${id}-error` : undefined}
+      aria-invalid={!!errors[id]} aria-describedby={[
+        errors[id] && `${id}-error`,
+        (id === 'password' || id === 'confirm') && `${id}-accent-hint`,
+      ].filter(Boolean).join(' ') || undefined}
       className={inputCls(!!errors[id])} {...props} />
   )
 
@@ -108,9 +111,11 @@ export function RegisterPage() {
               {show ? <EyeOff aria-hidden size={18} /> : <Eye aria-hidden size={18} />}
             </button>
           </div>
+          <PasswordAccentHint field="password" value={form.password} />
         </Field>
         <Field id="confirm" label="Confirm password" error={errors.confirm}>
           {input('confirm', { type: show ? 'text' : 'password', autoComplete: 'new-password' })}
+          <PasswordAccentHint field="confirm" value={form.confirm} />
         </Field>
 
         <Button type="submit" variant="primary" className="h-11 w-full" disabled={busy}
