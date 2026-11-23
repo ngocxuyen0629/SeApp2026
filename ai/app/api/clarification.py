@@ -10,7 +10,7 @@ from uuid import UUID
 from dotenv import dotenv_values
 from fastapi import APIRouter, Depends, FastAPI, Query, Security
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.security import APIKeyHeader
 
 from ..clarification.schemas import (
@@ -30,7 +30,9 @@ from ..clarification.config import load_settings
 from ..core.errors import ApiProblem
 from ..core.llm.factory import create_chat_model
 from ..workspace import WorkspaceRequest, WorkspacePlan, plan_action
-from ..workspace_report import ReportRequest, ReportResponse, write_report
+from ..workspace_report import (
+    PaperSummaryRequest, ReportRequest, ReportResponse, stream_paper_summary, stream_research_report, write_report,
+)
 from ..papers.discovery import SourceRequest, discover
 from ..papers.models import PaperMetadata
 
@@ -77,6 +79,28 @@ def create_router(runtime: ApiRuntime) -> APIRouter:
             http_client=runtime.http_client, http_async_client=runtime.http_async_client,
         )
         return await write_report(request, model)
+
+    @router.post("/report/stream")
+    async def research_report_stream(project_id: UUID, request: ReportRequest):
+        if runtime.settings.offline or runtime.settings.api_key is None:
+            raise ApiProblem(503, "LLM_NOT_CONFIGURED", "Chưa cấu hình model cho nhận xét workspace.")
+        model = create_chat_model(
+            base_url=runtime.settings.base_url, api_key=runtime.settings.require_api_key(),
+            model=runtime.settings.model, max_tokens=4096, timeout=60,
+            http_client=runtime.http_client, http_async_client=runtime.http_async_client,
+        )
+        return StreamingResponse(stream_research_report(request, model), media_type="application/x-ndjson")
+
+    @router.post("/paper-summary/stream")
+    async def paper_summary(project_id: UUID, request: PaperSummaryRequest):
+        if runtime.settings.offline or runtime.settings.api_key is None:
+            raise ApiProblem(503, "LLM_NOT_CONFIGURED", "Chưa cấu hình model cho tóm tắt tài liệu.")
+        model = create_chat_model(
+            base_url=runtime.settings.base_url, api_key=runtime.settings.require_api_key(),
+            model=runtime.settings.model, max_tokens=768, timeout=60,
+            http_client=runtime.http_client, http_async_client=runtime.http_async_client,
+        )
+        return StreamingResponse(stream_paper_summary(request, model), media_type="application/x-ndjson")
 
     @router.post("/sources", response_model=list[PaperMetadata])
     async def sources(project_id: UUID, request: SourceRequest):

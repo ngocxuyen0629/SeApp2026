@@ -176,7 +176,8 @@ public class GapVerificationService {
             current.values().stream().filter(d -> d.getSelectionStatus() == DirectionStatus.SELECTED)
                     .sorted(java.util.Comparator.comparing(ResearchDirection::getId))
                     .map(DirectionReportDto::of).forEach(directions::add);
-            return new GapVerificationReportResponse(r.gapId(), r.gapTitle(), r.gapDescription(), r.status(),
+            // Older snapshots predate gapType; the gap row is the source of truth for its type.
+            return new GapVerificationReportResponse(r.gapId(), r.gapTitle(), r.gapDescription(), gapTypeOf(gap), r.status(),
                     r.reasoningSummary(), r.knownLimitations(), r.insufficientEvidence(), r.novelty(),
                     r.feasibility(), r.impact(), r.papers(), directions);
         } catch (java.io.IOException ex) {
@@ -312,13 +313,17 @@ public class GapVerificationService {
         directionRepository.findByGapId(gap.getId()).stream()
                 .filter(d -> d.getSelectionStatus() == DirectionStatus.SELECTED)
                 .map(DirectionReportDto::of).forEach(directions::add);
-        return new GapVerificationReportResponse(gap.getId(), gap.getTitle(), gap.getDescription(),
+        return new GapVerificationReportResponse(gap.getId(), gap.getTitle(), gap.getDescription(), gapTypeOf(gap),
                 ai.verdict(), ai.reasoningSummary(), ai.knownLimitations(), Boolean.TRUE.equals(ai.insufficientEvidence()),
                 scoreOf(gap.getNoveltyAssessment()), scoreOf(gap.getFeasibilityAssessment()),
                 scoreOf(gap.getImpactAssessment()), papers, directions);
     }
 
     // ---- helpers -------------------------------------------------------------------------------
+
+    private static String gapTypeOf(ResearchGap gap) {
+        return gap.getGapType() == null ? null : gap.getGapType().name();
+    }
 
     private ResearchGap ownedGap(UUID projectId, UUID gapId) {
         return gapRepository.findById(gapId)

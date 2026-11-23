@@ -17,9 +17,5 @@ public interface DirectionEvidenceRepository extends JpaRepository<DirectionEvid
 
     Optional<DirectionEvidence> findByDirectionIdAndEvidenceIdAndRelationshipType(UUID directionId, UUID evidenceId, RelationType relationshipType);
 
-    boolean existsByDirectionIdAndEvidenceIdAndRelationshipType(UUID directionId, UUID evidenceId, RelationType relationshipType);
-
-    void deleteByDirectionIdAndEvidenceIdAndRelationshipType(UUID directionId, UUID evidenceId, RelationType relationshipType);
-
     int countByEvidenceId(UUID evidenceId);
 }

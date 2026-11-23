@@ -59,13 +59,19 @@ export interface HistoryEventDto {
 
 // ---- gaps -----------------------------------------------------------------------------------
 
-const GAP_TYPE: Record<string, GapType> = {
+/** Backend `GapType` enum name -> UI label. Single source for every gap mapper. */
+export const GAP_TYPE: Record<string, GapType> = {
   POPULATION: 'Population', CONTEXT: 'Context', METHODOLOGICAL: 'Methodological', EVALUATION: 'Evaluation / Outcome',
   DATASET: 'Dataset', REPRODUCIBILITY: 'Replication', THEORETICAL: 'Theoretical', APPLICATION: 'Application', OTHER: 'Other',
 }
-const GAP_STATUS: Record<string, GapStatus> = {
+/** Backend `GapVerificationStatus` enum name -> UI status. */
+export const GAP_STATUS: Record<string, GapStatus> = {
   PROPOSED: 'candidate', UNDER_VERIFICATION: 'needs_verification', NEEDS_REVIEW: 'needs_verification',
   EVIDENCE_SUPPORTED: 'evidence_supported', UNSUPPORTED: 'refuted', CONTRADICTED: 'refuted',
+}
+/** Unknown or missing backend gap types fall back to 'Other'. */
+export function toGapType(raw: string | null | undefined): GapType {
+  return (raw && GAP_TYPE[raw]) || 'Other'
 }
 const RELATION: Record<string, GapEvidenceLink['relation']> = {
   SUPPORTING: 'supporting', CONTRADICTING: 'contradicting', CONTEXTUAL: 'contextual',
@@ -82,7 +88,7 @@ export function toGap(d: GapDto, evidence: Evidence[]): Gap {
   }))
   const related = [...new Set(links.map((l) => paperOf.get(l.evidenceId)).filter((p): p is string => !!p))]
   return {
-    id: d.id, title: d.title, description: d.description, type: GAP_TYPE[d.gapType] ?? 'Other',
+    id: d.id, title: d.title, description: d.description, type: toGapType(d.gapType),
     status: GAP_STATUS[d.verificationStatus] ?? 'candidate', reasoning: d.reasoningSummary ?? '', links, relatedPaperIds: related,
     claimOrigin: claimKind, verificationBrief: d.verificationBrief,
     // The engine lists what should be checked; nothing has been checked yet, so every item stays "pending".

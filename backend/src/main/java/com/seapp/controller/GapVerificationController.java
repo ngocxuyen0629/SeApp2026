@@ -18,6 +18,8 @@ import com.seapp.dto.verification.GapVerificationReportResponse;
 import com.seapp.security.CustomUserDetails;
 import com.seapp.service.GapVerificationService;
 
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotNull;
 import lombok.RequiredArgsConstructor;
 
 /**
@@ -35,7 +37,7 @@ public class GapVerificationController {
         return ApiResponse.error(ex.getStatus(), ex.getMessage(), ex.getCode());
     }
 
-    public record SelectDirectionRequest(Boolean selected) {
+    public record SelectDirectionRequest(@NotNull Boolean selected) {
     }
 
     @PostMapping("/api/projects/{projectId}/gaps/{gapId}/verification")
@@ -61,11 +63,10 @@ public class GapVerificationController {
             @AuthenticationPrincipal CustomUserDetails user,
             @PathVariable UUID projectId,
             @PathVariable UUID directionId,
-            @RequestBody(required = false) SelectDirectionRequest request) {
-        gapVerificationService.selectDirection(
-                user.getId(), projectId, directionId,
-                request == null || request.selected() != Boolean.FALSE);
-        return ApiResponse.success(Map.of("selection", request == null || request.selected() != Boolean.FALSE ? "SELECTED" : "PROPOSED"));
+            @Valid @RequestBody SelectDirectionRequest request) {
+        boolean selected = request.selected();
+        gapVerificationService.selectDirection(user.getId(), projectId, directionId, selected);
+        return ApiResponse.success(Map.of("selection", selected ? "SELECTED" : "PROPOSED"));
     }
 
 }

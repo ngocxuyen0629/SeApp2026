@@ -4,7 +4,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.math.BigDecimal;
-import java.util.Map;
 import java.util.UUID;
 
 import org.junit.jupiter.api.BeforeEach;
@@ -14,19 +13,18 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
-import org.springframework.security.access.AccessDeniedException;
 import org.springframework.transaction.annotation.Transactional;
 
-import com.seapp.dto.evidence.CreateEvidenceRequest;
 import com.seapp.dto.evidence.DirectionEvidenceLinkDto;
 import com.seapp.dto.evidence.EvidenceDetailDto;
 import com.seapp.dto.evidence.EvidenceFilterCriteria;
 import com.seapp.dto.evidence.EvidenceStatsDto;
 import com.seapp.dto.evidence.EvidenceSummaryDto;
 import com.seapp.dto.evidence.GapEvidenceLinkDto;
-import com.seapp.dto.evidence.LinkEvidenceRequest;
-import com.seapp.dto.evidence.UpdateEvidenceRequest;
 import com.seapp.dto.evidence.VerifyEvidenceRequest;
+import com.seapp.entity.DirectionEvidence;
+import com.seapp.entity.Evidence;
+import com.seapp.entity.GapEvidence;
 import com.seapp.entity.Paper;
 import com.seapp.entity.ResearchDirection;
 import com.seapp.entity.ResearchGap;
@@ -43,7 +41,9 @@ import com.seapp.enums.ProjectStatus;
 import com.seapp.enums.RelationType;
 import com.seapp.enums.UserRole;
 import com.seapp.exception.ResourceNotFoundException;
+import com.seapp.repository.DirectionEvidenceRepository;
 import com.seapp.repository.EvidenceRepository;
+import com.seapp.repository.GapEvidenceRepository;
 import com.seapp.repository.PaperRepository;
 import com.seapp.repository.ResearchDirectionRepository;
 import com.seapp.repository.ResearchGapRepository;
@@ -59,6 +59,12 @@ class EvidenceServiceTest {
 
     @Autowired
     private EvidenceRepository evidenceRepository;
+
+    @Autowired
+    private GapEvidenceRepository gapEvidenceRepository;
+
+    @Autowired
+    private DirectionEvidenceRepository directionEvidenceRepository;
 
     @Autowired
     private PaperRepository paperRepository;
@@ -110,61 +116,56 @@ class EvidenceServiceTest {
                 .build());
     }
 
-    @Test
-    @DisplayName("Tạo thủ công bằng chứng thành công với thông tin đầy đủ")
-    void createManualEvidence_success() {
-        CreateEvidenceRequest req = new CreateEvidenceRequest(
-                paper.getId(),
-                null,
-                null,
-                "Our model achieves 85% branch coverage on Defects4J.",
-                Map.of("page", 5, "section", "Evaluation"),
-                EvidenceType.RESEARCH_FINDING
-        );
-
-        EvidenceDetailDto created = evidenceService.createManual(owner.getId(), project.getId(), req);
-
-        assertThat(created).isNotNull();
-        assertThat(created.id()).isNotNull();
-        assertThat(created.evidenceText()).isEqualTo("Our model achieves 85% branch coverage on Defects4J.");
-        assertThat(created.evidenceType()).isEqualTo(EvidenceType.RESEARCH_FINDING);
-        assertThat(created.originType()).isEqualTo(EvidenceOrigin.USER);
-        assertThat(created.verificationStatus()).isEqualTo(EvidenceVerificationStatus.VERIFIED);
-        assertThat(created.paperId()).isEqualTo(paper.getId());
-        assertThat(created.paperTitle()).isEqualTo(paper.getTitle());
+    /** Evidence is created internally by the system during paper analysis, not via the user API. */
+    private Evidence seedEvidence(String text, EvidenceType type, EvidenceVerificationStatus status) {
+        return evidenceRepository.save(Evidence.builder()
+                .project(project)
+                .paper(paper)
+                .evidenceText(text)
+                .evidenceType(type)
+                .originType(EvidenceOrigin.PAPER)
+                .verificationStatus(status)
+                .build());
     }
 
     @Test
-    @DisplayName("Người lạ không thể xem hoặc tạo bằng chứng trong dự án của người khác")
-    void strangerCannotAccessProjectEvidence() {
-        CreateEvidenceRequest req = new CreateEvidenceRequest(
-                paper.getId(), null, null, "Sample evidence", Map.of(), EvidenceType.METHODOLOGY
-        );
+    @DisplayName("Xem chi tiết bằng chứng do hệ thống trích xuất")
+    void getDetail_returnsSystemEvidence() {
+        Evidence ev = seedEvidence("Our model achieves 85% branch coverage on Defects4J.",
+                EvidenceType.RESEARCH_FINDING, EvidenceVerificationStatus.UNVERIFIED);
 
-        assertThatThrownBy(() -> evidenceService.createManual(stranger.getId(), project.getId(), req))
-                .isInstanceOf(ResourceNotFoundException.class);
+        EvidenceDetailDto detail = evidenceService.getDetail(owner.getId(), project.getId(), ev.getId());
+
+        assertThat(detail.id()).isEqualTo(ev.getId());
+        assertThat(detail.evidenceText()).isEqualTo("Our model achieves 85% branch coverage on Defects4J.");
+        assertThat(detail.evidenceType()).isEqualTo(EvidenceType.RESEARCH_FINDING);
+        assertThat(detail.originType()).isEqualTo(EvidenceOrigin.PAPER);
+        assertThat(detail.paperId()).isEqualTo(paper.getId());
+        assertThat(detail.paperTitle()).isEqualTo(paper.getTitle());
+    }
+
+    @Test
+    @DisplayName("Người lạ không thể xem bằng chứng trong dự án của người khác")
+    void strangerCannotAccessProjectEvidence() {
+        Evidence ev = seedEvidence("Sample evidence", EvidenceType.METHODOLOGY, EvidenceVerificationStatus.UNVERIFIED);
 
         assertThatThrownBy(() -> evidenceService.list(stranger.getId(), project.getId(), null, PageRequest.of(0, 10)))
+                .isInstanceOf(ResourceNotFoundException.class);
+        assertThatThrownBy(() -> evidenceService.getDetail(stranger.getId(), project.getId(), ev.getId()))
                 .isInstanceOf(ResourceNotFoundException.class);
     }
 
     @Test
     @DisplayName("Lọc danh sách bằng chứng theo loại, trạng thái và từ khóa tìm kiếm")
     void listWithFilters() {
-        CreateEvidenceRequest req1 = new CreateEvidenceRequest(
-                paper.getId(), null, null, "Defects4J dataset was used", Map.of(), EvidenceType.DATASET
-        );
-        CreateEvidenceRequest req2 = new CreateEvidenceRequest(
-                paper.getId(), null, null, "Limited by prompt length restrictions", Map.of(), EvidenceType.AUTHOR_LIMITATION
-        );
-        evidenceService.createManual(owner.getId(), project.getId(), req1);
-        EvidenceDetailDto dto2 = evidenceService.createManual(owner.getId(), project.getId(), req2);
+        seedEvidence("Defects4J dataset was used", EvidenceType.DATASET, EvidenceVerificationStatus.UNVERIFIED);
+        Evidence ev2 = seedEvidence("Limited by prompt length restrictions", EvidenceType.AUTHOR_LIMITATION,
+                EvidenceVerificationStatus.UNVERIFIED);
 
-        // Đổi trạng thái req2 thành NEEDS_REVIEW
-        evidenceService.verify(owner.getId(), project.getId(), dto2.id(),
+        // Đổi trạng thái ev2 thành NEEDS_REVIEW
+        evidenceService.verify(owner.getId(), project.getId(), ev2.getId(),
                 new VerifyEvidenceRequest(EvidenceVerificationStatus.NEEDS_REVIEW, BigDecimal.valueOf(0.7)));
 
-        // Lọc theo loại DATASET
         Page<EvidenceSummaryDto> datasetPage = evidenceService.list(
                 owner.getId(), project.getId(),
                 new EvidenceFilterCriteria(null, EvidenceType.DATASET, null, null, null),
@@ -173,55 +174,28 @@ class EvidenceServiceTest {
         assertThat(datasetPage.getTotalElements()).isEqualTo(1);
         assertThat(datasetPage.getContent().get(0).evidenceType()).isEqualTo(EvidenceType.DATASET);
 
-        // Lọc theo trạng thái NEEDS_REVIEW
         Page<EvidenceSummaryDto> reviewPage = evidenceService.list(
                 owner.getId(), project.getId(),
                 new EvidenceFilterCriteria(null, null, null, EvidenceVerificationStatus.NEEDS_REVIEW, null),
                 PageRequest.of(0, 10)
         );
         assertThat(reviewPage.getTotalElements()).isEqualTo(1);
-        assertThat(reviewPage.getContent().get(0).id()).isEqualTo(dto2.id());
+        assertThat(reviewPage.getContent().get(0).id()).isEqualTo(ev2.getId());
 
-        // Lọc theo từ khóa tìm kiếm "prompt"
         Page<EvidenceSummaryDto> searchPage = evidenceService.list(
                 owner.getId(), project.getId(),
                 new EvidenceFilterCriteria(null, null, null, null, "prompt"),
                 PageRequest.of(0, 10)
         );
         assertThat(searchPage.getTotalElements()).isEqualTo(1);
-        assertThat(searchPage.getContent().get(0).id()).isEqualTo(dto2.id());
+        assertThat(searchPage.getContent().get(0).id()).isEqualTo(ev2.getId());
     }
 
     @Test
-    @DisplayName("Cập nhật nội dung và loại bằng chứng")
-    void updateEvidence() {
-        EvidenceDetailDto created = evidenceService.createManual(owner.getId(), project.getId(),
-                new CreateEvidenceRequest(paper.getId(), null, null, "Old quote", Map.of(), EvidenceType.OTHER));
-
-        EvidenceDetailDto updated = evidenceService.update(owner.getId(), project.getId(), created.id(),
-                new UpdateEvidenceRequest("Updated improved quote", EvidenceType.METHODOLOGY, Map.of("location", "sec 3")));
-
-        assertThat(updated.evidenceText()).isEqualTo("Updated improved quote");
-        assertThat(updated.evidenceType()).isEqualTo(EvidenceType.METHODOLOGY);
-    }
-
-    @Test
-    @DisplayName("Xóa bằng chứng thành công")
-    void deleteEvidence() {
-        EvidenceDetailDto created = evidenceService.createManual(owner.getId(), project.getId(),
-                new CreateEvidenceRequest(paper.getId(), null, null, "To be deleted", Map.of(), EvidenceType.OTHER));
-
-        evidenceService.delete(owner.getId(), project.getId(), created.id());
-
-        assertThatThrownBy(() -> evidenceService.getDetail(owner.getId(), project.getId(), created.id()))
-                .isInstanceOf(ResourceNotFoundException.class);
-    }
-
-    @Test
-    @DisplayName("Liên kết bằng chứng với Research Gap và gỡ liên kết")
-    void linkAndUnlinkGapEvidence() {
-        EvidenceDetailDto ev = evidenceService.createManual(owner.getId(), project.getId(),
-                new CreateEvidenceRequest(paper.getId(), null, null, "Small training dataset limitation", Map.of(), EvidenceType.AUTHOR_LIMITATION));
+    @DisplayName("Xem bằng chứng liên kết với Research Gap")
+    void gapEvidenceLinksAreReadable() {
+        Evidence ev = seedEvidence("Small training dataset limitation", EvidenceType.AUTHOR_LIMITATION,
+                EvidenceVerificationStatus.UNVERIFIED);
 
         ResearchGap gap = gapRepository.save(ResearchGap.builder()
                 .project(project)
@@ -232,34 +206,29 @@ class EvidenceServiceTest {
                 .verificationStatus(GapVerificationStatus.PROPOSED)
                 .build());
 
-        // Link
-        GapEvidenceLinkDto link = evidenceService.linkToGap(owner.getId(), project.getId(), gap.getId(),
-                new LinkEvidenceRequest(ev.id(), RelationType.SUPPORTING, "Directly mentions dataset constraint"));
+        gapEvidenceRepository.save(GapEvidence.builder()
+                .gap(gap)
+                .evidence(ev)
+                .relationshipType(RelationType.SUPPORTING)
+                .explanation("Directly mentions dataset constraint")
+                .build());
 
-        assertThat(link).isNotNull();
+        var links = evidenceService.getGapEvidences(owner.getId(), project.getId(), gap.getId());
+        assertThat(links).hasSize(1);
+        GapEvidenceLinkDto link = links.get(0);
         assertThat(link.relationshipType()).isEqualTo(RelationType.SUPPORTING);
         assertThat(link.explanation()).isEqualTo("Directly mentions dataset constraint");
 
-        // Xem chi tiết evidence có link tới gap
-        EvidenceDetailDto detail = evidenceService.getDetail(owner.getId(), project.getId(), ev.id());
+        EvidenceDetailDto detail = evidenceService.getDetail(owner.getId(), project.getId(), ev.getId());
         assertThat(detail.gapLinks()).hasSize(1);
         assertThat(detail.gapLinks().get(0).gapTitle()).isEqualTo("Lack of multi-language benchmark");
-
-        // Không cho phép duplicate link với cùng quan hệ
-        assertThatThrownBy(() -> evidenceService.linkToGap(owner.getId(), project.getId(), gap.getId(),
-                new LinkEvidenceRequest(ev.id(), RelationType.SUPPORTING, "Duplicate")))
-                .isInstanceOf(IllegalArgumentException.class);
-
-        // Unlink
-        evidenceService.unlinkFromGap(owner.getId(), project.getId(), gap.getId(), ev.id(), RelationType.SUPPORTING);
-        assertThat(evidenceService.getGapEvidences(owner.getId(), project.getId(), gap.getId())).isEmpty();
     }
 
     @Test
-    @DisplayName("Liên kết bằng chứng với Research Direction và gỡ liên kết")
-    void linkAndUnlinkDirectionEvidence() {
-        EvidenceDetailDto ev = evidenceService.createManual(owner.getId(), project.getId(),
-                new CreateEvidenceRequest(paper.getId(), null, null, "Tree-sitter parser is robust", Map.of(), EvidenceType.METHODOLOGY));
+    @DisplayName("Xem bằng chứng liên kết với Research Direction")
+    void directionEvidenceLinksAreReadable() {
+        Evidence ev = seedEvidence("Tree-sitter parser is robust", EvidenceType.METHODOLOGY,
+                EvidenceVerificationStatus.UNVERIFIED);
 
         ResearchDirection dir = directionRepository.save(ResearchDirection.builder()
                 .project(project)
@@ -267,29 +236,29 @@ class EvidenceServiceTest {
                 .selectionStatus(DirectionStatus.PROPOSED)
                 .build());
 
-        DirectionEvidenceLinkDto link = evidenceService.linkToDirection(owner.getId(), project.getId(), dir.getId(),
-                new LinkEvidenceRequest(ev.id(), RelationType.SUPPORTING, "Validates parser methodology"));
+        directionEvidenceRepository.save(DirectionEvidence.builder()
+                .direction(dir)
+                .evidence(ev)
+                .relationshipType(RelationType.SUPPORTING)
+                .explanation("Validates parser methodology")
+                .build());
 
+        var links = evidenceService.getDirectionEvidences(owner.getId(), project.getId(), dir.getId());
+        assertThat(links).hasSize(1);
+        DirectionEvidenceLinkDto link = links.get(0);
         assertThat(link.relationshipType()).isEqualTo(RelationType.SUPPORTING);
 
-        // Xem detail
-        EvidenceDetailDto detail = evidenceService.getDetail(owner.getId(), project.getId(), ev.id());
+        EvidenceDetailDto detail = evidenceService.getDetail(owner.getId(), project.getId(), ev.getId());
         assertThat(detail.directionLinks()).hasSize(1);
-
-        // Unlink
-        evidenceService.unlinkFromDirection(owner.getId(), project.getId(), dir.getId(), ev.id(), RelationType.SUPPORTING);
-        assertThat(evidenceService.getDirectionEvidences(owner.getId(), project.getId(), dir.getId())).isEmpty();
     }
 
     @Test
     @DisplayName("Thống kê số lượng bằng chứng theo trạng thái và theo loại")
     void getStats() {
-        evidenceService.createManual(owner.getId(), project.getId(),
-                new CreateEvidenceRequest(paper.getId(), null, null, "Fact 1", Map.of(), EvidenceType.RESEARCH_FINDING));
-        EvidenceDetailDto e2 = evidenceService.createManual(owner.getId(), project.getId(),
-                new CreateEvidenceRequest(paper.getId(), null, null, "Fact 2", Map.of(), EvidenceType.DATASET));
+        seedEvidence("Fact 1", EvidenceType.RESEARCH_FINDING, EvidenceVerificationStatus.VERIFIED);
+        Evidence e2 = seedEvidence("Fact 2", EvidenceType.DATASET, EvidenceVerificationStatus.UNVERIFIED);
 
-        evidenceService.verify(owner.getId(), project.getId(), e2.id(),
+        evidenceService.verify(owner.getId(), project.getId(), e2.getId(),
                 new VerifyEvidenceRequest(EvidenceVerificationStatus.NEEDS_REVIEW, null));
 
         EvidenceStatsDto stats = evidenceService.getStats(owner.getId(), project.getId());

@@ -6,6 +6,7 @@ import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.validation.FieldError;
+import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
@@ -48,6 +49,13 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(NoResourceFoundException.class)
     public ResponseEntity<ApiResponse<Object>> handleNoResource(NoResourceFoundException ex) {
         return ApiResponse.error(HttpStatus.NOT_FOUND, "Không tìm thấy đường dẫn: /" + ex.getResourcePath(), "NOT_FOUND");
+    }
+
+    // 1d. Phương thức HTTP không được hỗ trợ trên đường dẫn này (405 Method Not Allowed)
+    @ExceptionHandler(HttpRequestMethodNotSupportedException.class)
+    public ResponseEntity<ApiResponse<Object>> handleMethodNotSupported(HttpRequestMethodNotSupportedException ex) {
+        return ApiResponse.error(HttpStatus.METHOD_NOT_ALLOWED,
+                "Phương thức " + ex.getMethod() + " không được hỗ trợ cho đường dẫn này", "METHOD_NOT_ALLOWED");
     }
 
     // 2. Bắt lỗi Validate dữ liệu đầu vào @Valid (400 Bad Request)

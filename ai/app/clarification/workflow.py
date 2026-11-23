@@ -472,6 +472,10 @@ class TurnEngine:
                         f"\nChưa diễn đạt được câu hỏi bằng model ({details}); dùng gợi ý local."
                     )
                     question = question_text(target, candidate)
+        elif explanation_only and target is None:
+            reply_data = Reply(kind="NOTICE")
+            explanation = explanation.strip() or "Bạn muốn mình giải thích thêm điều gì?"
+            question = ""
         else:
             question = question_text(target, candidate) if target else render_review(candidate)
         decision = None
