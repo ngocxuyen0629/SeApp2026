@@ -214,6 +214,7 @@ describe('workspace frame', () => {
     for (const link of within(workspaceNav).getAllByRole('link')) {
       expect(link).toHaveAttribute('aria-label', link.getAttribute('title'))
     }
+    await userEvent.click(screen.getByRole('button', { name: 'Chat' }))
     await userEvent.type(await screen.findByRole('textbox', { name: 'Message' }), '/activity')
     await userEvent.keyboard('{Enter}')
     expect(await screen.findByRole('region', { name: 'Activity tools' })).toBeInTheDocument()
@@ -262,36 +263,36 @@ describe('project page in the frame', () => {
     expect(screen.queryByRole('separator')).toBeNull()
   })
 
-  it('toggles Papers from the toolbar and preserves the chat draft on return', async () => {
+  it('shows Papers on its own from the toolbar and brings the chat back with its draft', async () => {
     app('/projects/p1')
     const input = await screen.findByRole('textbox', { name: 'Message' })
     await userEvent.type(input, 'Keep this draft')
     const nav = screen.getByRole('navigation', { name: 'Project views' })
     await openTool('Papers')
     expect(screen.getByRole('region', { name: 'Papers', exact: true })).toBeVisible()
-    expect(input).toBeVisible()
-    expect(screen.getByRole('region', { name: 'Chat', exact: true })).toHaveClass('dock-chat')
+    expect(input).not.toBeVisible()
+    expect(within(nav).getByRole('button', { name: 'Open Papers' })).toHaveAttribute('aria-pressed', 'true')
     expect(screen.queryByRole('complementary', { name: 'Research profile' })).toBeNull()
-    await openTool('Papers')
+    await userEvent.click(within(nav).getByRole('button', { name: 'Chat' }))
     expect(screen.queryByRole('region', { name: 'Papers', exact: true })).toBeNull()
     expect(input).toBeVisible()
     expect(input).toHaveValue('Keep this draft')
-    expect(within(nav).getByRole('button', { name: 'Chat' })).toHaveFocus()
   })
 
-  it('shows the profile by default only during clarification and allows closing it', async () => {
+  it('starts on Chat during clarification and shows the profile only when Understand is picked', async () => {
     client.getProject.mockResolvedValueOnce(bundleOf({ ...P1, currentStage: 'clarify', stages: stages(0) }))
     app('/projects/p1')
-    expect(await screen.findByRole('complementary', { name: 'Research profile' })).toBeInTheDocument()
-    await userEvent.click(screen.getByRole('button', { name: 'Close Understand' }))
-    await waitFor(() => expect(screen.queryByRole('complementary', { name: 'Research profile' })).toBeNull())
+    expect(await screen.findByRole('textbox', { name: 'Message' })).toBeVisible()
+    expect(screen.queryByRole('complementary', { name: 'Research profile' })).toBeNull()
+    await openTool('Understand')
+    expect(await screen.findByRole('complementary', { name: 'Research profile' })).toBeVisible()
   })
 
-  it('can reopen the profile in later stages without changing stages or sending a request', async () => {
+  it('can open the profile in later stages and go back to Chat without changing stages or sending a request', async () => {
     app('/projects/p1')
     await openTool('Understand')
     expect(screen.getByRole('complementary', { name: 'Research profile' })).toBeInTheDocument()
-    await userEvent.click(screen.getByRole('button', { name: 'Close Understand' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Chat' }))
     await waitFor(() => expect(screen.queryByRole('complementary', { name: 'Research profile' })).toBeNull())
     expect(client.askAgent).not.toHaveBeenCalled()
   })
@@ -299,41 +300,43 @@ describe('project page in the frame', () => {
   it('keeps profile deep links working after clarification', async () => {
     app('/projects/p1?tab=profile')
     expect(await screen.findByRole('complementary', { name: 'Research profile' })).toBeInTheDocument()
-    await userEvent.click(screen.getByRole('button', { name: 'Close Understand' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Chat' }))
     await waitFor(() => expect(screen.queryByRole('complementary', { name: 'Research profile' })).toBeNull())
   })
 
-  it('retains an explicitly opened Understand tab when the server advances to another stage', async () => {
+  it('keeps the view the user picked when a reply makes the server advance the stage', async () => {
     client.getProject.mockResolvedValueOnce(bundleOf(P1)).mockResolvedValueOnce(bundleOf({ ...P1, currentStage: 'understand' }))
     client.askAgent.mockResolvedValueOnce({ message: { id: 'advanced', role: 'agent', text: 'Stage updated.' }, reload: true })
     app('/projects/p1')
     await openTool('Understand')
-    expect(screen.getByRole('complementary', { name: 'Research profile' })).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Chat' }))
     await userEvent.type(await screen.findByRole('textbox', { name: 'Message' }), 'Continue')
     await userEvent.click(screen.getByRole('button', { name: 'Send', exact: true }))
-    await screen.findByText('Stage updated.')
-    expect(screen.getByRole('complementary', { name: 'Research profile' })).toBeInTheDocument()
+    expect(await screen.findByText('Stage updated.')).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Chat' })).toHaveAttribute('aria-pressed', 'true')
+    await openTool('Understand')
+    expect(screen.getByRole('complementary', { name: 'Research profile' })).toBeVisible()
   })
 
-  it('opens Papers on the right after a search response while retaining the conversation', async () => {
+  it('shows Papers by itself after a reply that points to it, and Chat still has the reply', async () => {
     client.askAgent.mockResolvedValueOnce({ message: { id: 'papers-answer', role: 'agent', text: 'Here are the papers.' }, tab: 'papers' })
     app('/projects/p1')
     await userEvent.type(await screen.findByRole('textbox', { name: 'Message' }), 'Find papers')
     await userEvent.click(screen.getByRole('button', { name: 'Send', exact: true }))
     expect(await screen.findByRole('region', { name: 'Papers', exact: true })).toBeVisible()
+    expect(screen.queryByRole('textbox', { name: 'Message' })).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: 'Chat' }))
     expect(screen.getByText('Here are the papers.')).toBeVisible()
-    expect(screen.getByRole('textbox', { name: 'Message' })).toBeVisible()
   })
 
-  it('opens Papers while a slash search is pending and hiding it never repeats or cancels the request', async () => {
+  it('stays in Chat while a slash search is pending and never repeats the request', async () => {
     let finish!: (value: unknown) => void
     client.askAgent.mockReturnValueOnce(new Promise((resolve) => { finish = resolve }))
     app('/projects/p1')
     await userEvent.type(await screen.findByRole('textbox', { name: 'Message' }), '/papers AI tutoring')
     await userEvent.click(screen.getByRole('button', { name: 'Send', exact: true }))
-    expect(await screen.findByRole('region', { name: 'Papers', exact: true })).toBeVisible()
-    await userEvent.click(screen.getByRole('button', { name: 'Hide tools', exact: true }))
     expect(screen.queryByRole('region', { name: 'Papers', exact: true })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Chat' })).toHaveAttribute('aria-pressed', 'true')
     finish({ message: { id: 'search-result', role: 'agent', text: 'Search completed.' }, tab: 'papers' })
     expect(await screen.findByText('Search completed.')).toBeVisible()
     expect(screen.queryByRole('region', { name: 'Papers', exact: true })).toBeNull()
@@ -361,17 +364,18 @@ describe('project page in the frame', () => {
       expect.anything(), 'Verify “Missing populations”', 'g2', expect.any(Function), undefined, 'g2',
     )
     finish({ message: { id: 'verified', role: 'agent', text: 'Verification finished.' } })
-    expect(await screen.findByText('Verification finished.')).toBeVisible()
+    expect(await screen.findByText('Verification finished.')).toBeInTheDocument()
     expect(within(detail).getByRole('button', { name: 'Verify this gap' })).toBeEnabled()
     await userEvent.click(within(inline).getByRole('button', { name: 'Hide details: Missing populations' }))
     expect(detail).not.toBeInTheDocument()
   })
 
-  it('closes the inline table and returns keyboard focus to Chat', async () => {
+  it('switching from Gaps back to Chat hides the gaps table', async () => {
     app('/projects/p1?tab=gaps')
-    await userEvent.click(await screen.findByRole('button', { name: 'Close Gaps' }))
+    expect(await screen.findByRole('region', { name: 'Gaps tools' })).toBeVisible()
+    await userEvent.click(screen.getByRole('button', { name: 'Chat' }))
     await waitFor(() => expect(screen.queryByRole('region', { name: 'Gaps tools' })).toBeNull())
-    expect(within(screen.getByRole('navigation', { name: 'Project views' })).getByRole('button', { name: 'Chat' })).toHaveFocus()
+    expect(screen.getByRole('textbox', { name: 'Message' })).toBeVisible()
   })
 
   it('fills a comparison command without running it and allows trailing instructions', async () => {
@@ -473,7 +477,7 @@ describe('project page in the frame', () => {
     app('/projects/p1')
     await userEvent.type(await screen.findByRole('textbox', { name: 'Message' }), '/papers')
     await userEvent.click(screen.getByRole('button', { name: 'Send', exact: true }))
-    expect(await screen.findByRole('region', { name: 'Papers', exact: true })).toBeVisible()
+    expect(screen.queryByRole('region', { name: 'Papers', exact: true })).toBeNull()
     expect(await screen.findByText('Đang viết tóm tắt kết quả…')).toHaveAttribute('role', 'status')
     await userEvent.click(screen.getByText('Các bước vừa chạy'))
     expect(screen.getByText('Đang tìm bài báo trên OpenAlex…')).toBeVisible()
@@ -504,7 +508,8 @@ describe('project page in the frame', () => {
     const list = await screen.findByRole('region', { name: 'Research gaps table' })
     expect(list).toHaveFocus()
     const scroll = vi.spyOn(list, 'scrollIntoView')
-    await userEvent.click(openGaps)
+    await userEvent.click(screen.getByRole('button', { name: 'Chat' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Mở tab Gaps' }))
     expect(list).toHaveFocus()
     expect(scroll).toHaveBeenCalledOnce()
     expect(client.askAgent).toHaveBeenCalledTimes(1)
