@@ -139,17 +139,13 @@ export function toChatMessage(m: ClarificationMessageDto): ChatMessage {
 }
 
 function clarificationContent(displayText: string | null | undefined, reply: ClarificationReply | null | undefined) {
-  const question = reply?.question?.trim()
-  const structured = question && (!reply?.kind || reply.kind === 'QUESTION')
-  const text = stripOfflineBanner((structured ? question : displayText ?? question ?? '').trim())
+  const text = stripOfflineBanner(displayText?.trim() || reply?.question?.trim() || '')
   const explanation = reply?.explanation?.trim()
-  // A formatted suggestions reply already carries the directions in its body.
-  const hasFormattedSuggestions = reply?.kind === 'SUGGESTIONS' && !!displayText?.trim()
-  const options = !hasFormattedSuggestions && reply?.options?.length ? [...reply.options] : undefined
-  // The AI puts this fallback only in displayText; keep it reachable when displaying the structured question.
+  const options = [...new Set(reply?.options?.filter((option) => option.trim()))]
+  // The clarification renderer can add this choice only to the numbered text.
   const unknown = 'Chưa biết — hãy gợi ý thêm theo hồ sơ hiện có'
-  if (structured && options && displayText?.includes(unknown) && !text.includes(unknown) && !options.includes(unknown)) options.push(unknown)
-  return { text, options, explain: explanation && !text.includes(explanation) ? explanation : undefined }
+  if (reply && text.includes(unknown) && !options.includes(unknown)) options.push(unknown)
+  return { text, options: options.length ? options : undefined, explain: explanation && !text.includes(explanation) ? explanation : undefined }
 }
 
 /** Offline mode prefixes replies with a rehearsal notice; the notice belongs in the log, not the chat. */

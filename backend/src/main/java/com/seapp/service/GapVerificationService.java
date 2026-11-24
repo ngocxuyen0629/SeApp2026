@@ -6,6 +6,8 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
 import java.util.UUID;
 
 import org.springframework.stereotype.Service;
@@ -163,23 +165,37 @@ public class GapVerificationService {
         ResearchGap gap = ownedGap(projectId, gapId);
         var snapshot = snapshots.findFirstByGapIdAndStatusOrderByStartedAtDesc(gapId, "COMPLETED")
                 .orElseThrow(() -> new ResourceNotFoundException("No completed M6 report for this gap"));
+        var r = readSnapshotReport(snapshot);
+        Map<UUID, ResearchDirection> current = new LinkedHashMap<>();
+        directionRepository.findByGapId(gapId).forEach(d -> current.put(d.getId(), d));
+        List<DirectionReportDto> directions = new ArrayList<>();
+        // The snapshot owns display order; only selection state is refreshed from current rows.
+        for (var stored : r.directions()) {
+            var direction = current.remove(stored.id());
+            if (direction != null) directions.add(DirectionReportDto.of(direction));
+        }
+        current.values().stream().filter(d -> d.getSelectionStatus() == DirectionStatus.SELECTED)
+                .sorted(java.util.Comparator.comparing(ResearchDirection::getId))
+                .map(DirectionReportDto::of).forEach(directions::add);
+        // Older snapshots predate gapType; the gap row is the source of truth for its type.
+        return new GapVerificationReportResponse(r.gapId(), r.gapTitle(), r.gapDescription(), gapTypeOf(gap), r.status(),
+                r.reasoningSummary(), r.knownLimitations(), r.insufficientEvidence(), r.novelty(),
+                r.feasibility(), r.impact(), r.papers(), directions, snapshot.getId());
+    }
+
+    // The chat report has already checked project ownership and the gap's membership.
+    Optional<GapVerificationReportResponse> completedSnapshotReport(UUID gapId, UUID snapshotId) {
+        var snapshot = snapshotId == null ? snapshots.findFirstByGapIdAndStatusOrderByStartedAtDesc(gapId, "COMPLETED")
+                : snapshots.findById(snapshotId).filter(s -> gapId.equals(s.getGapId()) && "COMPLETED".equals(s.getStatus()));
+        if (snapshotId != null && snapshot.isEmpty()) {
+            throw new ResourceNotFoundException("Không tìm thấy lượt kiểm chứng đã hoàn tất cho khoảng trống này.");
+        }
+        return snapshot.map(GapVerificationService::readSnapshotReport);
+    }
+
+    private static GapVerificationReportResponse readSnapshotReport(GapVerificationSnapshot snapshot) {
         try {
-            var r = JSON.readValue(snapshot.getReportJson(), GapVerificationReportResponse.class);
-            Map<UUID, ResearchDirection> current = new LinkedHashMap<>();
-            directionRepository.findByGapId(gapId).forEach(d -> current.put(d.getId(), d));
-            List<DirectionReportDto> directions = new ArrayList<>();
-            // The snapshot owns display order; only selection state is refreshed from current rows.
-            for (var stored : r.directions()) {
-                var direction = current.remove(stored.id());
-                if (direction != null) directions.add(DirectionReportDto.of(direction));
-            }
-            current.values().stream().filter(d -> d.getSelectionStatus() == DirectionStatus.SELECTED)
-                    .sorted(java.util.Comparator.comparing(ResearchDirection::getId))
-                    .map(DirectionReportDto::of).forEach(directions::add);
-            // Older snapshots predate gapType; the gap row is the source of truth for its type.
-            return new GapVerificationReportResponse(r.gapId(), r.gapTitle(), r.gapDescription(), gapTypeOf(gap), r.status(),
-                    r.reasoningSummary(), r.knownLimitations(), r.insufficientEvidence(), r.novelty(),
-                    r.feasibility(), r.impact(), r.papers(), directions);
+            return JSON.readValue(snapshot.getReportJson(), GapVerificationReportResponse.class);
         } catch (java.io.IOException ex) {
             throw new IllegalStateException("Invalid persisted M6 report", ex);
         }
@@ -316,7 +332,7 @@ public class GapVerificationService {
         return new GapVerificationReportResponse(gap.getId(), gap.getTitle(), gap.getDescription(), gapTypeOf(gap),
                 ai.verdict(), ai.reasoningSummary(), ai.knownLimitations(), Boolean.TRUE.equals(ai.insufficientEvidence()),
                 scoreOf(gap.getNoveltyAssessment()), scoreOf(gap.getFeasibilityAssessment()),
-                scoreOf(gap.getImpactAssessment()), papers, directions);
+                scoreOf(gap.getImpactAssessment()), papers, directions, runId);
     }
 
     // ---- helpers -------------------------------------------------------------------------------
@@ -334,7 +350,11 @@ public class GapVerificationService {
     private List<AiGapVerification.EvidenceIn> gapEvidenceInputs(ResearchGap gap) {
         return gapEvidenceRepository.findByGapId(gap.getId()).stream()
                 .filter(l -> !isM6Evidence(l.getEvidence()))
-                .map(l -> new AiGapVerification.EvidenceIn(l.getEvidence().getEvidenceText(), null))
+                .map(link -> {
+                    Evidence evidence = link.getEvidence();
+                    return new AiGapVerification.EvidenceIn(evidence.getEvidenceText(),
+                            evidence.getPaper() == null ? null : evidence.getPaper().getTitle());
+                })
                 .toList();
     }
 

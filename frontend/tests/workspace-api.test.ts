@@ -61,6 +61,56 @@ const bundle = {
   papers: [], analyses: [], gaps: [], directions: [], messages: [],
 } as unknown as ProjectBundle
 
+const savedEvidence = [{ label: 'E1', title: 'Source paper', claim: 'Related context', quote: 'Verbatim line.', url: 'https://example.org/paper' }]
+const savedCompare = { id: 'compare-evidence', userText: 'So sánh bài báo', text: 'Nhận xét [E1]', section: 'matrix',
+  createdAt: '2026-11-24T05:00:00Z', evidenceReferences: savedEvidence }
+
+it('restores the evidence snapshot with the original saved report', async () => {
+  vi.mocked(apiRequest).mockImplementation(async (_method, path) => {
+    if (path === '/projects/p') return { id: 'p', title: 'Test', currentStage: 'GAP_DISCOVERY', stages: [] }
+    if (path.endsWith('/chat/messages')) return [savedCompare]
+    if (path.endsWith('/papers') || path.endsWith('/gaps') || path.endsWith('/directions')) return []
+    return null
+  })
+  expect((await getProject('p'))?.messages.at(-1)).toMatchObject({
+    id: savedCompare.id, text: savedCompare.text, evidenceReferences: savedEvidence,
+  })
+})
+
+it.each([false, true])('passes the verified gap ID and reads report citation metadata (streaming: %s)', async (streaming) => {
+  const turn = { ...savedCompare, id: 'verify-evidence', section: 'gaps' }
+  vi.mocked(apiRequest)
+    .mockResolvedValueOnce([{ id: 'g1' }])
+    .mockResolvedValueOnce({ gapId: 'g1', snapshotId: 'snapshot-1', gapTitle: 'Gap', status: 'NEEDS_REVIEW', knownLimitations: [], papers: [], directions: [] })
+    .mockResolvedValueOnce(turn)
+  if (streaming) vi.mocked(apiEventStream).mockImplementationOnce(async (_path, _body, receive) => { receive({ type: 'done', turn }) })
+  const result = await askAgent(bundle, 'Verify this gap', 'g1', streaming ? vi.fn() : undefined)
+  if (streaming) {
+    expect(apiEventStream).toHaveBeenCalledWith('/projects/p/chat/report/stream', expect.objectContaining({
+      section: 'gaps', verificationGapId: 'g1', verificationSnapshotId: 'snapshot-1',
+    }), expect.any(Function))
+  } else {
+    expect(apiRequest).toHaveBeenNthCalledWith(3, 'POST', '/projects/p/chat/report', expect.objectContaining({
+      section: 'gaps', verificationGapId: 'g1', verificationSnapshotId: 'snapshot-1',
+    }))
+  }
+  expect(result.message).toMatchObject({ id: turn.id, evidenceReferences: savedEvidence })
+})
+
+it('does not count an earlier selected M6 direction as a new proposal', async () => {
+  vi.mocked(apiRequest)
+    .mockResolvedValueOnce([{ id: 'g1' }])
+    .mockResolvedValueOnce({ gapId: 'g1', gapTitle: 'Gap', status: 'NEEDS_REVIEW', knownLimitations: [], papers: [],
+      directions: [{ id: 'd1', title: 'Prior M6 direction', selection: 'SELECTED', verificationProposal: true }] })
+    .mockResolvedValueOnce({ ...savedCompare, section: 'gaps' })
+
+  await askAgent(bundle, 'Verify this gap', 'g1')
+
+  expect(apiRequest).toHaveBeenNthCalledWith(3, 'POST', '/projects/p/chat/report', expect.objectContaining({
+    executionNote: expect.stringContaining('Chưa có hướng nghiên cứu được đề xuất từ kết quả này.'),
+  }))
+})
+
 it('lets the workspace planner resolve verification in natural chat', async () => {
   const withGaps = { ...bundle, gaps: [{ id: 'g2', title: 'Second gap' }, { id: 'g1', title: 'First gap' }],
     messages: [{ id: 'report-1', role: 'agent', resultTab: 'gaps', text: 'Saved report',

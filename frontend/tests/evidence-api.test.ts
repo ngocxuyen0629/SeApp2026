@@ -32,7 +32,7 @@ it('adds quotes from outside papers (a gap check) with their source, and reads a
   expect(extra[0]).toMatchObject({ paperId: 'p1', location: 'Table 2', kind: 'finding' })
   expect(extra[1]).toMatchObject({ kind: 'counter', verification: 'needs_review', quote: 'the verbatim quote', location: 'OPENALEX · quote from the source',
     external: { title: 'Quantized models', year: 2024, venue: 'EMNLP', doi: '10.1/q', abstractOnly: false } })
-  expect(extra[2]).toMatchObject({ kind: 'supporting', quote: 'only a claim', location: 'ARXIV · abstract only' })
+  expect(extra[2]).toMatchObject({ kind: 'supporting', quote: '', claim: 'only a claim' })
 })
 
 it('does not refetch the list while the server count and the loaded quotes are unchanged', async () => {
@@ -68,4 +68,18 @@ it('lists earlier searches newest first and brings in only the papers that are n
   expect(await addSearchResults('p', 's2', ['k'])).toBe(1)
   expect(apiRequest).toHaveBeenCalledWith('POST', '/projects/p/papers/n')
   expect(apiRequest).not.toHaveBeenCalledWith('POST', '/projects/p/papers/k')
+})
+
+
+it('keeps external AI observations separate from verbatim source quotes', async () => {
+  vi.mocked(apiRequest).mockResolvedValueOnce({ totalCount: 1 }).mockResolvedValueOnce({
+    content: [{
+      id: 'context', paperId: null, evidenceText: 'The source did not test transfer.', evidenceType: 'CONTEXT',
+      verificationStatus: 'UNVERIFIED',
+      sourceLocation: { title: 'Adjacent study', provider: 'OPENALEX', doi: '10.1000/test', claim: 'The source did not test transfer.' },
+    }],
+  })
+  const [evidence] = await loadMissingEvidence('p-context', [])
+  expect(evidence).toMatchObject({ quote: '', claim: 'The source did not test transfer.',
+    external: { title: 'Adjacent study', url: 'https://doi.org/10.1000/test' } })
 })

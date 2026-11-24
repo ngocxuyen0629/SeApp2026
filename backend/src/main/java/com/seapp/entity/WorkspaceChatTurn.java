@@ -9,6 +9,7 @@ import org.hibernate.annotations.UuidGenerator;
 import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
 import com.seapp.dto.gap.GapReference;
+import com.seapp.dto.paper.ReportEvidenceReference;
 
 @Entity
 @Table(name = "workspace_chat_turns", uniqueConstraints = @UniqueConstraint(columnNames = {"project_id", "request_id"}))
@@ -30,6 +31,9 @@ public class WorkspaceChatTurn {
     @JdbcTypeCode(SqlTypes.JSON)
     @Column(name = "gap_references", columnDefinition = "jsonb")
     private List<GapReference> gapReferences;
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(name = "evidence_references", columnDefinition = "jsonb")
+    private List<ReportEvidenceReference> evidenceReferences;
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
 }

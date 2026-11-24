@@ -4,14 +4,20 @@ import java.net.URI;
 import java.time.Instant;
 import java.util.*;
 import java.util.function.Consumer;
+import java.util.stream.Collectors;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.client.RestClientException;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.seapp.client.ClarificationClient;
+import com.seapp.dto.gap.GapDto;
 import com.seapp.dto.gap.GapReference;
 import com.seapp.dto.paper.AnalysisFieldDto;
 import com.seapp.dto.paper.EvidenceDto;
+import com.seapp.dto.paper.ReportEvidenceReference;
+import com.seapp.dto.verification.GapVerificationReportResponse;
+import com.seapp.dto.verification.ReportPaperDto;
 import com.seapp.entity.WorkspaceChatTurn;
 import com.seapp.entity.LiteratureSearch;
 import com.seapp.exception.ApiException;
@@ -34,6 +40,7 @@ public class WorkspaceReportService {
     private final LiteratureSearchService literature;
     private final ProjectPaperRepository selections;
     private final GapDiscoveryService gaps;
+    private final GapVerificationService verification;
     private final WorkspaceChatTurnRepository turns;
     private final ClarificationClient ai;
     private final ObjectMapper json;
@@ -41,12 +48,17 @@ public class WorkspaceReportService {
     private final EntityManager em;
 
     public record Turn(UUID id, String userText, String text, String section, Instant createdAt,
-                       List<GapReference> gapReferences) {
+                       List<GapReference> gapReferences,
+                       @JsonInclude(JsonInclude.Include.NON_NULL) List<ReportEvidenceReference> evidenceReferences) {
         static Turn of(WorkspaceChatTurn t) {
-            return new Turn(t.getId(), t.getUserText(), t.getResponseText(), t.getSection(), t.getCreatedAt(), t.getGapReferences());
+            var references = t.getEvidenceReferences();
+            return new Turn(t.getId(), t.getUserText(), t.getResponseText(), t.getSection(), t.getCreatedAt(),
+                    t.getGapReferences(), references == null ? null : List.copyOf(references));
         }
     }
-    private record Snapshot(String table, String context, List<GapReference> gapReferences) { }
+    private record Snapshot(String table, String context, List<GapReference> gapReferences,
+                            List<ReportEvidenceReference> evidenceReferences) { }
+    private record CitedEvidence(EvidenceDto source, ReportEvidenceReference reference) { }
     public record Prepared(Turn existing, Snapshot snapshot) { }
     public record PaperReport(Turn existing, String table) { }
 
@@ -58,16 +70,22 @@ public class WorkspaceReportService {
     }
 
     public Turn reply(UUID userId, UUID projectId, UUID requestId, String text, String section, String executionNote) {
-        var prepared = prepareReport(userId, projectId, requestId, text, section);
+        return reply(userId, projectId, requestId, text, section, executionNote, null, null);
+    }
+
+    public Turn reply(UUID userId, UUID projectId, UUID requestId, String text, String section, String executionNote,
+                      UUID verificationGapId, UUID verificationSnapshotId) {
+        var prepared = prepareReport(userId, projectId, requestId, text, section, verificationGapId, verificationSnapshotId);
         return finishReport(userId, projectId, requestId, text, section, executionNote, prepared, null);
     }
 
-    public Prepared prepareReport(UUID userId, UUID projectId, UUID requestId, String text, String section) {
+    public Prepared prepareReport(UUID userId, UUID projectId, UUID requestId, String text, String section,
+                                  UUID verificationGapId, UUID verificationSnapshotId) {
         return tx.execute(s -> {
             access.requireOwned(userId, projectId);
             var existing = turns.findByProjectIdAndRequestId(projectId, requestId);
             return existing.isPresent() ? new Prepared(replay(existing.get(), text, section), null)
-                    : new Prepared(null, snapshot(userId, projectId, section));
+                    : new Prepared(null, snapshot(userId, projectId, section, verificationGapId, verificationSnapshotId));
         });
     }
 
@@ -89,15 +107,19 @@ public class WorkspaceReportService {
         } catch (RestClientException | tools.jackson.core.JacksonException e) {
             analysis = "Chưa tạo được phần nhận xét AI. Bảng dưới đây là dữ liệu đã lưu; không tự chạy lại thao tác phân tích.";
         }
+        if (prepared.snapshot().evidenceReferences() != null) {
+            analysis = analysis.replaceAll("(\\[E[1-9]\\d*\\])(?=\\[E[1-9]\\d*\\])", "$1 ");
+        }
         String content = "## " + switch (section) {
             case "matrix" -> "So sánh các bài báo";
             case "gaps" -> "Khoảng trống nghiên cứu";
             case "directions" -> "Hướng nghiên cứu";
             default -> throw new IllegalArgumentException("Unknown report section");
-        } + "\n\n" + analysis + "\n\n" + prepared.snapshot().table()
+        } + "\n\n" + citationLinks(prepared.snapshot().evidenceReferences()) + analysis + "\n\n" + prepared.snapshot().table()
                 + "\n\n> Bảng là ảnh chụp dữ liệu tại thời điểm trả lời. Nhận xét AI không thay thế việc kiểm tra nguồn."
                 + (executionNote.isBlank() ? "" : "\n\nKết quả thao tác: " + executionNote);
-        return save(userId, projectId, requestId, text, section, content, prepared.snapshot().gapReferences());
+        return save(userId, projectId, requestId, text, section, content,
+                prepared.snapshot().gapReferences(), prepared.snapshot().evidenceReferences());
     }
 
     public PaperReport preparePaperReport(UUID userId, UUID projectId, UUID requestId, String text, UUID searchId) {
@@ -123,6 +145,12 @@ public class WorkspaceReportService {
         });
         table.append("\nHiển thị ").append(Math.min(20, search.results().size()))
                 .append("/").append(search.results().size()).append(" bài báo từ lượt tìm này.");
+        long withoutAbstract = search.results().stream().filter(result ->
+                result.paper().abstractText() == null || result.paper().abstractText().isBlank()).count();
+        if (withoutAbstract > 0) {
+            table.append(" Trong toàn bộ lượt tìm, ").append(withoutAbstract).append(" bài chưa có tóm tắt trong chỉ mục.");
+        }
+        table.append(" Hãy kiểm tra ngôn ngữ và tình trạng bình duyệt ở nguồn gốc trước khi chọn bài.");
         return new PaperReport(null, table.toString());
     }
 
@@ -139,7 +167,7 @@ public class WorkspaceReportService {
         }
         String title = text.isEmpty() ? AUTOMATIC_PAPER_SEARCH : "Kết quả tìm bài báo";
         String content = "## " + title + "\n\n" + summary + "\n\n" + report.table() + "\n\n" + cell(executionNote);
-        return save(userId, projectId, requestId, text, "papers", content, null);
+        return save(userId, projectId, requestId, text, "papers", content, null, null);
     }
 
     public Turn finishAutomaticPaperReport(UUID userId, UUID projectId, UUID searchId, String query, int count,
@@ -155,7 +183,7 @@ public class WorkspaceReportService {
     }
 
     private Turn save(UUID userId, UUID projectId, UUID requestId, String text, String section, String content,
-                      List<GapReference> gapReferences) {
+                      List<GapReference> gapReferences, List<ReportEvidenceReference> evidenceReferences) {
         return tx.execute(s -> {
             var project = access.requireOwned(userId, projectId);
             em.lock(project, LockModeType.PESSIMISTIC_WRITE);
@@ -163,6 +191,7 @@ public class WorkspaceReportService {
             if (existing.isPresent()) return replay(existing.get(), text, section);
             return Turn.of(turns.saveAndFlush(WorkspaceChatTurn.builder().project(project).requestId(requestId)
                     .userText(text).section(section).responseText(content).gapReferences(gapReferences)
+                    .evidenceReferences(evidenceReferences)
                     .createdAt(Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MICROS)).build()));
         });
     }
@@ -174,10 +203,18 @@ public class WorkspaceReportService {
         return Turn.of(turn);
     }
 
-    // shortcut: snapshots show 20 rows and 50 quotes with explicit counts; add paging for larger chat reports.
-    private Snapshot snapshot(UUID userId, UUID projectId, String section) {
+    // shortcut: snapshots show 20 rows and the writer sees 50 sources; add paging for larger chat reports.
+    private Snapshot snapshot(UUID userId, UUID projectId, String section, UUID verificationGapId, UUID verificationSnapshotId) {
+        if (verificationGapId != null && !section.equals("gaps")) {
+            throw new ApiException(ErrorCode.INVALID_REQUEST, "Chỉ dùng mã khoảng trống cho báo cáo kiểm chứng.");
+        }
+        if (verificationGapId == null && verificationSnapshotId != null) {
+            throw new ApiException(ErrorCode.INVALID_REQUEST, "Cần mã khoảng trống cho lượt kiểm chứng.");
+        }
         List<GapReference> gapReferences = null;
-        var sources = new LinkedHashMap<UUID, EvidenceDto>();
+        String verificationTarget = null;
+        var verificationEvidence = new HashMap<UUID, String>();
+        var sources = new LinkedHashMap<UUID, CitedEvidence>();
         var table = new StringBuilder();
         var context = new ArrayList<Map<String, String>>();
         switch (section) {
@@ -193,41 +230,72 @@ public class WorkspaceReportService {
                     fields.put("paper", cell(row.paper().title()));
                     row.cells().forEach((key, value) -> fields.put(key, cell(value.reported() ? value.value() : null)));
                     context.add(fields);
-                    table.append("| ").append(cell(row.paper().title())).append(" (").append(cell(row.paper().evidenceLevel())).append(") | ");
+                    String title = cell(row.paper().title());
+                    String url = paperSourceUrl(row.paper().doi(), row.paper().sourceUrl());
+                    table.append("| ").append(url == null ? title : "[" + title + "](<" + url + ">)")
+                            .append(" (").append(cell(row.paper().evidenceLevel())).append(") | ");
                     for (String field : List.of("methodology", "dataset_or_sample", "main_findings", "limitations")) {
                         AnalysisFieldDto value = row.cells().get(field);
                         table.append(cell(value != null && value.reported() ? value.value() : null));
-                        if (value != null && value.reported() && value.evidence() != null) value.evidence().forEach(e -> {
-                            table.append(" [").append(reference(sources, e)).append("]");
-                        });
+                        if (value != null && value.reported() && value.evidence() != null) {
+                            value.evidence().forEach(e -> table.append(" [")
+                                    .append(cite(sources, e, value.value()).label()).append("]"));
+                        }
                         table.append(" | ");
                     }
                     table.append("\n");
                 }
                 table.append("\nHiển thị ").append(Math.min(20, rows.size())).append("/").append(rows.size()).append(" bài đã phân tích.\n");
-                for (var row : rows.stream().limit(20).toList()) {
-                    table.append("\n- ").append(cell(row.paper().title()));
-                    String url = sourceUrl(row.paper().doi() == null ? row.paper().sourceUrl() : "https://doi.org/" + row.paper().doi());
-                    if (url != null) table.append(" — [Bài gốc](").append(url).append(")");
-                }
             }
             case "gaps" -> {
                 var rows = gaps.list(userId, projectId);
-                var displayed = rows.stream().limit(20).toList();
-                gapReferences = displayed.stream().map(gap -> new GapReference(gap.id(), gap.title())).toList();
+                var displayed = new ArrayList<>(rows.stream().limit(20).toList());
+                GapVerificationReportResponse snapshotReport = null;
+                if (verificationGapId != null) {
+                    var target = rows.stream().filter(gap -> gap.id().equals(verificationGapId))
+                            .findFirst().orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy khoảng trống kiểm chứng."));
+                    snapshotReport = verification.completedSnapshotReport(verificationGapId, verificationSnapshotId).orElse(null);
+                    target.evidenceLinks().forEach(link -> verificationEvidence.put(link.evidenceId(), link.explanation()));
+                    if (!displayed.contains(target)) displayed.set(displayed.size() - 1, target);
+                }
+                var snapshotEvidence = snapshotReport == null ? Set.<UUID>of() : snapshotReport.papers().stream()
+                        .map(ReportPaperDto::evidenceId).filter(Objects::nonNull).collect(Collectors.toUnmodifiableSet());
+                var references = new ArrayList<GapReference>();
                 table.append("| # | Khoảng trống | Loại / xuất xứ | Trạng thái | Căn cứ |\n| --- | --- | --- | --- | --- |\n");
                 int position = 0;
                 for (var gap : displayed) {
-                    context.add(Map.of("gap", cell(gap.title()), "description", cell(gap.description()),
-                            "reasoning", cell(gap.reasoningSummary()), "limitations", cell(String.join("; ", gap.knownLimitations()))));
-                    table.append("| ").append(++position).append(" | ").append(cell(gap.title())).append(" | ").append(cell(gap.gapType() + " / " + gap.claimOrigin()))
-                            .append(" | ").append(cell(gap.verificationStatus().name())).append(" | ").append(cell(gap.reasoningSummary()));
-                    for (var link : gap.evidenceLinks()) {
-                        try { table.append(" [").append(reference(sources, papers.evidence(userId, projectId, link.evidenceId()))).append("]"); }
-                        catch (ResourceNotFoundException ignored) { table.append(" (nguồn hiện không khả dụng)"); }
+                    boolean isTarget = gap.id().equals(verificationGapId);
+                    var stored = isTarget ? snapshotReport : null;
+                    var title = stored == null ? gap.title() : Objects.toString(stored.gapTitle(), gap.title());
+                    var description = stored == null ? gap.description() : Objects.toString(stored.gapDescription(), gap.description());
+                    var gapType = stored == null ? gap.gapType().name() : Objects.toString(stored.gapType(), gap.gapType().name());
+                    var status = stored == null ? gap.verificationStatus().name() : Objects.toString(stored.status(), gap.verificationStatus().name());
+                    var reasoning = stored == null ? gap.reasoningSummary() : Objects.toString(stored.reasoningSummary(), gap.reasoningSummary());
+                    var limitations = stored == null ? gap.knownLimitations() : Objects.requireNonNullElse(stored.knownLimitations(), gap.knownLimitations());
+                    if (isTarget) verificationTarget = title;
+                    references.add(new GapReference(gap.id(), title));
+                    context.add(Map.of("gap", cell(title), "description", cell(description),
+                            "reasoning", cell(reasoning), "limitations", cell(String.join("; ", limitations))));
+                    table.append("| ").append(++position).append(" | ").append(cell(title)).append(" | ").append(cell(gapType + " / " + gap.claimOrigin()))
+                            .append(" | ").append(cell(status)).append(" | ").append(cell(reasoning));
+                    List<GapDto.EvidenceLinkDto> rowEvidence = snapshotReport != null && !isTarget
+                            ? List.of() : gap.evidenceLinks();
+                    for (var link : rowEvidence) {
+                        try {
+                            var source = papers.evidence(userId, projectId, link.evidenceId());
+                            // Verification evidence carries an assessment. Original paper evidence carries the excerpt directly.
+                            if (snapshotReport != null && source.claim() != null && !snapshotEvidence.contains(source.id())) {
+                                continue;
+                            }
+                            String claim = verificationEvidence.getOrDefault(link.evidenceId(), link.explanation());
+                            table.append(" [").append(cite(sources, source, claim).label()).append("]");
+                        } catch (ResourceNotFoundException ignored) {
+                            table.append(" (nguồn hiện không khả dụng)");
+                        }
                     }
                     table.append(" |\n");
                 }
+                gapReferences = List.copyOf(references);
                 table.append("\nHiển thị ").append(Math.min(20, rows.size())).append("/").append(rows.size())
                         .append(" khoảng trống. PROPOSED/NEEDS_REVIEW là đề xuất, không phải kết luận đã được xác nhận.\n");
             }
@@ -248,25 +316,66 @@ public class WorkspaceReportService {
             }
             default -> throw new IllegalArgumentException("Unknown report section");
         }
+        if (section.equals("matrix") || verificationGapId != null) {
+            var evidence = new LinkedHashMap<String, Map<String, String>>();
+            sources.values().stream()
+                    .sorted(Comparator.comparing(citation -> !verificationEvidence.containsKey(citation.source().id())))
+                    .limit(50).forEach(citation -> {
+                var item = citation.source();
+                var reference = citation.reference();
+                evidence.put(reference.label(), Map.of("paper", cell(reference.title()), "field", cell(item.field()),
+                        "claim", cell(reference.claim()), "quote", cell(reference.quote()), "location", cell(item.location()),
+                        "status", cell(Objects.toString(item.verificationStatus(), null))));
+            });
+            var reportContext = new LinkedHashMap<String, Object>();
+            reportContext.put("rows", context);
+            reportContext.put("evidence", evidence);
+            if (verificationTarget != null) reportContext.put("verification_target", cell(verificationTarget));
+            return new Snapshot(table.toString(), json.writeValueAsString(reportContext), gapReferences,
+                    sources.values().stream().map(CitedEvidence::reference).toList());
+        }
         if (!sources.isEmpty()) {
-            table.append("\n### Trích dẫn đã lưu\n");
-            sources.values().stream().limit(50).forEach(e -> {
-                table.append("\n- **").append(reference(sources, e)).append("** (`").append(e.id()).append("`) — ").append(cell(e.paperTitle())).append(": ")
-                        .append(cell(e.text())).append(" — ").append(cell(e.location())).append(" — ")
-                        .append(cell(e.verificationStatus() == null ? null : e.verificationStatus().name()));
-                String url = sourceUrl(e.doi() == null ? e.sourceUrl() : "https://doi.org/" + e.doi());
+            table.append("\n### Nguồn và bằng chứng đã lưu\n");
+            sources.values().stream().limit(50).forEach(citation -> {
+                var e = citation.source();
+                table.append("\n- **").append(citation.reference().label()).append("** — ").append(cell(e.paperTitle()));
+                if (e.claim() != null) {
+                    table.append(" — Nhận xét AI: ").append(cell(e.claim()));
+                    if (e.quote() != null) table.append(" — Trích nguyên văn từ tóm tắt: ").append(cell(e.quote()));
+                } else {
+                    table.append(": ").append(cell(e.text())).append(" — ").append(cell(e.location()));
+                }
+                table.append(" — ").append(cell(Objects.toString(e.verificationStatus(), null)));
+                String url = citation.reference().url();
                 if (url != null) table.append(" — [Nguồn](").append(url).append(")");
             });
-            table.append("\n\nHiển thị ").append(Math.min(50, sources.size())).append("/").append(sources.size()).append(" trích dẫn.\n");
+            table.append("\n\nHiển thị ").append(Math.min(50, sources.size())).append("/").append(sources.size()).append(" mục bằng chứng.\n");
         }
-        return new Snapshot(table.toString(), json.writeValueAsString(context), gapReferences);
+        return new Snapshot(table.toString(), json.writeValueAsString(context), gapReferences, null);
     }
 
     private static String score(Integer value) { return value == null ? "Chưa đánh giá" : value.toString(); }
 
-    private static String reference(LinkedHashMap<UUID, EvidenceDto> sources, EvidenceDto evidence) {
-        sources.putIfAbsent(evidence.id(), evidence);
-        return "E" + (new ArrayList<>(sources.keySet()).indexOf(evidence.id()) + 1);
+    private static ReportEvidenceReference cite(Map<UUID, CitedEvidence> sources, EvidenceDto evidence, String analysisClaim) {
+        return sources.computeIfAbsent(evidence.id(), id -> {
+            String label = "E" + (sources.size() + 1);
+            String title = evidence.paperTitle();
+            if (title == null || title.isBlank()) title = "Không rõ tên nguồn";
+            String claim = evidence.claim() == null ? analysisClaim : evidence.claim();
+            String quote = evidence.claim() == null ? evidence.text() : evidence.quote();
+            return new CitedEvidence(evidence, new ReportEvidenceReference(label, title,
+                    claim == null || claim.isBlank() ? null : claim, quote,
+                    paperSourceUrl(evidence.doi(), evidence.sourceUrl())));
+        }).reference();
+    }
+
+    private static String citationLinks(List<ReportEvidenceReference> references) {
+        if (references == null || references.isEmpty()) return "";
+        var links = new StringBuilder();
+        for (var reference : references) {
+            links.append("[").append(reference.label()).append("]: #report-evidence-").append(reference.label()).append("\n");
+        }
+        return links.append("\n").toString();
     }
 
     static String cell(String value) {
@@ -281,8 +390,15 @@ public class WorkspaceReportService {
         if (url == null) return null;
         try {
             var uri = URI.create(url);
-            if (!Set.of("https", "http").contains(uri.getScheme()) || uri.getHost() == null || uri.getUserInfo() != null) return null;
+            String scheme = uri.getScheme();
+            if (!"https".equalsIgnoreCase(scheme) && !"http".equalsIgnoreCase(scheme)) return null;
+            if (uri.getHost() == null || uri.getUserInfo() != null) return null;
             return uri.toASCIIString().replace("(", "%28").replace(")", "%29");
         } catch (IllegalArgumentException e) { return null; }
+    }
+
+    private static String paperSourceUrl(String doi, String url) {
+        String doiUrl = doi == null || doi.isBlank() ? null : sourceUrl("https://doi.org/" + doi);
+        return doiUrl == null ? sourceUrl(url) : doiUrl;
     }
 }

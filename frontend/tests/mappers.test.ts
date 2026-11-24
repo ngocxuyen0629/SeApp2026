@@ -113,15 +113,14 @@ describe('toDirection', () => {
 })
 
 describe('clarification chat', () => {
-  it('shows quick replies only on the newest agent message', () => {
+  it('keeps the stored quick replies for the chat to display', () => {
     const m = { id: 'm', sequence: 2, role: 'ASSISTANT', text: 'Who?', reply: { question: 'Who?', options: ['A', 'B'] }, timestamp: 't' }
-    expect(toChatMessage(m, true).options).toEqual(['A', 'B'])
-    expect(toChatMessage(m, false).options).toBeUndefined()
+    expect(toChatMessage(m).options).toEqual(['A', 'B'])
   })
 
   it('never offers quick replies on a user message', () => {
     const m = { id: 'm', sequence: 1, role: 'USER', text: 'Hello', reply: { options: ['A'] }, timestamp: 't' }
-    const c = toChatMessage(m, true)
+    const c = toChatMessage(m)
     expect(c.role).toBe('user')
     expect(c.options).toBeUndefined()
     expect(c.text).toBe('Hello')
@@ -129,7 +128,7 @@ describe('clarification chat', () => {
 
   it('drops the offline rehearsal banner from the chat text', () => {
     const m = { id: 'm', sequence: 2, role: 'ASSISTANT', text: 'FAKE/OFFLINE\nFAKE/OFFLINE: rehearsal data\nWhat is the field?', timestamp: 't' }
-    expect(toChatMessage(m, true).text).toBe('What is the field?')
+    expect(toChatMessage(m).text).toBe('What is the field?')
   })
 
   it('builds the agent reply from a session view', () => {

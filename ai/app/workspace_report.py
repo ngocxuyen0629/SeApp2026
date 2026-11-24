@@ -38,6 +38,7 @@ Khi bảng có kết quả nhưng không thêm bài mới, không nói rằng l�
 Có thể nhắc lại số lượt trích dẫn có trong bảng.
 Không tạo thêm bảng, mã, URL, tài liệu tham chiếu, số liệu, tác giả hay phát hiện mới.
 Metadata tìm kiếm chưa đủ để kết luận về kết quả nghiên cứu.
+Không lặp lại số bài thiếu tóm tắt hoặc ghi chú về ngôn ngữ và bình duyệt đã in sau bảng.
 {CHAT_MARKDOWN}
 """
     async for event in _stream_narrative(request, model, prompt, lambda text: '://' not in text):
@@ -79,7 +80,9 @@ Không dựng lại bảng: máy chủ sẽ ghép nguyên bảng snapshot sau nh
 Không thêm số liệu, bài báo, trích dẫn, điểm đánh giá hoặc nguồn ngoài snapshot/context. Không thêm URL.
 Thông tin thiếu ghi rõ chưa được báo cáo; không suy diễn rằng chưa ai nghiên cứu hoặc tính mới đã được chứng minh.
 Phân biệt giới hạn tác giả nêu với suy luận AI, candidate với gap đã kiểm chứng, chưa đánh giá với điểm 0.
-Nếu dẫn trích dẫn thì chỉ dùng ký hiệu [E1], [E2]... có định nghĩa trong mục Trích dẫn đã lưu của snapshot.
+Khi nhận xét về một nhận định có căn cứ đã lưu, đặt từng ký hiệu như [E1] [E2] ngay sau nhận định. Không gộp ký hiệu thành dải.
+Chỉ dùng ký hiệu có trong context.evidence hoặc các mục bằng chứng được định nghĩa trong snapshot.
+Phân biệt nhận xét AI với câu trích nguyên văn từ bài báo. Không đặt nhận xét AI trong dấu ngoặc kép.
 Không khẳng định thao tác thành công nếu execution_note báo lỗi/một phần chưa xong.
 Nếu không đủ dữ liệu cho yêu cầu thì nói rõ, không lấp chỗ trống. Không tự chọn hay xác nhận thay người dùng.
 {CHAT_MARKDOWN}
@@ -91,7 +94,16 @@ def _valid_report(text: str, evidence_refs: set[str]) -> bool:
 
 
 def _evidence_refs(request: ReportRequest) -> set[str]:
-    return set(re.findall(r"(?m)^- \*\*(E\d+)\*\*", request.snapshot))
+    refs = set(re.findall(r"(?m)^- \*\*(E\d+)\*\*", request.snapshot))
+    if request.section in {"matrix", "gaps"}:
+        try:
+            context = json.loads(request.context)
+        except json.JSONDecodeError:
+            return refs
+        evidence = context.get("evidence") if isinstance(context, dict) else None
+        if isinstance(evidence, dict):
+            refs.update(key for key in evidence if re.fullmatch(r"E\d+", key))
+    return refs
 
 
 async def stream_research_report(request: ReportRequest, model) -> AsyncIterator[str]:

@@ -3,6 +3,7 @@ package com.seapp.service;
 import com.seapp.exception.AiServiceException;
 import com.seapp.exception.ApiException;
 import com.seapp.exception.ErrorCode;
+import com.seapp.exception.ResourceNotFoundException;
 import com.seapp.client.AiScholarClient;
 import com.seapp.dto.LiteratureSearchRequest;
 import com.seapp.dto.LiteratureSearchResponse;
@@ -27,12 +28,31 @@ import jakarta.persistence.LockModeType;
 import jakarta.persistence.PersistenceContext;
 
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.UUID;
+import java.util.regex.Pattern;
 
 @Service
 public class LiteratureSearchService {
+
+    private static final Pattern PUBLICATION_START_YEAR = Pattern.compile(
+            "\\b(?:published|publications?|publication\\s+(?:dates?|years?)|xuất\\s+bản|công\\s+bố)\\s+"
+            + "(?:from|since|in\\s+or\\s+after|từ|kể\\s+từ|(?<exclusive>after|sau))\\s+"
+            + "(?:năm\\s+|(?:the\\s+)?year\\s+)?(?<year>[1-9]\\d{3})\\b"
+            + "(?!\\s*(?:[./–—-]\\s*\\d|(?:to|through|until|đến|tới)\\s+(?:năm\\s+)?\\d{4}\\b))",
+            Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
+    private static final Pattern PUBLICATION_EXCLUSION_PREFIX = Pattern.compile(
+            "\\b(?:exclud(?:e|ing)|omit(?:ting)?|(?:do\\s+not|don['’]t)\\s+(?:include|use|consider)"
+            + "|loại\\s+trừ|bỏ\\s+qua|không\\s+(?:lấy|dùng|chọn|bao\\s+gồm|sử\\s+dụng))\\b[^.!?;\\r\\n]*$"
+            + "|\\b(?:not(?:\\s+be)?|không(?:\\s+được)?)\\s+$",
+            Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CHARACTER_CLASS);
+    private static final Pattern PUBLICATION_EXCLUSION_SUFFIX = Pattern.compile(
+            "\\s+(?:(?:are|(?:should|must)\\s+be)\\s+excluded|(?:bị|cần)\\s+loại\\s+trừ)\\b",
+            Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CHARACTER_CLASS);
 
     private final AiScholarClient aiScholarClient;
     private final PaperService paperService;
@@ -61,21 +81,24 @@ public class LiteratureSearchService {
     public LiteratureSearchResponse search(UUID userId, UUID projectId, LiteratureSearchRequest req) {
         ResearchProject project = projectAccess.requireOwned(userId, projectId);
 
-        String provider = (req.provider() == null || req.provider().isBlank()) ? "openalex" : req.provider().toLowerCase();
+        String provider = (req.provider() == null || req.provider().isBlank())
+                ? "openalex" : req.provider().strip().toLowerCase(Locale.ROOT);
 
         String query = (req.query() != null && !req.query().isBlank()) ? req.query().trim() : null;
-        ProblemProfile profile = null;
-        if (query == null && req.problemProfileId() != null) {
-            profile = profileRepository.findById(req.problemProfileId()).orElse(null);
-        } else if (query == null) {
-            List<ProblemProfile> profiles = profileRepository.findByProjectIdOrderByVersionDesc(projectId);
-            if (!profiles.isEmpty()) profile = profiles.get(0);
-        }
+        ProblemProfile profile = req.problemProfileId() == null
+                ? profileRepository.findFirstByProjectIdAndClarificationStatusOrderByVersionDesc(
+                        projectId, ClarificationStatus.CLARIFIED).orElse(null)
+                : profileRepository.findByIdAndProjectId(req.problemProfileId(), projectId)
+                        .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy hồ sơ của dự án."));
         if (query == null) {
-            query = buildQueryFromProfile(profile);
+            ProblemProfile queryProfile = req.problemProfileId() == null
+                    ? profileRepository.findByProjectIdOrderByVersionDesc(projectId).stream().findFirst().orElse(null)
+                    : profile;
+            query = buildQueryFromProfile(queryProfile);
             if (query == null || query.isBlank()) {
                 throw new IllegalArgumentException("Query is required (no problem profile found)");
             }
+            if (profile == null) profile = queryProfile;
         }
         return execute(project, req, provider, query, profile, false);
     }
@@ -91,7 +114,7 @@ public class LiteratureSearchService {
         if (project.getAutomaticLiteratureProfileId() == null) {
             throw new ApiException(ErrorCode.CONFLICT, "Cần xác nhận hồ sơ và chuyển sang bước tìm bài.", HttpStatus.CONFLICT);
         }
-        var profile = profileRepository.findById(project.getAutomaticLiteratureProfileId())
+        var profile = profileRepository.findByIdAndProjectId(project.getAutomaticLiteratureProfileId(), projectId)
                 .filter(p -> p.getClarificationStatus() == ClarificationStatus.CLARIFIED)
                 .orElseThrow(() -> new ApiException(ErrorCode.CONFLICT, "Không tìm thấy hồ sơ đã xác nhận.", HttpStatus.CONFLICT));
         // Clarification mirrors its initialSearchQuery verbatim in the profile's keywords field.
@@ -123,12 +146,24 @@ public class LiteratureSearchService {
             int page = req.page() == null ? 1 : req.page();
             boolean newest = Boolean.TRUE.equals(req.newest());
             boolean mostCited = Boolean.TRUE.equals(req.mostCited());
-            List<PaperMetadata> metaList = req.fromPublicationDate() == null && !newest && !mostCited && req.minCitations() == null
-                    ? aiScholarClient.search(provider, query, perPage, page)
-                    : aiScholarClient.search(provider, query, perPage, page, req.fromPublicationDate(), newest, mostCited, req.minCitations());
+            LocalDate cutoff = req.fromPublicationDate();
+            LocalDate confirmedCutoff = profilePublicationCutoff(profile);
+            if (confirmedCutoff != null && (cutoff == null || confirmedCutoff.isAfter(cutoff))) {
+                cutoff = confirmedCutoff;
+            }
+            // OpenAlex supports date filtering at the source. The year check also covers providers without it.
+            LocalDate providerCutoff = "openalex".equals(provider) ? cutoff : req.fromPublicationDate();
+            List<PaperMetadata> metaList = List.of();
+            if (cutoff == null || !cutoff.isAfter(LocalDate.now())) {
+                metaList = providerCutoff == null && !newest && !mostCited && req.minCitations() == null
+                        ? aiScholarClient.search(provider, query, perPage, page)
+                        : aiScholarClient.search(provider, query, perPage, page, providerCutoff, newest, mostCited, req.minCitations());
+            }
             int rank = 1;
             for (PaperMetadata meta : metaList) {
+                if (cutoff != null && (meta.publicationYear() == null || meta.publicationYear() < cutoff.getYear())) continue;
                 Paper paper = paperService.upsertFromMetadata(meta);
+                if (cutoff != null && paper.getPublicationYear() != null && paper.getPublicationYear() < cutoff.getYear()) continue;
                 LiteratureSearchResult res = new LiteratureSearchResult();
                 res.setSearch(search);
                 res.setPaper(paper);
@@ -234,5 +269,31 @@ public class LiteratureSearchService {
         Object topic = profile.getProfileData().get("topic");
         if (topic != null && !topic.toString().isBlank()) return topic.toString();
         return null;
+    }
+
+    private static LocalDate profilePublicationCutoff(ProblemProfile profile) {
+        if (profile == null || profile.getClarificationStatus() != ClarificationStatus.CLARIFIED
+                || profile.getProfileData() == null
+                || !(profile.getProfileData().get("fields") instanceof Map<?, ?> fields)
+                || !(fields.get("constraints") instanceof List<?> constraints)) return null;
+
+        LocalDate cutoff = null;
+        for (Object entry : constraints) {
+            if (!(entry instanceof Map<?, ?> constraint) || !(constraint.get("value") instanceof String value)
+                    || Boolean.TRUE.equals(constraint.get("deferred"))
+                    || Boolean.TRUE.equals(constraint.get("not_applicable"))) continue;
+            var match = PUBLICATION_START_YEAR.matcher(value);
+            var exclusionPrefix = PUBLICATION_EXCLUSION_PREFIX.matcher(value);
+            var exclusionSuffix = PUBLICATION_EXCLUSION_SUFFIX.matcher(value);
+            while (match.find()) {
+                if (exclusionPrefix.region(0, match.start()).find()
+                        || exclusionSuffix.region(match.end(), value.length()).lookingAt()) continue;
+                int year = Integer.parseInt(match.group("year"));
+                if (match.group("exclusive") != null) year++;
+                LocalDate start = LocalDate.of(year, 1, 1);
+                if (cutoff == null || start.isAfter(cutoff)) cutoff = start;
+            }
+        }
+        return cutoff;
     }
 }

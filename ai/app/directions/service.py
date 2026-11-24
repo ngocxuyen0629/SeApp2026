@@ -228,7 +228,10 @@ async def _synthesize(model_factory, req: VerifyGapRequest, papers: list[FoundPa
         "impact": SCORE_SCHEMA,
         "known_limitations": {"type": "array", "items": {"type": "string"}},
     }, ["verdict", "reasoning_summary"])
-    prompt = synthesis_prompt(f"{req.gap.title}\n{req.gap.description}", items)
+    project_evidence = "\n".join(
+        f"- {item.paper_title or 'Source title unavailable'}: {item.text}" for item in req.gap_evidence
+    )
+    prompt = synthesis_prompt(f"{req.gap.title}\n{req.gap.description}", items, project_evidence)
     raw = await _tool_call(model_factory, "synthesize_verification", schema, prompt)
     raw.setdefault("known_limitations", [])
     return raw

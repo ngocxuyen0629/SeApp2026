@@ -17,15 +17,18 @@ export function M6Report({ report }: { report: NonNullable<Gap['verification']> 
     </dl>
     <p className={SECTION}>Sources checked · {report.papers.length}</p>
     <ul className="space-y-3">
-      {report.papers.map((paper, index) => <li key={paper.evidenceId ?? `${paper.externalId}-${index}`} className={clsx('rounded-xl border border-l-[3px] border-line bg-canvas p-3', /contradict|refut|counter/i.test(paper.stance) ? 'border-l-bad' : /support/i.test(paper.stance) ? 'border-l-ok' : 'border-l-line-strong')}>
-        {paper.url && /^https?:\/\//i.test(paper.url)
-          ? <a href={paper.url} target="_blank" rel="noopener noreferrer" className="font-medium text-brand underline">{paper.title}</a>
-          : <p className="font-medium text-ink">{paper.title}</p>}
-        <p className="mt-1 text-xs text-ink-faint">{paper.provider} · {paper.stance.toLowerCase()}</p>
-        {paper.quote ? <blockquote className="mt-2 font-serif text-sm text-ink-soft">{paper.quote}</blockquote>
-          : <p className="mt-2 text-xs text-ink-faint">No verified abstract quote is available.</p>}
-        {paper.claim && <p className="mt-2 text-sm text-ink-soft">{paper.claim}</p>}
-      </li>)}
+      {report.papers.map((paper, index) => {
+        const url = paper.url && /^https?:\/\//i.test(paper.url) ? paper.url : paper.doi ? `https://doi.org/${paper.doi}` : undefined
+        return <li key={paper.evidenceId ?? `${paper.externalId}-${index}`} className={clsx('rounded-xl border border-l-[3px] border-line bg-canvas p-3', /contradict|refut|counter/i.test(paper.stance) ? 'border-l-bad' : /support/i.test(paper.stance) ? 'border-l-ok' : 'border-l-line-strong')}>
+          {url
+            ? <a href={url} target="_blank" rel="noopener noreferrer" className="font-medium text-brand underline">{paper.title}</a>
+            : <p className="font-medium text-ink">{paper.title}</p>}
+          <p className="mt-1 text-xs text-ink-faint">{paper.provider} · {paper.stance.toLowerCase()}</p>
+          {paper.quote ? <blockquote className="mt-2 font-serif text-sm text-ink-soft">{paper.quote}</blockquote>
+            : <p className="mt-2 text-xs text-ink-faint">No verified abstract quote is available.</p>}
+          {paper.claim && <p className="mt-2 text-sm text-ink-soft"><strong>AI assessment</strong> {paper.claim}</p>}
+        </li>
+      })}
     </ul>
   </section>
 }

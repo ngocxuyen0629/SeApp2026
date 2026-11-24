@@ -31,12 +31,12 @@ it('renders explanations before open and historical questions, with Markdown and
   expect(screen.queryByText('Giải thích thêm')).not.toBeInTheDocument()
 })
 
-it('prefers structured questions on both live replies and reload without repeating explanation', () => {
+it('keeps the stored question text on live replies and reload without repeating explanation', () => {
   const live = replyFromView({ displayText: full, reply: structured } as ClarificationView, 'a')
-  const saved = toChatMessage({ id: 'a', sequence: 1, role: 'ASSISTANT', text: full, reply: structured, timestamp: '' }, true)
+  const saved = toChatMessage({ id: 'a', sequence: 1, role: 'ASSISTANT', text: full, reply: structured, timestamp: '' })
   for (const result of [live, saved]) {
-    expect(result.text).toBe(question)
-    expect(result.explain).toBe(explanation)
+    expect(result.text).toBe(full)
+    expect(result.explain).toBeUndefined()
   }
 })
 
@@ -46,9 +46,9 @@ it('keeps review text and does not duplicate an explanation already inside it', 
   expect(result.explain).toBeUndefined()
 })
 
-it('preserves the unknown option when replacing a composite QUESTION with structured text', () => {
+it('offers the unknown option even when it was only included in the display text', () => {
   const unknown = 'Chưa biết — hãy gợi ý thêm theo hồ sơ hiện có'
-  const result = replyFromView({ displayText: `${full}\n3. ${unknown}`, reply: structured } as ClarificationView, 'a')
+  const result = replyFromView({ displayText: `${full}\n3. ${unknown}`, reply: { ...structured, kind: 'REVIEW' } } as ClarificationView, 'a')
   expect(result.options).toContain(unknown)
 })
 
@@ -169,12 +169,25 @@ it('keeps SUGGESTIONS display content even if an older reply includes a question
   expect(result.options).toEqual(structured.options)
 })
 
+it('sends the complete original value of a formatted suggestion', () => {
+  const option = '  Chấm theo mục — Ghi điểm riêng.\n• Đúng ý được một điểm.  '
+  const reply = { kind: 'SUGGESTIONS', options: [option] }
+  const displayText = '### 1. Chấm theo mục\n\nGhi điểm riêng.\n\n- Đúng ý được một điểm.'
+  const message = toChatMessage({ id: 'a', sequence: 1, role: 'ASSISTANT', text: displayText, reply, timestamp: '' })
+  store.bundle = { project: { id: 'p', originalIdea: 'Sleep and memory' }, messages: [message] }
+  const onSend = vi.fn()
+  render(<ChatPanel onSend={onSend} />)
+  expect(screen.getByRole('heading', { name: '1. Chấm theo mục' })).toBeVisible()
+  fireEvent.click(screen.getByRole('button', { name: /Chấm theo mục — Ghi điểm riêng/ }))
+  expect(onSend).toHaveBeenCalledExactlyOnceWith(option)
+})
+
 it.each([false, true])('keeps the suggestion list and full-text buttons (clarify complete: %s)', (completed) => {
   const options = ['Chỉ tính ý trọn vẹn: thiếu vị trí được 0 điểm.', 'Cho điểm một phần: thiếu vị trí được 0,5 điểm.', 'Chấm riêng ai, làm gì và ở đâu.']
   const displayText = `3 hướng gợi ý từ hồ sơ hiện có (chưa xác nhận):\n${options.map((o, i) => `${i + 1}. ${o}`).join('\n')}\nBạn có thể chọn một hướng, kết hợp hoặc yêu cầu điều chỉnh.`
   const reply = { kind: 'SUGGESTIONS', options, explanation: 'Đây là ví dụ, chưa phải thước đo đã chọn.' }
   const live = replyFromView({ displayText, reply } as ClarificationView, 'a')
-  const saved = toChatMessage({ id: 'a', sequence: 2, role: 'ASSISTANT', text: displayText, reply, timestamp: '' }, true)
+  const saved = toChatMessage({ id: 'a', sequence: 2, role: 'ASSISTANT', text: displayText, reply, timestamp: '' })
   expect(saved).toEqual(live)
   store.bundle = { project: { id: 'p', originalIdea: 'Sleep and memory', stages: [{ id: 'clarify', status: completed ? 'completed' : 'in_progress' }] }, messages: [
     { id: 'u', role: 'user', text: 'Cho tôi 3 gợi ý' }, saved,
@@ -206,12 +219,12 @@ it.each([
   const displayText = `${text}\n\n${options.map((option, i) => `${i + 1}. ${option}`).join('\n')}`
   const reply = { kind, question: kind === 'QUESTION' ? text : null, options, explanation: '' }
   const live = replyFromView({ displayText, reply } as ClarificationView, 'a')
-  const saved = toChatMessage({ id: 'a', sequence: 1, role: 'ASSISTANT', text: displayText, reply, timestamp: '' }, true)
+  const saved = toChatMessage({ id: 'a', sequence: 1, role: 'ASSISTANT', text: displayText, reply, timestamp: '' })
   expect(saved).toEqual(live)
   store.bundle = { project: { id: 'p', originalIdea: text }, messages: [saved] }
   const { container } = render(<ChatPanel onSend={() => {}} />)
   expect(container.querySelector('.agent-markdown p')).toHaveTextContent(text)
-  expect(container.querySelectorAll('.agent-markdown li')).toHaveLength(kind === 'SUGGESTIONS' ? 3 : 0)
+  expect(container.querySelectorAll('.agent-markdown li')).toHaveLength(3)
   expect(container.querySelector('details')).toBeNull()
   for (const option of options) expect(screen.getByRole('button', { name: option, exact: true })).toBeVisible()
 })

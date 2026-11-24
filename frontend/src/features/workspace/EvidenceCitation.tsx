@@ -1,0 +1,133 @@
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import type { EvidenceReference } from '@/types'
+import './evidence-citation.css'
+
+function sourceUrl(value: string | null | undefined) {
+  if (!value) return undefined
+  try {
+    const url = new URL(value)
+    return url.protocol === 'https:' || url.protocol === 'http:' ? url.href : undefined
+  } catch {
+    return undefined
+  }
+}
+
+function positionPreview(trigger: HTMLButtonElement, panel: HTMLSpanElement) {
+  const anchor = trigger.getBoundingClientRect()
+  const viewport = document.documentElement
+  const edge = 8
+  const gap = 4
+  const top = Math.max(edge, anchor.top - gap)
+  const bottom = Math.min(viewport.clientHeight - edge, anchor.bottom + gap)
+  const below = viewport.clientHeight - Math.max(edge, bottom) - edge
+  const above = Math.min(viewport.clientHeight - edge, top) - edge
+  panel.style.maxHeight = ''
+  const openAbove = panel.offsetHeight > below && above > below
+  panel.style.maxHeight = `${Math.max(0, openAbove ? above : below)}px`
+  panel.style.top = `${Math.max(edge, openAbove ? top - panel.offsetHeight : bottom)}px`
+  panel.style.left = `${Math.max(edge, Math.min(anchor.left, viewport.clientWidth - panel.offsetWidth - edge))}px`
+}
+
+export function EvidenceCitation({ reference }: { reference: EvidenceReference }) {
+  const [mode, setMode] = useState<'preview' | 'pinned' | null>(null)
+  const container = useRef<HTMLSpanElement>(null)
+  const trigger = useRef<HTMLButtonElement>(null)
+  const panel = useRef<HTMLSpanElement>(null)
+  const closeTimer = useRef<number>(undefined)
+  const id = useId()
+  const open = mode !== null
+  const url = sourceUrl(reference.url)
+
+  useEffect(() => () => window.clearTimeout(closeTimer.current), [])
+
+  useLayoutEffect(() => {
+    const button = trigger.current
+    const card = panel.current
+    if (!open || !button || !card) return
+    card.showPopover?.()
+    const position = (event?: Event) => {
+      if (event?.target === card) return
+      positionPreview(button, card)
+    }
+    position()
+    window.addEventListener('scroll', position, true)
+    window.addEventListener('resize', position)
+    return () => {
+      window.removeEventListener('scroll', position, true)
+      window.removeEventListener('resize', position)
+      card.hidePopover?.()
+    }
+  }, [open])
+
+  useEffect(() => {
+    if (!open) return
+    function dismissOutside(event: PointerEvent) {
+      if (event.target instanceof Node && !container.current?.contains(event.target)) setMode(null)
+    }
+    function dismissOnEscape(event: KeyboardEvent) {
+      if (event.key !== 'Escape' || event.defaultPrevented) return
+      event.preventDefault()
+      if (panel.current?.contains(document.activeElement)) trigger.current?.focus()
+      setMode(null)
+    }
+    document.addEventListener('pointerdown', dismissOutside)
+    document.addEventListener('keydown', dismissOnEscape)
+    return () => {
+      document.removeEventListener('pointerdown', dismissOutside)
+      document.removeEventListener('keydown', dismissOnEscape)
+    }
+  }, [open])
+
+  function preview() {
+    window.clearTimeout(closeTimer.current)
+    setMode((current) => current ?? 'preview')
+  }
+
+  function leavePreview() {
+    window.clearTimeout(closeTimer.current)
+    // Allow the pointer to cross the gap between the citation and the source card.
+    closeTimer.current = window.setTimeout(() => {
+      if (container.current?.contains(document.activeElement)) return
+      setMode((current) => current === 'preview' ? null : current)
+    }, 180)
+  }
+
+  return (
+    <span ref={container}
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget)) setMode(null)
+      }}
+      onPointerLeave={(event) => {
+        if (event.pointerType !== 'touch') leavePreview()
+      }}>
+      <button ref={trigger} type="button" className="evidence-citation" aria-expanded={open}
+        aria-controls={open ? id : undefined}
+        onPointerEnter={(event) => {
+          if (event.pointerType !== 'touch' && !document.querySelector('[data-evidence-pinned]')) preview()
+        }}
+        onFocus={preview}
+        onClick={() => setMode((current) => current === 'pinned' ? null : 'pinned')}>
+        [{reference.label}]
+      </button>
+      {open && (
+        <span ref={panel} id={id} popover="manual" role="region" aria-label={`Bằng chứng [${reference.label}]`}
+          data-evidence-pinned={mode === 'pinned' ? '' : undefined}
+          tabIndex={url ? undefined : 0}
+          className="evidence-citation-card" onPointerEnter={() => window.clearTimeout(closeTimer.current)}>
+          <strong className="evidence-citation-title">{reference.title}</strong>
+          {url ? <a href={url} target="_blank" rel="noopener noreferrer">Mở nguồn</a> : <span>Chưa có liên kết nguồn.</span>}
+          {reference.claim?.trim() && (
+            <span className="evidence-citation-section">
+              <strong>Nhận định của AI</strong>
+              <span>{reference.claim}</span>
+            </span>
+          )}
+          <span className="evidence-citation-section">
+            <strong>Trích đoạn nguyên văn</strong>
+            <span>{reference.quote?.trim() ? <q>{reference.quote}</q> : 'Chưa có trích đoạn nguyên văn.'}</span>
+          </span>
+        </span>
+      )}
+    </span>
+  )
+}

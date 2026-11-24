@@ -167,12 +167,12 @@ describe('ProfilePanel', () => {
 
   it('uses the shared tool card style for Understand while retaining statuses and editable fields', async () => {
     set(bundle({ profile: fields, profileMeta: meta() }))
-    render(<ProfilePanel compact />)
+    render(<ProfilePanel compact onAutomaticSearch={vi.fn()} />)
     expect(screen.getByRole('heading', { name: 'Understand', exact: true }).closest('header')).toHaveClass('rounded-xl', 'border', 'p-4')
     expect(screen.getByRole('region', { name: 'Profile status' })).toHaveClass('rounded-xl', 'border', 'p-4')
-    expect(screen.getByRole('heading', { name: 'Problem profile' })).toBeVisible()
+    expect(screen.getByRole('heading', { name: 'Research brief' })).toBeVisible()
     expect(screen.getByText('Missing')).toBeVisible()
-    expect(screen.getByRole('button', { name: 'I have read this profile' })).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Xác nhận hồ sơ và tìm bài' })).toBeDisabled()
     await userEvent.click(screen.getByRole('button', { name: 'Edit Who' }))
     await userEvent.type(screen.getByLabelText('Who'), 'First-year students')
     await userEvent.click(screen.getByRole('button', { name: 'Save' }))
@@ -237,15 +237,9 @@ describe('ProfilePanel', () => {
     expect(screen.getByLabelText('Who')).toBeInTheDocument()
   })
 
-  it('offers review first, and confirm only after that version was reviewed', async () => {
+  it('confirms the current profile directly when the server says it is ready', async () => {
     set(bundle({ profile: fields, profileMeta: meta({ canConfirm: true }) }))
-    const { rerender } = render(<ProfilePanel />)
-    await userEvent.click(screen.getByRole('button', { name: 'I have read this profile' }))
-    expect(client.reviewProfile).toHaveBeenCalledWith('p1', 3)
-    expect(screen.queryByRole('button', { name: 'Confirm profile' })).toBeNull()
-
-    set(bundle({ profile: fields, profileMeta: meta({ canConfirm: true, lastReviewedVersion: 3 }) }))
-    rerender(<ProfilePanel />)
+    render(<ProfilePanel />)
     await userEvent.click(screen.getByRole('button', { name: 'Confirm profile' }))
     expect(client.confirmProfile).toHaveBeenCalledWith('p1', 3)
   })
@@ -696,7 +690,7 @@ describe('GapsPanel and DirectionsPanel', () => {
     expect(screen.getByRole('table')).toBeInTheDocument()
     expect(screen.getAllByRole('cell', { name: 'Not assessed' })).toHaveLength(3)
     expect(screen.queryByRole('button', { name: 'Choose this' })).toBeNull()
-    await userEvent.click(screen.getByRole('button', { name: 'Six-month study' }))
+    await userEvent.click(screen.getByRole('button', { name: 'View details: Six-month study' }))
     expect(screen.getByText('Does it last?')).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'Choose this' }))
     expect(store.setDirection).toHaveBeenCalledWith('d1', 'selected')

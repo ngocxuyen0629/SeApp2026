@@ -62,6 +62,20 @@ def run(responses, results):
         req, model_factory=lambda **kw: SeqModel(it), searcher=FakeOpenAlex(results)))
 
 
+def test_synthesis_identifies_original_project_evidence_separately(monkeypatch):
+    captured = []
+
+    async def tool_call(_factory, _tool, _schema, prompt):
+        captured.append(prompt)
+        return {"verdict": "NEEDS_REVIEW", "reasoning_summary": "Insufficient new evidence"}
+
+    monkeypatch.setattr(svc, "_tool_call", tool_call)
+    asyncio.run(svc._synthesize(None, gap_req(), []))
+    assert "Smith 2020: authors say manual review dominates" in captured[0]
+    assert "already saved by the project" in captured[0]
+    assert "found during verification" in captured[0]
+
+
 def test_full_pipeline_maps_and_hardens_output():
     results = [paper(), paper(title="Another work", doi=None, external_id="W2")]
     responses = [

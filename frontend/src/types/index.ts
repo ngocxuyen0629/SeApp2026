@@ -32,6 +32,14 @@ export interface ProfileField {
   source: Provenance
 }
 
+export interface EvidenceReference {
+  label: string
+  title: string
+  claim?: string | null
+  quote?: string | null
+  url?: string | null
+}
+
 export interface ChatMessage {
   id: string
   role: 'agent' | 'user'
@@ -40,6 +48,7 @@ export interface ChatMessage {
   options?: string[]
   gapOptions?: { id: string; title: string }[]
   gapReferences?: ChatMessage['gapOptions']
+  evidenceReferences?: EvidenceReference[]
   automaticPaperReport?: boolean
   explain?: string
   timestamp?: string
@@ -91,6 +100,7 @@ export interface Evidence {
   id: string
   paperId: string
   quote: string
+  claim?: string
   /** Only set when the source gave us a real location. */
   location?: string
   kind: 'limitation' | 'finding' | 'method' | 'future_work' | 'context' | 'supporting' | 'counter'

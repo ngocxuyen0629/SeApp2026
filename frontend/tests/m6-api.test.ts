@@ -81,3 +81,15 @@ it('keeps M5 directions on a verified gap and deduplicates current M6 directions
   expect(directions.map((d) => d.id)).toEqual(['gap-direction', 'm5-direction'])
   expect(directions[1].assessed).toBe(false)
 })
+
+
+it('does not relabel a preserved gap discovery direction as a verification proposal', async () => {
+  const saved = report()
+  vi.mocked(apiRequest).mockResolvedValue({
+    ...saved,
+    directions: [...saved.directions, { ...saved.directions[0], id: 'draft', verificationProposal: false }],
+  })
+  const result = await verifyGap('p', 'gap')
+  expect(result.directions[0].source).toBe('verification')
+  expect(result.directions[1].source).toBeUndefined()
+})

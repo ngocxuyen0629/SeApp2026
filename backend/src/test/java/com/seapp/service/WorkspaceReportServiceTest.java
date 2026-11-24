@@ -21,6 +21,7 @@ import com.seapp.entity.Evidence;
 import com.seapp.entity.ResearchGap;
 import com.seapp.entity.ResearchDirection;
 import com.seapp.enums.ExtractionStatus;
+import com.seapp.enums.GapVerificationStatus;
 import com.seapp.enums.RelevanceStatus;
 import com.seapp.exception.ApiException;
 import com.seapp.exception.ResourceNotFoundException;
@@ -33,6 +34,7 @@ import com.seapp.repository.EvidenceRepository;
 import com.seapp.repository.ResearchGapRepository;
 import com.seapp.repository.ResearchDirectionRepository;
 import jakarta.persistence.EntityManager;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 @SpringBootTest
@@ -47,6 +49,9 @@ class WorkspaceReportServiceTest {
     @Autowired PaperAnalysisRepository analyses;
     @Autowired ProjectPaperRepository links;
     @Autowired EvidenceRepository evidence;
+    @Autowired com.seapp.repository.GapEvidenceRepository gapEvidence;
+    @Autowired com.seapp.repository.GapVerificationSnapshotRepository verificationSnapshots;
+    @Autowired com.seapp.repository.WorkspaceChatTurnRepository turns;
     @Autowired ResearchGapRepository gapRows;
     @Autowired ResearchDirectionRepository directionRows;
     @Autowired org.springframework.web.context.WebApplicationContext web;
@@ -89,7 +94,7 @@ class WorkspaceReportServiceTest {
         assertThat(service.messages(user, project)).containsExactly(response);
     }
 
-    @Test void keepsOriginalCellsAndSourceQuotesAfterUnderlyingDataChanges() {
+    @Test void keepsInlineCitationsAndGroundedAnalysisAfterUnderlyingDataChanges() {
         var p = projects.findById(project).orElseThrow();
         var paper = paperRows.save(Paper.builder().title("A | paper").authors("[]").abstractText("Synthetic abstract").doi("10.test/example").build());
         links.save(ProjectPaper.builder().project(p).paper(paper).relevanceStatus(RelevanceStatus.SELECTED).build());
@@ -97,16 +102,165 @@ class WorkspaceReportServiceTest {
                 .mainFindings("Original result").extractionStatus(ExtractionStatus.COMPLETED).build());
         var quote = evidence.save(Evidence.builder().project(p).paper(paper).paperAnalysis(analysis).evidenceText("Original quote")
                 .sourceLocation("{\"field\":\"methodology\",\"location\":\"Methods p.2\"}").build());
+        when(ai.report(eq(project), any())).thenReturn(json.valueToTree(java.util.Map.of("analysis", "Nhận xét về RCT [E1].")));
         var response = service.reply(user, project, UUID.randomUUID(), "/compare methods", "matrix", "Already analyzed");
-        assertThat(response.text()).contains("A \\| paper", "RCT", "Original result", quote.getId().toString(), "Original quote", "Methods p.2", "abstract\\_only");
+        assertThat(response.text()).contains("A \\| paper", "RCT [E1]", "Nhận xét về RCT [E1].",
+                        "[E1]: #report-evidence-E1", "Original result", "abstract\\_only")
+                .doesNotContain("Trích dẫn đã lưu", quote.getId().toString(), "Original quote");
+        assertThat(json.valueToTree(response).path("evidenceReferences")).isEqualTo(json.readTree("""
+                [{"label":"E1","title":"A | paper","claim":"RCT","quote":"Original quote",
+                  "url":"https://doi.org/10.test/example"}]
+                """));
         analysis.setMainFindings("Changed result"); analyses.saveAndFlush(analysis);
         quote.setEvidenceText("Changed quote"); evidence.saveAndFlush(quote);
         em.clear();
         var saved = service.messages(user, project).getFirst();
-        assertThat(saved.text()).isEqualTo(response.text()).doesNotContain("Changed result", "Changed quote");
+        assertThat(saved).isEqualTo(response);
         verify(ai).report(eq(project), argThat(body -> body.path("question").asText().equals("/compare methods")
-                && body.path("snapshot").asText().contains("Original quote")
+                && body.path("context").asText().contains("Original quote")
+                && body.path("context").asText().contains("Methods p.2")
                 && body.path("context").asText().contains("Objective beyond the short table")));
+    }
+
+    @Test void readsAndReplaysTheOriginalMarkdownFromAnOlderReport() {
+        var p = projects.findById(project).orElseThrow();
+        var request = UUID.randomUUID();
+        var original = "RCT [E1]\n\n### Trích dẫn đã lưu\n\n- **E1** — Original quote";
+        turns.saveAndFlush(com.seapp.entity.WorkspaceChatTurn.builder().project(p).requestId(request)
+                .userText("/compare").section("matrix").responseText(original).createdAt(java.time.Instant.now()).build());
+        em.clear();
+        var legacy = service.messages(user, project).getFirst();
+        assertThat(legacy.text()).isEqualTo(original);
+        assertThat(json.valueToTree(legacy).path("evidenceReferences").isNull()
+                || json.valueToTree(legacy).path("evidenceReferences").isMissingNode()).isTrue();
+        assertThat(service.reply(user, project, request, "/compare", "matrix", "").text()).isEqualTo(original);
+        verifyNoInteractions(ai);
+    }
+
+    @Test void storesM6SnapshotSummaryAndStreamedEvidenceReferences() throws Exception {
+        var p = projects.findById(project).orElseThrow();
+        var gap = gapRows.save(ResearchGap.builder().project(p).title("Long-term retention").description("Follow-up").build());
+        var context = evidence.save(Evidence.builder().project(p).evidenceText("The study focuses on retention.")
+                .sourceLocation("""
+                        {"m6RunId":"stored-run","title":"External study","url":"https://example.org/study",
+                         "claim":"The study focuses on retention.","abstractOnly":true}
+                        """).build());
+        var quoted = evidence.save(Evidence.builder().project(p).evidenceText("Follow-up was reported.")
+                .sourceLocation("""
+                        {"m6RunId":"stored-run","title":"Follow-up study","doi":"10.test/followup",
+                         "claim":"Follow-up was reported.","quote":"We measured retention in week six."}
+                        """).build());
+        var otherRun = evidence.save(Evidence.builder().project(p).evidenceText("An unrelated verification run.")
+                .sourceLocation("""
+                        {"m6RunId":"other","title":"Other run source","claim":"An unrelated verification run."}
+                        """).build());
+        for (var item : java.util.List.of(context, quoted, otherRun)) {
+            gapEvidence.save(com.seapp.entity.GapEvidence.builder().gap(gap).evidence(item)
+                    .relationshipType(com.seapp.enums.RelationType.CONTEXTUAL).build());
+        }
+        var paper = paperRows.save(Paper.builder().title("Original source").authors("[]").build());
+        var original = evidence.save(Evidence.builder().project(p).paper(paper).evidenceText("Only a two-week follow-up.")
+                .sourceLocation("{\"field\":\"limitations\"}").build());
+        gapEvidence.save(com.seapp.entity.GapEvidence.builder().gap(gap).evidence(original)
+                .explanation("The short follow-up limits the evidence on retention.")
+                .relationshipType(com.seapp.enums.RelationType.CONTEXTUAL).build());
+        var turn = service.reply(user, project, UUID.randomUUID(), "/gaps", "gaps", "Existing candidates");
+        assertThat(turn.text()).contains(
+                "External study — Nhận xét AI: The study focuses on retention.",
+                "[Nguồn](https://example.org/study)",
+                "Follow-up study — Nhận xét AI: Follow-up was reported.",
+                "Trích nguyên văn từ tóm tắt: We measured retention in week six.",
+                "[Nguồn](https://doi.org/10.test/followup)")
+                .doesNotContain("Trích nguyên văn từ tóm tắt: The study focuses on retention.", context.getId().toString());
+
+        for (int i = 1; i <= 20; i++) {
+            gapRows.save(ResearchGap.builder().project(p).title("Newer gap " + i).description("Candidate")
+                    .createdAt(gap.getCreatedAt().plusSeconds(i)).build());
+        }
+        var currentRun = UUID.randomUUID();
+        var startedAt = java.time.Instant.now();
+        verificationSnapshots.save(com.seapp.entity.GapVerificationSnapshot.builder().id(currentRun).gapId(gap.getId())
+                .status("COMPLETED").startedAt(startedAt).expiresAt(startedAt.plusSeconds(300))
+                .reportJson(json.writeValueAsString(java.util.Map.of(
+                        "gapTitle", "Long-term retention", "gapDescription", "Follow-up", "gapType", "EVALUATION",
+                        "status", "NEEDS_REVIEW", "reasoningSummary", "Original verdict reasoning",
+                        "knownLimitations", java.util.List.of("Original limitation"), "papers", java.util.List.of(
+                                java.util.Map.of("evidenceId", context.getId()), java.util.Map.of("evidenceId", quoted.getId())))))
+                .build());
+        verificationSnapshots.save(com.seapp.entity.GapVerificationSnapshot.builder().id(UUID.randomUUID()).gapId(gap.getId())
+                .status("COMPLETED").startedAt(startedAt.plusSeconds(1)).expiresAt(startedAt.plusSeconds(301))
+                .reportJson(json.writeValueAsString(java.util.Map.of("papers", java.util.List.of(
+                        java.util.Map.of("evidenceId", otherRun.getId())))))
+                .build());
+        gap.setTitle("Updated gap title");
+        gap.setDescription("Updated description");
+        gap.setVerificationStatus(GapVerificationStatus.CONTRADICTED);
+        gap.setReasoningSummary("Updated verdict reasoning");
+        gap.setKnownLimitations("[\"Updated limitation\"]");
+        gapRows.saveAndFlush(gap);
+        when(ai.streamResearchReport(eq(project), any(), same(json), any())).thenAnswer(call -> {
+            call.<java.util.function.Consumer<String>>getArgument(3).accept("Kết quả [E1][E2][E3].");
+            return "Kết quả [E1][E2][E3].";
+        });
+        var mvc = org.springframework.test.web.servlet.setup.MockMvcBuilders.webAppContextSetup(web)
+                .apply(org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity()).build();
+        var token = jwt.generateToken(users.findById(user).orElseThrow());
+        var response = mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                .post("/api/projects/" + project + "/chat/report/stream")
+                .header("Authorization", "Bearer " + token)
+                .contentType("application/json").accept("text/event-stream")
+                .content(json.writeValueAsString(java.util.Map.of("requestId", UUID.randomUUID(),
+                        "text", "Kiểm chứng gap số 1", "section", "gaps", "executionNote", "Verified",
+                        "verificationGapId", gap.getId(), "verificationSnapshotId", currentRun))))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isOk())
+                .andReturn().getResponse();
+        var events = response.getContentAsString(java.nio.charset.StandardCharsets.UTF_8).lines()
+                .filter(line -> line.startsWith("data: "))
+                .map(line -> json.readTree(line.substring(6))).toList();
+        var report = events.getLast().path("turn");
+        var writerRequest = org.mockito.ArgumentCaptor.forClass(JsonNode.class);
+        verify(ai).streamResearchReport(eq(project), writerRequest.capture(), same(json), any());
+        var reportContext = json.readTree(writerRequest.getValue().path("context").asText());
+        assertThat(reportContext.path("verification_target").asText()).isEqualTo("Long-term retention");
+        assertThat(reportContext.path("rows").get(19)).isEqualTo(json.readTree("""
+                {"gap":"Long-term retention","description":"Follow-up","reasoning":"Original verdict reasoning",
+                 "limitations":"Original limitation"}
+                """));
+        assertThat(report.path("text").asText())
+                .contains("[E1]: #report-evidence-E1", "[E2]: #report-evidence-E2", "[E3]: #report-evidence-E3")
+                .contains("| 20 | Long-term retention | EVALUATION /", "NEEDS\\_REVIEW | Original verdict reasoning", "Kết quả [E1] [E2] [E3].")
+                .doesNotContain("Updated gap title", "CONTRADICTED", "Updated verdict reasoning",
+                        "Nguồn và bằng chứng đã lưu", "We measured retention in week six.", "[E4]");
+        assertThat(report.path("gapReferences")).hasSize(20);
+        assertThat(report.path("gapReferences").get(19).path("id").asText()).isEqualTo(gap.getId().toString());
+        assertThat(report.path("gapReferences").get(19).path("title").asText()).isEqualTo("Long-term retention");
+        var references = report.path("evidenceReferences");
+        assertThat(references).hasSize(3);
+        for (var source : references) {
+            if (source.path("title").asText().equals("External study")) {
+                assertThat(source.path("claim").asText()).isEqualTo("The study focuses on retention.");
+                assertThat(source.path("quote").asText(null)).isNull();
+                assertThat(source.path("url").asText()).isEqualTo("https://example.org/study");
+            } else if (source.path("title").asText().equals("Follow-up study")) {
+                assertThat(source.path("claim").asText()).isEqualTo("Follow-up was reported.");
+                assertThat(source.path("quote").asText()).isEqualTo("We measured retention in week six.");
+                assertThat(source.path("url").asText()).isEqualTo("https://doi.org/10.test/followup");
+            } else {
+                assertThat(source.path("title").asText()).isEqualTo("Original source");
+                assertThat(source.path("claim").asText()).isEqualTo("The short follow-up limits the evidence on retention.");
+                assertThat(source.path("quote").asText()).isEqualTo("Only a two-week follow-up.");
+                assertThat(source.path("url").asText(null)).isNull();
+            }
+        }
+        em.clear();
+        var saved = service.messages(user, project).getLast();
+        JsonNode savedJson = json.valueToTree(saved);
+        assertThat(savedJson).isEqualTo(report);
+
+        var latest = service.reply(user, project, UUID.randomUUID(), "Kiểm chứng lại", "gaps", "Verified", gap.getId(), null);
+        assertThat(latest.text()).contains("| 20 | Updated gap title |", "CONTRADICTED | Updated verdict reasoning");
+        assertThat(latest.evidenceReferences()).extracting(com.seapp.dto.paper.ReportEvidenceReference::title)
+                .containsExactlyInAnyOrder("Original source", "Other run source");
     }
 
     @Test void validatesTheHttpBoundaryAndRequiresAuthentication() throws Exception {
@@ -219,6 +373,7 @@ class WorkspaceReportServiceTest {
                 .contains("a\\|b / &lt;script&gt;\\[x\\]");
         assertThat(WorkspaceReportService.cell(null)).isEqualTo("Chưa được báo cáo");
         assertThat(WorkspaceReportService.sourceUrl("javascript:alert(1)")).isNull();
+        assertThat(WorkspaceReportService.sourceUrl("/relative/source")).isNull();
         assertThat(WorkspaceReportService.sourceUrl("https://name:secret@example.org/a")).isNull();
         assertThat(WorkspaceReportService.sourceUrl("https://doi.org/10.1/(x)")).isEqualTo("https://doi.org/10.1/%28x%29");
     }

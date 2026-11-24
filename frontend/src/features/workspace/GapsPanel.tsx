@@ -159,7 +159,7 @@ export function GapsPanel({ wide, onAsk, onGapSelected, compact = false }: {
 }
 
 function GapDetail({ gap: g, onAsk, detailRef }: { gap: Gap; onAsk: AskAboutGap; detailRef?: Ref<HTMLElement> }) {
-  const { bundle, reviewGap, verifyGap, thinking } = useProject()
+  const { bundle, reviewGap, thinking } = useProject()
   const [busy, setBusy] = useState(false)
   const [verifying, setVerifying] = useState(false)
   const [feedback, setFeedback] = useState<{ error: boolean; text: string } | null>(null)
@@ -175,14 +175,7 @@ function GapDetail({ gap: g, onAsk, detailRef }: { gap: Gap; onAsk: AskAboutGap;
   const verify = async () => {
     setVerifying(true)
     setFeedback(null)
-    try {
-      if (g.verification) {
-        await verifyGap(g.id)
-        setFeedback({ error: false, text: 'Verification saved.' })
-      } else {
-        await onAsk(`Verify “${g.title}”`, g.id)
-      }
-    }
+    try { await onAsk(`Verify “${g.title}”`, g.id) }
     catch (e) { setFeedback({ error: true, text: describeError(e) }) }
     finally { setVerifying(false) }
   }

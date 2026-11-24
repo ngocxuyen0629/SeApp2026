@@ -487,6 +487,30 @@ describe('project page in the frame', () => {
     expect(client.askAgent).toHaveBeenCalledTimes(1)
   })
 
+  it('opens available research directions from the saved gap report without a new chat turn', async () => {
+    const project = bundleOf(P1)
+    const unknown = { value: null, rationale: '' }
+    project.directions = [{
+      id: 'd1', gapId: 'g1', title: 'Measure transfer', rank: 1, problemStatement: '',
+      researchQuestion: 'Does performance transfer?', rationale: '', method: '', resources: [],
+      contribution: '', counterEvidence: [], uncertainties: [], feasibilityFactors: [], selection: 'proposed',
+      novelty: unknown, feasibility: unknown, impact: unknown, source: 'verification',
+    }]
+    project.messages = [{ id: 'saved', role: 'agent', resultTab: 'gaps', text: 'Saved verification report' }]
+    client.getProject.mockResolvedValue(project)
+    app('/projects/p1')
+    await userEvent.click(await screen.findByRole('button', { name: 'Mở tab Directions' }, { timeout: 5000 }))
+    const directions = await screen.findByRole('region', { name: 'Research directions table' })
+    expect(directions).toHaveFocus()
+    const view = within(directions).getByRole('button', { name: 'View details: Measure transfer' })
+    await userEvent.click(view)
+    const detail = screen.getByRole('region', { name: 'Details: Measure transfer' })
+    expect(detail).toHaveFocus()
+    expect(detail).toHaveTextContent('Does performance transfer?')
+    expect(screen.queryByText('Top ranked')).toBeNull()
+    expect(client.askAgent).not.toHaveBeenCalled()
+  })
+
   it('still honors explicit navigation to gap review when the reply is not a generated report', async () => {
     client.askAgent.mockResolvedValueOnce({ message: { id: 'review-help', role: 'agent', text: 'Chọn gap để kiểm chứng.' }, tab: 'gaps' })
     app('/projects/p1')

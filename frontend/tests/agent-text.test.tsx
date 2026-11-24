@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 import { AgentText } from '../src/features/workspace/AgentText'
 
@@ -61,5 +62,96 @@ describe('AgentText', () => {
     expect(screen.getByRole('link', { name: 'Source' })).toHaveAttribute('target', '_blank')
     expect(screen.getByRole('link', { name: 'Source' })).toHaveAttribute('rel', 'noopener noreferrer')
     expect(screen.getByRole('link', { name: 'Section' })).not.toHaveAttribute('target')
+  })
+
+  const citedReport = 'Bằng chứng [E1].\n\n| Phương pháp | Nguồn |\n| --- | --- |\n| RAG | [E1] |\n\n[E1]: #report-evidence-E1'
+  const references = [{ label: 'E1', title: 'Article title', claim: 'AI interpretation', quote: 'Exact abstract excerpt', url: 'https://doi.org/10.1/example' }]
+
+  it('previews the same saved source in prose and a Markdown table', async () => {
+    render(<AgentText text={citedReport} evidenceReferences={references} />)
+    const [prose, table] = screen.getAllByRole('button', { name: '[E1]' })
+    expect(table.closest('td')).toBeInTheDocument()
+    expect(prose).toHaveAttribute('aria-expanded', 'false')
+
+    fireEvent.pointerEnter(prose, { pointerType: 'mouse' })
+    expect(prose).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByText('Article title')).toBeVisible()
+    expect(screen.getByText('Nhận định của AI')).toBeVisible()
+    expect(screen.getByText('AI interpretation')).toBeVisible()
+    expect(screen.getByText('Trích đoạn nguyên văn')).toBeVisible()
+    expect(screen.getByText('Exact abstract excerpt')).toBeVisible()
+    fireEvent.pointerLeave(prose, { pointerType: 'mouse' })
+    await waitFor(() => expect(prose).toHaveAttribute('aria-expanded', 'false'))
+
+    fireEvent.pointerEnter(table, { pointerType: 'mouse' })
+    expect(screen.getByText('Article title')).toBeVisible()
+  })
+
+  it('keeps the hover preview open while the pointer moves onto the source link', async () => {
+    const user = userEvent.setup()
+    render(<AgentText text={'[E1]\n\n[E1]: #report-evidence-E1'} evidenceReferences={references} />)
+    const citation = screen.getByRole('button', { name: '[E1]' })
+    await user.hover(citation)
+    const source = screen.getByRole('link', { name: 'Mở nguồn' })
+    await user.unhover(citation)
+    await user.hover(source)
+    expect(citation).toHaveAttribute('aria-expanded', 'true')
+    expect(source).toBeVisible()
+    await user.unhover(source)
+    await waitFor(() => expect(citation).toHaveAttribute('aria-expanded', 'false'))
+  })
+
+  it('leaves a pinned citation open when another citation is hovered', async () => {
+    const user = userEvent.setup()
+    render(<AgentText text={citedReport} evidenceReferences={references} />)
+    const [first, second] = screen.getAllByRole('button', { name: '[E1]' })
+    await user.click(first)
+    await user.hover(second)
+    expect(first).toHaveAttribute('aria-expanded', 'true')
+    expect(second).toHaveAttribute('aria-expanded', 'false')
+    await user.click(second)
+    expect(first).toHaveAttribute('aria-expanded', 'false')
+    expect(second).toHaveAttribute('aria-expanded', 'true')
+  })
+
+  it('opens on keyboard focus, tabs into the source, and restores focus after Escape', async () => {
+    const user = userEvent.setup()
+    render(<AgentText text={'[E1]\n\n[E1]: #report-evidence-E1'} evidenceReferences={references} />)
+    const citation = screen.getByRole('button', { name: '[E1]' })
+
+    await user.tab()
+    expect(citation).toHaveFocus()
+    expect(citation).toHaveAttribute('aria-expanded', 'true')
+    await user.tab()
+    const source = screen.getByRole('link', { name: 'Mở nguồn' })
+    expect(source).toHaveFocus()
+    expect(source).toHaveAttribute('href', 'https://doi.org/10.1/example')
+    expect(source).toHaveAttribute('rel', 'noopener noreferrer')
+    await user.keyboard('{Escape}')
+    expect(citation).toHaveFocus()
+    expect(citation).toHaveAttribute('aria-expanded', 'false')
+  })
+
+  it('opens and pins on tap, dismisses outside, and identifies missing quote or source', async () => {
+    const user = userEvent.setup()
+    render(<AgentText text={'[E1]\n\nNội dung báo cáo\n\n[E1]: #report-evidence-E1'} evidenceReferences={[{ label: 'E1', title: 'Article without abstract', url: 'javascript:alert(1)' }]} />)
+    const citation = screen.getByRole('button', { name: '[E1]' })
+
+    await user.pointer([{ keys: '[TouchA>]', target: citation }, { keys: '[/TouchA]' }])
+    expect(citation).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByText('Chưa có trích đoạn nguyên văn.')).toBeVisible()
+    expect(screen.getByText('Chưa có liên kết nguồn.')).toBeVisible()
+    expect(screen.queryByRole('link')).toBeNull()
+    fireEvent.pointerLeave(citation, { pointerType: 'mouse' })
+    await user.click(screen.getByText('Nội dung báo cáo'))
+    expect(citation).toHaveAttribute('aria-expanded', 'false')
+  })
+
+  it('preserves archived links while rendering an unresolved reserved citation as text', () => {
+    render(<AgentText text={'[E1] và [E2], [Mục](#evaluation).\n\n[E1]: https://doi.org/10.1/old\n[E2]: #report-evidence-E2'} />)
+    expect(screen.getByRole('link', { name: 'E1' })).toHaveAttribute('href', 'https://doi.org/10.1/old')
+    expect(screen.getByRole('link', { name: 'Mục' })).toHaveAttribute('href', '#evaluation')
+    expect(screen.getByText('[E2]')).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: '[E2]' })).toBeNull()
   })
 })

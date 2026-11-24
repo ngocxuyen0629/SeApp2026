@@ -106,11 +106,20 @@ public class PaperMapper {
         Map<String, Object> loc = e.getSourceLocation() == null ? Map.of()
                 : objectMapper.readValue(e.getSourceLocation(), OBJECT_MAP);
         Paper paper = e.getPaper();
+        boolean verification = loc.containsKey("m6RunId");
         return new EvidenceDto(e.getId(), (String) loc.get("field"), e.getEvidenceText(),
                 (String) loc.get("location"), e.getEvidenceType(), e.getOriginType(), e.getVerificationStatus(),
                 e.getConfidenceScore(),
-                paper == null ? null : paper.getId(), paper == null ? null : paper.getTitle(),
-                paper == null ? null : paper.getSourceUrl(), paper == null ? null : paper.getDoi());
+                paper == null ? null : paper.getId(),
+                paper == null ? stringValue(loc.get("title")) : paper.getTitle(),
+                paper == null ? stringValue(loc.get("url")) : paper.getSourceUrl(),
+                paper == null ? stringValue(loc.get("doi")) : paper.getDoi(),
+                verification ? e.getEvidenceText() : null,
+                verification ? stringValue(loc.get("quote")) : null);
+    }
+
+    private static String stringValue(Object value) {
+        return value instanceof String text && !text.isBlank() ? text : null;
     }
 
     public PaperAnalysisDto toDto(PaperAnalysis a, List<Evidence> evidence) {

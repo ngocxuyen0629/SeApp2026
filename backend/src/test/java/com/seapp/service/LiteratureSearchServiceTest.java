@@ -6,14 +6,19 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.time.LocalDate;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
@@ -63,6 +68,9 @@ class LiteratureSearchServiceTest {
     private PaperRepository paperRepository;
 
     @Autowired
+    private PaperService paperService;
+
+    @Autowired
     private ResearchProjectRepository projectRepository;
 
     @Autowired
@@ -104,6 +112,15 @@ class LiteratureSearchServiceTest {
                         "10.1000/two", "https://example.org/2", "Tóm tắt 2", 9, "{\"cited_by_count\":9}")));
     }
 
+    private ProblemProfile confirmedProfile(String query, String constraint) {
+        return profiles.saveAndFlush(ProblemProfile.builder().project(project).version(1)
+                .clarificationStatus(ClarificationStatus.CLARIFIED)
+                .profileData(Map.of("keywords", query, "fields", Map.of("constraints", List.of(
+                        Map.of("value", constraint, "status", "CONFIRMED", "deferred", false),
+                        Map.of("value", "Papers published from 2024 onward", "status", "CONFIRMED", "deferred", true)))))
+                .build());
+    }
+
     @Test
     void automaticSearchUsesConfirmedQueryAndReusesResultsOnRetry() {
         project.setCurrentStage(JourneyStage.LITERATURE_DISCOVERY);
@@ -125,6 +142,78 @@ class LiteratureSearchServiceTest {
         assertThat(replay.results()).hasSize(2);
         org.mockito.Mockito.verify(aiScholarClient).search(eq("openalex"), eq(query), anyInt(), anyInt());
         assertThat(searchRepository.findByProjectIdOrderByCreatedAtDesc(project.getId())).hasSize(1);
+    }
+
+    @Test
+    void automaticSearchUsesConfirmedPublicationYearAndPersistsOnlyInScopeResults() {
+        project.setCurrentStage(JourneyStage.LITERATURE_DISCOVERY);
+        String query = "(sleep OR rest) AND memory";
+        var confirmed = confirmedProfile(query,
+                "Nghiên cứu bằng tiếng Anh, đã qua bình duyệt, có tóm tắt truy cập công khai và được xuất bản từ năm 2019 trở đi");
+        project.setAutomaticLiteratureProfileId(confirmed.getId());
+        projectRepository.saveAndFlush(project);
+        var cutoff = LocalDate.of(2019, 1, 1);
+        when(aiScholarClient.search("openalex", query, 0, 1, cutoff, false, false, null)).thenReturn(List.of(
+                new PaperMetadata("openalex", "W1", "Older", List.of(), 2018, null, null, null, null, 1, null),
+                new PaperMetadata("openalex", "W2", "In scope", List.of(), 2019, null, null, null, null, 2, null),
+                new PaperMetadata("openalex", "W3", "Unknown year", List.of(), null, null, null, null, null, 3, null)));
+
+        var result = literatureSearchService.searchAfterClarification(owner.getId(), project.getId());
+        var replay = literatureSearchService.searchAfterClarification(owner.getId(), project.getId());
+
+        verify(aiScholarClient).search("openalex", query, 0, 1, cutoff, false, false, null);
+        assertThat(replay.id()).isEqualTo(result.id());
+        assertThat(replay.results()).singleElement().satisfies(item -> {
+            assertThat(item.paper().title()).isEqualTo("In scope");
+            assertThat(item.paper().publicationYear()).isEqualTo(2019);
+            assertThat(item.rankPosition()).isEqualTo(1);
+        });
+        assertThat(paperService.list(owner.getId(), project.getId())).singleElement()
+                .satisfies(item -> assertThat(item.paper().title()).isEqualTo("In scope"));
+    }
+
+    @Test
+    void explicitSearchCombinesConfirmedAndRequestedCutoffsWithoutChangingQueryOrRanking() {
+        confirmedProfile("profile query", "Include only papers published from 2019 onward; "
+                + "exclude papers published after 2020; datasets from 2024 are preferred.");
+        var profileCutoff = LocalDate.of(2019, 1, 1);
+        var laterCutoff = LocalDate.of(2021, 6, 1);
+
+        literatureSearchService.search(owner.getId(), project.getId(),
+                new LiteratureSearchRequest("explicit query", null, 5, 2, "openalex", LocalDate.of(2018, 1, 1), false, true, 20));
+        literatureSearchService.search(owner.getId(), project.getId(),
+                new LiteratureSearchRequest("explicit query", null, 5, 2, "openalex", laterCutoff, true, false, null));
+
+        verify(aiScholarClient).search("openalex", "explicit query", 5, 2, profileCutoff, false, true, 20);
+        verify(aiScholarClient).search("openalex", "explicit query", 5, 2, laterCutoff, true, false, null);
+    }
+
+    @Test
+    void vagueAndNonPublicationDatesDoNotCreateACutoff() {
+        confirmedProfile("profile query", "Ưu tiên nghiên cứu mới; dữ liệu thu thập từ năm 2019 trở đi.");
+
+        literatureSearchService.search(owner.getId(), project.getId(),
+                new LiteratureSearchRequest("my query", null, 5, 1, "openalex"));
+
+        verify(aiScholarClient).search("openalex", "my query", 5, 1);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "Exclude papers published after 2020",
+            "Do not include papers published after 2020",
+            "Papers must not be published after 2020",
+            "Papers published after 2020 are excluded",
+            "Không lấy các bài báo xuất bản sau năm 2020",
+            "Loại trừ các bài báo xuất bản sau năm 2020"
+    })
+    void excludedPublicationDatesDoNotCreateALowerCutoff(String constraint) {
+        confirmedProfile("profile query", constraint);
+
+        literatureSearchService.search(owner.getId(), project.getId(),
+                new LiteratureSearchRequest("my query", null, 5, 1, "openalex"));
+
+        verify(aiScholarClient).search("openalex", "my query", 5, 1);
     }
 
     @Test

@@ -17,7 +17,7 @@ export function filterEvidence(b: ProjectBundle, f: EvidenceFilter): Evidence[] 
     if (f.verification !== 'all' && e.verification !== f.verification) return false
     if (!q) return true
     const p = paper(e.paperId)
-    return `${e.quote} ${e.location ?? ''} ${p?.title ?? e.external?.title ?? ''} ${p?.authors.join(' ') ?? ''}`.toLowerCase().includes(q)
+    return `${e.quote} ${e.claim ?? ''} ${e.location ?? ''} ${p?.title ?? e.external?.title ?? ''} ${p?.authors.join(' ') ?? ''}`.toLowerCase().includes(q)
   })
 }
 

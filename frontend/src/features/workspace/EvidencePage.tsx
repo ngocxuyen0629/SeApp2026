@@ -214,9 +214,11 @@ function EvidenceCard({ e, paper, gaps }: { e: Evidence; paper?: Paper; gaps: st
           <p className="mt-0.5 font-mono text-[0.72rem] text-ink-faint">{[paper.venue, paper.doi && `DOI: ${paper.doi}`].filter(Boolean).join(' · ')}</p>
         </>
       )}
-      <blockquote className="mt-3 flex gap-2.5 rounded-lg border-l-4 border-brand bg-brand-soft/60 px-3.5 py-3 font-serif text-[0.95rem] leading-relaxed text-ink">
+      {e.quote && <blockquote className="mt-3 flex gap-2.5 rounded-lg border-l-4 border-brand bg-brand-soft/60 px-3.5 py-3 font-serif text-[0.95rem] leading-relaxed text-ink">
         <Quote aria-hidden size={15} className="mt-1 shrink-0 text-brand" /><span>{e.quote}</span>
-      </blockquote>
+      </blockquote>}
+      {e.claim && <p className="mt-2 text-sm text-ink-soft"><strong>AI assessment</strong> {e.claim}</p>}
+      {!e.quote && e.external && <p className="mt-2 text-xs text-ink-faint">No verbatim quote was saved for this source.</p>}
       {gaps.length > 0 && <p className="mt-2 text-xs text-ink-faint">Used by gap{gaps.length > 1 ? 's' : ''}: <span className="text-ink-soft">{gaps.join('; ')}</span></p>}
     </article>
   )

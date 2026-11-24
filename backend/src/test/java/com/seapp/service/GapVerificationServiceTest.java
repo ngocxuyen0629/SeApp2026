@@ -287,6 +287,8 @@ class GapVerificationServiceTest {
         assertThat(report.papers().get(0).evidenceId()).isNotEqualTo(report.papers().get(1).evidenceId());
         var reloaded = service.getReport(userId, projectId, gapId);
         assertThat(reloaded.insufficientEvidence()).isTrue();
+        assertThat(report.snapshotId()).isNotNull();
+        assertThat(reloaded.snapshotId()).isEqualTo(report.snapshotId());
         assertThat(reloaded.gapType()).isEqualTo("METHODOLOGICAL");
         assertThat(reloaded.novelty()).isNull();
         assertThat(reloaded.papers()).isEqualTo(report.papers());

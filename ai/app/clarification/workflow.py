@@ -20,7 +20,6 @@ from .rendering import (
     limit_main_reply,
     question_text,
     render_issue,
-    render_problem_profile,
     render_review,
     render_research_suggestions,
     render_suggestions,
@@ -394,6 +393,21 @@ class TurnEngine:
             and evaluate_readiness(candidate).can_confirm
         )
         explanation_only = analysis.acts == ["ASK_EXPLANATION"] and not regenerate
+        if explanation_only and analysis.explanations and candidate.id == self.session.current_profile.id:
+            target = self.session.pending_question
+            explanation = "\n".join(analysis.explanations).strip()
+            reply_data = local_reply(target, candidate) if target else Reply(kind="NOTICE")
+            reply_data.explanation = explanation
+            reply = f"{explanation}\n\n{question_text(target, candidate)}" if target else explanation
+            if self.settings.offline:
+                reply = "FAKE/OFFLINE\n" + reply
+            return {
+                "session": self.session,
+                "prepared": {
+                    "candidate": candidate, "reply": reply, "target": target, "outcome": None,
+                    "reply_data": reply_data, "preserve_decision": True,
+                },
+            }
         target = choose_question(self.session, candidate)
         data = candidate.profile_data
         issue = next((i for i in data.conflicts + data.scope_issues if i.status == "OPEN"), None)
@@ -455,7 +469,7 @@ class TurnEngine:
                 question = (
                     composition.question or question_text(target, candidate)
                     if target
-                    else render_review(candidate)
+                    else ""
                 )
                 if (
                     target
@@ -471,34 +485,29 @@ class TurnEngine:
                 ):
                     reply_data.question = composition.question or question_text(target, candidate)
                     reply_data.options = composition.options
-            except (ValueError, TimeoutError, ConnectionError, OSError) as error:
-                info = getattr(self.llm, "last_error_info", {})
-                details = type(error).__name__
-                if info.get("http_status"):
-                    details += f", HTTP {info['http_status']}"
-                if info.get("provider_error_type"):
-                    details += f", {info['provider_error_type']}"
+            except (ValueError, TimeoutError, ConnectionError, OSError):
                 if target is None:
-                    explanation += f"\nChưa tạo được từ khóa ({details}). Hồ sơ đã được lưu."
-                    question = render_review(candidate)
+                    explanation += "\nChưa tạo được từ khóa tìm kiếm."
+                    question = ""
                 else:
-                    explanation += (
-                        f"\nChưa diễn đạt được câu hỏi bằng model ({details}); dùng gợi ý local."
-                    )
+                    explanation += "\nBạn có thể dùng các gợi ý dưới đây để tiếp tục."
                     question = question_text(target, candidate)
         elif explanation_only and target is None:
-            reply_data = Reply(kind="NOTICE")
-            explanation = explanation.strip() or "Bạn muốn mình giải thích thêm điều gì?"
+            just_confirmed = candidate.status == "CONFIRMED" and self.session.current_profile.status != "CONFIRMED"
+            if just_confirmed:
+                reply_data = Reply(kind="NOTICE", options=["Tìm bài báo"])
+            else:
+                reply_data = Reply(kind="NOTICE")
+                explanation = explanation.strip() or "Bạn muốn mình giải thích thêm điều gì?"
             question = ""
         else:
             question = question_text(target, candidate) if target else render_review(candidate)
         decision = None
         if ready and target is None:
-            question = render_problem_profile(candidate)
+            question = render_review(candidate)
             if candidate.status != "CONFIRMED":
                 decision = "CONFIRM"
         elif target:
-            # REVIEW uses the full main text, with the existing quick replies.
             reply_data.kind = "REVIEW"
         reply, shortened = limit_main_reply(question)
         if shortened:

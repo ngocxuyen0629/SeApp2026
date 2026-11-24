@@ -64,15 +64,16 @@ export function ChatPanel({ onSend, onOpenTool, onStartIdea, retryStart, childre
   const completed = paragraphEnd < 0 ? '' : liveText.slice(0, paragraphEnd)
   const writing = paragraphEnd < 0 ? liveText : liveText.slice(paragraphEnd + 2)
   const last = messages[messages.length - 1]
+  const latestGapReport = messages.slice().reverse().find((message) => message.resultTab === 'gaps')
   const reviewing = clarifying && !thinking && !pendingTurn && (bundle?.profileMeta?.canConfirm || (last?.role === 'user' && messages.some((m) => m.role === 'agent')))
   const send = (text: string, gapId?: string) => {
     if (text.trim() && !thinking && !pendingTurn) {
-      if (gapId) onSend(text.trim(), gapId)
-      else onSend(text.trim())
+      if (gapId) onSend(text, gapId)
+      else onSend(text)
       setDraft('')
     }
   }
-  const submit = (e: FormEvent) => { e.preventDefault(); if (!commands.submit()) send(draft) }
+  const submit = (e: FormEvent) => { e.preventDefault(); if (!commands.submit()) send(draft.trim()) }
   const recover = async (action: 'retry' | 'cancel') => {
     setRecoveryError('')
     try {
@@ -93,7 +94,7 @@ export function ChatPanel({ onSend, onOpenTool, onStartIdea, retryStart, childre
             <p className="mt-1.5 text-sm text-ink-soft">
               I will ask a few short questions so I can find the right papers. You can answer “I don’t know yet” to any of them.
             </p>
-            <button type="button" onClick={onStartIdea ?? (() => send(bundle?.project.originalIdea ?? ''))} disabled={!bundle?.project.originalIdea}
+            <button type="button" onClick={onStartIdea ?? (() => send(bundle?.project.originalIdea.trim() ?? ''))} disabled={!bundle?.project.originalIdea}
               className="btn-aurora mt-5 inline-flex h-11 items-center rounded-full px-6 text-sm font-semibold disabled:opacity-40">
               {retryStart ? 'Thử lại lượt đầu' : 'Start with my idea'}
             </button>
@@ -103,7 +104,16 @@ export function ChatPanel({ onSend, onOpenTool, onStartIdea, retryStart, childre
           <div key={m.id} data-report-turn={m.resultTab ? '' : undefined} className={clsx('agent-turn flex', m.role === 'user' && 'justify-end')}>
             {m.role === 'agent' && <Avatar />}
             <div className={m.role === 'user' ? 'bg-brand max-w-[85%] whitespace-pre-wrap rounded-2xl rounded-br-md px-4 py-2.5 text-sm font-medium leading-relaxed text-white' : 'min-w-0 flex-1 py-1 text-base text-ink'}>
-              {m.role === 'agent' ? <AgentText text={m.explain && !m.text.includes(m.explain) ? `${m.explain}\n\n${m.text}` : m.text} options={m.options} /> : m.text}
+              {m.role === 'agent' ? <AgentText text={m.explain && !m.text.includes(m.explain) ? `${m.explain}\n\n${m.text}` : m.text}
+                options={m === last && !thinking ? undefined : m.options} evidenceReferences={m.evidenceReferences} /> : m.text}
+              {m === last && m.role === 'agent' && !thinking && !!m.options?.length && (
+                <ul className="mt-3 flex flex-wrap gap-2" aria-label="Gợi ý trả lời">
+                  {m.options.map((option) => <li key={option} className="max-w-full">
+                    <button type="button" disabled={!!pendingTurn} onClick={() => send(option)}
+                      className="min-h-10 whitespace-pre-wrap break-words rounded-lg border border-brand/30 bg-brand-soft px-3 py-1 text-left text-xs font-medium text-brand hover:underline disabled:opacity-50">{option}</button>
+                  </li>)}
+                </ul>
+              )}
               {m === last && !!m.gapOptions?.length && <ul className="mt-3 flex flex-wrap gap-2" aria-label="Kiểm chứng gap">
                 {m.gapOptions.map((gap) => {
                   const label = `Kiểm chứng: ${gap.title}`
@@ -112,9 +122,14 @@ export function ChatPanel({ onSend, onOpenTool, onStartIdea, retryStart, childre
                     className="min-h-10 rounded-lg border border-brand/30 bg-brand-soft px-3 py-1 text-left text-xs font-medium text-brand hover:underline disabled:opacity-50">{label}</button></li>
                 })}
               </ul>}
-              {m.resultTab && onOpenTool && <button type="button" onClick={() => onOpenTool(m.resultTab!, m.resultTab === 'gaps')} className="mt-3 min-h-10 rounded-lg border border-line px-3 text-xs text-brand hover:bg-sunken">
-                {m.resultTab === 'gaps' ? 'Mở tab Gaps' : m.resultTab === 'papers' ? 'Mở danh sách bài báo' : 'Xem chi tiết hiện tại / kiểm chứng'}
-              </button>}
+              {m.resultTab && onOpenTool && <div className="mt-3 flex flex-wrap gap-2">
+                <button type="button" onClick={() => onOpenTool(m.resultTab!, m.resultTab === 'gaps' || m.resultTab === 'directions')} className="min-h-10 rounded-lg border border-line px-3 text-xs text-brand hover:bg-sunken">
+                  {m.resultTab === 'gaps' ? 'Mở tab Gaps' : m.resultTab === 'papers' ? 'Mở danh sách bài báo'
+                    : m.resultTab === 'directions' ? 'Mở tab Directions' : 'Mở tab Compare'}
+                </button>
+                {m === latestGapReport && !!bundle?.directions?.length && <button type="button" onClick={() => onOpenTool('directions', true)}
+                  className="min-h-10 rounded-lg border border-line px-3 text-xs text-brand hover:bg-sunken">Mở tab Directions</button>}
+              </div>}
             </div>
           </div>
         ))}
@@ -172,9 +187,9 @@ export function ChatPanel({ onSend, onOpenTool, onStartIdea, retryStart, childre
         )}
         {reviewing && (
           <div className="text-sm text-ink-soft" role="status">
-            <p>{bundle?.profileMeta?.canConfirm
-              ? 'Hồ sơ đã đủ thông tin. Mở Understand để xem lại Problem Profile và xác nhận phạm vi tìm tài liệu.'
-              : 'Kiểm tra hồ sơ trong Understand để biết còn điểm nào cần làm rõ. Bạn vẫn có thể bổ sung ý tưởng trong chat.'}</p>
+            {(!bundle?.profileMeta?.canConfirm || !onOpenTool) && <p>{bundle?.profileMeta?.canConfirm
+              ? 'Hồ sơ đã đủ thông tin. Mở Understand để xác nhận phạm vi tìm tài liệu.'
+              : 'Kiểm tra hồ sơ trong Understand để biết còn điểm nào cần làm rõ. Bạn vẫn có thể bổ sung ý tưởng trong chat.'}</p>}
             {onOpenTool && <button type="button" onClick={() => onOpenTool('profile')} className="mt-2 min-h-10 rounded-lg border border-line px-3 text-xs text-brand hover:bg-sunken">Mở Understand</button>}
           </div>
         )}
@@ -189,7 +204,7 @@ export function ChatPanel({ onSend, onOpenTool, onStartIdea, retryStart, childre
           <div className="flex items-end gap-2 p-1.5">
             <label htmlFor="msg" className="sr-only">Message</label>
             <textarea id="msg" rows={1} value={draft} disabled={!!pendingTurn} {...commands.inputProps}
-              onKeyDown={(e) => { if (commands.onKeyDown(e)) return; if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); if (!commands.submit()) send(draft) } }}
+              onKeyDown={(e) => { if (commands.onKeyDown(e)) return; if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); if (!commands.submit()) send(draft.trim()) } }}
               placeholder="Nhắn tin, hoặc gõ / để mở công cụ…"
               className="chat-input" />
             <button type="submit" aria-label="Send" title="Send" disabled={!draft.trim() || thinking || !!pendingTurn}

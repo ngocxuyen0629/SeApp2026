@@ -17,11 +17,17 @@ import {
 } from './mappers'
 
 export type ResultsTab = 'profile' | 'papers' | 'matrix' | 'gaps' | 'directions' | 'activity'
-export interface AgentReply { message: ChatMessage; tab?: ResultsTab; reload?: boolean; report?: boolean }
+export interface AgentReply { message: ChatMessage; tab?: ResultsTab; reload?: boolean; report?: boolean; verification?: { verificationGapId: string; verificationSnapshotId?: string } }
 export type AgentUpdate = { type: 'status'; text: string } | { type: 'text'; delta: string } | { type: 'reset' }
 type UpdateAgent = (update: AgentUpdate) => void
 type LiveAgent = { question: string; update: UpdateAgent }
-interface WorkspaceTurnDto { id: string; userText: string; text: string; section: 'papers' | 'matrix' | 'gaps' | 'directions'; createdAt: string; gapReferences?: ChatMessage['gapOptions'] | null }
+interface WorkspaceTurnDto { id: string; userText: string; text: string; section: 'papers' | 'matrix' | 'gaps' | 'directions'; createdAt: string; gapReferences?: ChatMessage['gapOptions'] | null; evidenceReferences?: ChatMessage['evidenceReferences'] | null }
+
+function reportMessage(turn: WorkspaceTurnDto): ChatMessage {
+  return { id: turn.id, role: 'agent', text: turn.text, resultTab: turn.section, timestamp: turn.createdAt,
+    gapReferences: turn.gapReferences ?? undefined, evidenceReferences: turn.evidenceReferences ?? undefined,
+    ...(turn.section === 'papers' && !turn.userText ? { automaticPaperReport: true } : {}) }
+}
 
 function chatTimestamp(value = '') {
   return value.replace(/(?:\.(\d+))?(?:Z|\+00:00)$/, (_, fraction = '') => `.${fraction.padEnd(9, '0')}Z`)
@@ -203,8 +209,7 @@ export async function getProject(id: string): Promise<ProjectBundle | null> {
       ...items.map((m) => ({ ...toChatMessage(m), timestamp: m.timestamp })),
       ...(turns ?? []).flatMap((t): ChatMessage[] => [
         ...(t.userText ? [{ id: `${t.id}-user`, role: 'user' as const, text: t.userText, timestamp: t.createdAt }] : []),
-        { id: t.id, role: 'agent', text: t.text, resultTab: t.section, timestamp: t.createdAt, gapReferences: t.gapReferences ?? undefined,
-          ...(t.section === 'papers' && !t.userText ? { automaticPaperReport: true } : {}) },
+        reportMessage(t),
       ]),
     ].sort((a, b) => chatTimestamp(a.timestamp).localeCompare(chatTimestamp(b.timestamp))),
     papers: details.map((d) => toPaper(d, ranks.get(d.paper.id))), analyses, evidence,
@@ -440,7 +445,7 @@ async function searchReply(bundle: ProjectBundle, options?: SearchOptions, live?
   if (live && searchId) {
     live.update({ type: 'status', text: 'Đang viết tóm tắt kết quả…' })
     try {
-      const turn = await streamReport(bundle.project.id, 'papers', live, text, searchId)
+      const turn = await streamReport(bundle.project.id, 'papers', live, text, { searchId })
       return { message: { id: turn.id, role: 'agent', text: turn.text, resultTab: 'papers', timestamp: turn.createdAt },
         tab: 'papers', reload: added > 0 || failed > 0 }
     } catch {
@@ -453,10 +458,10 @@ async function searchReply(bundle: ProjectBundle, options?: SearchOptions, live?
 }
 
 async function streamReport(projectId: string, section: WorkspaceTurnDto['section'], live: LiveAgent,
-  executionNote: string, searchId?: string): Promise<WorkspaceTurnDto> {
+  executionNote: string, ids: { searchId?: string; verification?: AgentReply['verification'] } = {}): Promise<WorkspaceTurnDto> {
   let turn: WorkspaceTurnDto | undefined
   const endpoint = section === 'papers' ? 'paper-report' : 'report'
-  const source = section === 'papers' ? { searchId } : { section }
+  const source = section === 'papers' ? { searchId: ids.searchId } : { section, ...ids.verification }
   await apiEventStream(`/projects/${projectId}/chat/${endpoint}/stream`,
     { requestId: crypto.randomUUID(), text: live.question, ...source, executionNote }, (raw) => {
       const event = raw as { type?: string; delta?: string; turn?: WorkspaceTurnDto } | null
@@ -594,14 +599,14 @@ export async function askAgent(bundle: ProjectBundle, text: string, requestedGap
   live?.update({ type: 'status', text: 'Đang chuẩn bị bảng và viết báo cáo…' })
   try {
     const turn: WorkspaceTurnDto = live
-      ? await streamReport(bundle.project.id, section, live, result.message.text)
+      ? await streamReport(bundle.project.id, section, live, result.message.text, { verification: result.verification })
       : demoEnabled()
         ? await demo.researchReport(bundle.project.id, text, section, result.message.text)
         : await apiRequest<WorkspaceTurnDto>('POST', `/projects/${bundle.project.id}/chat/report`, {
           requestId: crypto.randomUUID(), text, section, executionNote: result.message.text,
+          ...result.verification,
         })
-    return { ...result, reload: true, message: { id: turn.id, role: 'agent', text: turn.text, resultTab: section,
-      timestamp: turn.createdAt, gapReferences: turn.gapReferences ?? undefined } }
+    return { ...result, reload: true, message: reportMessage(turn) }
   } catch (error) {
     return { ...result, tab: undefined, message: { ...result.message,
       text: `${result.message.text}\n\nChưa tạo/lưu được tin nhắn có bảng. ${describeError(error)} Không tự chạy lại thao tác; hãy tải lại dự án để kiểm tra.`,
@@ -678,13 +683,15 @@ async function executeAgent(bundle: ProjectBundle, text: string, requestedGapId?
         return reply('Khoảng trống này không còn khả dụng. Hãy tải lại dự án và chọn khoảng trống khác.', 'gaps', undefined, true)
       }
       const res = await verifyGap(bundle.project.id, requestedGapId, live?.update)
-      const extra = res.directions.length
-        ? ` Có ${res.directions.length} hướng nghiên cứu được đề xuất — nhập “Gợi ý hướng nghiên cứu” để xem.`
+      const proposals = res.directions.filter((direction) => direction.source === 'verification' && direction.selection === 'proposed').length
+      const extra = proposals
+        ? ` Có ${proposals} hướng nghiên cứu được đề xuất.`
         : ' Chưa có hướng nghiên cứu được đề xuất từ kết quả này.'
       const status = { candidate: 'chưa kiểm chứng', needs_verification: 'cần kiểm chứng thêm', evidence_supported: 'được bằng chứng ủng hộ', refuted: 'không được bằng chứng ủng hộ' }[res.gap.status]
       return { ...reply(
         `Đã đối chiếu “${res.gap.title}” với ${res.paperCount} bài báo: ${status}.${extra}`,
-        'gaps', undefined, true), report: true }
+        'gaps', undefined, true), report: true,
+        verification: { verificationGapId: requestedGapId, verificationSnapshotId: res.snapshotId } }
     } catch (e) {
       const why = e instanceof ApiError && e.message ? ` (${e.message})` : ' do dịch vụ AI hoặc nguồn tài liệu'
       return reply(`Kiểm chứng khoảng trống chưa thành công${why}. Vui lòng thử lại sau ít phút.`)
@@ -793,9 +800,9 @@ export async function deleteProject(projectId: string): Promise<void> {
 interface GapSummaryDto { id: string; title: string; description: string; gapType: string; verificationStatus: string; createdAt: string }
 interface AssessmentDto { value: number | null; rationale: string }
 interface ReportPaperDto { provider: string; externalId: string | null; title: string; year: number | null; venue: string | null; doi: string | null; url: string | null; stance: string; claim: string; quote: string | null; confidence: number | null; evidenceId: string | null }
-interface DirectionReportDto { id: string; title: string; researchQuestion: string; rationale: string; method: string; resources: string[]; contribution: string; uncertainties: string[]; novelty: number | null; noveltyRationale: string; feasibility: number | null; feasibilityRationale: string; impact: number | null; impactRationale: string; selection: string }
+interface DirectionReportDto { id: string; title: string; researchQuestion: string; rationale: string; method: string; resources: string[]; contribution: string; uncertainties: string[]; novelty: number | null; noveltyRationale: string; feasibility: number | null; feasibilityRationale: string; impact: number | null; impactRationale: string; selection: string; verificationProposal?: boolean }
 interface VerificationReportDto {
-  gapId: string; gapTitle: string; gapDescription: string; gapType?: string; status: string; reasoningSummary: string; knownLimitations: string[]
+  snapshotId?: string; gapId: string; gapTitle: string; gapDescription: string; gapType?: string; status: string; reasoningSummary: string; knownLimitations: string[]
   insufficientEvidence: boolean; novelty: AssessmentDto | null; feasibility: AssessmentDto | null; impact: AssessmentDto | null
   papers: ReportPaperDto[]; directions: DirectionReportDto[]
 }
@@ -836,7 +843,7 @@ function mapReport(r: VerificationReportDto): { gap: Gap; directions: Direction[
     feasibility: { value: d.feasibility, rationale: d.feasibilityRationale },
     impact: { value: d.impact, rationale: d.impactRationale },
     feasibilityFactors: [], selection: DIRECTION_STATUS[d.selection] ?? 'proposed',
-    source: 'verification',
+    source: d.verificationProposal === false ? undefined : 'verification',
   }))
   return { gap, directions, paperCount: r.papers.length }
 }
@@ -859,13 +866,15 @@ function toExtraEvidence(e: EvidenceSummaryDto): Evidence {
   if (e.paperId) return { id: e.id, paperId: e.paperId, quote: e.evidenceText, location: str(loc.location), kind, verification }
   const abstractOnly = loc.abstractOnly === true
   const provider = str(loc.provider) ?? 'External source'
+  const quote = str(loc.quote) ?? ''
+  const doi = str(loc.doi)
   return {
-    id: e.id, paperId: '', kind, verification,
-    quote: str(loc.quote) ?? e.evidenceText,
-    location: `${provider} · ${abstractOnly ? 'abstract only' : 'quote from the source'}`,
+    id: e.id, paperId: '', kind, verification, quote,
+    claim: str(loc.claim) ?? (quote ? undefined : str(e.evidenceText)),
+    location: quote ? `${provider} · ${abstractOnly ? 'abstract only' : 'quote from the source'}` : undefined,
     external: {
       title: str(loc.title) ?? 'Untitled source', provider, year: typeof loc.year === 'number' ? loc.year : undefined,
-      venue: str(loc.venue), doi: str(loc.doi), url: str(loc.url), abstractOnly,
+      venue: str(loc.venue), doi, url: str(loc.url) ?? (doi ? `https://doi.org/${doi}` : undefined), abstractOnly,
     },
   }
 }
@@ -954,10 +963,10 @@ export async function listGaps(projectId: string): Promise<Gap[]> {
 }
 
 /** Runs M6 for one gap. The server stores the report before this call returns. */
-export async function verifyGap(projectId: string, gapId: string, update?: UpdateAgent): Promise<{ gap: Gap; directions: Direction[]; paperCount: number }> {
+export async function verifyGap(projectId: string, gapId: string, update?: UpdateAgent): Promise<{ gap: Gap; directions: Direction[]; paperCount: number; snapshotId?: string }> {
   update?.({ type: 'status', text: 'Đang tìm nguồn và đối chiếu bằng chứng cho khoảng trống…' })
   const report = await apiRequest<VerificationReportDto>('POST', `/projects/${projectId}/gaps/${gapId}/verification`)
-  return mapReport(report)
+  return { ...mapReport(report), snapshotId: report.snapshotId }
 }
 
 /** Persists a direction choice through the M6 endpoint; callers handle failures. */

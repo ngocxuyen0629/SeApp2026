@@ -474,12 +474,6 @@ class SqliteSessionStore:
             if outcome:
                 self._outcome(session, outcome)
             updated.current_profile = self._snapshot(session, candidate)
-            reply = reply.replace(
-                f"Hồ sơ {candidate.id} — version {candidate.version} — {candidate.status}",
-                f"Hồ sơ {updated.current_profile.id} — version {updated.current_profile.version}"
-                f" — {updated.current_profile.status}",
-                1,
-            )
             if next_question and (
                 not session.pending_question
                 or next_question.question_id != session.pending_question.question_id

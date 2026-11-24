@@ -90,6 +90,53 @@ def test_clarification_help_does_not_show_profile_review(monkeypatch, tmp_path, 
             assert review.json()["lastReviewedVersion"] == reply["profile"]["version"]
 
 
+def test_ready_profile_reply_points_to_understand_and_preserves_review(monkeypatch, tmp_path):
+    headers = {"X-Service-Key": "test-key"}
+    base = f"/api/v1/clarification/projects/{uuid4()}/sessions"
+    session_id = str(uuid4())
+    url = f"{base}/{session_id}"
+    idea = "topic=AI tutoring; domain=education; research_problem=Students forget key concepts; target=Undergraduates"
+    with _client(monkeypatch, tmp_path) as client:
+        created = client.post(base, headers=headers, json={"sessionId": session_id, "originalIdea": idea})
+        assert created.status_code == 201
+        turn = client.post(f"{url}/turns", headers=headers, json={
+            "clientTurnId": str(uuid4()), "expectedRevision": created.json()["revision"], "text": idea,
+        })
+        assert turn.status_code == 200
+        view = turn.json()
+        assert view["readiness"]["can_confirm"]
+        assert view["lastReviewedVersion"] == view["profile"]["version"]
+        assert view["profile"]["profileData"]["fields"]["topic"]["value"] == "AI tutoring"
+        assert "Understand" in view["displayText"]
+        assert "**Xác nhận**" in view["displayText"]
+        assert "MISSING_KEYWORDS" not in view["displayText"]
+        assert "LlmOutputError" not in view["displayText"]
+        assert "LlmOutputError" not in (view["reply"]["explanation"] or "")
+        assert "AI tutoring" not in view["displayText"]
+        saved = client.get(f"{url}/messages", headers=headers).json()["items"][-1]
+        assert saved["text"] == view["displayText"]
+
+        review = client.post(f"{url}/actions", headers=headers, json={
+            "action": "review", "commandId": str(uuid4()), "expectedRevision": view["revision"],
+            "profileVersion": view["profile"]["version"],
+        })
+        assert review.status_code == 200
+        assert review.json()["lastReviewedVersion"] == view["profile"]["version"]
+        summary = review.json()["displayText"]
+        for internal in (view["profile"]["id"], "can_review=", "can_confirm=", "search_ready=", "AI tutoring"):
+            assert internal not in summary
+
+        response = client.post(f"{url}/turns", headers=headers, json={
+            "clientTurnId": str(uuid4()), "expectedRevision": review.json()["revision"], "text": "Xác nhận",
+        })
+        assert response.status_code == 200
+        confirmed = response.json()
+        assert confirmed["profile"]["clarificationStatus"] == "CLARIFIED"
+        assert "Đã xác nhận" in confirmed["displayText"]
+        assert "giải thích thêm" not in (confirmed["reply"]["explanation"] or "")
+        assert confirmed["reply"]["options"] == ["Tìm bài báo"]
+
+
 def test_router_owns_pools_for_the_app_lifespan(monkeypatch, tmp_path):
     monkeypatch.setenv("CLARIFICATION_OFFLINE", "true")
     monkeypatch.setenv("CLARIFICATION_DATA_DIR", str(tmp_path))

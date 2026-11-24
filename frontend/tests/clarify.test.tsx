@@ -41,6 +41,7 @@ describe('toClarification', () => {
       profile: { version: 1, clarificationStatus: 'IN_PROGRESS', profileData: { search_keywords: { core_terms: ['AI tutoring', { term: 'retention' }], synonyms: [{ value: 'learning gains' }], optional_terms: [] } } },
     }
     expect(toClarification(view)).toEqual({
+      revision: 1,
       pending: { field: 'research_problem', reason: 'MISSING' }, searchQuery: '"AI tutoring" AND retention',
       keywords: { core: ['AI tutoring', 'retention'], synonyms: ['learning gains'], optional: [] },
       pendingTurn: null,
@@ -150,6 +151,17 @@ describe('Clarification in the shared chat', () => {
     expect(onOpenTool).toHaveBeenCalledWith('profile')
   })
 
+  it('keeps expired structured options readable without adding historical reply buttons', () => {
+    set(bundle({ messages: [
+      agent('a1', 'Which outcome?', { options: ['Correctness'] }),
+      user('u1', 'Correctness'),
+      agent('a2', 'Which group?'),
+    ] }))
+    render(<ChatPanel onSend={vi.fn()} />)
+    expect(screen.getByRole('listitem')).toHaveTextContent('Correctness')
+    expect(screen.queryByRole('button', { name: 'Correctness' })).toBeNull()
+  })
+
   it('restores an automatically saved draft after remount without sharing it with another project', async () => {
     set(bundle({ messages: convo }))
     const first = render(<ChatPanel onSend={vi.fn()} />)
@@ -179,11 +191,11 @@ describe('Clarification in the shared chat', () => {
     const ready = bundle({ messages: convo, profileMeta: { version: 1, status: 'IN_PROGRESS', searchReady: true, canReview: true, canConfirm: true, blocking: [], lastReviewedVersion: 1 } })
     set(ready)
     const { rerender } = render(<ChatPanel onSend={vi.fn()} />)
-    expect(screen.getByText(/Kiểm tra hồ sơ trong Understand/)).toBeVisible()
+    expect(screen.getByText(/Hồ sơ đã đủ thông tin/)).toBeVisible()
     await userEvent.type(screen.getByLabelText('Message'), 'Keep this draft')
     set({ ...ready, project: { ...ready.project, stages: [{ id: 'clarify', status: 'completed' }] } })
     rerender(<ChatPanel onSend={vi.fn()} />)
-    expect(screen.queryByText(/Kiểm tra hồ sơ trong Understand/)).toBeNull()
+    expect(screen.queryByText(/Hồ sơ đã đủ thông tin/)).toBeNull()
     expect(screen.getByLabelText('Message')).toHaveValue('Keep this draft')
   })
 })

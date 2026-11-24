@@ -2,7 +2,7 @@ import json
 
 from .models import FieldValue, Issue, Profile, QuestionTarget, Reply
 from .profile_guidance import QUESTIONS, clarification_reason, open_questions
-from .rules import REQUIRED_FIELDS, evaluate_readiness, issue_values, unresolved_required_fields
+from .rules import REQUIRED_FIELDS, evaluate_readiness, issue_values
 
 GUIDANCE = {
     "research_problem": (
@@ -274,8 +274,8 @@ def decision_question(version: int, decision: Issue | str) -> str:
             f"{alternative}, hoặc nêu phạm vi bạn muốn sửa."
         )
     return (
-        "Bạn xác nhận dùng Problem Profile trên để chuyển sang bước tìm tài liệu chứ? "
-        "Hãy trả lời **Xác nhận**, bấm **Confirm profile** trong Understand hoặc nêu phần muốn sửa."
+        "Mở **Understand** để xem lại Problem Profile. Để chuyển sang bước tìm tài liệu, "
+        "bấm **Xác nhận hồ sơ và tìm bài** hoặc trả lời **Xác nhận**. Bạn cũng có thể nêu phần muốn sửa."
     )
 
 
@@ -292,53 +292,12 @@ def limit_main_reply(text: str, *, limit: int = 31000) -> tuple[str, bool]:
 
 
 def render_review(profile: Profile) -> str:
-    lines = [f"Hồ sơ {profile.id} — version {profile.version} — {profile.status}"]
-    for name, value in profile.profile_data.fields.__dict__.items():
-        items = value if isinstance(value, list) else [value]
-        lines.append(
-            f"{name}: "
-            + "; ".join(
-                f"{v.value or 'chưa có'} [{v.status}/{v.origin}]"
-                + (" [để sau]" if v.deferred else "")
-                + (" [không áp dụng]" if v.not_applicable else "")
-                for v in items
-            )
-        )
-    for issue in profile.profile_data.conflicts + profile.profile_data.scope_issues:
-        lines.append(
-            f"Issue {issue.id} [{issue.kind}/{issue.status}] "
-            f"{issue.affected_fields}: {issue.description}"
-        )
-    ready = evaluate_readiness(profile)
-    lines.append(
-        f"can_review={ready.can_review}; can_confirm={ready.can_confirm}; "
-        f"search_ready={ready.search_ready}"
-    )
-    lines.extend(ready.blocking_reasons)
-    required = unresolved_required_fields(profile)
-    if required:
-        lines.append("Các trường bắt buộc chưa chốt: " + ", ".join(required))
-    lines.append("CONFIRMED ghi nhận ý người dùng đã chọn; chưa xác minh bằng tài liệu.")
-    if ready.can_confirm:
-        lines.append(
-            "Đủ thông tin để tìm tài liệu khám phá. Research gap và research question "
-            "cần đối chiếu bằng chứng; các chi tiết bên dưới có thể làm rõ sau."
-        )
-    questions = open_questions(profile)
-    if questions:
-        lines.append("Các điểm còn mở để tìm tài liệu và làm rõ phạm vi:")
-        lines.extend(f"- {question}" for question in questions)
-    keywords = profile.profile_data.search_keywords.limited()
-    labels = {"core_terms": "cốt lõi", "synonyms": "đồng nghĩa", "optional_terms": "bổ sung"}
-    terms = [(labels[group], term) for group in labels for term in getattr(keywords, group)]
-    if profile.profile_data.keyword_state == "STALE":
-        lines.append("Từ khóa đề xuất: cần tạo lại sau khi hồ sơ thay đổi.")
-    elif terms:
-        lines.append("Từ khóa đề xuất (tối đa 5, tạo theo hồ sơ hiện tại, chưa được duyệt):")
-        lines.extend(f"{index}. [{label}] {term}" for index, (label, term) in enumerate(terms, 1))
-    else:
-        lines.append("Từ khóa đề xuất: chưa có.")
-    return "\n".join(lines)
+    readiness = evaluate_readiness(profile)
+    if readiness.search_ready:
+        return "Đã xác nhận Problem Profile. Bạn có thể chuyển sang bước tìm tài liệu."
+    if readiness.can_confirm:
+        return "Hồ sơ đã đủ thông tin để xác nhận phạm vi tìm tài liệu."
+    return "Mở **Understand** để xem Problem Profile và những điểm còn cần làm rõ."
 
 
 def render_export(profile: Profile) -> str:

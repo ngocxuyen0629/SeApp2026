@@ -47,3 +47,18 @@ def test_only_defined_evidence_aliases_can_be_cited():
     model.ainvoke.return_value = AIMessage(content='{"analysis":"Theo [E999]."}')
     with pytest.raises(ApiProblem):
         asyncio.run(write_report(req, model))
+
+
+@pytest.mark.parametrize("section", ["matrix", "gaps"])
+def test_reports_accept_only_aliases_from_the_stored_evidence_context(section):
+    req = request().model_copy(update={
+        "section": section,
+        "snapshot": "| A | Reported [E1] |",
+        "context": json.dumps({"rows": [{"paper": "A [E999]"}],
+                               "evidence": {"E1": {"quote": "Stored quote [E998]"}}}),
+    })
+    model = Mock(ainvoke=AsyncMock(return_value=AIMessage(content='{"analysis":"Theo [E1], kết quả còn hạn chế."}')))
+    assert '[E1]' in asyncio.run(write_report(req, model)).analysis
+    model.ainvoke.return_value = AIMessage(content='{"analysis":"Theo [E998] và [E999]."}')
+    with pytest.raises(ApiProblem):
+        asyncio.run(write_report(req, model))

@@ -18,5 +18,6 @@ public record GapVerificationReportResponse(
         ScoreAssessmentDto feasibility,
         ScoreAssessmentDto impact,
         List<ReportPaperDto> papers,
-        List<DirectionReportDto> directions) {
+        List<DirectionReportDto> directions,
+        UUID snapshotId) {
 }

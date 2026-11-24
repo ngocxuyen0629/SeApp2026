@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useReducer,
 import {
   askAgent, cancelClarification as cancelClarificationApi, confirmProfile, describeError, getProject, patchPaper, persistDirection,
   retryClarification as retryClarificationApi, reviewGap as reviewGapApi, selectDirection,
-  searchAfterClarification, verifyGap as verifyGapApi, type AgentUpdate, type ResultsTab,
+  searchAfterClarification, type AgentUpdate, type ResultsTab,
 } from '@/api/client'
 import type { GAP_VERDICT } from '@/api/mappers'
 import type { ChatMessage, Direction, Paper, ProjectBundle } from '@/types'
@@ -50,7 +50,10 @@ function reducer(state: State, a: Action): State {
     case 'paper':
       return { ...state, bundle: { ...b, papers: b.papers.map((p) => (p.id === a.id ? { ...p, ...a.patch } : p)) } }
     case 'direction':
-      return { ...state, bundle: { ...b, directions: b.directions.map((d) => (d.id === a.id ? { ...d, selection: a.selection } : d)) } }
+      return { ...state, bundle: { ...b, directions: b.directions.map((d) => {
+        if (d.id === a.id) return { ...d, selection: a.selection }
+        return a.selection === 'selected' && d.selection === 'selected' ? { ...d, selection: 'proposed' } : d
+      }) } }
     case 'message':
       return { ...state, liveReply: undefined, bundle: { ...b, messages: [...b.messages, a.message] } }
     case 'discard-message':
@@ -64,8 +67,7 @@ interface ProjectApi {
   thinking: boolean
   liveReply?: LiveReply
   updatePaper: (id: string, patch: Partial<Pick<Paper, 'selection' | 'readStatus'>>) => void
-  setDirection: (id: string, selection: Direction['selection']) => void
-  verifyGap: (id: string) => Promise<void>
+  setDirection: (id: string, selection: Direction['selection']) => Promise<void>
   /** Re-reads the project from the server, keeping the conversation on screen. Call after any change made outside the store. */
   refresh: () => Promise<void>
   /** Records the user's verdict on a gap and refreshes the project (stage progress changes with it). */
@@ -155,26 +157,12 @@ export function ProjectProvider({ projectId, children }: { projectId: string; ch
     })
   }, [projectId, refresh])
 
-  const setDirection = useCallback<ProjectApi['setDirection']>((id, selection) => {
-    const before = bundleRef.current?.directions.find((d) => d.id === id)
+  const setDirection = useCallback<ProjectApi['setDirection']>(async (id, selection) => {
+    const direction = bundleRef.current?.directions.find((d) => d.id === id)
+    if (direction?.source === 'verification') await persistDirection(projectId, id, selection === 'selected')
+    else await selectDirection(projectId, id, selection)
     dispatch({ type: 'direction', id, selection })
-    // Choosing one direction un-chooses another on the server, so take the server's view afterwards.
-    const save = before?.source === 'verification'
-      ? persistDirection(projectId, id, selection === 'selected')
-      : selectDirection(projectId, id, selection)
-    save.then(refresh, () => {
-      if (before) dispatch({ type: 'direction', id, selection: before.selection })
-    })
-  }, [projectId, refresh])
-
-  const verifyGap = useCallback<ProjectApi['verifyGap']>(async (id) => {
-    dispatch({ type: 'thinking', value: true })
-    try {
-      const result = await verifyGapApi(projectId, id, (update) => dispatch({ type: 'agent-update', update }))
-      dispatch({ type: 'message', message: { id: `m6-${Date.now()}`, role: 'agent',
-        text: `Đã đối chiếu “${result.gap.title}” với ${result.paperCount} nguồn tài liệu. Báo cáo đã lưu trong mục Gaps.` } })
-      await refresh()
-    } finally { dispatch({ type: 'thinking', value: false }) }
+    await refresh()
   }, [projectId, refresh])
 
   const reviewGap = useCallback<ProjectApi['reviewGap']>(async (id, verdict) => {
@@ -235,8 +223,8 @@ export function ProjectProvider({ projectId, children }: { projectId: string; ch
   }, [projectId, refresh])
 
   const api = useMemo<ProjectApi>(
-    () => ({ status, bundle: state.bundle, thinking: state.thinking, liveReply: state.liveReply, refresh, updatePaper, setDirection, verifyGap, reviewGap, retryClarification, cancelClarification, sendMessage, confirmProfileAndSearch, automaticSearchError: automaticSearchNotice, retryAutomaticSearch }),
-    [status, state.bundle, state.thinking, state.liveReply, refresh, updatePaper, setDirection, verifyGap, reviewGap, retryClarification, cancelClarification, sendMessage, confirmProfileAndSearch, automaticSearchNotice, retryAutomaticSearch],
+    () => ({ status, bundle: state.bundle, thinking: state.thinking, liveReply: state.liveReply, refresh, updatePaper, setDirection, reviewGap, retryClarification, cancelClarification, sendMessage, confirmProfileAndSearch, automaticSearchError: automaticSearchNotice, retryAutomaticSearch }),
+    [status, state.bundle, state.thinking, state.liveReply, refresh, updatePaper, setDirection, reviewGap, retryClarification, cancelClarification, sendMessage, confirmProfileAndSearch, automaticSearchNotice, retryAutomaticSearch],
   )
   return <Ctx.Provider value={api}>{children}</Ctx.Provider>
 }
