@@ -21,7 +21,7 @@ function loadDraft(projectId: string | undefined): string {
 
 export function ChatPanel({ onSend, onOpenTool, onStartIdea, retryStart, children }: {
   onSend: (text: string, gapId?: string) => void
-  onOpenTool?: (tab: ResultsTab) => void
+  onOpenTool?: (tab: ResultsTab, focusContent?: boolean) => void
   onStartIdea?: () => void
   retryStart?: boolean
   children?: ReactNode
@@ -112,7 +112,9 @@ export function ChatPanel({ onSend, onOpenTool, onStartIdea, retryStart, childre
                     className="min-h-10 rounded-lg border border-brand/30 bg-brand-soft px-3 py-1 text-left text-xs font-medium text-brand hover:underline disabled:opacity-50">{label}</button></li>
                 })}
               </ul>}
-              {m.resultTab && onOpenTool && <button type="button" onClick={() => onOpenTool(m.resultTab!)} className="mt-3 min-h-10 rounded-lg border border-line px-3 text-xs text-brand hover:bg-sunken">{m.resultTab === 'papers' ? 'Mở danh sách bài báo' : 'Xem chi tiết hiện tại / kiểm chứng'}</button>}
+              {m.resultTab && onOpenTool && <button type="button" onClick={() => onOpenTool(m.resultTab!, m.resultTab === 'gaps')} className="mt-3 min-h-10 rounded-lg border border-line px-3 text-xs text-brand hover:bg-sunken">
+                {m.resultTab === 'gaps' ? 'Mở tab Gaps' : m.resultTab === 'papers' ? 'Mở danh sách bài báo' : 'Xem chi tiết hiện tại / kiểm chứng'}
+              </button>}
             </div>
           </div>
         ))}

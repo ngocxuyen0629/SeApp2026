@@ -40,7 +40,7 @@ it('renders M6 source titles, links, real quotes and the evidence limitation', (
 it('verifies the open gap and shows an actionable failure on that gap', async () => {
   store.verifyGap.mockRejectedValueOnce(new Error('Gateway unavailable'))
   render(<GapsPanel wide={true} onAsk={vi.fn()} />)
-  await userEvent.click(screen.getByRole('button', { name: 'Verify this gap' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Kiểm chứng gap này' }))
   expect(store.verifyGap).toHaveBeenCalledWith('gap')
   expect(await screen.findByRole('alert')).toBeVisible()
 })

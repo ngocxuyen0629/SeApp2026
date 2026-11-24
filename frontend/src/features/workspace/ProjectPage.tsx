@@ -56,8 +56,8 @@ function Frame() {
     }
   }, [bundle, clarifying, location, replace, startIdea])
 
-  const navigate = (tab: ResultsTab | 'chat') => {
-    if (tab !== 'chat') dock.current?.open(tab)
+  const navigate = (tab: ResultsTab | 'chat', focusContent?: boolean) => {
+    if (tab !== 'chat') dock.current?.open(tab, focusContent)
     setParams((p) => {
       const next = new URLSearchParams(p)
       if (tab === 'chat') next.delete('tab')

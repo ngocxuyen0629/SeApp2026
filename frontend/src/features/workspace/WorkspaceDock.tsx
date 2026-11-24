@@ -5,7 +5,7 @@ import { DOCK_TABS, readDock } from './dockLayout'
 
 export const DOCK_LABELS: Record<ResultsTab, string> = { profile: 'Understand', papers: 'Papers', matrix: 'Compare', gaps: 'Gaps', directions: 'Directions', activity: 'Activity' }
 
-export interface WorkspaceDockHandle { open: (tab: ResultsTab) => void; showChat: () => void }
+export interface WorkspaceDockHandle { open: (tab: ResultsTab, focusContent?: boolean) => void; showChat: () => void }
 export function WorkspaceDock({ ref, projectId, requested, defaultUnderstand, onNavigate, onActiveTool, renderTool, toolbar, children }: {
   ref?: Ref<WorkspaceDockHandle>; projectId: string; requested: string; defaultUnderstand: boolean
   onNavigate: (tab: ResultsTab | 'chat') => void
@@ -26,6 +26,7 @@ export function WorkspaceDock({ ref, projectId, requested, defaultUnderstand, on
   const chatButton = useRef<HTMLButtonElement>(null)
   const tabBar = useRef<HTMLDivElement>(null)
   const requestedRef = useRef(requested)
+  const focusRequest = useRef<ResultsTab | null>(null)
   const visible = !hidden && layout.tabs.length > 0
   const mobileView = hidden || mobileTab === 'chat' ? 'chat' : 'tool'
   useEffect(() => {
@@ -43,9 +44,19 @@ export function WorkspaceDock({ ref, projectId, requested, defaultUnderstand, on
     const tab = DOCK_TABS.find((t) => t === requested)
     if (tab) open(tab)
   }, [requested])
+  useEffect(() => {
+    const tab = focusRequest.current
+    if (!tab || !visible || layout.active !== tab || !visited.includes(tab)) return
+    focusRequest.current = null
+    const panel = document.getElementById(`dock-panel-${tab}`)
+    const target = panel?.querySelector<HTMLElement>('[data-dock-focus]') ?? panel
+    target?.focus({ preventScroll: true })
+    target?.scrollIntoView?.({ block: 'start' })
+  }, [layout, visible, visited])
   useImperativeHandle(ref, () => ({ open, showChat: () => setMobileTab('chat') }))
 
-  function open(tab: ResultsTab) {
+  function open(tab: ResultsTab, focusContent = false) {
+    if (focusContent) focusRequest.current = tab
     setLayout((old) => ({ tabs: old.tabs.includes(tab) ? old.tabs : [...old.tabs, tab], active: tab }))
     setHidden(false); setMobileTab(tab)
   }

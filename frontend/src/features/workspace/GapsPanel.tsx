@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState, type Ref } from 'react'
 import clsx from 'clsx'
 import { Check, ChevronRight } from 'lucide-react'
 import { describeError } from '@/api/client'
@@ -20,9 +20,10 @@ const RELATION: Record<string, { label: string; cls: string }> = {
  * sheet is narrow). Nothing here is a confirmed gap: only the user's own verdict changes a gap's status.
  */
 type Which = 'all' | 'review' | 'supported' | 'refuted'
+type AskAboutGap = (text: string, verificationGapId?: string) => void | Promise<void>
 
 export function GapsPanel({ wide, onAsk, onGapSelected, compact = false }: {
-  wide: boolean; onAsk: (text: string, verificationGapId?: string) => void
+  wide: boolean; onAsk: AskAboutGap
   onGapSelected?: (id: string | undefined) => void; compact?: boolean
 }) {
   const { bundle, thinking, refresh } = useProject()
@@ -35,11 +36,18 @@ export function GapsPanel({ wide, onAsk, onGapSelected, compact = false }: {
   const gaps = all.filter((g) => (which === 'all' || of(g) === which) && (type === 'all' || g.type === type)
     && `${g.title} ${g.description}`.toLowerCase().includes(query.trim().toLowerCase()))
     .sort((a, b) => (newestFirst ? b.updatedAt.localeCompare(a.updatedAt) : a.title.localeCompare(b.title)))
+  const detailRef = useRef<HTMLElement>(null)
   const [pickedId, setPickedId] = useState<string | null>(compact ? null : all[0]?.id ?? null)
   // null means the user collapsed the open gap (only possible in the stacked layout, where the detail sits under it)
   const explicitlyPicked = gaps.find((g) => g.id === pickedId)
   const picked = explicitlyPicked ?? (wide ? gaps[0] : undefined)
   useEffect(() => { onGapSelected?.(explicitlyPicked?.id) }, [explicitlyPicked?.id, onGapSelected])
+
+  useEffect(() => {
+    if (!compact || !pickedId) return
+    detailRef.current?.focus({ preventScroll: true })
+    detailRef.current?.scrollIntoView?.({ block: 'start' })
+  }, [compact, pickedId])
 
   const supported = all.filter((g) => g.status === 'evidence_supported').length
   const refuted = all.filter((g) => g.status === 'refuted').length
@@ -96,17 +104,27 @@ export function GapsPanel({ wide, onAsk, onGapSelected, compact = false }: {
       </div>}
 
       {compact ? <>
-        <div role="region" aria-label="Research gaps table" tabIndex={0} className="overflow-x-auto rounded-xl border border-line">
+        <div role="region" aria-label="Research gaps table" data-dock-focus tabIndex={0} className="overflow-x-auto rounded-xl border border-line focus-visible:outline-2 focus-visible:outline-brand">
           <table className="w-full min-w-[32rem] text-left text-sm">
             <caption className="sr-only">Candidate research gaps. Open a gap to inspect evidence and review it.</caption>
             <thead className="bg-sunken text-xs text-ink-soft"><tr><th scope="col" className="p-3">Research gap</th><th scope="col" className="p-3">Type</th><th scope="col" className="p-3">Status</th><th scope="col" className="p-3">Sources</th></tr></thead>
             <tbody>{gaps.map((g) => <tr key={g.id} className="border-t border-line align-top">
-              <th scope="row" className="p-3 font-medium"><button type="button" aria-expanded={picked?.id === g.id} onClick={() => setPickedId(picked?.id === g.id ? null : g.id)} className="min-h-10 text-left text-brand underline-offset-4 hover:underline">{g.title}</button></th>
+              <th scope="row" className="p-3 font-medium">
+                <button type="button" aria-expanded={picked?.id === g.id}
+                  aria-label={`${picked?.id === g.id ? 'Ẩn chi tiết' : 'Xem chi tiết'}: ${g.title}`}
+                  onClick={() => setPickedId(picked?.id === g.id ? null : g.id)}
+                  className="min-h-11 rounded-sm text-left focus-visible:outline-2 focus-visible:outline-brand">
+                  <span className="block text-ink">{g.title}</span>
+                  <span className="mt-1 block text-xs text-brand underline underline-offset-2">
+                    {picked?.id === g.id ? 'Ẩn chi tiết' : 'Xem chi tiết'}
+                  </span>
+                </button>
+              </th>
               <td className="p-3 text-ink-soft">{g.type}</td><td className="p-3"><GapStatusBadge status={g.status} /></td><td className="p-3 text-ink-soft">{g.verification?.papers.length ?? g.relatedPaperIds.length}</td>
             </tr>)}</tbody>
           </table>
         </div>
-        {picked && <div className="mt-3"><GapDetail key={picked.id} gap={picked} onAsk={onAsk} /></div>}
+        {picked && <div className="mt-3"><GapDetail key={picked.id} gap={picked} onAsk={onAsk} detailRef={detailRef} /></div>}
       </> : <div className={clsx(wide ? 'grid items-start gap-4 lg:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]' : 'space-y-2')}>
         <ul className="space-y-2" aria-label="Candidate gaps">
           {gaps.map((g, i) => {
@@ -140,7 +158,7 @@ export function GapsPanel({ wide, onAsk, onGapSelected, compact = false }: {
   )
 }
 
-function GapDetail({ gap: g, onAsk }: { gap: Gap; onAsk: (text: string, verificationGapId?: string) => void }) {
+function GapDetail({ gap: g, onAsk, detailRef }: { gap: Gap; onAsk: AskAboutGap; detailRef?: Ref<HTMLElement> }) {
   const { bundle, reviewGap, verifyGap, thinking, liveReply } = useProject()
   const [busy, setBusy] = useState(false)
   const [verifying, setVerifying] = useState(false)
@@ -157,19 +175,28 @@ function GapDetail({ gap: g, onAsk }: { gap: Gap; onAsk: (text: string, verifica
   const verify = async () => {
     setVerifying(true)
     setFeedback(null)
-    try { await verifyGap(g.id); setFeedback({ error: false, text: 'Verification saved.' }) }
+    try {
+      if (g.verification) {
+        await verifyGap(g.id)
+        setFeedback({ error: false, text: 'Verification saved.' })
+      } else {
+        await onAsk(`Verify “${g.title}”`, g.id)
+      }
+    }
     catch (e) { setFeedback({ error: true, text: describeError(e) }) }
     finally { setVerifying(false) }
   }
   return (
-    <section aria-label={`Details: ${g.title}`} className="card-in min-w-0 break-words rounded-xl border border-line bg-surface p-4">
+    <section ref={detailRef} tabIndex={detailRef ? -1 : undefined} aria-label={`Details: ${g.title}`}
+      className="card-in min-w-0 break-words rounded-xl border border-line bg-surface p-4 focus-visible:outline-2 focus-visible:outline-brand">
       <h3 className={clsx(H3, 'text-base', g.status === 'refuted' && 'text-ink-faint line-through')}>{g.title}</h3>
-      <p className="mt-1.5 text-sm text-ink-soft">{g.description}</p>
-      {g.verification && <button type="button" disabled={busy || thinking || verifying} onClick={() => void verify()}
-        className="mt-3 min-h-11 rounded-full border border-brand px-4 py-2 text-sm font-medium text-brand disabled:opacity-50">
-        {verifying ? 'Verifying…' : 'Verify this gap'}
-      </button>}
+      <button type="button" disabled={busy || thinking || verifying} onClick={() => void verify()}
+        className="btn-aurora mt-3 min-h-11 rounded-full px-4 py-2 text-sm font-semibold disabled:opacity-50">
+        {verifying ? 'Đang kiểm chứng…' : 'Kiểm chứng gap này'}
+      </button>
       {verifying && <p role="status" className="mt-2 text-sm text-ink-soft">{liveReply?.status || 'Đang chuẩn bị kiểm chứng khoảng trống…'}</p>}
+      <p className="mt-2 text-xs text-ink-faint">M6 searches for counter-evidence for this selected gap. It does not prove global novelty.</p>
+      <p className="mt-1.5 text-sm text-ink-soft">{g.description}</p>
       <p className="mt-3 text-xs font-medium text-brand">{origin === 'explicit_limitation' ? 'Author-stated limitation' : origin === 'system_inference' ? 'AI-inferred opportunity · not a proven gap' : 'Claim origin not reported'}</p>
       {g.verificationBrief?.claim && <Block title="Claim to check"><p className="text-sm text-ink-soft">{g.verificationBrief.claim}</p></Block>}
       {g.verificationBrief?.scope && <Block title="Research scope"><dl className="space-y-1 text-sm text-ink-soft">
@@ -233,10 +260,6 @@ function GapDetail({ gap: g, onAsk }: { gap: Gap; onAsk: (text: string, verifica
         ))}
       </div>
       {feedback && <p role={feedback.error ? 'alert' : 'status'} className={clsx('mt-3 text-sm', feedback.error ? 'text-bad' : 'text-ok')}>{feedback.text}</p>}
-      <div className="mt-4 border-t border-line pt-3">
-        <p className="mb-2 text-xs text-ink-faint">M6 searches for counter-evidence for this selected gap. It does not prove global novelty.</p>
-        {!g.verification && <AskButton busy={thinking || busy} onClick={() => onAsk(`Verify “${g.title}”`, g.id)}>Verify this gap (M6)</AskButton>}
-      </div>
     </section>
   )
 }

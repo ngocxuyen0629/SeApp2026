@@ -14,7 +14,7 @@ export const RESEARCH_TOOLS = [
 
 export function ChatResults({ tab, onAsk, onNavigate, onGapSelected }: {
   tab: typeof RESEARCH_TOOLS[number]['id']
-  onAsk: (text: string, verificationGapId?: string) => void
+  onAsk: (text: string, verificationGapId?: string) => void | Promise<void>
   onNavigate: (tab: ResultsTab) => void
   onGapSelected?: (id: string | undefined) => void
 }) {

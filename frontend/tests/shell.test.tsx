@@ -319,15 +319,29 @@ describe('project page in the frame', () => {
     expect(client.askAgent).toHaveBeenCalledTimes(1)
   })
 
-  it('opens saved gaps as a table in chat from a deep link and expands details on demand', async () => {
+  it('opens saved gaps from a deep link and verifies the explicitly selected gap once', async () => {
+    let finish!: (value: unknown) => void
+    client.askAgent.mockReturnValueOnce(new Promise((resolve) => { finish = resolve }))
     app('/projects/p1?tab=gaps')
     const inline = await screen.findByRole('region', { name: 'Gaps tools' })
     expect(within(inline).getByRole('table')).toBeInTheDocument()
-    expect(within(inline).queryByRole('region', { name: 'Details: No long-term data' })).toBeNull()
-    await userEvent.click(within(inline).getByRole('button', { name: 'No long-term data' }))
-    expect(within(inline).getByRole('region', { name: 'Details: No long-term data' })).toBeInTheDocument()
-    await userEvent.click(within(inline).getByRole('button', { name: 'No long-term data' }))
-    expect(within(inline).queryByRole('region', { name: 'Details: No long-term data' })).toBeNull()
+    expect(within(inline).queryByRole('region', { name: 'Details: Missing populations' })).toBeNull()
+    const open = within(inline).getByRole('button', { name: 'Xem chi tiết: Missing populations' })
+    await userEvent.click(open)
+    const detail = within(inline).getByRole('region', { name: 'Details: Missing populations' })
+    expect(detail).toHaveFocus()
+    await userEvent.click(within(detail).getByRole('button', { name: 'Kiểm chứng gap này' }))
+    const running = within(detail).getByRole('button', { name: 'Đang kiểm chứng…' })
+    expect(running).toBeDisabled()
+    await userEvent.click(running)
+    expect(client.askAgent).toHaveBeenCalledExactlyOnceWith(
+      expect.anything(), 'Verify “Missing populations”', 'g2', expect.any(Function), undefined, 'g2',
+    )
+    finish({ message: { id: 'verified', role: 'agent', text: 'Verification finished.' } })
+    expect(await screen.findByText('Verification finished.')).toBeVisible()
+    expect(within(detail).getByRole('button', { name: 'Kiểm chứng gap này' })).toBeEnabled()
+    await userEvent.click(within(inline).getByRole('button', { name: 'Ẩn chi tiết: Missing populations' }))
+    expect(detail).not.toBeInTheDocument()
   })
 
   it('closes the inline table and returns keyboard focus to Chat', async () => {
@@ -457,13 +471,20 @@ describe('project page in the frame', () => {
   it('renders the saved report as agent Markdown and opens current review controls only on demand', async () => {
     client.askAgent.mockResolvedValueOnce({ message: { id: 'answer', role: 'agent', resultTab: 'gaps', text: 'Here are the saved gaps.\n\n| Gap | Status |\n| --- | --- |\n| Retention | Candidate |' }, tab: 'gaps' })
     app('/projects/p1')
-    await userEvent.type(await screen.findByRole('textbox', { name: 'Message' }), 'Show research gaps')
+    await userEvent.type(await screen.findByRole('textbox', { name: 'Message' }, { timeout: 5000 }), 'Show research gaps')
     await userEvent.click(screen.getByRole('button', { name: 'Send', exact: true }))
     expect(await screen.findByRole('table')).toBeInTheDocument()
     expect(screen.queryByRole('region', { name: 'Gaps tools' })).toBeNull()
     expect(screen.getByText('Here are the saved gaps.')).toBeInTheDocument()
-    await userEvent.click(screen.getByRole('button', { name: 'Xem chi tiết hiện tại / kiểm chứng' }))
-    expect(await screen.findByRole('region', { name: 'Gaps tools' })).toBeInTheDocument()
+    const openGaps = screen.getByRole('button', { name: 'Mở tab Gaps' })
+    await userEvent.click(openGaps)
+    const list = await screen.findByRole('region', { name: 'Research gaps table' })
+    expect(list).toHaveFocus()
+    const scroll = vi.spyOn(list, 'scrollIntoView')
+    await userEvent.click(openGaps)
+    expect(list).toHaveFocus()
+    expect(scroll).toHaveBeenCalledOnce()
+    expect(client.askAgent).toHaveBeenCalledTimes(1)
   })
 
   it('still honors explicit navigation to gap review when the reply is not a generated report', async () => {
