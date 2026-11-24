@@ -77,6 +77,17 @@ beforeEach(() => {
 })
 
 describe('workspace frame', () => {
+  it('shows a retryable banner when projects fail to load instead of pretending the list is empty', async () => {
+    client.listProjects.mockRejectedValueOnce(new Error('network down'))
+    app('/projects')
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent(/couldn't load your projects/i)
+    expect(screen.getByText('Projects could not be loaded.')).toBeInTheDocument()
+    await userEvent.click(within(alert).getByRole('button', { name: 'Retry' }))
+    await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument())
+    expect(await screen.findByRole('link', { name: 'Research matrix' })).toBeInTheDocument()
+  })
+
   it('confirms the profile before starting an automatic paper report and can retry the search alone', async () => {
     const before = bundleOf({ ...P1, currentStage: 'clarify', stages: stages(0) })
     before.profileMeta = { version: 3, canConfirm: true, status: 'IN_PROGRESS', blocking: [] } as ProjectBundle['profileMeta']
@@ -228,6 +239,18 @@ describe('workspace frame', () => {
 })
 
 describe('project page in the frame', () => {
+  it('shows a retry screen, not a stuck skeleton or "not found", when the first load fails', async () => {
+    client.getProject.mockRejectedValueOnce(new Error('backend down'))
+    app('/projects/p1')
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent("Couldn't load this project")
+    expect(alert).toHaveTextContent('backend down')
+    expect(screen.queryByText('Project not found')).not.toBeInTheDocument()
+    await userEvent.click(within(alert).getByRole('button', { name: 'Try again' }))
+    expect(await screen.findByRole('navigation', { name: 'Project views' })).toBeInTheDocument()
+    expect(client.getProject).toHaveBeenCalledTimes(2)
+  })
+
   it('starts later stages with full-width chat and no permanent profile or results pane', async () => {
     app('/projects/p1')
     const nav = await screen.findByRole('navigation', { name: 'Project views' })

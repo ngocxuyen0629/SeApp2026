@@ -6,6 +6,7 @@ import { describeError } from '@/api/client'
 import { AgentText } from './AgentText'
 import type { ResultsTab } from '@/api/client'
 import { useSlashCommands } from './SlashCommands'
+import { BusyNotice } from './shared'
 
 function Avatar() {
   return (
@@ -175,6 +176,7 @@ export function ChatPanel({ onSend, onOpenTool, onStartIdea, retryStart, childre
             </div>
           </div>
         )}
+        <BusyNotice active={thinking} after={12} />
         {pendingTurn && (
           <div className="rounded-xl border border-warn/30 bg-warn-bg px-3 py-3 text-sm text-ink" role="alert">
             <p>Lượt trả lời trước bị gián đoạn ở bước {pendingTurn.phase.toLowerCase()}. Thử lại hoặc hủy lượt trước khi gửi tiếp.</p>

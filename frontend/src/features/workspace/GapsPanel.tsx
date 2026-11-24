@@ -6,7 +6,7 @@ import { Badge } from '@/components/ui'
 import { GapStatusBadge } from '@/components/badges'
 import { useProject } from '@/store/project'
 import type { Gap } from '@/types'
-import { AskButton, Chips, H3, SECTION, Stat, StatRow, Toolbar, stagger } from './shared'
+import { AskButton, BusyNotice, Chips, H3, SECTION, Stat, StatRow, Toolbar, stagger } from './shared'
 import { M6Report } from './M6Report'
 
 const RELATION: Record<string, { label: string; cls: string }> = {
@@ -84,7 +84,7 @@ export function GapsPanel({ wide, onAsk, onGapSelected, compact = false }: {
           </select>
         </label>
       </Toolbar>
-      {thinking && <p role="status" className="mb-3 text-sm text-brand">The AI is working. Results will update when it finishes; details appear in the chat.</p>}
+      <BusyNotice active={thinking} />
       <div className="mb-3 flex flex-wrap items-end gap-3">
         <label className="min-w-0 flex-1 text-xs font-medium text-ink-soft">Search gaps
           <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Title or description"

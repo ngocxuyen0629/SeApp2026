@@ -1,6 +1,7 @@
 import type { CSSProperties, ReactNode } from 'react'
 import clsx from 'clsx'
-import { Loader2, Sparkles } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import { AlertTriangle, Loader2, Sparkles } from 'lucide-react'
 import type { Paper } from '@/types'
 
 export const stagger = (i: number) => ({ '--i': i }) as CSSProperties
@@ -84,5 +85,43 @@ export function Toolbar({ children, action }: { children?: ReactNode; action?: R
       <div className="flex min-w-0 flex-wrap items-center gap-2">{children}</div>
       {action}
     </div>
+  )
+}
+
+/** The first load of a project failed. This is not "project not found": the server may be down or the session over. */
+export function ProjectLoadError({ message, onRetry }: { message?: string; onRetry: () => void }) {
+  return (
+    <div role="alert" className="mx-auto flex h-full max-w-md flex-col items-center justify-center px-4 text-center">
+      <AlertTriangle aria-hidden size={32} className="text-bad" />
+      <h1 className="mt-4 font-display text-2xl text-ink">Couldn't load this project</h1>
+      {message && <p className="mt-2 text-sm text-ink-soft">{message}</p>}
+      <p className="mt-1 text-sm text-ink-soft">Your data is not lost. Check that the backend is running, then try again.</p>
+      <button type="button" onClick={onRetry} className="btn-aurora mt-5 inline-flex h-11 items-center rounded-full px-6 text-sm font-semibold">Try again</button>
+    </div>
+  )
+}
+
+/** Seconds since `active` became true; 0 while idle. */
+function useElapsed(active: boolean) {
+  const [seconds, setSeconds] = useState(0)
+  useEffect(() => {
+    if (!active) { setSeconds(0); return }
+    const started = Date.now()
+    const timer = setInterval(() => setSeconds(Math.floor((Date.now() - started) / 1000)), 1000)
+    return () => clearInterval(timer)
+  }, [active])
+  return seconds
+}
+
+/** Says why buttons are disabled while the AI works, and for how long it has been going. */
+export function BusyNotice({ active, what = 'The AI is working', after = 0 }: { active: boolean; what?: string; after?: number }) {
+  const seconds = useElapsed(active)
+  if (!active || seconds < after) return null
+  const clock = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`
+  return (
+    <p role="status" className="mb-3 rounded-lg border border-brand/20 bg-brand-soft px-3 py-2 text-sm text-brand">
+      <Loader2 aria-hidden size={14} className="mr-1.5 inline animate-spin align-[-2px]" />
+      {what} <span className="tabular">({clock})</span>. Steps like finding or verifying gaps can take a few minutes. Buttons are disabled until it finishes, and results update on their own. Please don't send the same request again.
+    </p>
   )
 }

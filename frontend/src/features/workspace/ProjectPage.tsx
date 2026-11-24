@@ -6,6 +6,7 @@ import { describeError, type ResultsTab } from '@/api/client'
 import type { WorkspaceContext } from '@/components/layout/Workspace'
 import { JourneyBar } from './JourneyBar'
 import { ProjectHeader } from './ProjectHeader'
+import { ProjectLoadError } from './shared'
 import { ProfilePanel } from './ProfilePanel'
 import { PapersPanel } from './PapersPanel'
 import { ChatResults } from './ChatResults'
@@ -20,7 +21,7 @@ export function ProjectPage() {
 }
 
 function Frame() {
-  const { status, bundle, sendMessage } = useProject()
+  const { status, loadError, reload, bundle, sendMessage } = useProject()
   const location = useLocation()
   const replace = useNavigate()
   const started = useRef(false)
@@ -75,6 +76,7 @@ function Frame() {
     } catch (e) { setError(describeError(e)) }
   }
 
+  if (status === 'error') return <ProjectLoadError message={loadError} onRetry={reload} />
   if (status === 'missing') return (
     <div className="mx-auto flex h-full max-w-sm flex-col items-center justify-center px-4 text-center">
       <FolderOpen aria-hidden size={32} className="text-ink-faint" />

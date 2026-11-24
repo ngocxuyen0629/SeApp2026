@@ -6,7 +6,7 @@ import { VerificationBadge } from '@/components/badges'
 import { FIELDS, authorsShort } from '@/lib/labels'
 import { useProject } from '@/store/project'
 import type { Evidence, MatrixFieldKey, Paper } from '@/types'
-import { AskButton, RankBadge, SECTION, Toolbar, byRank } from './shared'
+import { AskButton, BusyNotice, RankBadge, SECTION, Toolbar, byRank } from './shared'
 
 interface Picked { paperId: string; field: MatrixFieldKey }
 
@@ -76,7 +76,7 @@ export function MatrixPanel({ wide, onAsk, onNext, compact = false }: { wide: bo
         <p className="flex items-center gap-1.5 text-sm text-ink-soft"><Quote aria-hidden size={14} className="shrink-0 text-brand" />Pick a value to see the quote behind it.</p>
       </Toolbar>
       {pending > 0 && <p className="mb-3 rounded-xl border border-line bg-sunken px-3 py-2 text-sm text-ink-soft">{pending} included {pending === 1 ? 'paper has' : 'papers have'} not been analysed yet. Use “Compare included papers” to analyse them.</p>}
-      {thinking && <p role="status" className="mb-3 text-sm text-brand">The AI is working. Results will update when it finishes; details appear in the chat.</p>}
+      <BusyNotice active={thinking} />
       <div className="mb-3 flex flex-wrap items-end gap-3">
         <label className="min-w-0 flex-1 text-xs font-medium text-ink-soft">Search compared papers
           <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Title, author or year"
