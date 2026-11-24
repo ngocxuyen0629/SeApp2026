@@ -111,12 +111,12 @@ export function GapsPanel({ wide, onAsk, onGapSelected, compact = false }: {
             <tbody>{gaps.map((g) => <tr key={g.id} className="border-t border-line align-top">
               <th scope="row" className="p-3 font-medium">
                 <button type="button" aria-expanded={picked?.id === g.id}
-                  aria-label={`${picked?.id === g.id ? 'Ẩn chi tiết' : 'Xem chi tiết'}: ${g.title}`}
+                  aria-label={`${picked?.id === g.id ? 'Hide details' : 'View details'}: ${g.title}`}
                   onClick={() => setPickedId(picked?.id === g.id ? null : g.id)}
                   className="min-h-11 rounded-sm text-left focus-visible:outline-2 focus-visible:outline-brand">
                   <span className="block text-ink">{g.title}</span>
                   <span className="mt-1 block text-xs text-brand underline underline-offset-2">
-                    {picked?.id === g.id ? 'Ẩn chi tiết' : 'Xem chi tiết'}
+                    {picked?.id === g.id ? 'Hide details' : 'View details'}
                   </span>
                 </button>
               </th>
@@ -159,7 +159,7 @@ export function GapsPanel({ wide, onAsk, onGapSelected, compact = false }: {
 }
 
 function GapDetail({ gap: g, onAsk, detailRef }: { gap: Gap; onAsk: AskAboutGap; detailRef?: Ref<HTMLElement> }) {
-  const { bundle, reviewGap, verifyGap, thinking, liveReply } = useProject()
+  const { bundle, reviewGap, verifyGap, thinking } = useProject()
   const [busy, setBusy] = useState(false)
   const [verifying, setVerifying] = useState(false)
   const [feedback, setFeedback] = useState<{ error: boolean; text: string } | null>(null)
@@ -192,9 +192,9 @@ function GapDetail({ gap: g, onAsk, detailRef }: { gap: Gap; onAsk: AskAboutGap;
       <h3 className={clsx(H3, 'text-base', g.status === 'refuted' && 'text-ink-faint line-through')}>{g.title}</h3>
       <button type="button" disabled={busy || thinking || verifying} onClick={() => void verify()}
         className="btn-aurora mt-3 min-h-11 rounded-full px-4 py-2 text-sm font-semibold disabled:opacity-50">
-        {verifying ? 'Đang kiểm chứng…' : 'Kiểm chứng gap này'}
+        {verifying ? 'Verifying…' : 'Verify this gap'}
       </button>
-      {verifying && <p role="status" className="mt-2 text-sm text-ink-soft">{liveReply?.status || 'Đang chuẩn bị kiểm chứng khoảng trống…'}</p>}
+      {verifying && <p role="status" className="mt-2 text-sm text-ink-soft">Searching for sources and checking the evidence…</p>}
       <p className="mt-2 text-xs text-ink-faint">M6 searches for counter-evidence for this selected gap. It does not prove global novelty.</p>
       <p className="mt-1.5 text-sm text-ink-soft">{g.description}</p>
       <p className="mt-3 text-xs font-medium text-brand">{origin === 'explicit_limitation' ? 'Author-stated limitation' : origin === 'system_inference' ? 'AI-inferred opportunity · not a proven gap' : 'Claim origin not reported'}</p>
