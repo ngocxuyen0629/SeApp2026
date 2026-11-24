@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import clsx from 'clsx'
-import { BarChart3, Check, Download, ExternalLink, Loader2, Plus, Table2, Trash2, X } from 'lucide-react'
+import { BarChart3, Check, CheckCircle2, Download, ExternalLink, Library, Loader2, MinusCircle, Plus, Table2, Trash2, X } from 'lucide-react'
 import { addPaperManually, addSearchResults, describeError, listSearches, removePaper, saveNote, type PastSearch } from '@/api/client'
 import { Badge } from '@/components/ui'
 import { LevelBadge } from '@/components/badges'
@@ -142,10 +142,10 @@ export function PapersPanel({ onAsk }: { onAsk: (text: string) => void }) {
         )}
       </section>
       <StatRow>
-        <Stat label="Found" value={b.papers.length} />
-        <Stat label="Included" value={included} tone="brand" hint="Used for comparing" />
-        <Stat label="Excluded" value={excluded} />
-        <Stat label="Analysed" value={b.analyses.length} hint="In the matrix" />
+        <Stat icon={Library} label="Found" value={b.papers.length} />
+        <Stat icon={CheckCircle2} label="Included" value={included} tone="brand" hint="Used for comparing" />
+        <Stat icon={MinusCircle} label="Excluded" value={excluded} />
+        <Stat icon={BarChart3} tone="ok" label="Analysed" value={b.analyses.length} hint="In the matrix" />
       </StatRow>
       <div className="@container">
         <div className="grid gap-4 @3xl:grid-cols-[minmax(0,1fr)_17rem]">

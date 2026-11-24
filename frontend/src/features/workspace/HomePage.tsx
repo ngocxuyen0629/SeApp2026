@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { Link, useLocation, useNavigate, useOutletContext } from 'react-router-dom'
 import clsx from 'clsx'
+import { Stat } from './shared'
 import { ArrowRight, ArrowUp, FileText, FolderKanban, History, LayoutGrid, Lightbulb, List, Plus, Sparkles, TrendingUp } from 'lucide-react'
 import { createProject } from '@/api/client'
 import type { WorkspaceContext } from '@/components/layout/Workspace'
@@ -107,10 +108,10 @@ export function HomePage() {
 
       {(
         <section aria-label="Overview" className="mt-7 grid grid-cols-2 gap-4 lg:grid-cols-4">
-          <Stat icon={FolderKanban} label="Projects" value={stats.projects} hint={stats.projects ? `${counts.active} in progress` : 'Start your first idea below'} />
+          <Stat icon={FolderKanban} tone="brand" label="Projects" value={stats.projects} hint={stats.projects ? `${counts.active} in progress` : 'Start your first idea below'} />
           <Stat icon={FileText} label="Papers found" value={stats.papers} hint="Across all projects" />
-          <Stat icon={Lightbulb} label="Gaps proposed" value={stats.gaps} hint="Candidates, not confirmed" />
-          <Stat icon={TrendingUp} label="Average progress" value={`${stats.average}%`} hint="Of the six steps" bar={stats.average} />
+          <Stat icon={Lightbulb} tone="warn" label="Gaps proposed" value={stats.gaps} hint="Candidates, not confirmed" />
+          <Stat icon={TrendingUp} tone="ok" label="Average progress" value={`${stats.average}%`} hint="Of the six steps" bar={stats.average} />
         </section>
       )}
 
@@ -225,22 +226,6 @@ export function HomePage() {
         <span>SEApp · Research workspace and project management</span>
         <span>Every gap and claim links back to its source paper.</span>
       </footer>
-    </div>
-  )
-}
-
-function Stat({ icon: Icon, label, value, hint, bar }: { icon: typeof FileText; label: string; value: React.ReactNode; hint: string; bar?: number }) {
-  return (
-    <div className={clsx(card, 'relative overflow-hidden p-4 transition-[transform,box-shadow] duration-300 hover:-translate-y-0.5 hover:shadow-pop')}>
-      <div className="flex items-center justify-between">
-        <p className="text-xs font-medium text-ink-soft">{label}</p>
-        <span aria-hidden className="flex size-9 items-center justify-center rounded-lg bg-brand-soft text-brand"><Icon size={16} /></span>
-      </div>
-      <p className="tabular mt-2 font-display text-4xl leading-none text-ink">{value}</p>
-      {bar !== undefined && (
-        <span aria-hidden className="mt-3 block h-1.5 overflow-hidden rounded-full bg-sunken"><span className="bar-fill block h-full rounded-full" style={{ width: `${bar}%` }} /></span>
-      )}
-      <p className="mt-2 text-xs text-ink-faint">{hint}</p>
     </div>
   )
 }

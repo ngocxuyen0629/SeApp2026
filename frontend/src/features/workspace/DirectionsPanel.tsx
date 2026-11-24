@@ -1,6 +1,6 @@
 import clsx from 'clsx'
 import { useEffect, useRef, useState } from 'react'
-import { Check } from 'lucide-react'
+import { Check, Compass, Gauge, Layers, Target } from 'lucide-react'
 import { useProject } from '@/store/project'
 import type { Direction } from '@/types'
 import { CARD, H3, SECTION, Stat, StatRow, stagger } from './shared'
@@ -62,10 +62,10 @@ export function DirectionsPanel({ compact = false }: { compact?: boolean }) {
         <p className="mt-1.5 text-sm text-ink-soft">Each direction came out of a gap, with the question it would answer and how it scores. The final decision is yours.</p>
       </header>
       <StatRow>
-        <Stat label="Directions" value={list.length} />
-        <Stat label="Chosen" value={chosen} tone="brand" hint="You pick one" />
-        <Stat label="Gaps covered" value={new Set(list.map((d) => d.gapId)).size} />
-        <Stat label="Scored" value={list.filter((d) => d.assessed !== false).length} hint={list.some((d) => d.assessed !== false) ? 'Out of 5 each' : 'Not available yet'} />
+        <Stat icon={Compass} label="Directions" value={list.length} tone="brand" />
+        <Stat icon={Target} label="Chosen" value={chosen} tone={chosen ? 'ok' : 'neutral'} hint="You pick one" />
+        <Stat icon={Layers} label="Gaps covered" value={new Set(list.map((d) => d.gapId)).size} />
+        <Stat icon={Gauge} label="Scored" value={list.filter((d) => d.assessed !== false).length} hint={list.some((d) => d.assessed !== false) ? 'Out of 5 each' : 'Not available yet'} />
       </StatRow></>}
       {compact && <>
         <p className="mb-3 text-sm text-ink-soft">{list.length

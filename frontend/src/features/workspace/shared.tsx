@@ -1,7 +1,7 @@
 import type { CSSProperties, ReactNode } from 'react'
 import clsx from 'clsx'
 import { useEffect, useState } from 'react'
-import { AlertTriangle, Loader2, Sparkles } from 'lucide-react'
+import { AlertTriangle, Loader2, Sparkles, type LucideIcon } from 'lucide-react'
 import type { Paper } from '@/types'
 
 export const stagger = (i: number) => ({ '--i': i }) as CSSProperties
@@ -11,21 +11,41 @@ export const SUMMARY = 'cursor-pointer text-xs font-medium text-brand transition
 /** Small caps label used for the sections inside a detail view. */
 export const SECTION = 'font-mono text-[0.68rem] font-medium uppercase tracking-[0.08em] text-ink-faint'
 
-const TONE_TEXT = { neutral: 'text-ink', ok: 'text-ok', warn: 'text-warn', bad: 'text-bad', brand: 'text-brand' } as const
+const TONE = {
+  neutral: { accent: 'from-line-strong to-line', chip: 'bg-sunken text-ink-soft', num: 'text-ink', tint: 'to-sunken/70' },
+  brand: { accent: 'from-brand to-lilac', chip: 'bg-brand-soft text-brand', num: 'text-brand', tint: 'to-brand-soft/80' },
+  ok: { accent: 'from-ok to-ok/30', chip: 'bg-ok-bg text-ok', num: 'text-ok', tint: 'to-ok-bg/70' },
+  warn: { accent: 'from-warn to-warn/30', chip: 'bg-warn-bg text-warn', num: 'text-warn', tint: 'to-warn-bg/80' },
+  bad: { accent: 'from-bad to-bad/30', chip: 'bg-bad-bg text-bad', num: 'text-bad', tint: 'to-bad-bg/70' },
+} as const
 
-/** One number with a label: the first thing a results tab shows. */
-export function Stat({ label, value, hint, tone = 'neutral' }: { label: string; value: ReactNode; hint?: string; tone?: keyof typeof TONE_TEXT }) {
+/**
+ * One number with a label: the first thing a results tab shows. A coloured edge, a tinted face and a large figure make
+ * the row scannable at a glance; the optional icon and bar add meaning without changing the number.
+ */
+export function Stat({ label, value, hint, tone = 'neutral', icon: Icon, bar }: {
+  label: string; value: ReactNode; hint?: string; tone?: keyof typeof TONE; icon?: LucideIcon; bar?: number
+}) {
+  const t = TONE[tone]
   return (
-    <div className="min-w-0 rounded-xl border border-line bg-surface px-3.5 py-3">
-      <p className="truncate text-xs text-ink-soft">{label}</p>
-      <p className={clsx('tabular mt-0.5 font-display text-[1.65rem] leading-none', TONE_TEXT[tone])}>{value}</p>
-      {hint && <p className="mt-1 truncate text-[0.7rem] text-ink-faint">{hint}</p>}
+    <div className={clsx('group relative min-w-0 overflow-hidden rounded-2xl border border-line bg-gradient-to-br from-surface px-4 pb-3.5 pt-4 shadow-sm',
+      'transition-[transform,box-shadow,border-color] duration-300 hover:-translate-y-0.5 hover:border-line-strong hover:shadow-pop', t.tint)}>
+      <span aria-hidden className={clsx('absolute inset-x-0 top-0 h-1 bg-gradient-to-r', t.accent)} />
+      <div className="flex items-start justify-between gap-2">
+        <p className="min-w-0 truncate text-[0.72rem] font-semibold uppercase tracking-[0.07em] text-ink-soft">{label}</p>
+        {Icon && <span aria-hidden className={clsx('flex size-8 shrink-0 items-center justify-center rounded-xl', t.chip)}><Icon size={16} /></span>}
+      </div>
+      <p className={clsx('tabular mt-2 font-display text-[2.25rem] leading-none', t.num)}>{value}</p>
+      {bar !== undefined && (
+        <span aria-hidden className="mt-3 block h-1.5 overflow-hidden rounded-full bg-sunken"><span className="bar-fill block h-full rounded-full" style={{ width: `${bar}%` }} /></span>
+      )}
+      {hint && <p className="mt-1.5 truncate text-xs text-ink-faint">{hint}</p>}
     </div>
   )
 }
 
 export function StatRow({ children }: { children: ReactNode }) {
-  return <div className="mb-3 grid grid-cols-2 gap-2.5 sm:grid-cols-4">{children}</div>
+  return <div className="mb-4 grid grid-cols-2 gap-3 sm:grid-cols-4">{children}</div>
 }
 
 /** Best-ranked first; papers without a rank fall back to how well they match the idea. */

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type Ref } from 'react'
 import clsx from 'clsx'
-import { Check, ChevronRight } from 'lucide-react'
+import { Check, CheckCheck, ChevronRight, CircleHelp, Lightbulb, Quote } from 'lucide-react'
 import { describeError } from '@/api/client'
 import { Badge } from '@/components/ui'
 import { GapStatusBadge } from '@/components/badges'
@@ -61,10 +61,10 @@ export function GapsPanel({ wide, onAsk, onGapSelected, compact = false }: {
         <p className="mt-1.5 text-sm text-ink-soft">Explore scoped research opportunities, trace their evidence and identify what still needs checking.</p>
       </header>
       <StatRow>
-        <Stat label="Total gaps" value={all.length} hint={`${all.filter((g) => (g.claimOrigin ?? g.links[0]?.claimKind) === 'system_inference').length} AI-inferred`} tone="brand" />
-        <Stat label="Linked quotes" value={all.reduce((n, g) => n + g.links.length, 0)} hint="From the compared papers" />
-        <Stat label="Needs verification" value={all.filter((g) => g.status === 'needs_verification').length} tone="warn" hint="Ask for an M6 check" />
-        <Stat label="Reviewed by you" value={supported + refuted} tone="ok" hint={`${supported} supported · ${refuted} not`} />
+        <Stat icon={Lightbulb} label="Total gaps" value={all.length} hint={`${all.filter((g) => (g.claimOrigin ?? g.links[0]?.claimKind) === 'system_inference').length} AI-inferred`} tone="brand" />
+        <Stat icon={Quote} label="Linked quotes" value={all.reduce((n, g) => n + g.links.length, 0)} hint="From the compared papers" />
+        <Stat icon={CircleHelp} label="Needs verification" value={all.filter((g) => g.status === 'needs_verification').length} tone="warn" hint="Ask for an M6 check" />
+        <Stat icon={CheckCheck} label="Reviewed by you" value={supported + refuted} tone="ok" hint={`${supported} supported · ${refuted} not`} />
       </StatRow></>}
       {bundle!.loadErrors?.gaps && <div role="alert" className="mb-3 rounded-xl border border-bad/30 bg-bad-bg p-3 text-sm text-bad">Research gaps could not be loaded{bundle!.loadErrors.gapsReason ? `: ${bundle!.loadErrors.gapsReason}` : ''}. This does not mean the project has no gaps. <button type="button" onClick={() => void refresh()} className="font-semibold underline">Retry loading gaps</button></div>}
       {bundle!.loadErrors?.verification && <div role="alert" className="mb-3 rounded-xl border border-bad/30 bg-bad-bg p-3 text-sm text-bad">Saved verification could not be loaded. <button type="button" onClick={() => void refresh()} className="font-semibold underline">Retry loading verification</button></div>}
