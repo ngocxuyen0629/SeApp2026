@@ -6,6 +6,7 @@ import { describeError, type ResultsTab } from '@/api/client'
 import type { WorkspaceContext } from '@/components/layout/Workspace'
 import { JourneyBar } from './JourneyBar'
 import { ProjectHeader } from './ProjectHeader'
+import { ProjectLoadError } from './shared'
 import { ProfilePanel } from './ProfilePanel'
 import { PapersPanel } from './PapersPanel'
 import { ChatResults } from './ChatResults'
@@ -20,7 +21,7 @@ export function ProjectPage() {
 }
 
 function Frame() {
-  const { status, bundle, sendMessage } = useProject()
+  const { status, loadError, reload, bundle, sendMessage } = useProject()
   const location = useLocation()
   const replace = useNavigate()
   const started = useRef(false)
@@ -68,13 +69,13 @@ function Frame() {
   const send = async (text: string, verificationGapId?: string) => {
     setError('')
     const searching = parseChatCommand(text)?.tab === 'papers'
-    if (searching && !window.matchMedia?.('(max-width: 1023px)').matches) navigate('papers')
     try {
       const next = await sendMessage(text, verificationGapId, undefined, activeTool === 'gaps' ? selectedGapId : undefined)
       if (next && next !== 'chat' && !(searching && next === 'papers')) navigate(next)
     } catch (e) { setError(describeError(e)) }
   }
 
+  if (status === 'error') return <ProjectLoadError message={loadError} onRetry={reload} />
   if (status === 'missing') return (
     <div className="mx-auto flex h-full max-w-sm flex-col items-center justify-center px-4 text-center">
       <FolderOpen aria-hidden size={32} className="text-ink-faint" />
@@ -94,7 +95,7 @@ function Frame() {
       <ProjectHeader />
       {error && <p role="alert" className="mx-5 mb-2 rounded-lg bg-bad-bg px-3 py-2 text-sm text-bad">{error}</p>}
       {bundle.loadErrors?.chat && <p role="alert" className="mx-5 mb-2 rounded-lg bg-warn-bg px-3 py-2 text-sm text-warn">Chưa tải được lịch sử phân tích. Các tin nhắn đã lưu không bị xóa. <button type="button" onClick={() => window.location.reload()} className="font-semibold underline">Tải lại trang</button></p>}
-      <WorkspaceDock ref={dock} projectId={bundle.project.id} requested={asked} defaultUnderstand={clarifying} onNavigate={navigate} onActiveTool={setActiveTool} toolbar={<JourneyBar onNavigate={navigate} />} renderTool={(tab) => (
+      <WorkspaceDock ref={dock} requested={asked} onNavigate={navigate} onActiveTool={setActiveTool} toolbar={<JourneyBar onNavigate={navigate} />} renderTool={(tab) => (
         tab === 'profile' ? <aside id="research-profile" aria-label="Research profile">
           <ProfilePanel compact onAsk={send} onAutomaticSearch={() => { dock.current?.showChat(); navigate('chat') }} />
         </aside>

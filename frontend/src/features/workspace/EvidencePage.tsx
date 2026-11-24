@@ -12,6 +12,7 @@ import { stageLabel } from '@/lib/progress'
 import { readiness } from '@/lib/outline'
 import { KIND_LABEL, downloadText, evidencePack, evidenceStats, filterEvidence, toBibTeX, type EvidenceFilter } from '@/lib/evidence'
 import type { Evidence, HistoryEvent, Paper } from '@/types'
+import { ProjectLoadError } from './shared'
 
 const card = 'rounded-xl border border-line bg-surface'
 const ACTOR: Record<HistoryEvent['actor'], { label: string; icon: LucideIcon }> = {
@@ -25,7 +26,7 @@ export function EvidencePage() {
 
 /** Evidence library, what happened in the project, and an export for reviewers. All of it is read from the project, nothing is estimated. */
 function Content() {
-  const { status, bundle } = useProject()
+  const { status, loadError, reload, bundle } = useProject()
   const [filter, setFilter] = useState<EvidenceFilter>({ query: '', kind: 'all', verification: 'all' })
   const [log, setLog] = useState<'pipeline' | 'mine'>('pipeline')
 
@@ -45,6 +46,7 @@ function Content() {
   const shown = useMemo(() => (data ? filterEvidence(data, filter) : []), [data, filter])
   const ready = useMemo(() => (data ? readiness(data) : null), [data])
 
+  if (status === 'error') return <ProjectLoadError message={loadError} onRetry={reload} />
   if (status === 'missing') return (
     <div className="mx-auto flex h-full max-w-sm flex-col items-center justify-center px-4 text-center">
       <FolderOpen aria-hidden size={32} className="text-ink-faint" />

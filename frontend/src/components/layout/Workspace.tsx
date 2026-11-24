@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import clsx from 'clsx'
-import { ChevronRight, FileText, FolderKanban, FolderOpen, Lightbulb, LogOut, Menu, PanelLeftClose, PanelLeftOpen, Plus, Search, ShieldCheck, Table2, X } from 'lucide-react'
+import { AlertTriangle, ChevronRight, FileText, FolderKanban, FolderOpen, Lightbulb, LogOut, Menu, PanelLeftClose, PanelLeftOpen, Plus, Search, ShieldCheck, Table2, X } from 'lucide-react'
 import { Logo } from '../Logo'
 import { useAuth } from '@/store/auth'
-import { listProjects } from '@/api/client'
+import { describeError, listProjects } from '@/api/client'
 import { demoEnabled, setDemo } from '@/api/demo'
 import type { ProjectSummary } from '@/types'
 
@@ -39,7 +39,14 @@ export function Workspace() {
   const [projectTitle, setProjectTitle] = useState<string | null>(null)
   const search = useRef<HTMLInputElement>(null)
 
-  const refresh = useCallback(() => { listProjects().then(setProjects).catch(() => setProjects([])) }, [])
+  const [loadError, setLoadError] = useState<string | null>(null)
+
+  // A failed load is not an empty list: keep what we already have, show the banner, and let the user retry.
+  const refresh = useCallback(() => {
+    listProjects()
+      .then((list) => { setProjects(list); setLoadError(null) })
+      .catch((e) => { setProjects((prev) => prev ?? []); setLoadError(describeError(e)) })
+  }, [])
   useEffect(refresh, [refresh, pathname])
   useEffect(() => setNavOpen(false), [pathname])
   // Ctrl/Cmd+K jumps to the search box
@@ -148,7 +155,7 @@ export function Workspace() {
                 ].map((l) => (
                   <li key={l.label}>
                     {l.off ? (
-                      <span title="Start a project first" aria-label={l.label} aria-disabled="true" className="flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm text-ink-faint/70">
+                      <span title={loadError ? 'Projects could not be loaded' : 'Start a project first'} aria-label={l.label} aria-disabled="true" className="flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm text-ink-faint/70">
                         <l.icon aria-hidden size={17} className="shrink-0" /><span className="sidebar-label flex-1 truncate">{l.label}</span>
                       </span>
                     ) : (
@@ -189,7 +196,7 @@ export function Workspace() {
                   </li>
                 ))}
               </ul>
-              {projects && shown.length === 0 && <p className="sidebar-label px-3 text-sm text-ink-faint">{query ? 'No project matches your search.' : 'No projects yet.'}</p>}
+              {projects && shown.length === 0 && <p className="sidebar-label px-3 text-sm text-ink-faint">{query ? 'No project matches your search.' : loadError ? 'Projects could not be loaded.' : 'No projects yet.'}</p>}
             </nav>
           </div>
 
@@ -207,6 +214,14 @@ export function Workspace() {
           className="absolute inset-0 z-20 bg-ink/40 lg:hidden" />}
 
         <main id="main" className="min-h-0 min-w-0 flex-1 overflow-y-auto">
+          {loadError && (
+            <div role="alert" className="sticky top-0 z-20 flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-red-200 bg-red-50 px-4 py-2.5 text-sm text-red-800">
+              <AlertTriangle aria-hidden size={16} className="shrink-0" />
+              <span className="min-w-0 flex-1">Couldn't load your projects. {loadError}</span>
+              <button type="button" onClick={refresh}
+                className="rounded-md border border-red-300 bg-white px-3 py-1 font-medium text-red-800 transition-colors hover:bg-red-100">Retry</button>
+            </div>
+          )}
           <Outlet context={{ projects, refresh, query, setProjectTitle } satisfies WorkspaceContext} />
         </main>
       </div>

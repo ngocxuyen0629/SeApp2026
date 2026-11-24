@@ -409,6 +409,8 @@ async function analysePapers(bundle: ProjectBundle, update?: UpdateAgent): Promi
 
 export function describeError(e: unknown): string {
   if (!(e instanceof ApiError)) return 'Đã xảy ra lỗi. Vui lòng thử lại.'
+  // The gap engine runs at most a couple of requests at once: say what to do instead of showing the raw code.
+  if (/GAP_ENGINE_BUSY/.test(e.message)) return 'AI đang xử lý một yêu cầu tìm khoảng trống khác. Vui lòng đợi vài phút cho đến khi xong rồi thử lại, không cần gửi lại nhiều lần.'
   if (e.status === 408) return e.message
   if (e.status === 503) return `Dịch vụ tạm thời không khả dụng: ${e.message}`
   if (e.status === 504) return `Dịch vụ phản hồi quá lâu: ${e.message}`

@@ -9,6 +9,7 @@ import type { ChatMessage, Direction, Paper, ProjectBundle } from '@/types'
 
 type Action =
   | { type: 'loading' }
+  | { type: 'load-failed' }
   | { type: 'loaded'; bundle: ProjectBundle | null }
   /** Fresh server data, but the conversation on screen stays (it already includes the newest turn). */
   | { type: 'refreshed'; bundle: ProjectBundle | null }
@@ -22,7 +23,7 @@ type Action =
 interface LiveReply { status: string; steps: string[]; text: string }
 
 interface State {
-  status: 'loading' | 'ready' | 'missing'
+  status: 'loading' | 'ready' | 'missing' | 'error'
   bundle: ProjectBundle | null
   thinking: boolean
   liveReply?: LiveReply
@@ -30,6 +31,7 @@ interface State {
 
 function reducer(state: State, a: Action): State {
   if (a.type === 'loading') return { status: 'loading', bundle: null, thinking: false }
+  if (a.type === 'load-failed') return { status: 'error', bundle: null, thinking: false }
   if (a.type === 'loaded') return { status: a.bundle ? 'ready' : 'missing', bundle: a.bundle, thinking: false }
   if (a.type === 'thinking') return { ...state, thinking: a.value, liveReply: undefined }
   if (a.type === 'agent-update') {
@@ -63,6 +65,10 @@ function reducer(state: State, a: Action): State {
 
 interface ProjectApi {
   status: State['status']
+  /** Why the first load failed (status 'error'); a failed load is not a missing project. */
+  loadError?: string
+  /** Tries the first load again after it failed. */
+  reload: () => void
   bundle: ProjectBundle | null
   thinking: boolean
   liveReply?: LiveReply
@@ -91,12 +97,18 @@ export function ProjectProvider({ projectId, children }: { projectId: string; ch
   const confirmationInProgress = useRef(false)
   const [automaticSearchError, setAutomaticSearchError] = useState<string>()
 
+  const [loadError, setLoadError] = useState<string>()
+  const [attempt, setAttempt] = useState(0)
+  const reload = useCallback(() => setAttempt((n) => n + 1), [])
+
   useEffect(() => {
     let live = true
     dispatch({ type: 'loading' })
+    setLoadError(undefined)
     getProject(projectId).then((bundle) => live && dispatch({ type: 'loaded', bundle }))
+      .catch((error) => { if (live) { setLoadError(describeError(error)); dispatch({ type: 'load-failed' }) } })
     return () => { live = false }
-  }, [projectId])
+  }, [projectId, attempt])
   const { status } = state
 
   const refresh = useCallback(async () => {
@@ -223,8 +235,8 @@ export function ProjectProvider({ projectId, children }: { projectId: string; ch
   }, [projectId, refresh])
 
   const api = useMemo<ProjectApi>(
-    () => ({ status, bundle: state.bundle, thinking: state.thinking, liveReply: state.liveReply, refresh, updatePaper, setDirection, reviewGap, retryClarification, cancelClarification, sendMessage, confirmProfileAndSearch, automaticSearchError: automaticSearchNotice, retryAutomaticSearch }),
-    [status, state.bundle, state.thinking, state.liveReply, refresh, updatePaper, setDirection, reviewGap, retryClarification, cancelClarification, sendMessage, confirmProfileAndSearch, automaticSearchNotice, retryAutomaticSearch],
+    () => ({ status, loadError, reload, bundle: state.bundle, thinking: state.thinking, liveReply: state.liveReply, refresh, updatePaper, setDirection, reviewGap, retryClarification, cancelClarification, sendMessage, confirmProfileAndSearch, automaticSearchError: automaticSearchNotice, retryAutomaticSearch }),
+    [status, loadError, reload, state.bundle, state.thinking, state.liveReply, refresh, updatePaper, setDirection, reviewGap, retryClarification, cancelClarification, sendMessage, confirmProfileAndSearch, automaticSearchNotice, retryAutomaticSearch],
   )
   return <Ctx.Provider value={api}>{children}</Ctx.Provider>
 }
