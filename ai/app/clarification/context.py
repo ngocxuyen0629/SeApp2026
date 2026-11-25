@@ -107,7 +107,23 @@ def build_context(
         )
 
     selected = current[:]
-    prompt = PROMPTS[phase]
+    if phase == "analyze" and session.reply_language is None:
+        language_instruction = (
+            "Identify the language of the latest user message as a whole. "
+            "Return reply_language='en' for English or 'vi' for Vietnamese. "
+            "Names, quotes, and technical terms may be in a different language. "
+            "If the language is unclear, return null. Write user-facing prose in the selected "
+            "language, or Vietnamese when the selection is null."
+        )
+    else:
+        language = "English" if session.reply_language == "en" else "Vietnamese"
+        language_instruction = f"Write all user-facing prose in {language}."
+        if phase == "analyze":
+            language_instruction += " The session language is set. Return reply_language=null."
+    prompt = (
+        f"{PROMPTS[phase]}\n{language_instruction}"
+        " Preserve exact source quotes, user-provided values, and schema keys."
+    )
     budget = MAX_CONTEXT_CHARS - len(prompt) - len(target_suffix(phase, target))
     payload = encode(selected)
     if len(payload) > budget:

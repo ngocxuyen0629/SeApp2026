@@ -17,6 +17,66 @@ def _client(monkeypatch, tmp_path) -> TestClient:
     return TestClient(app)
 
 
+@pytest.mark.parametrize("compose_available", [True, False])
+def test_english_opening_and_short_followup_use_english(monkeypatch, tmp_path, compose_available):
+    from unittest.mock import AsyncMock
+
+    from app.clarification.offline import OfflineLlmClient
+
+    original_analyze = OfflineLlmClient.analyze
+    analyzed = []
+
+    async def analyze(client, context):
+        assert "Identify the language" in context.system_prompt
+        analyzed.append(context.messages[-1].text)
+        analysis = await original_analyze(client, context)
+        return analysis.model_dump() | {"reply_language": "en"}
+
+    monkeypatch.setattr(OfflineLlmClient, "analyze", analyze)
+    compose = AsyncMock(
+        return_value={
+            "question": "What aspect of AI tutoring would you like to study?",
+            "options": ["Feedback quality", "Learning outcomes"],
+        },
+        side_effect=None if compose_available else ValueError("Unavailable"),
+    )
+    monkeypatch.setattr(OfflineLlmClient, "compose", compose)
+    headers = {"X-Service-Key": "test-key"}
+    base = f"/api/v1/clarification/projects/{uuid4()}/sessions"
+    session_id = str(uuid4())
+    url = f"{base}/{session_id}"
+    with _client(monkeypatch, tmp_path) as client:
+        created = client.post(base, headers=headers, json={
+            "sessionId": session_id, "originalIdea": "Ý tưởng nghiên cứu",
+        })
+        assert created.status_code == 201
+        revision = created.json()["revision"]
+        opening = (
+            "Does AI tutoring improve retention in Hà Nội? "
+            "domain=education; topic=programming feedback; phenomenon_or_intervention=AI tutoring"
+        )
+        for text in (opening, "OK"):
+            response = client.post(f"{url}/turns", headers=headers, json={
+                "clientTurnId": str(uuid4()), "expectedRevision": revision, "text": text,
+            })
+            assert response.status_code == 200
+            result = response.json()
+            assert "Suggestions to consider" in result["displayText"]
+            assert "Gợi ý" not in result["displayText"]
+            if text == "OK":
+                assert "Choose one of the suggestions" in result["displayText"]
+                assert '“AI tutoring”' in result["displayText"]
+            else:
+                assert result["pendingQuestion"]["reason"] == "EXPLORE"
+                if not compose_available:
+                    assert '“AI tutoring”' in result["displayText"]
+            assert "English" in compose.await_args.args[0].system_prompt
+            revision = result["revision"]
+        messages = client.get(f"{url}/messages", headers=headers).json()["items"]
+        assert messages[-1]["text"] == result["displayText"]
+        assert analyzed == [opening]
+
+
 def test_clarification_is_mounted_in_the_ai_app(monkeypatch, tmp_path):
     client = _client(monkeypatch, tmp_path)
 

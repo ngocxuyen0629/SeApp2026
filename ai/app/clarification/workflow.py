@@ -231,7 +231,10 @@ class TurnEngine:
                 analysis = Analysis(
                     acts=["ASK_EXPLANATION"],
                     explanations=[
-                        "Đây là câu hỏi khai thác ý tưởng. "
+                        "Choose one of the suggestions or describe your own. "
+                        "They are still open for discussion. You can also say you're unsure or use /skip."
+                        if self.session.reply_language == "en"
+                        else "Đây là câu hỏi khai thác ý tưởng. "
                         "Bạn hãy nêu hoặc chọn một nội dung cụ thể; "
                         "các gợi ý chưa được ghi thành dữ kiện. "
                         "Có thể trả lời 'chưa biết' hoặc /skip."
@@ -304,6 +307,8 @@ class TurnEngine:
 
     async def compose(self, state):
         self.session = state["session"]
+        language = self.session.reply_language
+        english = language == "en"
         self.status("Đang chuẩn bị câu trả lời…")
         pending = self.session.pending_turn
         candidate = pending.candidate
@@ -350,8 +355,9 @@ class TurnEngine:
                 ):
                     raise
                 reply = (
-                    "Chưa tạo được gợi ý bằng model; dùng gợi ý local để làm rõ tiếp.\n"
-                    + question_text(focus, candidate, option_limit=suggestion_count)
+                    ("Could not generate suggestions with the model. You can use these options instead.\n" if english
+                     else "Chưa tạo được gợi ý bằng model; dùng gợi ý local để làm rõ tiếp.\n")
+                    + question_text(focus, candidate, option_limit=suggestion_count, language=language)
                 )
                 if self.settings.offline:
                     reply = "FAKE/OFFLINE\n" + reply
@@ -362,15 +368,19 @@ class TurnEngine:
                         "reply": reply,
                         "target": focus,
                         "outcome": None,
-                        "reply_data": local_reply(focus, candidate),
+                        "reply_data": local_reply(focus, candidate, language=language),
                         "preserve_decision": True,
                     },
                 }
-            reply = (
-                f"{suggestion_count} hướng gợi ý từ hồ sơ hiện có (chưa xác nhận):\n\n"
-                f"{render_research_suggestions(composition.options)}\n\n"
-                "Bạn có thể chọn một hướng, kết hợp hoặc yêu cầu điều chỉnh."
+            heading = (
+                f"{suggestion_count} possible directions based on your current profile:"
+                if english else f"{suggestion_count} hướng gợi ý từ hồ sơ hiện có (chưa xác nhận):"
             )
+            next_step = (
+                "You can choose a direction, combine them, or ask for changes."
+                if english else "Bạn có thể chọn một hướng, kết hợp hoặc yêu cầu điều chỉnh."
+            )
+            reply = f"{heading}\n\n{render_research_suggestions(composition.options)}\n\n{next_step}"
             if self.settings.offline:
                 reply = "FAKE/OFFLINE\n" + reply
             return {
@@ -396,9 +406,9 @@ class TurnEngine:
         if explanation_only and analysis.explanations and candidate.id == self.session.current_profile.id:
             target = self.session.pending_question
             explanation = "\n".join(analysis.explanations).strip()
-            reply_data = local_reply(target, candidate) if target else Reply(kind="NOTICE")
+            reply_data = local_reply(target, candidate, language=language) if target else Reply(kind="NOTICE")
             reply_data.explanation = explanation
-            reply = f"{explanation}\n\n{question_text(target, candidate)}" if target else explanation
+            reply = f"{explanation}\n\n{question_text(target, candidate, language=language)}" if target else explanation
             if self.settings.offline:
                 reply = "FAKE/OFFLINE\n" + reply
             return {
@@ -428,7 +438,7 @@ class TurnEngine:
         if explanation_only and ready:
             target = None
         explanation = "\n".join(analysis.explanations)
-        reply_data = local_reply(target, candidate)
+        reply_data = local_reply(target, candidate, language=language)
         outcome = None
         needs_keywords = not keywords_current(candidate) and ready
         if not explanation_only and (
@@ -467,7 +477,7 @@ class TurnEngine:
                     candidate.profile_data.keyword_state = "CURRENT"
                     candidate.profile_data.keyword_version = candidate.version
                 question = (
-                    composition.question or question_text(target, candidate)
+                    composition.question or question_text(target, candidate, language=language)
                     if target
                     else ""
                 )
@@ -476,32 +486,37 @@ class TurnEngine:
                     and target.field in (*REQUIRED_FIELDS, *EXPLORATION_FIELDS)
                     and len(composition.options) < 2
                 ):
-                    question = question_text(target, candidate)
+                    question = question_text(target, candidate, language=language)
                 elif target and composition.options:
-                    question += "\n" + render_suggestions(composition.options)
+                    question += "\n" + render_suggestions(composition.options, language=language)
                 if target and not (
                     target.field in (*REQUIRED_FIELDS, *EXPLORATION_FIELDS)
                     and len(composition.options) < 2
                 ):
-                    reply_data.question = composition.question or question_text(target, candidate)
+                    reply_data.question = composition.question or question_text(target, candidate, language=language)
                     reply_data.options = composition.options
             except (ValueError, TimeoutError, ConnectionError, OSError):
                 if target is None:
                     explanation += "\nChưa tạo được từ khóa tìm kiếm."
                     question = ""
                 else:
-                    explanation += "\nBạn có thể dùng các gợi ý dưới đây để tiếp tục."
-                    question = question_text(target, candidate)
+                    explanation += (
+                        "\nYou can use the suggestions below to continue." if english
+                        else "\nBạn có thể dùng các gợi ý dưới đây để tiếp tục."
+                    )
+                    question = question_text(target, candidate, language=language)
         elif explanation_only and target is None:
             just_confirmed = candidate.status == "CONFIRMED" and self.session.current_profile.status != "CONFIRMED"
             if just_confirmed:
                 reply_data = Reply(kind="NOTICE", options=["Tìm bài báo"])
             else:
                 reply_data = Reply(kind="NOTICE")
-                explanation = explanation.strip() or "Bạn muốn mình giải thích thêm điều gì?"
+                explanation = explanation.strip() or (
+                    "What else would you like me to explain?" if english else "Bạn muốn mình giải thích thêm điều gì?"
+                )
             question = ""
         else:
-            question = question_text(target, candidate) if target else render_review(candidate)
+            question = question_text(target, candidate, language=language) if target else render_review(candidate)
         decision = None
         if ready and target is None:
             question = render_review(candidate)

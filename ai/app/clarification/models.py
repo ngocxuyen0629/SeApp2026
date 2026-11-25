@@ -215,6 +215,7 @@ class Patch(Model):
 
 
 class Analysis(Model):
+    reply_language: Literal["en", "vi"] | None = None
     acts: list[Act] = Field(default_factory=list, max_length=6)
     patches: list[Patch] = Field(default_factory=list, max_length=100)
     conflicts: list[Issue] = Field(default_factory=list, max_length=100)
@@ -275,6 +276,7 @@ class Session(Model):
     project_id: UUID | None = None
     revision: Counter = 0
     original_idea: str = Field(default="", max_length=8000)
+    reply_language: Literal["en", "vi"] | None = None
     pending_turn: PendingTurn | None = None
     pending_question: QuestionTarget | None = None
     asked_questions: list[QuestionTarget] = Field(default_factory=list)

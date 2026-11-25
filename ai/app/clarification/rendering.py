@@ -50,7 +50,48 @@ GUIDANCE = {
 }
 
 
-def local_reply(target: QuestionTarget | None, profile: Profile) -> Reply:
+ENGLISH_QUESTIONS = {
+    "domain": ("What field would you like to focus on?", "The application area", "The technology or method", "The intersection of both"),
+    "topic": ("What specific topic would you like to focus on?", "An activity", "A use of technology", "A behavior or phenomenon"),
+    "research_problem": ("What specific problem or open question would you like to investigate?", "A difficulty people face", "An unknown cause or effect", "A difference to measure or compare"),
+    "target": ("Who or what would you like to study?", "Learners", "Instructors", "Another specific group"),
+    "context": ("In what setting or activity does the problem arise?", "The application setting", "A specific task", "The conditions of use"),
+    "expected_outcome": ("What outcome would help answer your research question?", "Task performance", "Independent performance", "A specific behavior or experience"),
+    "outcome_measure": ("How could you observe or assess that outcome?", "Accuracy or quality", "Time or completion rate", "Observations or interviews"),
+    "research_objective": ("What would you like the study to accomplish?", "Describe the phenomenon", "Investigate causes or relationships", "Compare conditions"),
+    "comparison": ("Which conditions would you like to compare?", "Current practice", "A different group or condition", "Explore without a comparison"),
+    "phenomenon_or_intervention": ("What would you like to observe or change?", "A use of technology", "A behavior", "An activity"),
+    "constraints": ("Which constraints affect the scope of your study?",),
+}
+
+
+def local_reply(target: QuestionTarget | None, profile: Profile, *, language=None) -> Reply:
+    if language == "en" and target:
+        question, *options = ENGLISH_QUESTIONS[target.field]
+        fields = profile.profile_data.fields if profile else None
+        value = getattr(getattr(fields, target.field, None), "value", None)
+        if target.reason in {"CONFLICT", "SCOPE"}:
+            question, options = "Which scope would you like to keep or change?", []
+        elif target.reason == "UNCERTAIN":
+            detail = f"“{value}”" if value else "this part of the scope"
+            question = f"Would you like to confirm or revise {detail}?"
+            options = (
+                ["Keep it as written", "Revise it", "Suggest another option"]
+                if target.field in REQUIRED_FIELDS else []
+            )
+        elif target.reason == "REFINE" and value:
+            question = f"You mentioned “{value}”. {question}"
+        elif fields and (target.reason == "EXPLORE" or target.field in REQUIRED_FIELDS):
+            anchor = (
+                fields.expected_outcome.value if target.field == "outcome_measure"
+                else fields.context.value if target.field == "target"
+                else None
+            ) or fields.phenomenon_or_intervention.value or fields.topic.value or (
+                fields.research_problem.value or fields.context.value or fields.domain.value
+            )
+            if anchor:
+                question = f"For your study on “{anchor}”, {question[0].lower() + question[1:]}"
+        return Reply(kind="QUESTION", question=question, options=options)
     options = list(GUIDANCE.get(target.field, ())) if target else []
     if target and target.reason in {"CONFLICT", "SCOPE", "UNCERTAIN"}:
         options = (
@@ -65,11 +106,16 @@ def local_reply(target: QuestionTarget | None, profile: Profile) -> Reply:
     )
 
 
-def render_suggestions(options: list[str], *, include_unknown: bool = True) -> str:
-    lines = ["Gợi ý để cân nhắc (chưa phải dữ kiện):"]
+def render_suggestions(options: list[str], *, include_unknown: bool = True, language=None) -> str:
+    english = language == "en"
+    lines = ["Suggestions to consider:" if english else "Gợi ý để cân nhắc (chưa phải dữ kiện):"]
     lines.extend(f"{index}. {option}" for index, option in enumerate(options, 1))
     if include_unknown:
-        lines.append(f"{len(options) + 1}. Chưa biết — hãy gợi ý thêm theo hồ sơ hiện có")
+        unknown = (
+            "I'm not sure — suggest more based on the current profile"
+            if english else "Chưa biết — hãy gợi ý thêm theo hồ sơ hiện có"
+        )
+        lines.append(f"{len(options) + 1}. {unknown}")
     return "\n".join(lines)
 
 
@@ -92,8 +138,15 @@ def render_research_suggestions(options: list[str]) -> str:
 
 
 def question_text(
-    target: QuestionTarget | None, profile: Profile | None = None, *, option_limit: int = 3
+    target: QuestionTarget | None, profile: Profile | None = None, *, option_limit: int = 3,
+    language=None,
 ) -> str:
+    if language == "en":
+        if target is None:
+            return "Use /review to see the profile, or /set or /resolve to clarify the remaining details."
+        reply = local_reply(target, profile, language=language)
+        options = reply.options[:option_limit]
+        return reply.question + ("\n" + render_suggestions(options, language=language) if options else "")
     if target is None:
         return "Dùng /review để xem hồ sơ; /set hoặc /resolve để làm rõ phần còn thiếu."
     if target.reason in {"CONFLICT", "SCOPE"}:

@@ -389,6 +389,8 @@ class SqliteSessionStore:
         analysis = Analysis.model_validate_json(analysis.model_dump_json())
         with self._transaction():
             self._revision(session, expected_revision)
+            if session.reply_language is None and analysis.reply_language is not None:
+                self._save_metadata(session.model_copy(update={"reply_language": analysis.reply_language}))
             if outcome:
                 self._outcome(session, outcome)
             self._write(
