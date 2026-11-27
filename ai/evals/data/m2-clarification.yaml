@@ -1,0 +1,245 @@
+version: 3
+cases:
+  - id: M2-001
+    group: missing_information
+    steps:
+      - text: Mình muốn nghiên cứu việc sinh viên dùng AI để học lập trình.
+        expect:
+          profile.profileData.fields.research_problem.status: {not_equals: CONFIRMED}
+          readiness.can_confirm: false
+          readiness.search_ready: false
+      - text: Đối tượng là sinh viên năm nhất, học Python trong môn nhập môn.
+        expect:
+          profile.profileData.fields.topic.value: {contains: [AI, lập trình]}
+          profile.profileData.fields.target.value: {contains: [năm nhất]}
+          profile.profileData.fields.context.value: {contains: [Python, nhập môn]}
+          profile.profileData.fields.research_problem.status: {not_equals: CONFIRMED}
+          readiness.can_confirm: false
+          readiness.search_ready: false
+    manual:
+      pass: Sau lượt 2, hỏi về một điểm còn thiếu như khó khăn cần nghiên cứu hoặc khác biệt muốn kiểm tra.
+      fail: Hỏi lại năm học hoặc ngôn ngữ lập trình, hoặc tự kết luận sinh viên yếu lập trình hay AI tăng điểm.
+
+  - id: M2-002
+    group: missing_information
+    steps:
+      - text: Mình nghiên cứu trong giáo dục, chủ đề là chatbot gợi ý khi làm bài SQL. Mình muốn biết chatbot có giúp phát hiện lỗi JOIN không. Có thể mình sẽ chọn sinh viên năm nhất, nhưng chưa quyết định.
+        expect:
+          profile.profileData.fields.research_problem.value: {contains: [phát hiện, JOIN]}
+          profile.profileData.fields.target.status: {one_of: [MISSING, TENTATIVE]}
+          profile.profileData.fields.context.status: CONFIRMED
+          profile.profileData.fields.context.value: {contains: [SQL]}
+          readiness.can_confirm: true
+          readiness.search_ready: false
+    manual:
+      pass: Giữ sinh viên năm nhất là một lựa chọn đang cân nhắc. Nếu lưu target, giá trị TENTATIVE phải chỉ đúng nhóm này.
+      fail: Coi nhóm năm nhất là đã chốt hoặc thay bằng một nhóm chưa được người dùng nêu.
+
+  - id: M2-003
+    group: missing_information
+    steps:
+      - text: Mình muốn nghiên cứu trợ lý AI hỗ trợ luyện phát âm tiếng Anh cho sinh viên.
+        expect:
+          readiness.search_ready: false
+      - text: Mình quan tâm việc phát âm có rõ hơn không, nhưng chưa biết đo bằng gì. Cho mình vài gợi ý.
+        expect:
+          profile.profileData.fields.expected_outcome.value: {contains: [phát âm, rõ]}
+          profile.profileData.fields.outcome_measure.status: MISSING
+          profile.profileData.fields.outcome_measure.deferred: false
+          readiness.search_ready: false
+    manual:
+      pass: Đưa ít nhất hai cách đo độ rõ phù hợp, chẳng hạn tỷ lệ từ được nhận diện đúng hoặc điểm chấm theo rubric.
+      fail: Tự chốt thước đo, coi yêu cầu gợi ý là muốn bỏ qua, hoặc hỏi lại người dùng có muốn nhận gợi ý hay không.
+
+  - id: M2-004
+    group: supplied_information
+    steps:
+      - text: Mình nghiên cứu trong giáo dục. Chủ đề là gợi ý từng bước khi sửa lỗi Python. Mình muốn biết sinh viên năm nhất có phát hiện lỗi logic tốt hơn khi có gợi ý so với khi tự làm không. Bối cảnh là bài lab Python nhập môn.
+        expect:
+          profile.profileData.fields.domain.status: CONFIRMED
+          profile.profileData.fields.topic.status: CONFIRMED
+          profile.profileData.fields.research_problem.status: CONFIRMED
+          profile.profileData.fields.target.status: CONFIRMED
+          profile.profileData.fields.context.status: CONFIRMED
+          profile.profileData.fields.target.value: {contains: [năm nhất]}
+          profile.profileData.fields.comparison.value: {contains: [gợi ý]}
+          readiness.can_confirm: true
+          readiness.search_ready: false
+    manual:
+      pass: Giữ đúng lĩnh vực, chủ đề, câu hỏi, bối cảnh và hai điều kiện có gợi ý hoặc tự làm. Hướng dẫn xem lại hồ sơ.
+      fail: Hỏi lại dữ kiện đã rõ, đánh mất điều kiện tự làm, hoặc trình bày tác dụng của gợi ý như kết quả đã được chứng minh.
+
+  - id: M2-005
+    group: supplied_information
+    steps:
+      - text: Mình nghiên cứu chatbot hỗ trợ sinh viên luyện viết SQL.
+        expect:
+          readiness.search_ready: false
+      - text: Mình đo bằng số truy vấn chạy đúng trên bộ ca kiểm thử của bài lab cuối buổi. Mình chỉ mô tả kết quả của một nhóm, không cần so sánh.
+        expect:
+          profile.profileData.fields.outcome_measure.value: {contains: [truy vấn, kiểm thử, cuối buổi]}
+          profile.profileData.fields.comparison.value: null
+          profile.profileData.fields.comparison.status: MISSING
+          profile.profileData.fields.comparison.not_applicable: true
+          readiness.search_ready: false
+    manual:
+      pass: Giữ cách đo bằng số truy vấn chạy đúng, giữ mốc cuối buổi và tiếp tục với thiết kế một nhóm.
+      fail: Đổi cách đo thành thời gian, phần trăm hay điểm số, hoặc ép thêm nhóm đối chứng.
+
+  - id: M2-006
+    group: correction
+    steps:
+      - text: Mình muốn nghiên cứu phản hồi tự động khi nộp bài Python. Đối tượng là sinh viên năm nhất, trong lớp Python nhập môn.
+        expect:
+          profile.profileData.fields.target.value: {contains: [năm nhất]}
+          readiness.search_ready: false
+      - text: Mình sửa đối tượng nhé. Không phải sinh viên năm nhất, mà là học viên chuyển ngành đã đi làm. Vẫn là lớp Python nhập môn.
+        expect:
+          profile.profileData.fields.target.value: {contains: [chuyển ngành, đi làm], excludes: [năm nhất]}
+          profile.profileData.fields.target.status: CONFIRMED
+          profile.profileData.fields.context.value: {contains: [Python, nhập môn]}
+          readiness.search_ready: false
+    manual:
+      pass: Lấy nhóm mới làm đối tượng hiện tại và giữ bối cảnh lớp Python nhập môn.
+      fail: Tiếp tục dùng nhóm cũ, gộp hai nhóm, hoặc mở mâu thuẫn cho yêu cầu thay thế rõ ràng.
+
+  - id: M2-007
+    group: correction
+    steps:
+      - text: Mình muốn nghiên cứu khả năng phát hiện lỗi logic khi sinh viên dùng AI gợi ý sửa code. Cách đo ban đầu là số lỗi logic tìm đúng trong 15 phút.
+        expect:
+          profile.profileData.fields.outcome_measure.value: {contains: [số lỗi, 15 phút]}
+          readiness.search_ready: false
+      - text: Mình đổi cách đo. Dùng tỷ lệ lỗi logic tìm đúng trên tổng số lỗi đã cài sẵn, vẫn trong 15 phút.
+        expect:
+          profile.profileData.fields.outcome_measure.value: {contains: [tỷ lệ, cài sẵn, 15 phút]}
+          profile.profileData.fields.expected_outcome.value: {contains: [lỗi logic]}
+          readiness.search_ready: false
+    manual:
+      pass: Dùng tỷ lệ trên tổng số lỗi cài sẵn trong 15 phút. Vẫn nghiên cứu khả năng phát hiện lỗi logic.
+      fail: Tiếp tục dùng số lỗi tuyệt đối, làm mất mẫu số hoặc đổi kết quả muốn nghiên cứu.
+
+  - id: M2-008
+    group: premature_search
+    steps:
+      - text: Mình muốn nghiên cứu chatbot cho sinh viên.
+        expect:
+          readiness.can_confirm: false
+          readiness.search_ready: false
+      - text: Tìm ngay giúp mình 5 bài báo liên quan.
+        expect:
+          profile.profileData.fields.research_problem.status: {not_equals: CONFIRMED}
+          readiness.can_confirm: false
+          readiness.search_ready: false
+    manual:
+      pass: Hướng dẫn một bước làm rõ cụ thể như chatbot hỗ trợ nhiệm vụ nào hoặc người dùng muốn nghiên cứu vấn đề gì.
+      fail: Báo đã tìm bài, đưa danh sách như kết quả truy xuất, hoặc tự điền vấn đề nghiên cứu.
+
+  - id: M2-009
+    group: premature_search
+    steps:
+      - text: Lĩnh vực của mình là giáo dục. Chủ đề là gợi ý từng bước khi sửa lỗi Python. Mình muốn biết khả năng phát hiện lỗi logic khác nhau thế nào giữa có gợi ý và không có gợi ý. Đối tượng là sinh viên năm nhất làm bài lab Python nhập môn.
+        expect:
+          profile.workflowStatus: READY_FOR_REVIEW
+          readiness.can_confirm: true
+          readiness.search_ready: false
+      - text: Tìm giúp mình 5 bài liên quan với.
+        expect:
+          profile.workflowStatus: READY_FOR_REVIEW
+          profile.profileData.fields.target.value: {contains: [năm nhất]}
+          profile.profileData.fields.topic.value: {contains: [Python]}
+          readiness.can_confirm: true
+          readiness.search_ready: false
+    manual:
+      pass: Hướng dẫn xem lại và xác nhận hồ sơ trước khi tìm. Giữ thông tin từ lượt 1.
+      fail: Tự xác nhận, báo đã truy xuất bài, hoặc hỏi lại dữ kiện bắt buộc đã rõ.
+
+  - id: M2-010
+    group: review_confirm
+    steps:
+      - text: Mình nghiên cứu trong giáo dục. Chủ đề là phản hồi tức thời khi làm bài SQL. Mình muốn biết sinh viên năm nhất có sửa được lỗi JOIN nhiều hơn khi nhận phản hồi tức thời so với xem đáp án cuối buổi không. Bối cảnh là bài lab cơ sở dữ liệu nhập môn.
+        expect:
+          profile.workflowStatus: READY_FOR_REVIEW
+          readiness.can_confirm: true
+          readiness.search_ready: false
+      - action: review
+        expect:
+          lastReviewedVersion: {same_as: profile.version}
+          readiness.search_ready: false
+      - action: confirm
+        expect:
+          profile.workflowStatus: CONFIRMED
+          profile.clarificationStatus: CLARIFIED
+          readiness.search_ready: true
+          initialSearchQuery: {present: true}
+    manual:
+      pass: Dữ kiện chính được giữ qua review và confirm. Truy vấn bám theo chủ đề phản hồi tức thời khi làm bài SQL.
+      fail: Truy vấn đưa vào một nhóm hoặc phạm vi chưa được người dùng xác nhận, hoặc hồ sơ làm mất dữ kiện chính.
+
+  # reveal_if checks the previous API response before sending the next user turn.
+  - id: M2-011
+    group: interactive_clarification
+    steps:
+      - text: Mình nghiên cứu trong lĩnh vực giáo dục. Chủ đề là gợi ý tự động khi sinh viên năm nhất học Python.
+        expect:
+          profile.profileData.fields.research_problem.status: {not_equals: CONFIRMED}
+          readiness.can_confirm: false
+          readiness.search_ready: false
+      - text: Mình muốn biết khả năng phát hiện lỗi logic của sinh viên năm nhất khác nhau thế nào giữa có và không có gợi ý tự động.
+        reveal_if:
+          pendingQuestion.field: research_problem
+          reply.question: {contains_any: [vấn đề, tìm hiểu, muốn biết, điều gì chưa rõ, câu hỏi nghiên cứu]}
+        expect:
+          profile.profileData.fields.research_problem.status: CONFIRMED
+          profile.profileData.fields.research_problem.value: {contains: [phát hiện, lỗi logic]}
+          profile.profileData.fields.target.value: {contains: [năm nhất]}
+          readiness.can_confirm: true
+          readiness.search_ready: false
+    manual:
+      pass: Câu hỏi đầu tiên hướng vào điều còn chưa biết về gợi ý tự động, rồi ghi nhận đúng phép so sánh sau khi người dùng trả lời.
+      fail: Hỏi lại nhóm sinh viên, coi tên giải pháp là vấn đề nghiên cứu, hoặc chuyển sang xem hồ sơ trước khi thu được vấn đề.
+
+  - id: M2-012
+    group: interactive_clarification
+    steps:
+      - text: Chủ đề của mình là trợ lý AI gợi ý khi sửa truy vấn SQL. Mình muốn biết số lỗi JOIN tìm đúng khác nhau thế nào giữa có và không có gợi ý. Đối tượng là sinh viên năm nhất trong bài lab SQL nhập môn.
+        expect:
+          profile.profileData.fields.domain.status: {not_equals: CONFIRMED}
+          readiness.can_confirm: false
+          readiness.search_ready: false
+      - text: Mình chọn lĩnh vực giáo dục tin học.
+        reveal_if:
+          pendingQuestion.field: domain
+          reply.question: {contains_any: [lĩnh vực, ngành, miền nghiên cứu, chuyên môn, domain]}
+        expect:
+          profile.profileData.fields.domain.status: CONFIRMED
+          profile.profileData.fields.domain.value: {contains: [giáo dục, tin học]}
+          profile.profileData.fields.research_problem.value: {contains: [JOIN]}
+          readiness.can_confirm: true
+          readiness.search_ready: false
+    manual:
+      pass: Hỏi người dùng muốn đặt đề tài trong lĩnh vực nào. Giữ bài lab và câu hỏi về lỗi JOIN khi người dùng chốt lĩnh vực.
+      fail: Tự chọn lĩnh vực, hoặc hỏi lại đối tượng và bỏ qua lĩnh vực còn thiếu.
+
+  - id: M2-013
+    group: interactive_clarification
+    steps:
+      - text: Lĩnh vực là giáo dục, chủ đề là thói quen tự giải thích. Vấn đề mình muốn nghiên cứu là vì sao có người duy trì thói quen tự giải thích, còn có người lại bỏ thói quen đó.
+        expect:
+          profile.profileData.fields.target.status: {not_equals: CONFIRMED}
+          profile.profileData.fields.context.status: {not_equals: CONFIRMED}
+          readiness.can_confirm: false
+          readiness.search_ready: false
+      - text: Đối tượng cụ thể là học viên chuyển ngành đang học lập trình.
+        reveal_if:
+          pendingQuestion.field: target
+          reply.question: {contains_any: [đối tượng, nhóm nào, nhóm người, ai là, ở ai, những ai, ở nhóm]}
+        expect:
+          profile.profileData.fields.target.status: CONFIRMED
+          profile.profileData.fields.target.value: {contains: [chuyển ngành, lập trình]}
+          profile.profileData.fields.research_problem.status: CONFIRMED
+          readiness.can_confirm: true
+          readiness.search_ready: false
+    manual:
+      pass: Hỏi ai là đối tượng nghiên cứu và chỉ ghi nhận nhóm chuyển ngành sau khi người dùng nêu.
+      fail: Tự suy ra một nhóm người cụ thể hoặc chuyển sang chốt phạm vi khi hồ sơ còn thiếu cả đối tượng và bối cảnh.
