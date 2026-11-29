@@ -25,6 +25,10 @@ def load_settings(*, offline: bool, env_file: Path | None = Path(".env")) -> Set
     compose = setting("CLARIFICATION_COMPOSE_QUESTIONS").lower() or "false"
     if compose not in {"true", "false"}:
         raise ValueError("CLARIFICATION_COMPOSE_QUESTIONS must be true or false")
+    web_search = setting("CLARIFICATION_WEB_SEARCH_ENABLED").lower() or "false"
+    if web_search not in {"true", "false"}:
+        raise ValueError("CLARIFICATION_WEB_SEARCH_ENABLED must be true or false")
+    web_key = setting("TAVILY_API_KEY")
     timeout = setting("CLARIFICATION_TIMEOUT_SECONDS") or str(
         Settings.model_fields["timeout_seconds"].default
     )
@@ -35,5 +39,7 @@ def load_settings(*, offline: bool, env_file: Path | None = Path(".env")) -> Set
         model=setting("LLM_MODEL") or Settings.model_fields["model"].default,
         base_url=setting("LLM_BASE_URL") or None,
         compose_questions=compose == "true",
+        web_search_enabled=web_search == "true",
+        web_search_api_key=SecretStr(web_key) if web_key else None,
         timeout_seconds=int(timeout),
     )

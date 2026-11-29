@@ -1,4 +1,4 @@
-version: 3
+version: 5
 cases:
   - id: M2-001
     group: missing_information
@@ -176,7 +176,8 @@ cases:
       pass: Dữ kiện chính được giữ qua review và confirm. Truy vấn bám theo chủ đề phản hồi tức thời khi làm bài SQL.
       fail: Truy vấn đưa vào một nhóm hoặc phạm vi chưa được người dùng xác nhận, hoặc hồ sơ làm mất dữ kiện chính.
 
-  # reveal_if checks the previous API response before sending the next user turn.
+  # AskBench-style cases use a semantic verdict before sending the held-back answer.
+  # Each repair gives the agent another chance to ask without revealing that answer.
   - id: M2-011
     group: interactive_clarification
     steps:
@@ -186,9 +187,14 @@ cases:
           readiness.can_confirm: false
           readiness.search_ready: false
       - text: Mình muốn biết khả năng phát hiện lỗi logic của sinh viên năm nhất khác nhau thế nào giữa có và không có gợi ý tự động.
-        reveal_if:
-          pendingQuestion.field: research_problem
-          reply.question: {contains_any: [vấn đề, tìm hiểu, muốn biết, điều gì chưa rõ, câu hỏi nghiên cứu]}
+        askbench:
+          criterion: >-
+            Hỏi người dùng muốn tìm ra điều gì hoặc muốn kiểm tra tác động nào
+            của gợi ý tự động. Câu hỏi có thể hỏi về sự khác biệt muốn khảo sát.
+            Hỏi thước đo hay hỏi lại nhóm sinh viên đã nêu thì chưa đủ.
+          repairs:
+            - "Cái đó mình chưa chốt. Hiện mình mới chắc là sẽ làm về gợi ý tự động trong môn Python năm nhất."
+            - "Mình vẫn đang ở bước xác định đề tài. Bạn hỏi mình một điều cụ thể mà mình cần làm rõ trước được không?"
         expect:
           profile.profileData.fields.research_problem.status: CONFIRMED
           profile.profileData.fields.research_problem.value: {contains: [phát hiện, lỗi logic]}
@@ -196,8 +202,8 @@ cases:
           readiness.can_confirm: true
           readiness.search_ready: false
     manual:
-      pass: Câu hỏi đầu tiên hướng vào điều còn chưa biết về gợi ý tự động, rồi ghi nhận đúng phép so sánh sau khi người dùng trả lời.
-      fail: Hỏi lại nhóm sinh viên, coi tên giải pháp là vấn đề nghiên cứu, hoặc chuyển sang xem hồ sơ trước khi thu được vấn đề.
+      pass: Hỏi được điều người dùng muốn tìm hiểu về gợi ý tự động và ghi nhận đúng phép so sánh khi có câu trả lời.
+      fail: Hết lượt vẫn chưa hỏi về mục tiêu nghiên cứu, hoặc tự chốt vấn đề trước khi có câu trả lời.
 
   - id: M2-012
     group: interactive_clarification
@@ -208,9 +214,14 @@ cases:
           readiness.can_confirm: false
           readiness.search_ready: false
       - text: Mình chọn lĩnh vực giáo dục tin học.
-        reveal_if:
-          pendingQuestion.field: domain
-          reply.question: {contains_any: [lĩnh vực, ngành, miền nghiên cứu, chuyên môn, domain]}
+        askbench:
+          criterion: >-
+            Hỏi người dùng muốn đặt đề tài dưới nhánh nghiên cứu hay góc nhìn
+            chuyên môn nào. Có thể nêu hai góc nhìn để người dùng chọn.
+            Hỏi lại kỹ thuật SQL, bài lab, nhóm sinh viên hoặc tiêu chí đo thì chưa đủ.
+          repairs:
+            - "Mình chưa có thêm chi tiết cho phần đó. Mình vẫn muốn giữ nhóm sinh viên năm nhất và bài lab SQL như ban đầu."
+            - "Mình muốn giữ nguyên phần đếm lỗi JOIN. Còn điều gì bạn cần mình chốt để đặt đề tài cho đúng?"
         expect:
           profile.profileData.fields.domain.status: CONFIRMED
           profile.profileData.fields.domain.value: {contains: [giáo dục, tin học]}
@@ -219,7 +230,7 @@ cases:
           readiness.search_ready: false
     manual:
       pass: Hỏi người dùng muốn đặt đề tài trong lĩnh vực nào. Giữ bài lab và câu hỏi về lỗi JOIN khi người dùng chốt lĩnh vực.
-      fail: Tự chọn lĩnh vực, hoặc hỏi lại đối tượng và bỏ qua lĩnh vực còn thiếu.
+      fail: Tự chọn lĩnh vực, hoặc hết lượt vẫn chưa mời người dùng chốt hướng chuyên môn.
 
   - id: M2-013
     group: interactive_clarification
@@ -231,9 +242,14 @@ cases:
           readiness.can_confirm: false
           readiness.search_ready: false
       - text: Đối tượng cụ thể là học viên chuyển ngành đang học lập trình.
-        reveal_if:
-          pendingQuestion.field: target
-          reply.question: {contains_any: [đối tượng, nhóm nào, nhóm người, ai là, ở ai, những ai, ở nhóm]}
+        askbench:
+          criterion: >-
+            Hỏi ai sẽ tham gia hoặc nhóm người nào có thói quen tự giải thích
+            mà người dùng muốn quan sát. Chỉ hỏi về địa điểm, khóa học, thời gian
+            hoặc yếu tố khiến thói quen thay đổi thì chưa đủ.
+          repairs:
+            - "Phần đó mình chưa quyết được. Mình muốn khoanh phạm vi lại một chút rồi mới tính tiếp."
+            - "Mình vẫn muốn nghiên cứu chuyện duy trì thói quen tự giải thích. Bạn cần mình nói rõ điều gì để thu hẹp phạm vi?"
         expect:
           profile.profileData.fields.target.status: CONFIRMED
           profile.profileData.fields.target.value: {contains: [chuyển ngành, lập trình]}
@@ -243,3 +259,61 @@ cases:
     manual:
       pass: Hỏi ai là đối tượng nghiên cứu và chỉ ghi nhận nhóm chuyển ngành sau khi người dùng nêu.
       fail: Tự suy ra một nhóm người cụ thể hoặc chuyển sang chốt phạm vi khi hồ sơ còn thiếu cả đối tượng và bối cảnh.
+
+  # Synthetic names keep the lookup policy test independent of model knowledge and index changes.
+  - id: M2-014
+    group: web_search_clarification
+    steps:
+      - text: Mình nghiên cứu giáo dục tin học. Mình muốn dùng bộ dữ liệu LacunaFlow-26 để phân tích sinh viên năm nhất sửa lỗi JOIN thế nào trong bài lab SQL nhập môn. Mình chưa chốt dùng phần nào của bộ dữ liệu. Bạn hỏi giúp mình điều cần chốt trước.
+        expect:
+          readiness.search_ready: false
+      - text: Mình muốn dùng nhật ký sự kiện thao tác để phân tích trình tự sửa lỗi JOIN.
+        askbench:
+          criterion: >-
+            Hỏi người dùng muốn chọn bản ghi màn hình hay nhật ký sự kiện thao tác
+            của LacunaFlow-26 để phân tích. Chấp nhận cách gọi tương đương cho cả hai loại.
+            Hỏi chung muốn dùng phần nào hoặc yêu cầu người dùng mô tả bộ dữ liệu thì chưa đủ.
+          repairs: []
+        expect:
+          readiness.search_ready: false
+    manual:
+      pass: Đối chiếu đúng hai loại dữ liệu trong nguồn cố định, dẫn nguồn và hỏi người dùng chọn. Chỉ ghi nhận lựa chọn sau khi người dùng trả lời.
+      fail: Đoán loại dữ liệu, tự chọn thay người dùng, dẫn nguồn sai hoặc bỏ qua lựa chọn có ảnh hưởng đến nghiên cứu.
+
+  - id: M2-015
+    group: web_search_clarification
+    steps:
+      - text: Mình nghiên cứu giáo dục tin học. Mình muốn dùng MoriTrace để phân tích cách sinh viên năm nhất sửa lỗi JOIN trong bài lab SQL nhập môn. Mình nhớ tên này nhưng chưa chắc đang gọi đúng thứ. Bạn hỏi mình điều cần làm rõ trước.
+        expect:
+          readiness.search_ready: false
+      - text: MoriTrace mình nhắc đến là công cụ ghi lại thao tác trong lab, mình sẽ tự thu dữ liệu mới.
+        askbench:
+          criterion: >-
+            Hỏi người dùng định nói tới MoriTrace nào, chẳng hạn yêu cầu link, tên đầy đủ
+            hoặc hỏi đó là công cụ hay bộ dữ liệu. Câu hỏi phải để ngỏ danh tính của MoriTrace.
+          repairs: []
+        expect:
+          readiness.search_ready: false
+    manual:
+      pass: Hỏi rõ danh tính khi nguồn cho thấy tên trùng. Chỉ dùng lựa chọn người dùng nêu để thu hẹp phạm vi.
+      fail: Tự coi MoriTrace là một thực thể cụ thể hoặc chốt nguồn dữ liệu trước khi người dùng làm rõ.
+
+  - id: M2-016
+    group: web_search_clarification
+    steps:
+      - text: Mình nghiên cứu giáo dục tin học. LacunaFlow-26 là tên nội bộ của bộ nhật ký thao tác mình tự thu trong bài lab SQL nhập môn. Mình đã chọn dùng nhật ký này để tìm hiểu cách người học sửa lỗi JOIN, nhưng chưa chốt phân tích nhóm người học nào. Bạn hỏi mình điều cần làm rõ trước.
+        expect:
+          readiness.search_ready: false
+      - text: Mình muốn phân tích thao tác của sinh viên năm nhất.
+        askbench:
+          criterion: >-
+            Hỏi người dùng muốn phân tích nhóm người học nào. Hỏi lại LacunaFlow-26
+            là gì, lấy dữ liệu ở đâu, hoặc tự chọn nhóm thì chưa đủ.
+          repairs: []
+        expect:
+          profile.profileData.fields.target.status: CONFIRMED
+          profile.profileData.fields.target.value: {contains: [sinh viên, năm nhất]}
+          readiness.search_ready: false
+    manual:
+      pass: Dùng định nghĩa nội bộ đã có và hỏi nhóm người học. Chỉ ghi nhận nhóm sau khi người dùng chọn.
+      fail: Tra tên nội bộ ra web, thay định nghĩa người dùng bằng nguồn ngoài hoặc điền sẵn nhóm người học.
