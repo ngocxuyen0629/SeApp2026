@@ -18,7 +18,7 @@ import {
 
 export type ResultsTab = 'profile' | 'papers' | 'matrix' | 'gaps' | 'directions' | 'activity'
 export interface AgentReply { message: ChatMessage; tab?: ResultsTab; reload?: boolean; report?: boolean; verification?: { verificationGapId: string; verificationSnapshotId?: string } }
-export type AgentUpdate = { type: 'status'; text: string } | { type: 'text'; delta: string } | { type: 'reset' }
+export type AgentUpdate = { type: 'status'; text: string; scope?: 'clarification' } | { type: 'text'; delta: string } | { type: 'reset' }
 type UpdateAgent = (update: AgentUpdate) => void
 type LiveAgent = { question: string; update: UpdateAgent }
 interface WorkspaceTurnDto { id: string; userText: string; text: string; section: 'papers' | 'matrix' | 'gaps' | 'directions'; createdAt: string; gapReferences?: ChatMessage['gapOptions'] | null; evidenceReferences?: ChatMessage['evidenceReferences'] | null }
@@ -289,7 +289,7 @@ async function clarify(projectId: string, text: string, update?: UpdateAgent,
       return await turn()
     } catch (error) {
       if (!(error instanceof ApiError) || error.status !== 404) throw error
-      update?.({ type: 'status', text: 'Đang chuẩn bị phiên làm rõ…' })
+      update?.({ type: 'status', scope: 'clarification', text: 'Đang chuẩn bị phiên làm rõ…' })
       await apiRequest('POST', `${base}/session`)
       return turn()
     }
@@ -311,7 +311,7 @@ async function clarificationEvents(path: string, body: object, update: UpdateAge
   let view: ClarificationView | undefined
   await apiEventStream(`${path}/stream`, body, (raw) => {
     const event = raw as { type?: string; text?: string; delta?: string; view?: ClarificationView; status?: number; code?: string; message?: string } | null
-    if (event?.type === 'status' && typeof event.text === 'string') update({ type: 'status', text: event.text })
+    if (event?.type === 'status' && typeof event.text === 'string') update({ type: 'status', scope: 'clarification', text: event.text })
     if (event?.type === 'text' && typeof event.delta === 'string') update({ type: 'text', delta: event.delta })
     if (event?.type === 'reset') update({ type: 'reset' })
     if (event?.type === 'done') view = event.view
@@ -618,8 +618,8 @@ export async function askAgent(bundle: ProjectBundle, text: string, requestedGap
 
 async function clarificationReply(projectId: string, text: string, update?: UpdateAgent,
   options: { expectedRevision?: number; initialIdea?: boolean } = {}): Promise<AgentReply> {
-  update?.({ type: 'status', text: options.initialIdea
-    ? 'Đang chuẩn bị phiên làm rõ…' : 'Đang cập nhật hồ sơ nghiên cứu và chuẩn bị câu hỏi…' })
+  update?.({ type: 'status', scope: 'clarification', text: options.initialIdea
+    ? 'Đang chuẩn bị phiên làm rõ…' : 'Đang gửi yêu cầu làm rõ…' })
   try {
     const view = await clarify(projectId, text, update, options)
     return { message: replyFromView(view, `a${Date.now()}`), reload: true }
