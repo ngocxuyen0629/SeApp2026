@@ -1,9 +1,12 @@
 import asyncio
+import json
 from types import SimpleNamespace
 
-from langchain_core.messages import AIMessageChunk
+from langchain_core.messages import AIMessage, AIMessageChunk, ToolMessage
+import pytest
 
 from app.clarification.llm import GatewayLlmClient, preview_text
+from app.clarification.models import Analysis, LlmContext, Profile, Settings
 from app.core.llm.structured import json_object_from_text, tool_arguments
 
 
@@ -60,3 +63,47 @@ def test_stream_projects_only_question_deltas_before_tool_finishes():
     assert events == [{"type": "text", "delta": "Nhóm"}, {"type": "text", "delta": " nào?"}]
     assert preview_text('{"acts":["ANSWER"],"explanations":["nội dung không công khai"', "analyze") == ""
     assert preview_text('{"acts":["ASK_EXPLANATION"],"explanations":["Mình có', "analyze") == "Mình có"
+
+
+@pytest.mark.parametrize("status", ["found", "rate_limited"])
+def test_gateway_exchanges_native_web_search_and_tool_message(status):
+    inputs = []
+    args = Analysis().model_dump(exclude={"web_call_id", "web_lookup", "web_refinement"})
+    args.update(clarification_focus={"field": "context", "question": "Bạn muốn chọn nhóm nào?"}, lookup={
+        "term": "Humanity's First Exam", "public_disambiguators": [], "question_dependency": "Task groups",
+    })
+    call = {"name": "web_search", "id": "call-search", "args": args}
+    result = {"status": status, "sources": []}
+
+    class Model:
+        def bind(self, **_):
+            return self
+
+        def bind_tools(self, tools, **options):
+            self.names = [tool["function"]["name"] for tool in tools]
+            return self
+
+        async def ainvoke(self, messages):
+            inputs.append((self.names, messages))
+            if "analyze_clarification" in self.names:
+                return AIMessage(content="", tool_calls=[call])
+            return AIMessage(content="", tool_calls=[{
+                "name": "refine_clarification", "id": "call-refine",
+                "args": {"field": "context", "question": "Bạn có tài liệu mô tả các nhóm không?", "web_source_ids": []},
+            }])
+
+    gateway = object.__new__(GatewayLlmClient)
+    gateway.model, gateway.settings = Model(), Settings(web_search_enabled=True)
+    gateway.event_loop = gateway.on_event = None
+    first = asyncio.run(gateway.analyze(LlmContext(profile=Profile(), payload="{}")))
+    assert first.web_call_id == call["id"]
+    asyncio.run(gateway.analyze(LlmContext(phase="refine", payload=json.dumps({
+        "web_tool_exchanges": [[call, result]],
+    }))))
+    assert inputs[0][0] == ["analyze_clarification", "web_search"]
+    assert inputs[1][0] == ["refine_clarification", "web_search"]
+    assistant, tool = inputs[1][1][-2:]
+    assert isinstance(assistant, AIMessage) and assistant.tool_calls[0]["id"] == call["id"]
+    assert isinstance(tool, ToolMessage) and tool.tool_call_id == call["id"]
+    assert json.loads(tool.content) == result
+    assert tool.status == ("success" if status == "found" else "error")

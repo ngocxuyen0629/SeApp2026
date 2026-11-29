@@ -1,0 +1,22 @@
+--- a/ai/app/clarification/workflow.py
++++ b/ai/app/clarification/workflow.py
+@@ -16,2 +16,3 @@
+ from .profile_guidance import EXPLORATION_FIELDS
++from .decision_experiment import decide
+ from .question_policy import choose_question, normalize_question_history
+@@ -239,2 +240,11 @@
+                 )
++        if analysis is None and not self.settings.offline:
++            intent, self._decision_style = await decide(self.llm, message, question, self.session.id)
++            if intent == "search_only":
++                explanation = (
++                    "Hãy xác nhận hồ sơ trước khi tìm bài báo."
++                    if evaluate_readiness(profile).can_confirm
++                    else "Cần làm rõ phạm vi nghiên cứu trước khi tìm bài báo."
++                )
++                analysis = Analysis(acts=["OFF_TOPIC"], explanations=[explanation])
+         if analysis is not None:
+@@ -436,2 +446,3 @@
+                 target
++                and getattr(self, "_decision_style", None) != "template"
+                 and (

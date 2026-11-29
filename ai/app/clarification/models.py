@@ -214,6 +214,43 @@ class Patch(Model):
         return self
 
 
+class WebLookupRequest(Model):
+    term: str = Field(min_length=1, max_length=100)
+    public_disambiguators: list[Annotated[str, Field(min_length=1, max_length=30)]] = Field(max_length=2)
+    question_dependency: str = Field(min_length=1, max_length=300)
+
+
+class WebSearchCall(Model):
+    id: str = Field(min_length=1, max_length=128)
+    lookup: WebLookupRequest
+
+
+class ClarificationFocus(Model):
+    field: FieldName
+    question: str = Field(min_length=1, max_length=400)
+
+
+class WebRefinement(Model):
+    field: FieldName
+    question: Annotated[str, Field(min_length=1, max_length=400)] | None = None
+    web_source_ids: list[Annotated[StrictInt, Field(ge=1)]] = Field(default_factory=list, max_length=3)
+
+
+class WebSource(Model):
+    title: str = Field(min_length=1, max_length=160)
+    url: str = Field(min_length=1, max_length=600)
+    snippet: str = Field(min_length=1, max_length=400)
+
+    @field_validator("url")
+    @classmethod
+    def valid_url(cls, value):
+        parsed = urlsplit(value)
+        if (parsed.scheme not in {"http", "https"} or not parsed.hostname
+                or parsed.username is not None or any(c.isspace() or c in '<>\\' for c in value)):
+            raise ValueError("Invalid web source URL")
+        return value
+
+
 class Analysis(Model):
     reply_language: Literal["en", "vi"] | None = None
     acts: list[Act] = Field(default_factory=list, max_length=6)
@@ -221,6 +258,10 @@ class Analysis(Model):
     conflicts: list[Issue] = Field(default_factory=list, max_length=100)
     scope_issues: list[Issue] = Field(default_factory=list, max_length=100)
     explanations: list[Text] = Field(default_factory=list, max_length=100)
+    clarification_focus: ClarificationFocus | None = None
+    web_lookup: WebLookupRequest | None = None
+    web_call_id: str | None = Field(default=None, min_length=1, max_length=128)
+    web_refinement: WebRefinement | None = None
 
     @model_validator(mode="after")
     def payload_limit(self):
@@ -238,8 +279,8 @@ class QuestionTarget(Model):
 
 class Attempt(Model):
     episode: Counter
-    logical_call: Literal["ANALYZE", "COMPOSE"]
-    attempt: Annotated[StrictInt, Field(ge=1, le=2)]
+    logical_call: Literal["ANALYZE", "ANALYZE_WEB", "COMPOSE"]
+    attempt: Version
     outcome: Literal["STARTED", "SUCCESS", "ERROR", "UNKNOWN"] = "STARTED"
     input_tokens: Counter | None = None
     output_tokens: Counter | None = None
@@ -332,7 +373,7 @@ class LlmContext(Model):
     source_index: dict[UUID, Message] = Field(default_factory=dict)
     system_prompt: str = ""
     payload: str = ""
-    phase: Literal["analyze", "compose"] = "analyze"
+    phase: Literal["analyze", "refine", "compose"] = "analyze"
     profile: Profile | None = None
     pending_question: QuestionTarget | None = None
 
@@ -350,6 +391,8 @@ class Settings(Model):
     base_url: str | None = None
     label: str = "LIVE"
     compose_questions: StrictBool = False
+    web_search_enabled: StrictBool = False
+    web_search_api_key: SecretStr | None = None
     max_questions: Counter = 8
     max_user_messages: Counter = 20
     max_input_chars: Version = 8000

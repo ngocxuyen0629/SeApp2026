@@ -25,6 +25,8 @@ from .models import (
     Reply,
     Session,
     TurnResult,
+    WebSource,
+    WebSearchCall,
     now,
 )
 from .intents import REGENERATE_KEYWORDS, decision_answer
@@ -403,6 +405,57 @@ class SqliteSessionStore:
                 ),
             )
         return self._view()
+
+    def legacy_web_lookup(self, session):
+        if not self.connection.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='web_lookups'"
+        ).fetchone():
+            return None
+        row = self.connection.execute(
+            "SELECT status,sources FROM web_lookups WHERE turn_id=?", (str(session.pending_turn.client_turn_id),),
+        ).fetchone()
+        if not row:
+            return None
+        status = "interrupted" if row["status"] == "started" else row["status"]
+        return status, [WebSource.model_validate(source) for source in json.loads(row["sources"] or "[]")]
+
+    def reserve_web_call(self, session, call: WebSearchCall):
+        with self._transaction():
+            self.connection.execute(
+                "CREATE TABLE IF NOT EXISTS web_tool_calls("
+                "turn_id TEXT NOT NULL REFERENCES turns(id), call_id TEXT NOT NULL, "
+                "lookup TEXT NOT NULL, status TEXT NOT NULL, sources TEXT, elapsed_ms REAL, "
+                "PRIMARY KEY(turn_id,call_id))"
+            )
+            return bool(self._write(
+                "INSERT INTO web_tool_calls(turn_id,call_id,lookup,status) VALUES(?,?,?,'started') "
+                "ON CONFLICT(turn_id,call_id) DO NOTHING",
+                (str(session.pending_turn.client_turn_id), call.id, call.lookup.model_dump_json()),
+            ).rowcount)
+
+    def finish_web_call(self, session, call_id, sources, *, status, elapsed_ms):
+        with self._transaction():
+            self._write(
+                "UPDATE web_tool_calls SET status=?,sources=?,elapsed_ms=? "
+                "WHERE turn_id=? AND call_id=? AND status='started'",
+                (status, json.dumps([source.model_dump() for source in sources], ensure_ascii=False),
+                 elapsed_ms, str(session.pending_turn.client_turn_id), call_id),
+            )
+
+    def web_call_history(self, session):
+        if not self.connection.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='web_tool_calls'"
+        ).fetchone():
+            return []
+        return [
+            (row["call_id"], json.loads(row["lookup"]),
+             "interrupted" if row["status"] == "started" else row["status"],
+             [WebSource.model_validate(source) for source in json.loads(row["sources"] or "[]")])
+            for row in self.connection.execute(
+                "SELECT * FROM web_tool_calls WHERE turn_id=? ORDER BY rowid",
+                (str(session.pending_turn.client_turn_id),),
+            )
+        ]
 
     def validate_profile(self, profile, extra_messages=()):
         sources = {m.id: m for m in self.get_messages(source_ids(profile)) + list(extra_messages)}

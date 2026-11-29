@@ -9,6 +9,7 @@ from pathlib import Path
 
 from filelock import FileLock, Timeout
 import httpx
+from langgraph.errors import GraphRecursionError
 
 from ..core.errors import ApiProblem
 from .schemas import (
@@ -53,8 +54,9 @@ class ApiRuntime:
 
     def reject_secrets(self, text):
         secrets = [self.service_key]
-        if self.settings.api_key:
-            secrets.append(self.settings.api_key.get_secret_value())
+        secrets.extend(
+            key.get_secret_value() for key in (self.settings.api_key, self.settings.web_search_api_key) if key
+        )
         if any(secret and secret in text for secret in secrets):
             raise ApiProblem(
                 400, "SECRET_IN_INPUT", "Không gửi khóa dịch vụ vào dữ liệu hội thoại."
@@ -180,6 +182,12 @@ class ApiRuntime:
             return asyncio.run(invoke())
         except ApiProblem:
             raise
+        except GraphRecursionError:
+            current = store.load(session.id)
+            current = store.mark_paused(current, expected_revision=current.revision, error="GRAPH_RECURSION_LIMIT")
+            raise ApiProblem(
+                502, "GRAPH_RECURSION_LIMIT", "Lượt làm rõ đã chạm giới hạn xử lý; dùng retry hoặc cancel.", current,
+            ) from None
         except TimeoutError:
             raise ApiProblem(
                 504,
