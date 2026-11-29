@@ -46,14 +46,14 @@ export function MatrixPanel({ wide, onAsk, onNext, compact = false }: { wide: bo
 
   return (
     <>
-      {!compact && <header className="mb-4 rounded-xl border border-line bg-surface p-4">
+      {!compact && <header className="tab-hero mb-4">
         <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
           <div className="min-w-0 flex-1 basis-72">
             <p className={SECTION}>Paper understanding</p>
             <h2 className="mt-1 font-sans text-xl font-semibold tracking-normal text-ink">Research synthesis matrix</h2>
           </div>
           {includedTotal > 0 && (
-            <span className="inline-flex items-center gap-1.5 rounded-lg border border-ok/25 bg-ok-bg px-3 py-1.5 font-mono text-xs text-ok">
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-ok-bg px-3 py-1.5 font-mono text-xs text-ok">
               <CheckCircle2 aria-hidden size={14} />{includedDone}/{includedTotal} papers analysed
             </span>
           )}
@@ -104,7 +104,7 @@ export function MatrixPanel({ wide, onAsk, onNext, compact = false }: { wide: bo
       </div>}
 
       <div className={clsx('min-w-0', wide ? 'xl:flex xl:items-start xl:gap-4' : 'space-y-3')}>
-        <div role="region" aria-label="Scrollable research matrix" tabIndex={0} className="card-in max-h-[70vh] min-w-0 flex-1 overflow-auto rounded-2xl border border-line-strong/60 bg-surface shadow-[0_1px_3px_rgb(40_30_90/0.08)] focus-visible:outline-2 focus-visible:outline-brand">
+        <div role="region" aria-label="Scrollable research matrix" tabIndex={0} className="card-in max-h-[70vh] min-w-0 flex-1 overflow-auto rounded-2xl bg-surface shadow-[var(--shadow-card)] focus-visible:outline-2 focus-visible:outline-brand">
           <table className="w-max min-w-full border-collapse text-left text-sm">
             <caption className="sr-only">Papers compared across research fields. “Not reported” means the paper does not say.</caption>
             <thead className="sticky top-0 z-20 shadow-[0_1px_0_var(--color-line)]">
@@ -116,7 +116,7 @@ export function MatrixPanel({ wide, onAsk, onNext, compact = false }: { wide: bo
             <tbody>
               {rows.map(({ a, paper }) => (
                 <tr key={a.paperId} className="group border-b border-line align-top transition-colors even:bg-sunken/50 last:border-0 hover:bg-brand-soft/60">
-                  <th scope="row" className="sticky left-0 z-10 w-60 min-w-60 max-w-60 border-r border-line bg-surface px-4 py-3.5 text-left transition-colors group-even:bg-[#f8f7fd] group-hover:bg-brand-soft">
+                  <th scope="row" className="sticky left-0 z-10 w-60 min-w-60 max-w-60 border-r border-line bg-surface px-4 py-3.5 text-left transition-colors group-even:bg-sunken group-hover:bg-brand-soft">
                     <span className="mb-1.5 flex flex-wrap items-center gap-1.5">
                       {paper.rank && <RankBadge rank={paper.rank} />}
                       {paper.relevance > 0 && <span className="tabular rounded bg-ok-bg px-1.5 py-0.5 font-mono text-[0.68rem] font-semibold text-ok">{paper.relevance}% match</span>}
@@ -222,7 +222,7 @@ function SummaryTile({ label, value, bar, tone = 'brand' }: { label: string; val
       <p className="truncate text-xs text-ink-soft"><span className={clsx('font-display text-xl leading-none', tone === 'ok' ? 'text-ok' : 'text-brand')}>{value}</span>{' '}<span>{label}</span></p>
       {bar !== undefined && (
         <div aria-hidden className="mt-2 h-1.5 overflow-hidden rounded-full bg-sunken">
-          <div className={clsx('h-full rounded-full', tone === 'ok' ? 'bg-ok' : 'bg-brand')} style={{ width: `${bar}%` }} />
+          <div className="h-full rounded-full" style={{ width: `${bar}%`, background: tone === 'ok' ? '#14a38b' : '#5b5bd6' }} />
         </div>
       )}
     </div>

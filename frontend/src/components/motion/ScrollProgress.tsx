@@ -20,7 +20,7 @@ export function ScrollProgress() {
   return (
     <div aria-hidden className="pointer-events-none fixed inset-x-0 top-0 z-[60] h-[3px]">
       <div ref={bar} className="h-full origin-left scale-x-0"
-        style={{ background: 'linear-gradient(90deg, #6c7ee1, #c688eb, #fba2d0, #ffc4a4)' }} />
+        style={{ background: 'linear-gradient(90deg, #5b78e8, #7a73ec, #f58bd8, #f9a98f)' }} />
     </div>
   )
 }

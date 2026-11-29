@@ -12,34 +12,73 @@ export const SUMMARY = 'cursor-pointer text-xs font-medium text-brand transition
 export const SECTION = 'font-mono text-[0.68rem] font-medium uppercase tracking-[0.08em] text-ink-faint'
 
 const TONE = {
-  neutral: { accent: 'from-line-strong to-line', chip: 'bg-sunken text-ink-soft', num: 'text-ink', tint: 'to-sunken/70' },
-  brand: { accent: 'from-brand to-lilac', chip: 'bg-brand-soft text-brand', num: 'text-brand', tint: 'to-brand-soft/80' },
-  ok: { accent: 'from-ok to-ok/30', chip: 'bg-ok-bg text-ok', num: 'text-ok', tint: 'to-ok-bg/70' },
-  warn: { accent: 'from-warn to-warn/30', chip: 'bg-warn-bg text-warn', num: 'text-warn', tint: 'to-warn-bg/80' },
-  bad: { accent: 'from-bad to-bad/30', chip: 'bg-bad-bg text-bad', num: 'text-bad', tint: 'to-bad-bg/70' },
+  neutral: { chip: 'bg-sunken text-ink-soft', num: 'text-ink', face: 'bg-sunken/70', line: '#8a93b8', pill: 'bg-sunken text-ink-soft' },
+  brand: { chip: 'bg-brand-soft text-brand', num: 'text-ink', face: 'bg-brand-soft/70', line: '#4263d8', pill: 'bg-brand-soft text-brand' },
+  ok: { chip: 'bg-ok-bg text-ok', num: 'text-ink', face: 'bg-ok-bg/60', line: '#14a38b', pill: 'bg-ok-bg text-ok' },
+  warn: { chip: 'bg-warn-bg text-warn', num: 'text-ink', face: 'bg-warn-bg/70', line: '#f08a6b', pill: 'bg-warn-bg text-warn' },
+  bad: { chip: 'bg-bad-bg text-bad', num: 'text-ink', face: 'bg-bad-bg/60', line: '#e5566b', pill: 'bg-bad-bg text-bad' },
 } as const
 
+/** Decorative trend line on a tinted tile (carries no data; the number beside it does). */
+const WAVES = ['M2 34 C14 8, 24 40, 36 22 S52 6, 58 12', 'M2 38 C16 34, 24 18, 36 16 S50 8, 58 4', 'M2 22 C18 22, 30 22, 58 22', 'M2 8 C14 14, 22 36, 36 30 S52 34, 58 40']
+const waveFor = (label: string) => WAVES[[...label].reduce((n, c) => n + c.charCodeAt(0), 0) % WAVES.length]
+
 /**
- * One number with a label: the first thing a results tab shows. A coloured edge, a tinted face and a large figure make
- * the row scannable at a glance; the optional icon and bar add meaning without changing the number.
+ * One number with a label: the first thing a results tab shows. A white card, a tinted tile with a trend line,
+ * a large figure and a hint pill make the row scannable at a glance without changing the number.
  */
 export function Stat({ label, value, hint, tone = 'neutral', icon: Icon, bar }: {
   label: string; value: ReactNode; hint?: string; tone?: keyof typeof TONE; icon?: LucideIcon; bar?: number
 }) {
   const t = TONE[tone]
   return (
-    <div className={clsx('group relative min-w-0 overflow-hidden rounded-2xl border border-line bg-gradient-to-br from-surface px-4 pb-3.5 pt-4 shadow-sm',
-      'transition-[transform,box-shadow,border-color] duration-300 hover:-translate-y-0.5 hover:border-line-strong hover:shadow-pop', t.tint)}>
-      <span aria-hidden className={clsx('absolute inset-x-0 top-0 h-1 bg-gradient-to-r', t.accent)} />
+    <div className="group relative min-w-0 overflow-hidden rounded-2xl bg-surface p-4 shadow-[var(--shadow-card)] transition-[transform,box-shadow] duration-300 hover:-translate-y-0.5 hover:shadow-pop">
       <div className="flex items-start justify-between gap-2">
-        <p className="min-w-0 truncate text-[0.72rem] font-semibold uppercase tracking-[0.07em] text-ink-soft">{label}</p>
+        <p className="min-w-0 truncate text-[0.72rem] font-semibold uppercase tracking-[0.07em] text-ink-faint">{label}</p>
         {Icon && <span aria-hidden className={clsx('flex size-8 shrink-0 items-center justify-center rounded-xl', t.chip)}><Icon size={16} /></span>}
       </div>
-      <p className={clsx('tabular mt-2 font-display text-[2.25rem] leading-none', t.num)}>{value}</p>
-      {bar !== undefined && (
-        <span aria-hidden className="mt-3 block h-1.5 overflow-hidden rounded-full bg-sunken"><span className="bar-fill block h-full rounded-full" style={{ width: `${bar}%` }} /></span>
-      )}
-      {hint && <p className="mt-1.5 truncate text-xs text-ink-faint">{hint}</p>}
+      <div className="mt-3 flex items-center gap-3">
+        <span aria-hidden className={clsx('flex h-14 w-16 shrink-0 items-center justify-center rounded-xl', t.face)}>
+          <svg viewBox="0 0 60 44" className="h-10 w-12" fill="none">
+            <path d={waveFor(label)} stroke={t.line} strokeWidth="2.5" strokeLinecap="round" />
+          </svg>
+        </span>
+        <p className={clsx('tabular min-w-0 font-display text-[2.25rem] leading-none', t.num)}>{value}</p>
+      </div>
+      {bar !== undefined && <ProgressBar percent={bar} color={t.line} className="mt-3" />}
+
+      {hint && <p className={clsx('mt-3 inline-block max-w-full truncate rounded-md px-2 py-0.5 text-[0.7rem] font-medium', t.pill)}>{hint}</p>}
+    </div>
+  )
+}
+
+const BAR_COLORS = ['#5b5bd6', '#f9a98f', '#f58bd8', '#14a38b']
+/** A stable accent for an item, so the same project keeps the same bar colour. */
+export const accentFor = (key: string) => BAR_COLORS[[...key].reduce((n, c) => n + c.charCodeAt(0), 0) % BAR_COLORS.length]
+
+/** Slim rounded progress bar with a coloured fill. Decorative: the percentage is always shown as text nearby. */
+export function ProgressBar({ percent, color = BAR_COLORS[0], className }: { percent: number; color?: string; className?: string }) {
+  return (
+    <span aria-hidden className={clsx('block h-2 overflow-hidden rounded-full bg-sunken', className)}>
+      <span className="block h-full rounded-full transition-[width] duration-700" style={{ width: `${Math.max(0, Math.min(100, percent))}%`, background: color }} />
+    </span>
+  )
+}
+
+/** Donut gauge with the figure in the middle; the segment colours follow the palette (indigo done, salmon rest). */
+export function ProgressRing({ percent, label, size = 120 }: { percent: number; label?: string; size?: number }) {
+  const r = 46, c = 2 * Math.PI * r, pct = Math.max(0, Math.min(100, percent))
+  return (
+    <div className="relative shrink-0" style={{ width: size, height: size }} role="img" aria-label={`${pct} percent${label ? ` ${label}` : ''}`}>
+      <svg viewBox="0 0 120 120" className="size-full -rotate-90">
+        <circle cx="60" cy="60" r={r} fill="none" stroke="#f9a98f" strokeOpacity="0.35" strokeWidth="11" />
+        <circle cx="60" cy="60" r={r} fill="none" stroke="#5b5bd6" strokeWidth="11" strokeLinecap="round"
+          strokeDasharray={c} strokeDashoffset={c * (1 - pct / 100)} className="transition-[stroke-dashoffset] duration-700" />
+      </svg>
+      <span aria-hidden className="absolute inset-0 flex flex-col items-center justify-center">
+        <span className="tabular font-display text-3xl leading-none text-ink">{pct}<span className="text-base text-ink-soft">%</span></span>
+        {label && <span className="mt-1 text-[0.65rem] font-semibold uppercase tracking-wider text-ink-faint">{label}</span>}
+      </span>
     </div>
   )
 }
@@ -63,7 +102,7 @@ const RANK_LABELS: Record<string, string> = {
 export function RankBadge({ rank }: { rank: NonNullable<Paper['rank']> }) {
   const why = Object.entries(rank.breakdown).map(([k, v]) => `${RANK_LABELS[k] ?? k}: ${v}`).join('\n')
   return (
-    <span className="tabular inline-flex items-center rounded-full bg-brand-soft px-2 py-0.5 text-xs font-semibold text-brand"
+    <span className="tabular inline-flex items-center rounded-full bg-brand px-2 py-0.5 text-xs font-semibold text-white"
       title={`Score ${rank.score}/100\n${why}`} aria-label={`Rank ${rank.rank}, score ${rank.score} out of 100`}>
       #{rank.rank}
     </span>

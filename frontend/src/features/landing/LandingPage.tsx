@@ -303,12 +303,12 @@ function FeatureRow({ id, step, title, body, points, preview, glow, flip, tone =
 /* ───────────── Smaller features ───────────── */
 
 const MORE: { icon: LucideIcon; title: string; text: string; spot: string }[] = [
-  { icon: MessagesSquare, title: 'Guided clarification', spot: 'rgb(108 126 225 / 0.22)', text: 'Turn a vague idea into a problem profile, field by field, with each answer marked as yours, the paper’s or the AI’s.' },
+  { icon: MessagesSquare, title: 'Guided clarification', spot: 'rgb(91 120 232 / 0.22)', text: 'Turn a vague idea into a problem profile, field by field, with each answer marked as yours, the paper’s or the AI’s.' },
   { icon: Search, title: 'Paper screening', spot: 'rgb(146 185 227 / 0.3)', text: 'Filter, sort and triage results. Duplicates are flagged and excluded papers can always be restored.' },
-  { icon: Download, title: 'CSV export', spot: 'rgb(255 196 164 / 0.4)', text: 'Take the matrix into a spreadsheet or your write-up, with unreported fields kept explicit.' },
-  { icon: Undo2, title: 'Undo everywhere', spot: 'rgb(251 162 208 / 0.3)', text: 'Selecting, excluding, editing and choosing a direction all offer an Undo instead of an “are you sure?”.' },
+  { icon: Download, title: 'CSV export', spot: 'rgb(249 169 143 / 0.4)', text: 'Take the matrix into a spreadsheet or your write-up, with unreported fields kept explicit.' },
+  { icon: Undo2, title: 'Undo everywhere', spot: 'rgb(245 139 216 / 0.3)', text: 'Selecting, excluding, editing and choosing a direction all offer an Undo instead of an “are you sure?”.' },
   { icon: Keyboard, title: 'Keyboard first', spot: 'rgb(198 136 235 / 0.28)', text: 'Move between papers with [ and ], save edits with Ctrl+Enter, and use every screen without a mouse.' },
-  { icon: SearchCheck, title: 'Visible search scope', spot: 'rgb(108 126 225 / 0.22)', text: 'See which sources and queries were searched, so you know what a gap does — and doesn’t — cover.' },
+  { icon: SearchCheck, title: 'Visible search scope', spot: 'rgb(91 120 232 / 0.22)', text: 'See which sources and queries were searched, so you know what a gap does — and doesn’t — cover.' },
 ]
 
 function More() {
@@ -338,9 +338,9 @@ function More() {
 /* ───────────── Principles ───────────── */
 
 const PRINCIPLES: { icon: LucideIcon; title: string; text: string; spot: string; accent: string }[] = [
-  { icon: Quote, title: 'Every claim has a quote', spot: 'rgb(108 126 225 / 0.4)', accent: 'text-periwinkle', text: 'If a value can’t be traced to a sentence in the source, it is marked unverifiable — never presented as fact.' },
+  { icon: Quote, title: 'Every claim has a quote', spot: 'rgb(91 120 232 / 0.4)', accent: 'text-periwinkle', text: 'If a value can’t be traced to a sentence in the source, it is marked unverifiable — never presented as fact.' },
   { icon: ShieldCheck, title: 'Unknown stays unknown', spot: 'rgb(198 136 235 / 0.4)', accent: 'text-lilac', text: 'A paper that doesn’t report something shows “Not reported”. The AI is not allowed to fill the gap with a guess.' },
-  { icon: Undo2, title: 'You stay in control', spot: 'rgb(251 162 208 / 0.4)', accent: 'text-pink', text: 'The AI proposes, you decide. Nothing is deleted, and every decision you make can be taken back.' },
+  { icon: Undo2, title: 'You stay in control', spot: 'rgb(245 139 216 / 0.4)', accent: 'text-pink', text: 'The AI proposes, you decide. Nothing is deleted, and every decision you make can be taken back.' },
 ]
 
 function Principles() {

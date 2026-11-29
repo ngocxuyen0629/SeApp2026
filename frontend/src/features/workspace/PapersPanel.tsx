@@ -9,7 +9,7 @@ import { downloadText, toBibTeX } from '@/lib/evidence'
 import { Search } from 'lucide-react'
 import { useProject } from '@/store/project'
 import type { Paper } from '@/types'
-import { AskButton, CARD, Chips, H3, RankBadge, Stat, StatRow, SUMMARY, Toolbar, byRank, stagger } from './shared'
+import { AskButton, CARD, Chips, H3, ProgressBar, RankBadge, Stat, StatRow, SUMMARY, Toolbar, byRank, stagger } from './shared'
 
 /** Add a paper the search missed, by typing what is known about it. */
 function AddPaperForm() {
@@ -157,7 +157,7 @@ export function PapersPanel({ onAsk }: { onAsk: (text: string) => void }) {
               </div>
               <div className="mt-3">
                 <div className="flex items-center justify-between text-xs text-ink-soft"><span>Included from {b.papers.length} found</span><span className="tabular">{included}/{b.papers.length}</span></div>
-                <span aria-hidden className="mt-1.5 block h-1.5 overflow-hidden rounded-full bg-sunken"><span className="bar-fill block h-full rounded-full transition-[width] duration-500" style={{ width: `${b.papers.length ? Math.round(included / b.papers.length * 100) : 0}%` }} /></span>
+                <ProgressBar className="mt-1.5" percent={b.papers.length ? Math.round(included / b.papers.length * 100) : 0} color="#f58bd8" />
                 <p className="mt-2 text-xs text-ink-faint">{included === 0 ? 'Add at least one paper to continue to the comparison.' : 'Ready to compare. More papers make the comparison richer.'}</p>
               </div>
               {bag.length > 0 && (
@@ -269,7 +269,8 @@ function PaperCard({ p, i, onSelect }: { p: Paper; i: number; onSelect: (s: Pape
   const included = p.selection === 'selected'
   const excluded = p.selection === 'excluded'
   return (
-    <li style={stagger(i)} className={clsx(CARD, 'relative overflow-hidden', included && '!border-brand', excluded && 'opacity-55')}>
+    <li style={stagger(i)} className={clsx(CARD, 'relative overflow-hidden !rounded-3xl !p-5', included && 'bg-gradient-to-r from-brand-soft/70 to-surface', excluded && 'opacity-55')}>
+      <span aria-hidden className={clsx('absolute inset-y-4 left-0 w-1.5 rounded-r-full transition-colors', included ? 'bg-brand' : 'bg-transparent')} />
       <div className="flex items-start gap-4">
         <div className="min-w-0 flex-1">
           <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-ink-faint">
@@ -280,12 +281,12 @@ function PaperCard({ p, i, onSelect }: { p: Paper; i: number; onSelect: (s: Pape
             <LevelBadge level={p.level} short />
             {p.duplicateOf && <Badge tone="warn">Duplicate</Badge>}
           </p>
-          <h3 className={clsx(H3, 'mt-1.5 text-base')}>{p.title}</h3>
+          <h3 className={clsx(H3, 'mt-1.5 text-[1.05rem] text-ink')}>{p.title}</h3>
           <p className="mt-1 text-xs text-ink-soft">{authorsShort(p.authors)}</p>
           {p.abstract && <p className="mt-2 line-clamp-3 text-sm leading-relaxed text-ink-soft">{p.abstract}</p>}
           {p.tags.length > 0 && (
             <ul className="mt-2.5 flex flex-wrap gap-1.5">
-              {p.tags.slice(0, 5).map((t) => <li key={t} className="rounded bg-sunken px-2 py-0.5 font-mono text-[0.68rem] text-ink-soft">#{t}</li>)}
+              {p.tags.slice(0, 5).map((t) => <li key={t} className="rounded-full bg-sunken px-2.5 py-0.5 font-mono text-[0.68rem] text-ink-soft">#{t}</li>)}
             </ul>
           )}
           {p.doi && <p className="mt-2 font-mono text-[0.7rem] text-ink-faint">doi:{p.doi}</p>}
@@ -299,8 +300,8 @@ function PaperCard({ p, i, onSelect }: { p: Paper; i: number; onSelect: (s: Pape
             </span>
           )}
           <button type="button" onClick={() => onSelect(included ? 'candidate' : 'selected')} aria-pressed={included}
-            className={clsx('inline-flex h-9 items-center gap-1.5 whitespace-nowrap rounded-md border px-3 text-sm font-medium transition-[background-color,color,transform] duration-200 active:scale-95',
-              included ? 'border-ok/30 bg-ok-bg text-ok' : 'border-line-strong bg-surface text-ink hover:border-brand hover:text-brand')}>
+            className={clsx('inline-flex h-9 items-center gap-1.5 whitespace-nowrap rounded-full border px-4 text-sm font-semibold transition-[background-color,color,transform] duration-200 active:scale-95',
+              included ? 'border-transparent bg-ok-bg text-ok' : 'border-transparent bg-brand text-white shadow-[0_8px_16px_-8px_rgb(66_99_216/0.8)] hover:bg-brand-hover')}>
             {included ? <Check aria-hidden size={14} strokeWidth={3} /> : <Plus aria-hidden size={14} />}{included ? 'Added to project' : 'Add to project'}
           </button>
           <button type="button" onClick={() => onSelect(excluded ? 'candidate' : 'excluded')} aria-label={excluded ? 'Restore paper' : 'Exclude paper'} title={excluded ? 'Restore' : 'Exclude'}
