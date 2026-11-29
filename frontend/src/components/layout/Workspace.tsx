@@ -129,14 +129,14 @@ export function Workspace() {
 
       <div className="relative z-10 flex min-h-0 flex-1">
         <aside id="workspace-sidebar" aria-label="Workspace sidebar" data-collapsed={sidebarCollapsed} className={clsx(
-          'workspace-sidebar absolute inset-y-0 left-0 z-30 flex w-72 shrink-0 flex-col border-r border-line bg-surface lg:static lg:translate-x-0',
+          'workspace-sidebar absolute inset-y-0 left-0 z-30 flex w-72 shrink-0 flex-col sidebar-blue lg:static lg:translate-x-0',
           sidebarCollapsed && 'sidebar-compact',
           !navOpen && 'max-lg:invisible',
           navOpen ? 'translate-x-0' : '-translate-x-full')}>
           <div className="p-3">
             <Link to="/projects" state={{ focusIdea: Date.now() }}
               title="Describe a new research idea" aria-label="New project"
-              className="sidebar-new btn-aurora group flex h-11 items-center justify-center gap-2 rounded-lg text-sm font-semibold no-underline transition-[transform,background-color] duration-200 active:translate-y-0">
+              className="sidebar-new sidebar-cta group flex h-11 items-center justify-center gap-2 rounded-full text-sm font-semibold no-underline transition-[transform,background-color] duration-200 active:translate-y-0">
               <Plus aria-hidden size={16} strokeWidth={2.75} className="shrink-0 transition-transform duration-300 group-hover:rotate-90" />
               <span className="sidebar-label whitespace-nowrap">New project</span>
             </Link>
@@ -154,41 +154,35 @@ export function Workspace() {
                   { to: navId ? `/projects/${navId}/evidence` : '/projects', label: 'Evidence & history', icon: ShieldCheck, current: !!openId && pathname === `/projects/${openId}/evidence`, count: undefined as number | undefined, off: !navId },
                 ].map((l) => (
                   <li key={l.label}>
-                    {l.off ? (
-                      <span title={loadError ? 'Projects could not be loaded' : 'Start a project first'} aria-label={l.label} aria-disabled="true" className="flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm text-ink-faint/70">
-                        <l.icon aria-hidden size={17} className="shrink-0" /><span className="sidebar-label flex-1 truncate">{l.label}</span>
-                      </span>
-                    ) : (
-                    <Link to={l.to} title={l.label} aria-label={l.label} aria-current={l.current ? 'page' : undefined}
-                      className={clsx('flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm no-underline transition-colors',
-                        l.current ? 'bg-brand-soft font-semibold text-brand' : 'text-ink-soft hover:bg-sunken hover:text-ink')}>
+                    <Link to={l.to} title={l.off ? `${l.label} (open a project first)` : l.label} aria-label={l.label} aria-current={l.current ? 'page' : undefined}
+                      className={clsx('flex items-center gap-2.5 rounded-xl px-3 py-2 text-sm no-underline transition-colors',
+                        l.current ? 'bg-white font-semibold text-brand shadow-sm' : 'text-white/90 hover:bg-white/15 hover:text-white')}>
                       <l.icon aria-hidden size={17} className="shrink-0" />
                       <span className="sidebar-label flex-1 truncate">{l.label}</span>
-                      {l.count !== undefined && <span className="sidebar-label tabular rounded-full bg-sunken px-1.5 text-xs text-ink-soft">{l.count}</span>}
+                      {l.count !== undefined && <span className="sidebar-label tabular rounded-full bg-white/20 px-1.5 text-xs text-white">{l.count}</span>}
                     </Link>
-                    )}
                   </li>
                 ))}
               </ul>
             </nav>
 
-            <nav aria-label="Your projects" className="mt-5 border-t border-line pt-4">
-              <p className="sidebar-heading flex h-8 items-center justify-between px-2.5 pb-2 pt-1 font-mono text-[0.7rem] uppercase tracking-[0.1em] text-ink-faint">
+            <nav aria-label="Your projects" className="mt-5 border-t border-white/20 pt-4">
+              <p className="sidebar-heading flex h-8 items-center justify-between px-2.5 pb-2 pt-1 font-mono text-[0.7rem] uppercase tracking-[0.1em] text-white/70">
                 <span>Your projects</span>
-                {projects && <span className="tabular rounded-full bg-sunken px-1.5 text-ink-soft">{shown.length}</span>}
+                {projects && <span className="tabular rounded-full bg-white/20 px-1.5 text-white">{shown.length}</span>}
               </p>
-              {!projects && <div className="space-y-2 px-1"><div className="skeleton h-9" /><div className="skeleton h-9" /></div>}
+              {!projects && <div className="space-y-2 px-1"><div className="h-9 animate-pulse rounded-xl bg-white/15" /><div className="h-9 animate-pulse rounded-xl bg-white/15" /></div>}
               <ul className="stagger space-y-0.5">
                 {shown.map((p) => (
                   <li key={p.id}>
                     <NavLink to={`/projects/${p.id}`} title={p.title} aria-label={p.title}
                       className={({ isActive }) => clsx(
-                        'relative flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm no-underline transition-[background-color,color] duration-200',
-                        isActive ? 'bg-brand-soft font-semibold text-brand' : 'text-ink-soft hover:bg-sunken hover:text-ink')}>
+                        'relative flex items-center gap-2.5 rounded-xl px-3 py-2 text-sm no-underline transition-[background-color,color] duration-200',
+                        isActive ? 'bg-white font-semibold text-brand shadow-sm' : 'text-white/90 hover:bg-white/15 hover:text-white')}>
                       {({ isActive }) => (
                         <>
-                          {isActive && <span aria-hidden className="absolute inset-y-2 left-0 w-0.5 rounded-full bg-brand" />}
-                          <FolderOpen aria-hidden size={16} className="shrink-0 text-ink-soft" />
+                          {isActive && <span aria-hidden className="absolute inset-y-2 left-0 w-0.5 rounded-full bg-transparent" />}
+                          <FolderOpen aria-hidden size={16} className="shrink-0 opacity-80" />
                           <span className="sidebar-label truncate">{p.title}</span>
                         </>
                       )}
@@ -196,15 +190,15 @@ export function Workspace() {
                   </li>
                 ))}
               </ul>
-              {projects && shown.length === 0 && <p className="sidebar-label px-3 text-sm text-ink-faint">{query ? 'No project matches your search.' : loadError ? 'Projects could not be loaded.' : 'No projects yet.'}</p>}
+              {projects && shown.length === 0 && <p className="sidebar-label px-3 text-sm text-white/70">{query ? 'No project matches your search.' : loadError ? 'Projects could not be loaded.' : 'No projects yet.'}</p>}
             </nav>
           </div>
 
-          <div className="hidden shrink-0 border-t border-line p-2 lg:block">
+          <div className="hidden shrink-0 border-t border-white/20 p-2 lg:block">
             <button type="button" aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
               title={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'} aria-expanded={!sidebarCollapsed} aria-controls="workspace-sidebar"
               onClick={() => setSidebarCollapsed((collapsed) => !collapsed)}
-              className="flex h-10 w-full items-center gap-3 overflow-hidden rounded-lg px-[18px] text-sm text-ink-soft transition-colors hover:bg-sunken hover:text-ink">
+              className="flex h-10 w-full items-center gap-3 overflow-hidden rounded-xl px-[18px] text-sm text-white/90 transition-colors hover:bg-white/15 hover:text-white">
               {sidebarCollapsed ? <PanelLeftOpen aria-hidden size={18} className="shrink-0" /> : <PanelLeftClose aria-hidden size={18} className="shrink-0" />}
               <span className="sidebar-label whitespace-nowrap">Collapse sidebar</span>
             </button>

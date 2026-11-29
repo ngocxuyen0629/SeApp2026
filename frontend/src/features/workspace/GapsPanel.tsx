@@ -55,7 +55,7 @@ export function GapsPanel({ wide, onAsk, onGapSelected, compact = false }: {
 
   return (
     <>
-      {!compact && <><header className="mb-4 rounded-xl border border-line bg-surface p-4">
+      {!compact && <><header className="tab-hero mb-4">
         <p className={SECTION}>Research gap discovery</p>
         <h2 className="mt-1 font-sans text-xl font-semibold tracking-normal text-ink">Research gap explorer</h2>
         <p className="mt-1.5 text-sm text-ink-soft">Explore scoped research opportunities, trace their evidence and identify what still needs checking.</p>
@@ -104,7 +104,7 @@ export function GapsPanel({ wide, onAsk, onGapSelected, compact = false }: {
       </div>}
 
       {compact ? <>
-        <div role="region" aria-label="Research gaps table" data-dock-focus tabIndex={0} className="overflow-x-auto rounded-xl border border-line focus-visible:outline-2 focus-visible:outline-brand">
+        <div role="region" aria-label="Research gaps table" data-dock-focus tabIndex={0} className="overflow-x-auto rounded-xl border border-line bg-surface focus-visible:outline-2 focus-visible:outline-brand">
           <table className="w-full min-w-[32rem] text-left text-sm">
             <caption className="sr-only">Candidate research gaps. Open a gap to inspect evidence and review it.</caption>
             <thead className="bg-sunken text-xs text-ink-soft"><tr><th scope="col" className="p-3">Research gap</th><th scope="col" className="p-3">Type</th><th scope="col" className="p-3">Status</th><th scope="col" className="p-3">Sources</th></tr></thead>

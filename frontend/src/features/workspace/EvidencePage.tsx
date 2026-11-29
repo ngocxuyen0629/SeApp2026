@@ -12,7 +12,7 @@ import { stageLabel } from '@/lib/progress'
 import { readiness } from '@/lib/outline'
 import { KIND_LABEL, downloadText, evidencePack, evidenceStats, filterEvidence, toBibTeX, type EvidenceFilter } from '@/lib/evidence'
 import type { Evidence, HistoryEvent, Paper } from '@/types'
-import { ProjectLoadError } from './shared'
+import { ProjectLoadError, Stat } from './shared'
 
 const card = 'rounded-xl border border-line bg-surface'
 const ACTOR: Record<HistoryEvent['actor'], { label: string; icon: LucideIcon }> = {
@@ -64,30 +64,32 @@ function Content() {
   const traceable = stats.total > 0 && stats.locatedPct === 100
   const kinds = [...new Set((data ?? bundle).evidence.map((e) => e.kind))]
   const set = (p: Partial<EvidenceFilter>) => setFilter((f) => ({ ...f, ...p }))
-  const chip = (on: boolean) => clsx('h-8 shrink-0 rounded-full border px-3 text-xs font-medium transition-colors', on ? 'bg-grad border-transparent' : 'border-line bg-surface text-ink-soft hover:border-brand/40 hover:text-brand')
+  const chip = (on: boolean) => clsx('h-8 shrink-0 rounded-full border px-3 text-xs font-medium transition-colors', on ? 'border-transparent bg-brand text-white shadow-sm' : 'border-transparent bg-sunken text-ink-soft hover:bg-brand-soft hover:text-brand')
 
   return (
     <div className="mx-auto w-full max-w-6xl px-4 py-6 lg:px-8 lg:py-8">
       <Link to={`/projects/${bundle.project.id}`} className="mb-3 inline-flex items-center gap-1.5 text-sm text-ink-soft no-underline hover:text-brand"><ArrowLeft aria-hidden size={14} /> Back to the project</Link>
 
-      <header className="flex flex-wrap items-start justify-between gap-4 rounded-xl border border-line bg-surface px-6 py-5">
-        <div className="min-w-0 flex-1 basis-80">
-          <p><span className="inline-flex rounded-md bg-brand px-2.5 py-0.5 font-mono text-[0.7rem] uppercase tracking-[0.08em] text-white">Evidence &amp; history</span></p>
-          <h1 className="mt-2 font-display text-[clamp(1.8rem,3.5vw,2.6rem)] leading-tight text-ink">Evidence, audit trail &amp; export</h1>
-          <p className="mt-1 truncate text-sm text-ink-soft" title={bundle.project.title}>Project: <span className="font-medium text-ink">{bundle.project.title}</span></p>
+      <header className="relative flex flex-wrap items-start justify-between gap-4 overflow-hidden rounded-3xl bg-brand px-6 py-6 text-white shadow-[0_18px_36px_-18px_rgb(66_99_216/0.7)]">
+        <svg aria-hidden viewBox="0 0 400 200" preserveAspectRatio="xMaxYMid slice" className="pointer-events-none absolute inset-y-0 right-0 h-full w-1/2 opacity-25" fill="none" stroke="#fff" strokeWidth="1.2"><path d="M40 200 C80 140 20 100 120 70 S200 90 260 40 S360 20 400 0" /><path d="M100 200 C140 160 100 130 190 110 S280 120 340 80 S390 70 400 50" /><circle cx="330" cy="120" r="46" /><circle cx="330" cy="120" r="80" /></svg>
+        <span aria-hidden className="pointer-events-none absolute bottom-4 right-10 size-5 rounded-full bg-pink/80" />
+        <div className="relative min-w-0 flex-1 basis-80">
+          <p><span className="inline-flex rounded-lg bg-white/20 px-2.5 py-0.5 font-mono text-[0.7rem] uppercase tracking-[0.08em] text-white">Evidence &amp; history</span></p>
+          <h1 className="mt-2 font-display text-[clamp(1.8rem,3.5vw,2.6rem)] leading-tight text-white">Evidence, audit trail &amp; export</h1>
+          <p className="mt-1 truncate text-sm text-white/85" title={bundle.project.title}>Project: <span className="font-medium text-white">{bundle.project.title}</span></p>
           <p className="mt-3">
             {traceable
               ? <Badge tone="ok" icon={ShieldCheck} className="px-2.5 py-1">Every quote has a location in its source</Badge>
               : <Badge tone="warn" className="px-2.5 py-1">{stats.total === 0 ? 'No evidence collected yet' : `${stats.total - stats.located} of ${stats.total} quotes have no source location`}</Badge>}
           </p>
         </div>
-        <div className="flex flex-wrap gap-2">
+        <div className="relative flex flex-wrap gap-2">
           <button type="button" onClick={() => downloadText('references.bib', toBibTeX(bundle.papers.filter((p) => (data ?? bundle).evidence.some((e) => e.paperId === p.id))), 'text/plain')}
-            className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-line-strong bg-surface px-4 text-sm font-medium text-ink transition-colors hover:border-brand hover:bg-brand-soft hover:text-brand">
+            className="inline-flex h-10 items-center gap-1.5 rounded-full border border-white/40 bg-white/10 px-4 text-sm font-medium text-white transition-colors hover:bg-white/20">
             <Download aria-hidden size={15} /> BibTeX (.bib)
           </button>
           <button type="button" onClick={() => downloadText('evidence-pack.json', JSON.stringify(evidencePack(data ?? bundle), null, 2), 'application/json')}
-            className="btn-aurora inline-flex h-10 items-center gap-1.5 rounded-lg px-4 text-sm font-semibold">
+            className="inline-flex h-10 items-center gap-1.5 rounded-full bg-white px-4 text-sm font-semibold text-brand shadow-sm transition-colors hover:bg-brand-soft">
             <FileJson aria-hidden size={15} /> Export evidence pack (.json)
           </button>
         </div>
@@ -106,10 +108,10 @@ function Content() {
       )}
 
       <section aria-label="Numbers" className="mt-5 grid grid-cols-2 gap-4 lg:grid-cols-4">
-        <Num icon={Quote} label="Evidence quotes" value={stats.total} hint={`${stats.located} with a source location`} />
-        <Num icon={ShieldCheck} label="Verified by you" value={`${stats.verifiedPct}%`} hint={`${stats.verified} of ${stats.total} quotes${stats.rejected ? `, ${stats.rejected} rejected` : ''}`} bar={stats.verifiedPct} />
-        <Num icon={History} label="Recorded events" value={bundle.history.length} hint={`${bundle.history.filter((e) => e.actor === 'ai').length} by the AI, ${bundle.history.filter((e) => e.actor === 'user').length} by you`} />
-        <Num icon={Package} label="Ready to write up" value={`${ready.score}%`} hint="Papers, gaps, evidence and direction" bar={ready.score} />
+        <Stat tone="brand" icon={Quote} label="Evidence quotes" value={stats.total} hint={`${stats.located} with a source location`} />
+        <Stat tone="ok" icon={ShieldCheck} label="Verified by you" value={`${stats.verifiedPct}%`} hint={`${stats.verified} of ${stats.total} quotes${stats.rejected ? `, ${stats.rejected} rejected` : ''}`} bar={stats.verifiedPct} />
+        <Stat tone="warn" icon={History} label="Recorded events" value={bundle.history.length} hint={`${bundle.history.filter((e) => e.actor === 'ai').length} by the AI, ${bundle.history.filter((e) => e.actor === 'user').length} by you`} />
+        <Stat tone="brand" icon={Package} label="Ready to write up" value={`${ready.score}%`} hint="Papers, gaps, evidence and direction" bar={ready.score} />
       </section>
 
       <div className="mt-5 grid gap-5 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
@@ -173,20 +175,6 @@ function Content() {
           </ol>
         </aside>
       </div>
-    </div>
-  )
-}
-
-function Num({ label, value, hint, bar, icon: Icon }: { label: string; value: React.ReactNode; hint: string; bar?: number; icon: LucideIcon }) {
-  return (
-    <div className={clsx(card, 'relative overflow-hidden p-4')}>
-      <div className="flex items-start justify-between gap-2">
-        <p className="text-xs font-medium text-ink-soft">{label}</p>
-        <span aria-hidden className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-brand-soft text-brand"><Icon size={15} /></span>
-      </div>
-      <p className="tabular mt-2 font-display text-4xl leading-none text-ink">{value}</p>
-      {bar !== undefined && <span aria-hidden className="mt-3 block h-1.5 overflow-hidden rounded-full bg-sunken"><span className="bar-fill block h-full rounded-full" style={{ width: `${bar}%` }} /></span>}
-      <p className="mt-2 text-xs text-ink-faint">{hint}</p>
     </div>
   )
 }

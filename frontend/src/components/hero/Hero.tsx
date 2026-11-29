@@ -85,8 +85,8 @@ export function Hero() {
               className="mt-2 block w-full resize-y rounded-xl border border-white/30 bg-white/10 px-4 py-3 text-base text-white placeholder:text-white/65 focus-visible:outline-2 focus-visible:outline-peach" />
             {draftError && <p role="alert" className="mt-2 text-sm text-pink">Could not save the idea in this tab. Sign in to start from your workspace.</p>}
             <div className="mt-4 flex flex-wrap items-center gap-3">
-              <button type="submit" disabled={!idea.trim()}
-                className="inline-flex h-12 items-center gap-2 rounded-full bg-peach px-6 text-sm font-semibold text-night hover:bg-pink disabled:opacity-55">
+              <button type="submit"
+                className="inline-flex h-12 items-center gap-2 rounded-full bg-peach px-6 text-sm font-semibold text-night hover:bg-pink">
                 {user ? 'Start research' : 'Sign in and continue'} <ArrowRight aria-hidden size={17} />
               </button>
               <Magnetic strength={0.2}>
