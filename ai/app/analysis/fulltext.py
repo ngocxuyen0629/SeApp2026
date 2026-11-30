@@ -33,8 +33,7 @@ async def resolve_pdf_url(client: httpx.AsyncClient, doi: str | None, source_url
         return source_url
     if doi:
         bare = re.sub(r"^https?://(dx\.)?doi\.org/", "", doi.strip(), flags=re.I)
-        params = {"mailto": settings.openalex_mailto} if settings.openalex_mailto else {}
-        r = await client.get(f"{settings.openalex_base_url}/works/doi:{quote(bare, safe='/')}", params=params)
+        r = await client.get(f"{settings.openalex_base_url}/works/doi:{quote(bare, safe='/')}")
         if r.status_code == 200:
             w = r.json()
             loc = w.get("best_oa_location") or {}

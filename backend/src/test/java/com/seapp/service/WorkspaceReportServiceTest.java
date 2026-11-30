@@ -3,15 +3,22 @@ package com.seapp.service;
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
+import java.time.Instant;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.client.RestClientException;
 import com.seapp.client.ClarificationClient;
+import com.seapp.dto.BenchmarkSota;
+import com.seapp.entity.LiteratureSearch;
+import com.seapp.enums.SearchStatus;
+import com.seapp.repository.LiteratureSearchRepository;
 import com.seapp.entity.ResearchProject;
 import com.seapp.entity.User;
 import com.seapp.entity.Paper;
@@ -52,6 +59,7 @@ class WorkspaceReportServiceTest {
     @Autowired com.seapp.repository.GapEvidenceRepository gapEvidence;
     @Autowired com.seapp.repository.GapVerificationSnapshotRepository verificationSnapshots;
     @Autowired com.seapp.repository.WorkspaceChatTurnRepository turns;
+    @Autowired LiteratureSearchRepository searches;
     @Autowired ResearchGapRepository gapRows;
     @Autowired ResearchDirectionRepository directionRows;
     @Autowired org.springframework.web.context.WebApplicationContext web;
@@ -80,11 +88,125 @@ class WorkspaceReportServiceTest {
         assertThatThrownBy(() -> service.reply(user, project, request, "different", "matrix", "")).isInstanceOf(ApiException.class);
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"legacy", "submission_month", "all_windows", "leaderboard", "visual_pending"})
+    void compareUsesPersistedBenchmarkLeaderWithoutAnalyzedPapers(String scope) throws Exception {
+        boolean leaderboardDate = "submission_month".equals(scope);
+        boolean officialBoard = "leaderboard".equals(scope);
+        boolean visualPending = "visual_pending".equals(scope);
+        var measurement = new BenchmarkSota.Measurement("Atlas paper", "https://example.org/atlas", 8,
+                leaderboardDate || officialBoard ? null : "2025-03-14", true, "Atlas", "mIoU", "test", "official protocol",
+                "81.5", "%", "higher", "Atlas reports 81.5% mIoU on the test split.",
+                "The official protocol was followed.", 1, leaderboardDate ? "2025-05" : null,
+                java.util.List.of("https://example.org/evaluation.json"));
+        var snapshot = new BenchmarkSota("Benchmark X", "Image segmentation", "Original paper",
+                "https://example.org/original", visualPending ? "incomplete" : "found", false,
+                java.util.List.of(new BenchmarkSota.Window("2025-01-01", "2025-12-31")),
+                visualPending ? java.util.List.of() : java.util.List.of(measurement), "legacy".equals(scope) ? null : scope,
+                visualPending ? java.util.List.of(new BenchmarkSota.VisualObservation("Atlas paper",
+                        "https://example.org/atlas", 8, "Atlas", "mIoU", "81.5", "%", "official protocol"))
+                        : java.util.List.of());
+        var other = new BenchmarkSota("GSM8K", "Math", "GSM8K paper", null, "not_found", false,
+                java.util.List.of(), java.util.List.of(), null, java.util.List.of());
+        var selected = searches.saveAndFlush(LiteratureSearch.builder().project(projects.getReferenceById(project))
+                .queryText("Cityscapes search").status(SearchStatus.COMPLETED).benchmarkSearch(true)
+                .createdAt(Instant.parse("2026-11-01T00:00:00Z"))
+                .benchmarkSota(java.util.List.of(snapshot, other)).build());
+        searches.saveAndFlush(LiteratureSearch.builder().project(projects.getReferenceById(project))
+                .queryText("newer GSM8K search").status(SearchStatus.COMPLETED).benchmarkSearch(true)
+                .createdAt(Instant.parse("2026-11-02T00:00:00Z"))
+                .benchmarkSota(java.util.List.of(other)).build());
+        em.clear();
+
+        var mvc = org.springframework.test.web.servlet.setup.MockMvcBuilders.webAppContextSetup(web)
+                .apply(org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity()).build();
+        var response = mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                .post("/api/projects/" + project + "/chat/report")
+                .header("Authorization", "Bearer " + jwt.generateToken(users.findById(user).orElseThrow()))
+                .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                .content(json.writeValueAsString(java.util.Map.of("requestId", UUID.randomUUID(), "text", "/compare SOTA",
+                        "section", "matrix", "executionNote", "",
+                        "benchmarkSelection", java.util.Map.of("searchId", selected.getId(), "benchmark", "Benchmark X")))))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isOk())
+                .andReturn().getResponse();
+        String scopeText = switch (scope) {
+            case "submission_month" -> "theo tháng nộp";
+            case "all_windows" -> "qua các khoảng thời gian";
+            case "leaderboard" -> "bảng xếp hạng chính thức";
+            case "visual_pending" -> "Quan sát từ PDF cần xác minh";
+            default -> "cửa sổ gần nhất";
+        };
+        String report = json.readTree(response.getContentAsByteArray()).path("data").path("text").asText();
+        assertThat(report)
+                .contains("Benchmark X", "Atlas", "81.5%", "2025-01-01", "2025-12-31",
+                        "https://example.org/original", "https://example.org/atlas", "0/0")
+                .contains(visualPending ? "tr. 8" : leaderboardDate ? "nộp bảng xếp hạng 2025-05"
+                        : officialBoard ? "(bảng xếp hạng" : "2025-03-14")
+                .contains(scopeText)
+                .doesNotContain("GSM8K");
+        if (visualPending) assertThat(report)
+                .contains("M3 chưa xác minh được kết quả dẫn đầu trong phạm vi tìm kiếm.")
+                .doesNotContain("| Hạng |", "Lượt tìm M3 chưa hoàn tất.");
+        else assertThat(report).contains("https://example.org/evaluation.json");
+        verify(ai).report(eq(project), argThat(body -> body.path("snapshot").asText().contains("81.5%")));
+    }
+
     @Test void checksOwnershipBeforeReadingHistoryOrSendingContext() {
         var stranger = UUID.randomUUID();
         assertThatThrownBy(() -> service.messages(stranger, project)).isInstanceOf(ResourceNotFoundException.class);
         assertThatThrownBy(() -> service.reply(stranger, project, UUID.randomUUID(), "x", "gaps", "")).isInstanceOf(ResourceNotFoundException.class);
         verifyNoInteractions(ai);
+    }
+
+    @Test void optsIntoCodeModeForTheSelectedSearchAndPreservesFallbackAndReplay() {
+        var benchmark = new BenchmarkSota("Cityscapes", "Segmentation", "Origin", null,
+                "not_found", false, java.util.List.of(), java.util.List.of(), null, java.util.List.of());
+        var search = searches.saveAndFlush(LiteratureSearch.builder().project(projects.getReferenceById(project))
+                .queryText("Cityscapes").status(SearchStatus.COMPLETED).benchmarkSearch(true)
+                .benchmarkSota(java.util.List.of(benchmark)).build());
+        var paperId = UUID.randomUUID();
+        var paper = new com.seapp.dto.paper.PaperDto(paperId, "Atlas", "10.5555/atlas", null, null, null,
+                "https://example.org/atlas", null, null, null, "metadata_only", java.util.List.of());
+        var other = new com.seapp.dto.paper.PaperDto(UUID.randomUUID(), "Beacon", "10.5555/beacon", null, null, null,
+                "https://example.org/beacon", null, null, null, "metadata_only", java.util.List.of());
+        var verified = new com.seapp.dto.paper.PaperDto(UUID.randomUUID(), "Cedar", "10.5555/cedar", null, null, null,
+                "https://example.org/cedar", null, null, null, "metadata_only", java.util.List.of());
+        when(literature.getById(user, search.getId())).thenReturn(new com.seapp.dto.LiteratureSearchResponse(
+                search.getId(), project, "Cityscapes", SearchStatus.COMPLETED, 2,
+                java.util.List.of(new com.seapp.dto.SearchResultItem(paper, null, 1),
+                        new com.seapp.dto.SearchResultItem(other, null, 2)), null, null));
+        when(literature.getById(user, search.getId(), LiteratureSearchService.View.VERIFIED))
+                .thenReturn(new com.seapp.dto.LiteratureSearchResponse(search.getId(), project, "Cityscapes",
+                        SearchStatus.COMPLETED, 2, java.util.List.of(new com.seapp.dto.SearchResultItem(other, null, 1),
+                        new com.seapp.dto.SearchResultItem(verified, null, 2)), null, null));
+        var selection = new WorkspaceReportService.BenchmarkSelection(search.getId(), "Cityscapes");
+        var request = UUID.randomUUID();
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "codeModeEnabled", true);
+        try {
+            when(ai.compareCodeMode(any())).thenReturn(json.readTree("""
+                    {"report":{"analysis":"Cedar đạt 83.7%% [E1].","table":"| Code Mode |",
+                    "sources":{"E1":{"paper":"%s","quote":"Cedar (Ours) | 83.7","source_url":"https://example.org/cedar"}}}}
+                    """.formatted(verified.id())));
+            var turn = service.reply(user, project, request, "/compare Cityscapes", "matrix", "", null, null, selection);
+            assertThat(turn.text()).contains("Code Mode", "83.7%", "#report-evidence-E1");
+            assertThat(turn.evidenceReferences()).singleElement().satisfies(source -> {
+                assertThat(source.title()).isEqualTo("Cedar");
+                assertThat(source.quote()).isEqualTo("Cedar (Ours) | 83.7");
+            });
+            assertThat(service.reply(user, project, request, "/compare Cityscapes", "matrix", "", null, null, selection))
+                    .isEqualTo(turn);
+            verify(ai).compareCodeMode(argThat(body -> body.path("benchmark").asText().equals("Cityscapes")
+                    && body.path("papers").get(0).path("id").asText().equals(paperId.toString())
+                    && body.path("verified_papers").size() == 1
+                    && body.path("verified_papers").get(0).path("id").asText().equals(verified.id().toString())));
+            verify(ai, never()).report(any(), any());
+            when(ai.compareCodeMode(any())).thenThrow(new RestClientException("Cache unavailable"));
+            var fallback = service.reply(user, project, UUID.randomUUID(), "/compare Cityscapes", "matrix", "",
+                    null, null, selection);
+            assertThat(fallback.text()).contains("Kết quả benchmark đã lưu từ M3", "Không có dữ liệu");
+        } finally {
+            org.springframework.test.util.ReflectionTestUtils.setField(service, "codeModeEnabled", false);
+        }
     }
 
     @Test void savesTheRealTableWithAnExplicitWarningWhenTheWriterFails() {
@@ -303,7 +425,7 @@ class WorkspaceReportServiceTest {
                 2025, "Test journal", "https://example.org/source", "OpenAlex", "example", 1, "metadata_only", java.util.List.of());
         when(literature.getById(user, searchId)).thenReturn(new com.seapp.dto.LiteratureSearchResponse(
                 searchId, project, "fixture", com.seapp.enums.SearchStatus.COMPLETED, 1,
-                java.util.List.of(new com.seapp.dto.SearchResultItem(paper, null, 1, 42)), null, null));
+                java.util.List.of(new com.seapp.dto.SearchResultItem(paper, null, 1, 42, null)), null, null));
         when(ai.streamPaperSummary(eq(project), any(), same(json), any())).thenAnswer(call -> {
             call.<java.util.function.Consumer<String>>getArgument(3).accept("Tóm tắt");
             call.<java.util.function.Consumer<String>>getArgument(3).accept(" tài liệu.");

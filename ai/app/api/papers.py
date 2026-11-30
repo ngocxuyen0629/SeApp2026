@@ -1,19 +1,21 @@
 """HTTP endpoints for scholarly-paper discovery."""
 import os
 from datetime import date
+from hmac import compare_digest
 
 import httpx
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Header, HTTPException, Query
 from pydantic import BaseModel
 
 from ..papers.models import PaperMetadata
+from ..papers.benchmark_search import BenchmarkSearchRequest, BenchmarkSearchResult, benchmark_search
+from ..core.config import settings
 from ..papers.openalex import OpenAlexClient
-from ..papers.semanticscholar import SemanticScholarClient
+from ..papers.semanticscholar import SemanticScholarBusy, SemanticScholarClient
 
 router = APIRouter(tags=["papers"])
 
 OPENALEX_BASE_URL = os.getenv("OPENALEX_BASE_URL", "https://api.openalex.org")
-OPENALEX_MAILTO = os.getenv("OPENALEX_MAILTO", "")
 
 _openalex = OpenAlexClient()
 _semantic_scholar = SemanticScholarClient()
@@ -43,15 +45,25 @@ async def papers_search(
         if from_publication_date is not None or newest or most_cited or min_citations is not None:
             if from_publication_date is not None and from_publication_date > date.today():
                 raise HTTPException(422, "Ngày bắt đầu không được nằm trong tương lai.")
-            if client is not _openalex:
-                raise HTTPException(422, "Lọc theo ngày và các tùy chọn trích dẫn hiện được hỗ trợ qua OpenAlex.")
             return await client.search(q, per_page, page, from_publication_date=from_publication_date,
                                        newest=newest, most_cited=most_cited, min_citations=min_citations)
         return await client.search(q, per_page, page)
+    except SemanticScholarBusy as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
     except HTTPException:
         raise
     except Exception as exc:  # upstream/network failure
         raise HTTPException(status_code=502, detail=f"scholarly search failed: {exc}") from exc
+
+
+@router.post("/api/v1/papers/benchmark-search", response_model=BenchmarkSearchResult)
+async def papers_benchmark_search(request: BenchmarkSearchRequest, x_service_key: str = Header(default='')):
+    expected = settings.clarification_service_key
+    if not expected or not expected.get_secret_value():
+        raise HTTPException(503, 'Benchmark search is not configured')
+    if not compare_digest(x_service_key.encode(), expected.get_secret_value().encode()):
+        raise HTTPException(401, 'Invalid service key')
+    return await benchmark_search(request)
 
 
 @router.get("/api/v1/papers/{provider}/{external_id}", response_model=PaperMetadata)
@@ -59,6 +71,8 @@ async def paper_detail(provider: str, external_id: str):
     """Fetch a single normalized paper by provider + external id."""
     try:
         result = await pick_client(provider).get(external_id)
+    except SemanticScholarBusy as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
     except HTTPException:
         raise
     except Exception as exc:  # upstream/network failure
@@ -79,8 +93,6 @@ class SearchResult(BaseModel):
 async def search(q: str = Query(min_length=1), per_page: int = 10):
     """Thin OpenAlex proxy kept for the simple search clients."""
     params = {"search": q, "per-page": per_page}
-    if OPENALEX_MAILTO:
-        params["mailto"] = OPENALEX_MAILTO
     async with httpx.AsyncClient(timeout=20) as client:
         response = await client.get(f"{OPENALEX_BASE_URL}/works", params=params)
         response.raise_for_status()

@@ -56,7 +56,12 @@ interface PaperDetailDto {
   paper: PaperDto; relevanceStatus: string; readingStatus: string; userNote: string | null; analysis: AnalysisDto | null
 }
 interface MatrixDto { rows: { paper: { id: string }; rank: PaperRank | null }[] }
-interface SearchDto { id: string; results: { paper: PaperDto }[] }
+type FullTextSource = 'semantic_scholar_pdf' | 'semantic_scholar_html' | 'openalex_pdf' | 'openalex_html'
+  | 'arxiv_html' | 'arxiv_pdf' | 'abstract_only' | 'unavailable'
+interface SearchDto {
+  id: string
+  results: { paper: PaperDto; fullTextSource?: FullTextSource | null }[]
+}
 
 // ---- mapping --------------------------------------------------------------------------------
 
@@ -358,22 +363,23 @@ async function findPapers(bundle: ProjectBundle, options?: SearchOptions, update
   const id = bundle.project.id
   // The confirmed profile's own search query is better than the raw idea; fall back to the idea when there is none
   let query = options?.query?.trim() || bundle.clarification?.searchQuery?.trim() || bundle.project.originalIdea
+  const byProfile = !options?.query?.trim() && bundle.profileMeta?.searchReady
   const filters = options ? {
     fromPublicationDate: options.published_after ?? undefined, newest: options.newest, perPage: options.limit,
     ...(options.most_cited ? { mostCited: true } : {}),
     ...(options.min_citations != null ? { minCitations: options.min_citations } : {}),
   } : {}
-  update?.({ type: 'status', text: 'Đang tìm bài báo trên OpenAlex…' })
-  let res = await apiRequest<SearchDto>('POST', `/projects/${id}/literature-searches`, { query, ...filters })
+  update?.({ type: 'status', text: 'Đang tìm bài báo trên Semantic Scholar…' })
+  let res = await apiRequest<SearchDto>('POST', `/projects/${id}/literature-searches`, { ...(byProfile ? {} : { query }), ...filters })
   // A confirmed scope may differ from the original idea after the user edits the brief.
   if (res.results.length === 0 && !options?.query && !bundle.profileMeta?.searchReady && query !== bundle.project.originalIdea) {
-    update?.({ type: 'status', text: 'Đang thử lại trên OpenAlex với ý tưởng ban đầu…' })
+    update?.({ type: 'status', text: 'Đang thử lại trên Semantic Scholar với ý tưởng ban đầu…' })
     query = bundle.project.originalIdea
     res = await apiRequest<SearchDto>('POST', `/projects/${id}/literature-searches`, { query, ...filters })
   }
   update?.({ type: 'status', text: res.results.length
-    ? `OpenAlex trả về ${res.results.length} bài báo. Đang thêm ứng viên…`
-    : 'OpenAlex không trả về bài báo phù hợp.' })
+    ? `Semantic Scholar trả về ${res.results.length} bài báo. Đang thêm ứng viên…`
+    : 'Chưa có bài trong danh sách xếp hạng. Bạn có thể kiểm tra kết quả lọc sơ trong tab Papers.' })
   return { ...await linkCandidates(bundle, res.results.map((r) => r.paper.id)), searchId: res.id,
     retrieved: res.results.length, query }
 }
@@ -443,13 +449,13 @@ async function searchReply(bundle: ProjectBundle, options?: SearchOptions, live?
   const scope = options?.published_after ? ` từ ngày ${options.published_after}` : ''
   const ranking = options?.most_cited ? ', xếp theo lượt trích dẫn giảm dần' : ''
   const note = failed ? ` Có ${failed} bài chưa thêm được vào dự án.` : ''
-  const text = `OpenAlex trả về ${retrieved} bài báo${scope} cho “${query}”${ranking}. ${added} bài mới được thêm vào dự án.${note}`
+  const text = `Semantic Scholar trả về ${retrieved} bài báo${scope} cho “${query}”${ranking}. ${added} bài mới được thêm vào dự án.${note}`
   if (live && searchId) {
     live.update({ type: 'status', text: 'Đang viết tóm tắt kết quả…' })
     try {
       const turn = await streamReport(bundle.project.id, 'papers', live, text, { searchId })
       return { message: { id: turn.id, role: 'agent', text: turn.text, resultTab: 'papers', timestamp: turn.createdAt },
-        tab: 'papers', reload: added > 0 || failed > 0 }
+        tab: 'papers', reload: true }
     } catch {
       return { message: { id: `a${Date.now()}`, role: 'agent',
         text: `${text}\n\nLuồng tóm tắt bị gián đoạn. Hãy tải lại dự án để kiểm tra kết quả đã lưu.` },
@@ -460,10 +466,11 @@ async function searchReply(bundle: ProjectBundle, options?: SearchOptions, live?
 }
 
 async function streamReport(projectId: string, section: WorkspaceTurnDto['section'], live: LiveAgent,
-  executionNote: string, ids: { searchId?: string; verification?: AgentReply['verification'] } = {}): Promise<WorkspaceTurnDto> {
+  executionNote: string, ids: { searchId?: string; verification?: AgentReply['verification']; benchmarkSelection?: BenchmarkSelection } = {}): Promise<WorkspaceTurnDto> {
   let turn: WorkspaceTurnDto | undefined
   const endpoint = section === 'papers' ? 'paper-report' : 'report'
-  const source = section === 'papers' ? { searchId: ids.searchId } : { section, ...ids.verification }
+  const source = section === 'papers' ? { searchId: ids.searchId } : { section, ...ids.verification,
+    ...(ids.benchmarkSelection ? { benchmarkSelection: ids.benchmarkSelection } : {}) }
   await apiEventStream(`/projects/${projectId}/chat/${endpoint}/stream`,
     { requestId: crypto.randomUUID(), text: live.question, ...source, executionNote }, (raw) => {
       const event = raw as { type?: string; delta?: string; turn?: WorkspaceTurnDto } | null
@@ -474,7 +481,7 @@ async function streamReport(projectId: string, section: WorkspaceTurnDto['sectio
   return turn
 }
 
-async function runWorkspaceTool(bundle: ProjectBundle, text: string, expected?: WorkspacePlan['action'], live?: LiveAgent, activeGapId?: string): Promise<AgentReply> {
+async function runWorkspaceTool(bundle: ProjectBundle, text: string, expected?: WorkspacePlan['action'], live?: LiveAgent, activeGapId?: string, benchmarkSelection?: BenchmarkSelection): Promise<AgentReply> {
   live?.update({ type: 'status', text: 'Đang đọc yêu cầu và xác định thao tác…' })
   const report = bundle.messages?.slice().reverse().find(message => message.resultTab === 'gaps')
   const plan = await apiRequest<WorkspacePlan>('POST', `/projects/${bundle.project.id}/chat/plan`, {
@@ -500,7 +507,7 @@ async function runWorkspaceTool(bundle: ProjectBundle, text: string, expected?: 
         }
         bundle = { ...bundle, papers: bundle.papers.map((p) => ids.has(p.id) ? { ...p, selection: 'selected' } : p.selection === 'selected' ? { ...p, selection: 'candidate' } : p) }
       }
-      const result = await executeAgent(bundle, 'Compare methods', undefined, live)
+      const result = await executeAgent(bundle, 'Compare methods', undefined, live, undefined, benchmarkSelection)
       return plan.paper_ids === null ? result : { ...result, reload: true }
     }
     case 'find_gaps': return executeAgent(bundle, 'Show research gaps', undefined, live)
@@ -585,7 +592,7 @@ export function intentOf(text: string): Intent {
  * The agent: routes a message to the matching backend action. While the idea is still being clarified, anything
  * that is not one of the quick commands is an answer to the clarifying question.
  */
-export async function askAgent(bundle: ProjectBundle, text: string, requestedGapId?: string, update?: UpdateAgent, initialIdea = false, activeGapId?: string): Promise<AgentReply> {
+export async function askAgent(bundle: ProjectBundle, text: string, requestedGapId?: string, update?: UpdateAgent, initialIdea = false, activeGapId?: string, benchmarkSelection?: BenchmarkSelection): Promise<AgentReply> {
   const live = update && !demoEnabled() ? { question: text, update } : undefined
   if (initialIdea && !demoEnabled()) return clarificationReply(bundle.project.id, text, live?.update, { initialIdea })
   const command = parseChatCommand(text)
@@ -594,19 +601,21 @@ export async function askAgent(bundle: ProjectBundle, text: string, requestedGap
   const instruction = command?.request ? `${command.request}${command.args ? `. ${command.args}` : ''}` : text
   const action = { papers: 'search_papers', matrix: 'compare_papers', gaps: 'find_gaps', directions: 'show_directions' } as const
   const result = command?.args && command.request && !demoEnabled()
-    ? await runWorkspaceTool(bundle, instruction, action[command.tab as keyof typeof action], live, activeGapId)
-    : command?.request ? await executeAgent(bundle, command.request, requestedGapId, live) : await executeAgent(bundle, instruction, requestedGapId, live, activeGapId)
+    ? await runWorkspaceTool(bundle, instruction, action[command.tab as keyof typeof action], live, activeGapId, benchmarkSelection)
+    : await executeAgent(bundle, command?.request ?? instruction, requestedGapId, live, command?.request ? undefined : activeGapId, benchmarkSelection)
   if (!result.report || !result.tab || !['matrix', 'gaps', 'directions'].includes(result.tab)) return result
   const section = result.tab as Exclude<WorkspaceTurnDto['section'], 'papers'>
+  const selection = section === 'matrix' ? benchmarkSelection : undefined
   live?.update({ type: 'status', text: 'Đang chuẩn bị bảng và viết báo cáo…' })
   try {
     const turn: WorkspaceTurnDto = live
-      ? await streamReport(bundle.project.id, section, live, result.message.text, { verification: result.verification })
+      ? await streamReport(bundle.project.id, section, live, result.message.text, { verification: result.verification, benchmarkSelection: selection })
       : demoEnabled()
         ? await demo.researchReport(bundle.project.id, text, section, result.message.text)
         : await apiRequest<WorkspaceTurnDto>('POST', `/projects/${bundle.project.id}/chat/report`, {
           requestId: crypto.randomUUID(), text, section, executionNote: result.message.text,
           ...result.verification,
+          ...(selection ? { benchmarkSelection: selection } : {}),
         })
     return { ...result, reload: true, message: reportMessage(turn) }
   } catch (error) {
@@ -629,7 +638,7 @@ async function clarificationReply(projectId: string, text: string, update?: Upda
   }
 }
 
-async function executeAgent(bundle: ProjectBundle, text: string, requestedGapId?: string, live?: LiveAgent, activeGapId?: string): Promise<AgentReply> {
+async function executeAgent(bundle: ProjectBundle, text: string, requestedGapId?: string, live?: LiveAgent, activeGapId?: string, benchmarkSelection?: BenchmarkSelection): Promise<AgentReply> {
   const t = text.toLowerCase().trim()
   const reply = (body: string, tab?: ResultsTab, options?: string[], reload?: boolean): AgentReply =>
     ({ message: { id: `a${Date.now()}`, role: 'agent', text: body, options }, tab, reload })
@@ -648,7 +657,7 @@ async function executeAgent(bundle: ProjectBundle, text: string, requestedGapId?
 
   if (!clarifying && !COMMANDS.has(t) && !requestedGapId) {
     try {
-      return await runWorkspaceTool(bundle, text, undefined, live, activeGapId)
+      return await runWorkspaceTool(bundle, text, undefined, live, activeGapId, benchmarkSelection)
     } catch (error) {
       return reply(describeError(error), undefined, undefined, true)
     }
@@ -665,6 +674,9 @@ async function executeAgent(bundle: ProjectBundle, text: string, requestedGapId?
   if (intent === 'compare') {
     const r = await analysePapers(bundle, live?.update)
     if (r.skipped) {
+      if (benchmarkSelection && !bundle.analyses.length) {
+        return { ...reply('So sánh kết quả benchmark của lượt tìm đã chọn.', 'matrix'), report: true }
+      }
       return bundle.analyses.length
         ? { ...reply('Các bài báo đã phân tích được đặt cạnh nhau trong bảng so sánh. Ô trống nghĩa là bài báo không báo cáo thông tin đó.', 'matrix'), report: true }
         : reply('Hãy chọn các bài báo bạn muốn so sánh trước, rồi yêu cầu lại.', 'papers', ['Tìm bài báo'])
@@ -674,8 +686,8 @@ async function executeAgent(bundle: ProjectBundle, text: string, requestedGapId?
       r.done > 0
         ? `Đã phân tích ${r.done} bài báo. Ô trống nghĩa là bài báo không báo cáo thông tin đó.${note}`
         : `Chưa phân tích được các bài báo.${note}`,
-      r.done > 0 ? 'matrix' : undefined, undefined, r.done > 0,
-    ), report: r.done > 0 }
+      r.done > 0 || benchmarkSelection ? 'matrix' : undefined, undefined, r.done > 0,
+    ), report: r.done > 0 || !!benchmarkSelection }
   }
   if (requestedGapId) {
     try {
@@ -766,7 +778,7 @@ export async function searchAfterClarification(bundle: ProjectBundle, update: Up
     const event = raw as { type?: string; delta?: string; turn?: WorkspaceTurnDto } | null
     if (event?.type === 'text' && typeof event.delta === 'string') update({ type: 'text', delta: event.delta })
     if (event?.type === 'done' && event.turn?.section === 'papers') turn = event.turn
-  }, 180000)
+  }, 450000)
   if (!turn) throw new ApiError('Luồng tìm bài bị gián đoạn. Bạn có thể thử lại.', 502)
   return { id: turn.id, role: 'agent', text: turn.text, resultTab: 'papers', timestamp: turn.createdAt, automaticPaperReport: true }
 }
@@ -912,14 +924,25 @@ export async function addPaperManually(projectId: string, p: ManualPaper): Promi
   })
 }
 
-export interface PastSearch { id: string; provider: string; query: string; status: string; resultCount: number; createdAt: string; error: string | null }
-interface PastSearchDto { id: string; provider: string; query: string; status: string; resultCount: number; errorMessage: string | null; createdAt: string }
+export interface BenchmarkSelection { searchId: string; benchmark: string }
+export interface PastSearch { id: string; provider: string; query: string; status: string; resultCount: number; createdAt: string; error: string | null; benchmarkSearch?: boolean; benchmarks?: string[] }
+interface PastSearchDto extends Omit<PastSearch, 'error'> { errorMessage: string | null }
 /** The literature searches run for this project, newest first. */
 export async function listSearches(projectId: string): Promise<PastSearch[]> {
   if (demoEnabled()) return []
   const rows = await apiRequest<PastSearchDto[]>('GET', `/projects/${projectId}/literature-searches`)
-  return (rows ?? []).map((r) => ({ id: r.id, provider: r.provider, query: r.query, status: r.status, resultCount: r.resultCount, createdAt: r.createdAt, error: r.errorMessage }))
+  return (rows ?? []).map(({ errorMessage, ...r }) => ({ ...r, error: errorMessage }))
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+}
+
+export type PaperSearchView = 'RANKED' | 'VERIFIED' | 'SCREENED'
+export async function getSearchStage(searchId: string, view: PaperSearchView): Promise<(PaperDto & { fullTextSource?: FullTextSource | null })[]> {
+  const res = await apiRequest<SearchDto>('GET', `/literature-searches/${searchId}?view=${view}`)
+  return res?.results.map(({ paper, fullTextSource }) => ({ ...paper, fullTextSource })) ?? []
+}
+
+export async function linkSearchPaper(projectId: string, paperId: string): Promise<void> {
+  await apiRequest('POST', `/projects/${projectId}/papers/${paperId}`)
 }
 /** Links the papers of an earlier search that are not in the project yet. Returns how many were added. */
 export async function addSearchResults(projectId: string, searchId: string, known: string[]): Promise<number> {

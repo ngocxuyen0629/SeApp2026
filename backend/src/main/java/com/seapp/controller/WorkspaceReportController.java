@@ -30,21 +30,22 @@ public class WorkspaceReportController {
     private final ObjectMapper json;
     public record Request(@NotNull UUID requestId, @NotBlank @Size(max = 8000) String text,
             @NotNull @Pattern(regexp = "matrix|gaps|directions") String section,
-            @NotNull @Size(max = 8000) String executionNote, UUID verificationGapId, UUID verificationSnapshotId) { }
+            @NotNull @Size(max = 8000) String executionNote, UUID verificationGapId, UUID verificationSnapshotId,
+            @Valid WorkspaceReportService.BenchmarkSelection benchmarkSelection) { }
 
     @PostMapping("/report")
     public ResponseEntity<ApiResponse<Turn>> report(@AuthenticationPrincipal CustomUserDetails user,
             @PathVariable UUID projectId, @Valid @RequestBody Request request) {
         return ApiResponse.success(reports.reply(user.getId(), projectId, request.requestId(),
                 request.text(), request.section(), request.executionNote(), request.verificationGapId(),
-                request.verificationSnapshotId()));
+                request.verificationSnapshotId(), request.benchmarkSelection()));
     }
 
     @PostMapping(value = "/report/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public void streamReport(@AuthenticationPrincipal CustomUserDetails user, @PathVariable UUID projectId,
                              @Valid @RequestBody Request request, HttpServletResponse response) throws IOException {
         var prepared = reports.prepareReport(user.getId(), projectId, request.requestId(), request.text(),
-                request.section(), request.verificationGapId(), request.verificationSnapshotId());
+                request.section(), request.verificationGapId(), request.verificationSnapshotId(), request.benchmarkSelection());
         stream(response, onText -> reports.finishReport(user.getId(), projectId, request.requestId(), request.text(),
                 request.section(), request.executionNote(), prepared, onText));
     }

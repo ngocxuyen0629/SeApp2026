@@ -126,6 +126,12 @@ export function EvidenceCitation({ reference }: { reference: EvidenceReference }
             <strong>Trích đoạn nguyên văn</strong>
             <span>{reference.quote?.trim() ? <q>{reference.quote}</q> : 'Chưa có trích đoạn nguyên văn.'}</span>
           </span>
+          {reference.protocolQuote?.trim() && (
+            <span className="evidence-citation-section">
+              <strong>Bằng chứng về protocol</strong>
+              <span><q>{reference.protocolQuote}</q></span>
+            </span>
+          )}
         </span>
       )}
     </span>

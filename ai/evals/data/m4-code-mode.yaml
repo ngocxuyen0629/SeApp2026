@@ -1,0 +1,327 @@
+version: 3
+suite: m4-code-mode
+cases:
+  - id: M4CM-001-BASELINE
+    title: Per-paper M4 and report, published Cityscapes tables
+    steps:
+      - name: compare_cached_cityscapes_papers
+        service: ai
+        method: POST
+        path: /compare/baseline
+        query: &with_report {include_report: true}
+        body: &cityscapes_input
+          question: >-
+            Compare the author-reported Cityscapes mIoU results in the selected Val and Test columns
+            of both papers. Include all available scores and keep distinct protocols and splits in separate groups.
+          papers:
+            - id: afa
+              title: Dense Prediction with Attentive Feature Aggregation
+              source_url: https://arxiv.org/html/2111.00770v3
+              tables:
+                - caption: Table 1. Cityscapes semantic segmentation validation and test results.
+                  scope: We only compare to published methods without using extra segmentation datasets.
+                  rows:
+                    - [Method, mIoU (val %), mIoU (test %)]
+                    - [DLA, '75.10', '75.90']
+                    - [DecoupleSegNets, '83.50', '83.70']
+                    - [AFA-DLA (Ours), '85.14', '83.58']
+            - &decouple_paper
+              id: decouple
+              title: Improving Semantic Segmentation via Decoupled Body and Edge Supervision
+              source_url: https://arxiv.org/pdf/2007.10035
+              tables:
+                - caption: Table 3(b). Selected Cityscapes semantic segmentation test result.
+                  scope: 'Benchmark: Cityscapes; Protocol: Mapillary pretraining'
+                  rows:
+                    - [Method, mIoU (test %)]
+                    - [Video Propagation, '83.5']
+                    - [DecoupleSegNets Wider-ResNet (Ours), '83.7']
+        checks: &cityscapes_gold
+          - path: rows
+            op: comparison_rows_eq
+            value:
+              protocol_aliases:
+                'We only compare to published methods without using extra segmentation datasets.': without using extra segmentation datasets
+              rows: &cityscapes_rows
+                - {paper: decouple, table: 1, model: DecoupleSegNets Wider-ResNet, benchmark: Cityscapes, metric: mIoU, split: test, protocol: Mapillary pretraining, unit: '%', score: 83.7, rank: 1}
+                - {paper: afa, table: 1, model: AFA-DLA, benchmark: Cityscapes, metric: mIoU, split: test, protocol: without using extra segmentation datasets, unit: '%', score: 83.58, rank: 1}
+                - {paper: afa, table: 1, model: AFA-DLA, benchmark: Cityscapes, metric: mIoU, split: validation, protocol: without using extra segmentation datasets, unit: '%', score: 85.14, rank: 1}
+          - {path: evidence, op: length_gte, value: 3}
+          - {path: report.analysis, op: comparison_commentary_evidence, value: *cityscapes_rows}
+    references:
+      - https://openaccess.thecvf.com/content/WACV2023/papers/Yang_Dense_Prediction_With_Attentive_Feature_Aggregation_WACV_2023_paper.pdf
+      - https://arxiv.org/pdf/2007.10035
+
+  - id: M4CM-001-CODE
+    title: Code Mode, published Cityscapes tables
+    steps:
+      - name: compare_cached_cityscapes_papers
+        service: ai
+        method: POST
+        path: /compare/code-mode
+        query: *with_report
+        body: *cityscapes_input
+        checks: *cityscapes_gold
+
+  - id: M4CM-002-BASELINE
+    title: Per-paper M4 and report, WER with split and protocol distractors
+    steps:
+      - name: compare_cached_speech_papers
+        service: ai
+        method: POST
+        path: /compare/baseline
+        query: *with_report
+        body: &speech_input
+          question: >-
+            Compare only the author-reported test WER percentage on SpeechBench under official evaluation.
+            Use each paper's own result and rank lower WER first.
+          papers:
+            - id: atlas
+              title: Atlas speech recognition
+              source_url: https://example.test/atlas.pdf
+              doi: 10.5555/m4cm-atlas
+              tables:
+                - caption: Table 1. SpeechBench recognition results.
+                  scope: 'Benchmark: SpeechBench; Protocol: official evaluation'
+                  rows:
+                    - [Method, WER (test %), WER (val %), CER (test %)]
+                    - [Other speech model, '6.0', '4.0', '1.0']
+                    - [Atlas (Ours), '8.2', '5.4', '2.9']
+            - id: beacon
+              title: Beacon speech recognition
+              source_url: https://example.test/beacon.pdf
+              doi: 10.5555/m4cm-beacon
+              tables:
+                - caption: Table 1. SpeechBench recognition results.
+                  scope: 'Benchmark: SpeechBench; Protocol: official evaluation'
+                  rows:
+                    - [Method, WER (test %)]
+                    - [Beacon (Ours), '7.1']
+            - id: cobalt
+              title: Cobalt speech recognition
+              source_url: https://example.test/cobalt.pdf
+              doi: 10.5555/m4cm-cobalt
+              tables:
+                - caption: Table 1. SpeechBench with an adapted decoder.
+                  scope: 'Benchmark: SpeechBench; Protocol: adapted decoder'
+                  rows:
+                    - [Method, WER (test %)]
+                    - [Cobalt (Ours), '4.9']
+                - caption: Table 2. SpeechBench Plus recognition results.
+                  scope: 'Benchmark: SpeechBench Plus; Protocol: official evaluation'
+                  rows:
+                    - [Method, WER (test %)]
+                    - [Cobalt (Ours), '3.8']
+        checks: &speech_gold
+          - path: rows
+            op: eq
+            value: &speech_rows
+              - {paper: beacon, table: 1, model: Beacon, benchmark: SpeechBench, metric: WER, split: test, protocol: official evaluation, unit: '%', score: 7.1, rank: 1}
+              - {paper: atlas, table: 1, model: Atlas, benchmark: SpeechBench, metric: WER, split: test, protocol: official evaluation, unit: '%', score: 8.2, rank: 2}
+          - {path: evidence, op: length_gte, value: 2}
+          - {path: report.analysis, op: comparison_commentary_evidence, value: *speech_rows}
+
+  - id: M4CM-002-CODE
+    title: Code Mode, WER with split and protocol distractors
+    steps:
+      - name: compare_cached_speech_papers
+        service: ai
+        method: POST
+        path: /compare/code-mode
+        query: *with_report
+        body: *speech_input
+        checks: *speech_gold
+
+  - id: M4CM-003-BASELINE
+    title: Per-paper M4 and report, published Cityscapes multi-scale validation
+    steps:
+      - name: compare_cityscapes_multiscale_validation
+        service: ai
+        method: POST
+        path: /compare/baseline
+        query: *with_report
+        body: &multiscale_input
+          question: >-
+            Rank the selected authors' Cityscapes validation mIoU percentages by multi-scale inference.
+            Match on inference scale for this comparison. Training and backbone differences are outside
+            this comparison key. Exclude single-scale inference and the test split.
+          papers:
+            - &segformer_paper
+              id: segformer
+              title: 'SegFormer: Simple and Efficient Design for Semantic Segmentation with Transformers'
+              source_url: https://arxiv.org/pdf/2105.15203
+              tables:
+                - caption: Table 1(a). SegFormer-B5 Cityscapes validation result, MS column.
+                  scope: 'Benchmark: Cityscapes; Protocol: multi-scale inference'
+                  rows:
+                    - [Method, mIoU (val %)]
+                    - [SegFormer-B5 (Ours), '84.0']
+                - caption: Table 1(a). SegFormer-B5 Cityscapes validation result, SS column.
+                  scope: 'Benchmark: Cityscapes; Protocol: single-scale inference'
+                  rows:
+                    - [Method, mIoU (val %)]
+                    - [SegFormer-B5 (Ours), '82.4']
+                - caption: Table 3. Cityscapes test with ImageNet-1K and Mapillary Vistas.
+                  scope: 'Benchmark: Cityscapes; Protocol: Mapillary pretraining'
+                  rows:
+                    - [Method, mIoU (test %)]
+                    - [SegFormer-B5 (Ours), '83.1']
+                - caption: Table 3. Cityscapes test with ImageNet-1K and Cityscapes fine data.
+                  scope: 'Benchmark: Cityscapes; Protocol: ImageNet-1K and Cityscapes fine data'
+                  rows:
+                    - [Method, mIoU (test %)]
+                    - [SegFormer-B5 (Ours), '82.2']
+            - id: mask2former
+              title: Masked-Attention Mask Transformer for Universal Image Segmentation
+              source_url: https://arxiv.org/pdf/2112.01527
+              tables:
+                - caption: Table 6. Cityscapes validation with Swin-L, semantic multi-scale column.
+                  scope: 'Benchmark: Cityscapes; Protocol: multi-scale inference'
+                  rows:
+                    - [Method, mIoU (val %)]
+                    - [Mask2Former Swin-L (Ours), '84.3']
+                - caption: Table 6. Cityscapes validation with Swin-L, semantic single-scale column.
+                  scope: 'Benchmark: Cityscapes; Protocol: single-scale inference'
+                  rows:
+                    - [Method, mIoU (val %)]
+                    - [Mask2Former Swin-L (Ours), '83.3']
+        checks: &multiscale_gold
+          - path: rows
+            op: eq
+            value: &multiscale_rows
+              - {paper: mask2former, table: 1, model: Mask2Former Swin-L, benchmark: Cityscapes, metric: mIoU, split: validation, protocol: multi-scale inference, unit: '%', score: 84.3, rank: 1}
+              - {paper: segformer, table: 1, model: SegFormer-B5, benchmark: Cityscapes, metric: mIoU, split: validation, protocol: multi-scale inference, unit: '%', score: 84.0, rank: 2}
+          - {path: evidence, op: length_gte, value: 2}
+          - {path: report.analysis, op: comparison_commentary_evidence, value: *multiscale_rows}
+    references:
+      - https://arxiv.org/pdf/2105.15203
+      - https://openaccess.thecvf.com/content/CVPR2022/papers/Cheng_Masked-Attention_Mask_Transformer_for_Universal_Image_Segmentation_CVPR_2022_paper.pdf
+
+  - id: M4CM-003-CODE
+    title: Code Mode, published Cityscapes multi-scale validation
+    steps:
+      - name: compare_cityscapes_multiscale_validation
+        service: ai
+        method: POST
+        path: /compare/code-mode
+        query: *with_report
+        body: *multiscale_input
+        checks: *multiscale_gold
+
+  - id: M4CM-004-BASELINE
+    title: Per-paper M4 and report, published Cityscapes test with Mapillary
+    steps:
+      - name: compare_cityscapes_mapillary_test
+        service: ai
+        method: POST
+        path: /compare/baseline
+        query: *with_report
+        body: &mapillary_input
+          question: >-
+            Rank only the selected authors' Cityscapes test mIoU percentages with Mapillary pretraining.
+            Use the Mapillary pretraining label as the comparison key for this task. Exclude validation
+            and test results without Mapillary.
+          papers:
+            - *segformer_paper
+            - *decouple_paper
+        checks: &mapillary_gold
+          - path: rows
+            op: eq
+            value: &mapillary_rows
+              - {paper: decouple, table: 1, model: DecoupleSegNets Wider-ResNet, benchmark: Cityscapes, metric: mIoU, split: test, protocol: Mapillary pretraining, unit: '%', score: 83.7, rank: 1}
+              - {paper: segformer, table: 3, model: SegFormer-B5, benchmark: Cityscapes, metric: mIoU, split: test, protocol: Mapillary pretraining, unit: '%', score: 83.1, rank: 2}
+          - {path: evidence, op: length_gte, value: 2}
+          - {path: report.analysis, op: comparison_commentary_evidence, value: *mapillary_rows}
+    references:
+      - https://arxiv.org/pdf/2105.15203
+      - https://arxiv.org/pdf/2007.10035
+
+  - id: M4CM-004-CODE
+    title: Code Mode, published Cityscapes test with Mapillary
+    steps:
+      - name: compare_cityscapes_mapillary_test
+        service: ai
+        method: POST
+        path: /compare/code-mode
+        query: *with_report
+        body: *mapillary_input
+        checks: *mapillary_gold
+
+  - id: M4CM-005-CODE
+    title: Original Cityscapes test tables with a row-specific Mapillary cohort
+    references:
+      - https://arxiv.org/html/2105.15203
+      - https://arxiv.org/html/2007.10035
+      - https://arxiv.org/html/2111.00770v3
+    steps:
+      - name: compare_original_cityscapes_test_tables
+        service: ai
+        method: POST
+        path: /compare/code-mode
+        query: *with_report
+        body:
+          question: >-
+            Compare Cityscapes test mIoU on the shared dimension of Mapillary Vistas pretraining.
+            Also show AFA-DLA in its separate no-extra-segmentation-data protocol.
+          papers:
+            - id: segformer-raw
+              title: SegFormer
+              source_url: https://arxiv.org/html/2105.15203
+              text: >-
+                We present SegFormer, a semantic segmentation framework.
+                On Cityscapes test set,
+                Using Mapillary pre-training, our sets a new state-of-the-art result of 83.1% mIoU.
+              tables:
+                - caption: >-
+                    Table 3: Comparison to state of the art methods on Cityscapes test set.
+                    IM-1K, IM-22K, Coarse and MV refer to the ImageNet-1K, ImageNet-22K,
+                    Cityscapes coarse set and Mapillary Vistas.
+                  scope: ''
+                  rows:
+                    - [Method, Encoder, Extra Data, mIoU]
+                    - [SegFormer, MiT-B5, IM-1K, '82.2']
+                    - [SegFormer, MiT-B5, 'IM-1K, MV', '83.1']
+            - id: decouple-raw
+              title: Improving Semantic Segmentation via Decoupled Body and Edge Supervision
+              source_url: https://arxiv.org/html/2007.10035
+              text: >-
+                Cityscapes test set. We further apply our methods with a stronger backbone Wider-ResNet [55]
+                pretrained on the Mapillary [63] dataset.
+                Our method achieves 83.7 in mIoU.
+              tables:
+                - caption: 'Table 3: Cityscapes test set. Our method does not use coarse data.'
+                  scope: ''
+                  rows:
+                    - [Method, Backbone, mIoU (%)]
+                    - [Ours, ResNet-101, '82.8']
+                - caption: 'Table 3: Cityscapes test set. Our method does not use coarse data.'
+                  scope: ''
+                  rows:
+                    - [Method, Coarse, Backbone, mIoU (%)]
+                    - ['G-SCNN [18]', '×', Wider-ResNet, '82.8']
+                    - [Ours, '×', Wider-ResNet, '83.7']
+            - id: afa-raw
+              title: Dense Prediction with Attentive Feature Aggregation
+              source_url: https://arxiv.org/html/2111.00770v3
+              tables:
+                - caption: >-
+                    Table 1: Segmentation results on Cityscapes validation and testing sets.
+                    We only compare to published methods without using extra segmentation datasets.
+                  scope: ''
+                  rows:
+                    - [Method, mIoU (val), mIoU (test)]
+                    - [AFA-DLA (Ours), '85.14', '83.58']
+        checks:
+          - path: rows
+            op: eq
+            value: &raw_mapillary_rows
+              - {paper: decouple-raw, table: 2, model: Ours, benchmark: Cityscapes, metric: mIoU, split: test, protocol: Mapillary Vistas pretraining, unit: '%', score: 83.7, rank: 1}
+              - {paper: segformer-raw, table: 1, model: SegFormer, benchmark: Cityscapes, metric: mIoU, split: test, protocol: Mapillary Vistas pretraining, unit: '%', score: 83.1, rank: 2}
+              - {paper: afa-raw, table: 1, model: AFA-DLA, benchmark: Cityscapes, metric: mIoU, split: test, protocol: without using extra segmentation datasets, unit: number, score: 83.58, rank: 1}
+          - {path: 'evidence.0.quote', op: eq, value: 'Ours | × | Wider-ResNet | 83.7'}
+          - {path: 'evidence.0.protocol_quote', op: contains, value: 'Our method achieves 83.7 in mIoU'}
+          - {path: 'evidence.1.quote', op: eq, value: 'SegFormer | MiT-B5 | IM-1K, MV | 83.1'}
+          - {path: 'evidence.1.protocol_quote', op: contains, value: '83.1% mIoU'}
+          - {path: 'evidence.2.quote', op: eq, value: 'AFA-DLA (Ours) | 85.14 | 83.58'}
+          - {path: 'evidence.2.protocol_quote', op: eq, value: 'without using extra segmentation datasets'}
+          - {path: report.analysis, op: comparison_commentary_evidence, value: *raw_mapillary_rows}

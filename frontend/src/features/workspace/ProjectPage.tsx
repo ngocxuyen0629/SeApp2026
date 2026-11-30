@@ -99,7 +99,10 @@ function Frame() {
         tab === 'profile' ? <aside id="research-profile" aria-label="Research profile">
           <ProfilePanel compact onAsk={send} onAutomaticSearch={() => { dock.current?.showChat(); navigate('chat') }} />
         </aside>
-          : tab === 'papers' ? <section aria-label="Papers"><PapersPanel onAsk={send} /></section>
+          : tab === 'papers' ? <section aria-label="Papers"><PapersPanel onAsk={send} onCompare={() => {
+            navigate('chat')
+            void send('Compare methods')
+          }} /></section>
             : <section aria-label={`${tab === 'matrix' ? 'Compare' : tab === 'gaps' ? 'Gaps' : tab === 'directions' ? 'Directions' : 'Activity'} tools`}><ChatResults tab={tab} onAsk={send} onNavigate={navigate} onGapSelected={setSelectedGapId} /></section>
       )}>
           <Suspense fallback={<div aria-busy="true" aria-label="Loading conversation" className="skeleton m-4 h-24" />}>

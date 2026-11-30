@@ -25,10 +25,12 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.seapp.client.AiScholarClient;
+import com.seapp.dto.BenchmarkSota;
 import com.seapp.dto.LiteratureSearchRequest;
 import com.seapp.dto.LiteratureSearchResponse;
 import com.seapp.dto.LiteratureSearchSummary;
 import com.seapp.dto.PaperMetadata;
+import com.seapp.dto.SearchResultItem;
 import com.seapp.entity.ResearchProject;
 import com.seapp.entity.ProblemProfile;
 import com.seapp.entity.User;
@@ -140,7 +142,7 @@ class LiteratureSearchServiceTest {
         assertThat(first.query()).isEqualTo(query);
         assertThat(replay.id()).isEqualTo(first.id());
         assertThat(replay.results()).hasSize(2);
-        org.mockito.Mockito.verify(aiScholarClient).search(eq("openalex"), eq(query), anyInt(), anyInt());
+        verify(aiScholarClient).search("semanticscholar", query, 20, 1);
         assertThat(searchRepository.findByProjectIdOrderByCreatedAtDesc(project.getId())).hasSize(1);
     }
 
@@ -153,7 +155,7 @@ class LiteratureSearchServiceTest {
         project.setAutomaticLiteratureProfileId(confirmed.getId());
         projectRepository.saveAndFlush(project);
         var cutoff = LocalDate.of(2019, 1, 1);
-        when(aiScholarClient.search("openalex", query, 0, 1, cutoff, false, false, null)).thenReturn(List.of(
+        when(aiScholarClient.search("semanticscholar", query, 20, 1, cutoff, false, false, null)).thenReturn(List.of(
                 new PaperMetadata("openalex", "W1", "Older", List.of(), 2018, null, null, null, null, 1, null),
                 new PaperMetadata("openalex", "W2", "In scope", List.of(), 2019, null, null, null, null, 2, null),
                 new PaperMetadata("openalex", "W3", "Unknown year", List.of(), null, null, null, null, null, 3, null)));
@@ -161,7 +163,7 @@ class LiteratureSearchServiceTest {
         var result = literatureSearchService.searchAfterClarification(owner.getId(), project.getId());
         var replay = literatureSearchService.searchAfterClarification(owner.getId(), project.getId());
 
-        verify(aiScholarClient).search("openalex", query, 0, 1, cutoff, false, false, null);
+        verify(aiScholarClient).search("semanticscholar", query, 20, 1, cutoff, false, false, null);
         assertThat(replay.id()).isEqualTo(result.id());
         assertThat(replay.results()).singleElement().satisfies(item -> {
             assertThat(item.paper().title()).isEqualTo("In scope");
@@ -170,6 +172,58 @@ class LiteratureSearchServiceTest {
         });
         assertThat(paperService.list(owner.getId(), project.getId())).singleElement()
                 .satisfies(item -> assertThat(item.paper().title()).isEqualTo("In scope"));
+    }
+
+    @Test
+    void automaticSearchKeepsThreeStagesAndLinksOnlyRankedPapers() {
+        var confirmed = confirmedProfile("word problem solving", "English research papers");
+        project.setAutomaticLiteratureProfileId(confirmed.getId());
+        projectRepository.saveAndFlush(project);
+        var candidates = List.of(
+                new PaperMetadata("semanticscholar", "a", "First screened", List.of(), 2023, null, null, null, null, 1, null),
+                new PaperMetadata("semanticscholar", "b", "Needs review", List.of(), 2024, null, null, null, null, 2,
+                        "{\"m3FullTextSource\":\"unavailable\"}"),
+                new PaperMetadata("semanticscholar", "c", "Top paper", List.of(), 2025, null, null, null, "Abstract", 3,
+                        "{\"m3FullTextSource\":\"abstract_only\"}"));
+        when(aiScholarClient.benchmarkSearch(eq("word problem solving"), anyString(), any(), eq(null), eq(20), eq(confirmed.getId())))
+                .thenReturn(new AiScholarClient.BenchmarkResults(candidates, List.of("a", "c"), List.of("c")));
+
+        var search = literatureSearchService.searchAfterClarification(owner.getId(), project.getId());
+        var screened = literatureSearchService.getById(owner.getId(), search.id(), LiteratureSearchService.View.SCREENED);
+        var verified = literatureSearchService.getById(owner.getId(), search.id(), LiteratureSearchService.View.VERIFIED);
+
+        assertThat(screened.results()).extracting(item -> item.paper().title()).containsExactly("First screened", "Needs review", "Top paper");
+        assertThat(screened.results()).extracting(SearchResultItem::fullTextSource).containsExactly(null, "unavailable", "abstract_only");
+        assertThat(search.results()).extracting(SearchResultItem::fullTextSource).containsExactly("abstract_only");
+        assertThat(verified.results()).extracting(SearchResultItem::fullTextSource).containsExactly(null, "abstract_only");
+        assertThat(verified.results()).extracting(item -> item.paper().title()).containsExactly("First screened", "Top paper");
+        assertThat(literatureSearchService.getById(owner.getId(), search.id()).results())
+                .extracting(item -> item.paper().title()).containsExactly("Top paper");
+        assertThat(paperService.list(owner.getId(), project.getId()))
+                .extracting(item -> item.paper().title()).containsExactly("Top paper");
+        assertThat(literatureSearchService.listByProject(owner.getId(), project.getId()).getFirst().benchmarkSearch()).isTrue();
+        assertThatThrownBy(() -> literatureSearchService.getById(stranger.getId(), search.id(), LiteratureSearchService.View.SCREENED))
+                .isInstanceOf(ResourceNotFoundException.class);
+    }
+
+    @Test
+    void benchmarkSnapshotSurvivesFallbackBibliography() {
+        var confirmed = confirmedProfile("word problem solving", "English research papers");
+        project.setAutomaticLiteratureProfileId(confirmed.getId());
+        projectRepository.saveAndFlush(project);
+        var snapshot = new BenchmarkSota("GSM8K", "Solve word problems", "Original paper",
+                "https://example.org/seed", "not_found", false,
+                List.of(new BenchmarkSota.Window("2024-01-01", "2024-12-31")), List.of(), null, List.of());
+        when(aiScholarClient.benchmarkSearch(eq("word problem solving"), anyString(), any(), eq(null), eq(20), eq(confirmed.getId())))
+                .thenReturn(new AiScholarClient.BenchmarkResults(List.of(), List.of(), List.of(), List.of(snapshot)));
+        when(aiScholarClient.search("semanticscholar", "word problem solving", 20, 1)).thenReturn(List.of(
+                new PaperMetadata("semanticscholar", "paper", "Fallback paper", List.of(),
+                        2025, null, null, null, null, 0, null)));
+
+        var result = literatureSearchService.searchAfterClarification(owner.getId(), project.getId());
+
+        assertThat(result.results()).extracting(item -> item.paper().title()).containsExactly("Fallback paper");
+        assertThat(searchRepository.findById(result.id()).orElseThrow().getBenchmarkSota()).containsExactly(snapshot);
     }
 
     @Test

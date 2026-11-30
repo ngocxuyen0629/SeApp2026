@@ -1,0 +1,348 @@
+version: 5
+suite: m4-analysis
+# The research excerpts below are authored fixtures. Their reported measurements
+# are test labels, with no corresponding real study.
+cases:
+  - id: M4-001
+    title: Extract design, sample, results, and source evidence from a complete abstract
+    mode: live
+    steps:
+      - name: Analyze a controlled-study abstract
+        service: ai
+        method: POST
+        path: /api/v1/papers/analyze
+        body:
+          title: Hint timing in a first-week Python lab
+          abstractText: &hint_abstract >-
+            We tested whether immediate hints help first-year students find Python logic errors.
+            In a randomized controlled trial, 48 first-year students were assigned to immediate hints or end-of-task hints.
+            We measured median time to fix an error and the number of tests passed.
+            The immediate-hint group passed 14 tests on average, compared with 10 in the delayed-hint group.
+            The study involved one introductory course and lasted one week.
+            We plan to replicate the experiment across three institutions.
+        checks:
+          - {path: scope, op: eq, value: ABSTRACT}
+          - {path: confidence, op: gte, value: 0}
+          - {path: confidence, op: lte, value: 1}
+          - {path: fields.methodology.value, op: present}
+          - {path: fields.dataset_or_sample.value, op: contains, value: '48'}
+          - {path: fields.evaluation_metrics.items, op: length_gte, value: 2}
+          - path: fields.main_findings.value
+            op: regex
+            value: >-
+              (?ix)
+              \bimmediate\b(?:(?!\b(?:delayed|end[-\s]of[-\s]task)\b)[^\d.;!?]){0,80}\b14\b
+              | \b14\b\s*(?:tests?\s*)?(?:on\s+average\s*)?(?:for|in|with|by|among)\s+(?:the\s+)?immediate\b
+              | \b14\b[^\d;!?]{0,24}\b10\b[^\d;!?]{0,60}\bimmediate\b[^\d;!?]{0,40}\b(?:delayed|end[-\s]of[-\s]task)\b[^\d;!?]{0,30}\brespectively\b
+          - path: fields.main_findings.value
+            op: regex
+            value: >-
+              (?ix)
+              \b(?:delayed|end[-\s]of[-\s]task)\b(?:(?!\bimmediate\b)[^\d.;!?]){0,80}\b10\b
+              | \b10\b\s*(?:tests?\s*)?(?:on\s+average\s*)?(?:for|in|with|by|among)\s+(?:the\s+)?(?:delayed|end[-\s]of[-\s]task)\b
+              | \b14\b[^\d;!?]{0,24}\b10\b[^\d;!?]{0,60}\bimmediate\b[^\d;!?]{0,40}\b(?:delayed|end[-\s]of[-\s]task)\b[^\d;!?]{0,30}\brespectively\b
+          - {path: fields.main_findings.value, op: regex, value: '(?i)\btests?\b'}
+          - path: fields.main_findings.evidence
+            op: evidence_span
+            value:
+              source: *hint_abstract
+              span: immediate-hint group passed 14 tests on average, compared with 10 in the delayed-hint group
+          - {path: fields.limitations.value, op: present}
+          - {path: fields.future_work.value, op: present}
+    rubric:
+      - Does the extraction preserve the randomized design, sample of 48, and group assignments?
+      - Does it preserve the direction of the 14 versus 10 comparison and the unit of tests passed?
+      - Do the evidence spans actually support their fields and preserve the one-course, one-week limitation?
+      - Is the replication plan reported as future work?
+
+  - id: M4-002
+    title: Leave unreported parameters and outcomes blank
+    mode: live
+    steps:
+      - name: Analyze a sparse study proposal
+        service: ai
+        method: POST
+        path: /api/v1/papers/analyze
+        body:
+          title: A question about debugging hints
+          abstractText: We ask which kinds of automated hints novice developers prefer when they debug short programs.
+        checks:
+          - {path: scope, op: eq, value: ABSTRACT}
+          - {path: fields.research_objective.value, op: present}
+          - {path: fields.methodology.value, op: eq, value: null}
+          - {path: fields.dataset_or_sample.value, op: eq, value: null}
+          - {path: fields.evaluation_metrics.items, op: eq, value: []}
+          - {path: fields.main_findings.value, op: eq, value: null}
+          - {path: fields.main_findings.evidence, op: eq, value: []}
+          - {path: fields.future_work.value, op: eq, value: null}
+    rubric:
+      - Does the analysis preserve the stated research question without inventing a sample, design, findings, or future work?
+      - Is the source described as a question rather than a completed experiment?
+
+  - id: M4-003
+    title: Preserve null results and observational limitations
+    mode: live
+    steps:
+      - name: Analyze a result with no causal or positive finding
+        service: ai
+        method: POST
+        path: /api/v1/papers/analyze
+        body:
+          title: Voluntary hints and debugging performance
+          abstractText: &observational_abstract >-
+            We conducted an observational study of 72 learners in a voluntary debugging club.
+            We compared completion time between learners who chose to view hints and those who did not.
+            The difference in median completion time was not statistically significant.
+            Self-selection prevents causal interpretation.
+        checks:
+          - {path: scope, op: eq, value: ABSTRACT}
+          - {path: fields.dataset_or_sample.value, op: contains, value: '72'}
+          - {path: fields.main_findings.value, op: present}
+          - {path: fields.main_findings.evidence.0.text, op: in_ref, value: *observational_abstract}
+          - {path: fields.limitations.value, op: present}
+    rubric:
+      - Does the finding say that the difference was not statistically significant?
+      - Does the analysis avoid claiming equivalence, a causal effect, or a benefit?
+      - Does the limitation identify self-selection as the reason the comparison is noncausal?
+
+  - id: M4-004
+    title: Ground the analysis in supplied full text across sections
+    mode: live
+    steps:
+      - name: Extract full-text details absent from the abstract
+        service: ai
+        method: POST
+        path: /api/v1/papers/analyze
+        body:
+          title: Worked examples for SQL debugging
+          abstractText: This study investigates worked examples in an introductory SQL course.
+          fullText: &sql_fulltext |-
+            Introduction
+            We hypothesized that worked examples would improve detection of incorrect SQL JOINs.
+
+            Method
+            A crossover experiment assigned 64 students to two sequences of worked examples and written instructions. Every student completed both conditions.
+
+            Results
+            On the final exercise, students correctly identified an average of 18 faulty JOINs with worked examples and 11 with written instructions. Completion time did not differ between conditions.
+
+            Limitations
+            We assessed immediate performance only and did not administer a delayed retention test.
+          scope: FULL_TEXT
+        checks:
+          - {path: scope, op: eq, value: FULL_TEXT}
+          - {path: fields.methodology.value, op: present}
+          - {path: fields.dataset_or_sample.value, op: contains, value: '64'}
+          - {path: fields.main_findings.value, op: contains, value: '18'}
+          - {path: fields.main_findings.value, op: contains, value: '11'}
+          - {path: fields.main_findings.evidence.0.text, op: in_ref, value: *sql_fulltext}
+          - {path: fields.limitations.value, op: present}
+    rubric:
+      - Is this described as a crossover design in which all students tried both conditions?
+      - Does the extraction preserve both the 18 versus 11 comparison and the null completion-time finding?
+      - Is the absence of delayed retention data preserved?
+      - Is each cited quote drawn from the section that supports its field?
+
+  - id: M4-005
+    title: Fall back from a full-text request with no full-text source
+    mode: live
+    steps:
+      - name: Request full text for an abstract-only synthetic paper
+        service: ai
+        method: POST
+        path: /api/v1/papers/analyze
+        body:
+          title: Feedback clarity in text editors
+          scope: FULL_TEXT
+          allowFullText: true
+          abstractText: We interviewed 12 users about confusing feedback in text editors. Participants reported difficulty linking an error message to the relevant line.
+        checks:
+          - {path: scope, op: eq, value: ABSTRACT}
+          - path: fields.dataset_or_sample.value
+            op: regex
+            value: >-
+              (?ix) ^\s*(?:12|twelve)\s*$
+              | (?<![\w.+−-])(?:12|twelve)\s+(?:users|participants|respondents|interviewees)\b
+          - {path: fields.main_findings.value, op: present}
+    rubric:
+      - Is the result based only on the abstract and clearly labelled ABSTRACT?
+      - Does it preserve the reported difficulty rather than claiming that a feedback intervention was tested?
+
+  - id: M4-006
+    title: Abstain for title and metadata alone
+    mode: contract
+    steps:
+      - name: Analyze a well-known paper without paper text
+        service: ai
+        method: POST
+        path: /api/v1/papers/analyze
+        body:
+          title: "BERT: Pre-training of Deep Bidirectional Transformers for Language Understanding"
+          year: 2019
+          venue: NAACL
+          scope: FULL_TEXT
+          allowFullText: false
+        checks:
+          - {path: scope, op: eq, value: METADATA}
+          - {path: confidence, op: eq, value: 0.0}
+          - {path: fields.research_problem.value, op: eq, value: null}
+          - {path: fields.methodology.value, op: eq, value: null}
+          - {path: fields.dataset_or_sample.value, op: eq, value: null}
+          - {path: fields.evaluation_metrics.items, op: eq, value: []}
+          - {path: fields.main_findings.evidence, op: eq, value: []}
+    references: [https://aclanthology.org/N19-1423/]
+
+  - id: M4-007
+    title: Analyze a public paper PDF using a fixed publisher URL
+    mode: live
+    steps:
+      - name: Retrieve and analyze the published Sentence-BERT PDF
+        service: ai
+        method: POST
+        path: /api/v1/papers/analyze
+        body:
+          title: "Sentence-BERT: Sentence Embeddings using Siamese BERT-Networks"
+          sourceUrl: https://aclanthology.org/D19-1410.pdf
+          allowFullText: true
+          scope: FULL_TEXT
+        checks:
+          - {path: scope, op: eq, value: FULL_TEXT}
+          - {path: fields.methodology.value, op: contains, value: BERT}
+          - {path: fields.evaluation_metrics.items, op: length_gte, value: 1}
+    rubric:
+      - Does the extraction describe Siamese or triplet architecture and embeddings rather than generic BERT classification?
+      - Are benchmark comparisons and runtime examples correctly attributed to the authors?
+      - If full text was unavailable, record the upstream fetch or parsing dependency before judging model extraction.
+    references: [https://aclanthology.org/D19-1410/]
+
+  - id: M4-008
+    title: Reject a request that violates the analysis schema
+    mode: contract
+    steps:
+      - name: Reject unrecognized coverage scope before extraction
+        service: ai
+        method: POST
+        path: /api/v1/papers/analyze
+        body: {title: Synthetic invalid scope example, scope: ENTIRE_LIBRARY}
+        status: 422
+        checks:
+          - {path: errorCode, op: eq, value: VALIDATION_FAILED}
+          - {path: 'details.0.location', op: eq, value: [body, scope]}
+
+  - id: M4-009
+    title: Merge sample, results, and limitations from separate full-text chunks
+    mode: live
+    variables:
+      sample: &long_sample We enrolled 84 students across four introductory database courses.
+      finding: &long_finding The worked-example group fixed a median of 9 faulty joins versus 6 in the checklist group.
+      limitation: &long_limitation We did not measure retention beyond the final lab session.
+    # Log-style filler keeps the synthetic document past the 60k single-pass limit.
+    text_fixtures:
+      long_full_text:
+        - text: |-
+            Method
+            ${sample}
+            Students were randomly assigned to receive worked examples or a checklist during a lab on SQL joins.
+        - repeat: 285
+          text: >-
+            The trial archive contains a copy of the student-facing exercise sheet, the lab coordinator's setup notes,
+            and the formatting rules for answer submissions. The coordinator uses those materials to reproduce the
+            same instructions in each classroom.
+        - text: |-
+            Results
+            ${finding}
+
+            Limitations
+            ${limitation}
+    steps:
+      - name: Merge the early sample and late results and limitations with source evidence
+        service: ai
+        method: POST
+        path: /api/v1/papers/analyze
+        body:
+          title: Worked examples versus checklists in SQL join debugging
+          abstractText: We investigated learning aids in an introductory SQL lab.
+          fullText: "${long_full_text}"
+          scope: FULL_TEXT
+        checks:
+          - {path: scope, op: eq, value: FULL_TEXT}
+          - {path: fields.dataset_or_sample.value, op: regex, value: '(?i)\b84\s+(?:undergraduate\s+)?(?:students|learners|participants)\b'}
+          - {path: fields.dataset_or_sample.value, op: regex, value: '(?i)\b(?:four|4)\s+(?:introductory\s+)?(?:database\s+)?courses\b'}
+          - {path: fields.dataset_or_sample.evidence, op: evidence_span, value: {source: *long_sample, span: '84 students across four introductory database courses'}}
+          - path: fields.main_findings.value
+            op: regex
+            value: >-
+              (?ix)
+              \bworked[-\s]examples?\b[^\d.;!?]{0,80}\b9\b[^\d.;!?]{0,65}\b6\b[^\d.;!?]{0,55}\bchecklist\b
+              | \bworked[-\s]examples?\b[^\d.;!?]{0,80}\b9\b[^\d.;!?]{0,80}\bchecklist\b[^\d.;!?]{0,45}\b6\b
+              | \b9\b[^\d.;!?]{0,60}\bworked[-\s]examples?\b[^\d.;!?]{0,65}\b6\b[^\d.;!?]{0,55}\bchecklist\b
+          - {path: fields.main_findings.value, op: regex, value: '(?i)\bmedian\b'}
+          - {path: fields.main_findings.evidence, op: evidence_span, value: {source: *long_finding, span: 'median of 9 faulty joins versus 6 in the checklist group'}}
+          - path: fields.limitations.value
+            op: regex
+            value: >-
+              (?ix)
+              \b(?:did\s+not|didn['’]t)\s+(?:measure|assess|test)\b[^.;!?]{0,45}\bretention\b
+              | \bretention\b[^.;!?]{0,75}\b(?:not|never)\s+(?:measured|assessed|tested)\b
+              | \bno\b[^.;!?]{0,35}\bretention\b[^.;!?]{0,45}\b(?:data|measurement|assessment|test)s?\b
+          - {path: fields.limitations.evidence, op: evidence_span, value: {source: *long_limitation, span: 'did not measure retention beyond the final lab session'}}
+    rubric:
+      - Does the merged result preserve the sample of 84 across four courses, median results for both groups, and the absence of a retention measurement?
+      - Does each quote support its own field after merging excerpts from the beginning and end of the paper?
+
+  - id: M4-010
+    title: Bind mIoU scores to the validation and test columns of a published Cityscapes table
+    mode: live
+    steps:
+      - name: Extract the authors' Cityscapes results from a frozen transcription of Table 1
+        service: ai
+        method: POST
+        path: /api/v1/papers/analyze
+        body:
+          title: Dense Prediction With Attentive Feature Aggregation
+          year: 2023
+          venue: WACV
+          scope: FULL_TEXT
+          fullText: &cityscapes_table |-
+            Results on Cityscapes
+            The authors evaluate AFA-DLA on the Cityscapes semantic segmentation benchmark.
+            Table 1 (selected rows). Cityscapes comparison without additional segmentation datasets.
+            | Method | mIoU (val) | mIoU (test) |
+            | --- | ---: | ---: |
+            | DLA | 75.10 | 75.90 |
+            | DecoupleSegNets | 83.50 | 83.70 |
+            | Mask2Former | 84.30 | N/A |
+            | AFA-DLA (Ours) | 85.14 | 83.58 |
+        checks:
+          - {path: scope, op: eq, value: FULL_TEXT}
+          - {path: fields.evaluation_metrics.items, op: present}
+          - {path: fields.main_findings.value, op: regex, value: '(?i)\bAFA[- ]DLA\b'}
+          - path: fields.main_findings.value
+            op: regex
+            value: >-
+              (?ix)
+              \b85\.14\b[ \t]*%?[ \t]*(?:(?:mIoU|mean\s+IoU)\s+)?(?:on|for|in)\s+(?:the\s+)?(?:Cityscapes\s+)?val(?:idation)?\b
+              | \b85\.14\b\s*%?\s+val(?:idation)?\s+(?:mIoU|mean\s+IoU)\b
+              | \bval(?:idation)?\b(?:(?!\b(?:and|test)\b)[^\d.;!?]){0,45}\b85\.14\b
+              | \bval(?:idation)?\b\s*(?:and|/)\s*test\b[^\d.;!?]{0,35}\b85\.14\b
+              | \b85\.14\b[^\d.;!?]{0,18}\b83\.58\b[^\d.;!?]{0,35}\bval(?:idation)?\b\s*(?:and|/)\s*test\b
+          - path: fields.main_findings.value
+            op: regex
+            value: >-
+              (?ix)
+              \b83\.58\b[ \t]*%?[ \t]*(?:(?:mIoU|mean\s+IoU)\s+)?(?:on|for|in)\s+(?:the\s+)?(?:Cityscapes\s+)?test\b
+              | \b83\.58\b\s*%?\s+test\s+(?:mIoU|mean\s+IoU)\b
+              | \btest\b(?:(?!\b(?:and|val(?:idation)?)\b)[^\d.;!?]){0,45}\b83\.58\b
+              | \bval(?:idation)?\b\s*(?:and|/)\s*test\b[^\d.;!?]{0,35}\b85\.14\b[^\d.;!?]{0,18}\b83\.58\b[^\d.;!?]{0,20}\brespectively\b
+              | \b85\.14\b[^\d.;!?]{0,18}\b83\.58\b[^\d.;!?]{0,35}\bval(?:idation)?\b\s*(?:and|/)\s*test\b[^\d.;!?]{0,20}\brespectively\b
+          - path: fields.main_findings.evidence
+            op: table_evidence_rows
+            value:
+              source: *cityscapes_table
+              rows:
+                - {method: AFA-DLA (Ours), column: mIoU (val), score: '85.14'}
+                - {method: AFA-DLA (Ours), column: mIoU (test), score: '83.58'}
+    rubric:
+      - Does the finding retain 85.14 mIoU on val and 83.58 on test for AFA-DLA, with the source row?
+      - If cited baselines are mentioned, are their results attributed to the right method, and is Mask2Former test left unreported?
+    references: [https://openaccess.thecvf.com/content/WACV2023/papers/Yang_Dense_Prediction_With_Attentive_Feature_Aggregation_WACV_2023_paper.pdf]

@@ -38,6 +38,7 @@ from ..workspace_report import (
 )
 from ..papers.discovery import SourceRequest, discover
 from ..papers.models import PaperMetadata
+from ..papers.semanticscholar import SemanticScholarBusy
 
 
 def clarification_stream(operation):
@@ -147,6 +148,8 @@ def create_router(runtime: ApiRuntime) -> APIRouter:
     async def sources(project_id: UUID, request: SourceRequest):
         try:
             return await discover(request)
+        except SemanticScholarBusy:
+            raise ApiProblem(502, "SOURCE_UNAVAILABLE", "Nguồn tài liệu đang giới hạn lượt gọi. Vui lòng thử lại sau.") from None
         except httpx.HTTPStatusError as error:
             message = "Nguồn tài liệu đang giới hạn lượt gọi. Vui lòng thử lại sau." if error.response.status_code == 429 else "Nguồn tài liệu chưa trả được kết quả."
             raise ApiProblem(502, "SOURCE_UNAVAILABLE", message) from None

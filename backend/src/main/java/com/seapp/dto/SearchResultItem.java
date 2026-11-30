@@ -8,7 +8,12 @@ public record SearchResultItem(
         PaperDto paper,
         BigDecimal relevanceScore,
         Integer rankPosition,
-        Integer citationCount) {
+        Integer citationCount,
+        String fullTextSource) {
+    public SearchResultItem(PaperDto paper, BigDecimal relevanceScore, Integer rankPosition, Integer citationCount) {
+        this(paper, relevanceScore, rankPosition, citationCount, null);
+    }
+
     public SearchResultItem(PaperDto paper, BigDecimal relevanceScore, Integer rankPosition) {
         this(paper, relevanceScore, rankPosition, paper.citationCount());
     }

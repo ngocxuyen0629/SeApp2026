@@ -10,7 +10,7 @@ const client = vi.hoisted(() => ({
   advanceStage: vi.fn(), reviewGap: vi.fn(), selectDirection: vi.fn(), setProfileField: vi.fn(), reviewProfile: vi.fn(),
   confirmProfile: vi.fn(), searchAfterClarification: vi.fn(), verifyEvidence: vi.fn(), saveNote: vi.fn(), removePaper: vi.fn(), renameProject: vi.fn(), deleteProject: vi.fn(),
   createProject: vi.fn(), describeError: (e: unknown) => (e instanceof Error ? e.message : 'failed'),
-  listSearches: vi.fn(), listAgentRuns: vi.fn(), getAgentSteps: vi.fn(),
+  listSearches: vi.fn(), getSearchStage: vi.fn(), linkSearchPaper: vi.fn(), listAgentRuns: vi.fn(), getAgentSteps: vi.fn(),
 }))
 vi.mock('../src/api/client', () => client)
 vi.mock('../src/store/auth', () => ({ useAuth: () => ({ user: { name: 'Bob Tran', email: 'bob@x.dev' }, signOut: vi.fn() }) }))
@@ -88,6 +88,52 @@ describe('workspace frame', () => {
     expect(await screen.findByRole('link', { name: 'Research matrix' })).toBeInTheDocument()
   })
 
+  it('switches between saved paper stages and adds a paper from the screened list', async () => {
+    const rows = {
+      RANKED: [{ id: 'top', title: 'Ranked paper', authors: [] }],
+      VERIFIED: [{ id: 'verified', title: 'Verified paper', authors: [], fullTextSource: 'abstract_only' }],
+      SCREENED: [{ id: 'screened', title: 'Screened candidate', authors: [], fullTextSource: 'unavailable' }],
+    }
+    client.listSearches.mockResolvedValue([{ id: 's1', query: 'word problems', provider: 'semanticscholar',
+      status: 'COMPLETED', benchmarkSearch: true, resultCount: 1, createdAt: '2026-11-28T00:00:00Z' }])
+    client.getSearchStage.mockImplementation(async (_id: string, view: keyof typeof rows) => rows[view])
+    client.linkSearchPaper.mockResolvedValue(undefined)
+    app('/projects/p1')
+    await openTool('Papers')
+
+    const stages = within(await screen.findByRole('region', { name: 'Search results by stage' }))
+    expect(await stages.findByText('Ranked paper')).toBeVisible()
+    expect(stages.queryByText('Abstract only')).not.toBeInTheDocument()
+    await userEvent.click(stages.getByRole('button', { name: 'Verified' }))
+    expect(await stages.findByText('Verified paper')).toBeVisible()
+    expect(stages.getByText('Abstract only')).toBeVisible()
+    await userEvent.click(stages.getByRole('button', { name: 'Screened' }))
+    expect(await stages.findByText('Screened candidate')).toBeVisible()
+    expect(stages.getByText('Full text unavailable')).toBeVisible()
+    await userEvent.click(stages.getByRole('button', { name: 'Add Screened candidate to the project' }))
+    expect(client.getSearchStage.mock.calls).toEqual([['s1', 'RANKED'], ['s1', 'VERIFIED'], ['s1', 'SCREENED']])
+    expect(client.linkSearchPaper).toHaveBeenCalledWith('p1', 'screened')
+  })
+
+  it('compares the older selected search and selected benchmark rather than the newest search', async () => {
+    const shared = { provider: 'semanticscholar', status: 'COMPLETED', benchmarkSearch: true, resultCount: 0 }
+    client.listSearches.mockResolvedValue([
+      { ...shared, id: 'gsm', query: 'GSM8K', benchmarks: ['GSM8K'], createdAt: '2026-11-29T00:00:00Z' },
+      { ...shared, id: 'city', query: 'Cityscapes', benchmarks: ['BDD100K', 'Cityscapes'], createdAt: '2026-11-28T00:00:00Z' },
+    ])
+    client.getSearchStage.mockResolvedValue([])
+    client.askAgent.mockResolvedValueOnce({ message: { id: 'city-report', role: 'agent', text: 'Cityscapes report', resultTab: 'matrix' } })
+    app('/projects/p1')
+    await openTool('Papers')
+    await userEvent.selectOptions(await screen.findByRole('combobox', { name: 'Choose literature search' }), 'city')
+    await userEvent.selectOptions(await screen.findByRole('combobox', { name: 'Choose benchmark to compare' }), 'Cityscapes')
+    await userEvent.click(screen.getByRole('button', { name: 'Compare benchmark' }))
+
+    expect(client.askAgent).toHaveBeenCalledExactlyOnceWith(expect.anything(), 'Compare methods',
+      undefined, expect.any(Function), undefined, undefined, { searchId: 'city', benchmark: 'Cityscapes' })
+    expect(await screen.findByText('Cityscapes report')).toBeVisible()
+  })
+
   it('confirms the profile before starting an automatic paper report and can retry the search alone', async () => {
     const before = bundleOf({ ...P1, currentStage: 'clarify', stages: stages(0) })
     before.profileMeta = { version: 3, canConfirm: true, status: 'IN_PROGRESS', blocking: [] } as ProjectBundle['profileMeta']
@@ -131,7 +177,7 @@ describe('workspace frame', () => {
     await waitFor(() => expect(client.askAgent).toHaveBeenCalledTimes(1))
     expect(await screen.findByText('Bạn muốn đo kết quả nào?', undefined, { timeout: 5000 })).toBeVisible()
     expect(client.createProject).toHaveBeenCalledExactlyOnceWith(idea, true)
-    expect(client.askAgent).toHaveBeenCalledExactlyOnceWith(expect.anything(), idea, undefined, expect.any(Function), true, undefined)
+    expect(client.askAgent).toHaveBeenCalledExactlyOnceWith(expect.anything(), idea, undefined, expect.any(Function), true, undefined, undefined)
     expect(sessionStorage.getItem('seapp.start-idea')).toBeNull()
   }, 10000)
 
@@ -157,7 +203,7 @@ describe('workspace frame', () => {
     app('/projects/p1', { startClarification: true })
     expect(await screen.findByText('Câu hỏi nháp', undefined, { timeout: 5000 })).toBeVisible()
     expect(screen.getByText('Bản nháp đang viết')).toBeVisible()
-    expect(client.askAgent).toHaveBeenCalledExactlyOnceWith(expect.anything(), P1.originalIdea, undefined, expect.any(Function), true, undefined)
+    expect(client.askAgent).toHaveBeenCalledExactlyOnceWith(expect.anything(), P1.originalIdea, undefined, expect.any(Function), true, undefined, undefined)
   })
 
   it('shows the breadcrumb down to the open project and a search box', async () => {
@@ -361,7 +407,7 @@ describe('project page in the frame', () => {
     expect(running).toBeDisabled()
     await userEvent.click(running)
     expect(client.askAgent).toHaveBeenCalledExactlyOnceWith(
-      expect.anything(), 'Verify “Missing populations”', 'g2', expect.any(Function), undefined, 'g2',
+      expect.anything(), 'Verify “Missing populations”', 'g2', expect.any(Function), undefined, 'g2', undefined,
     )
     finish({ message: { id: 'verified', role: 'agent', text: 'Verification finished.' } })
     expect(await screen.findByText('Verification finished.')).toBeInTheDocument()
@@ -392,7 +438,7 @@ describe('project page in the frame', () => {
     await userEvent.type(input, 'so sánh về phương pháp')
     expect(screen.queryByRole('listbox')).toBeNull()
     await userEvent.keyboard('{Enter}')
-    expect(client.askAgent).toHaveBeenCalledWith(expect.anything(), '/compare so sánh về phương pháp', undefined, expect.any(Function), undefined, undefined)
+    expect(client.askAgent).toHaveBeenCalledWith(expect.anything(), '/compare so sánh về phương pháp', undefined, expect.any(Function), undefined, undefined, undefined)
     expect(await screen.findByRole('table')).toBeInTheDocument()
     expect(screen.queryByRole('region', { name: 'Compare tools' })).toBeNull()
   })
@@ -420,7 +466,7 @@ describe('project page in the frame', () => {
     expect(client.askAgent).not.toHaveBeenCalled()
     await userEvent.keyboard('{Enter}')
     expect(client.askAgent).toHaveBeenCalledTimes(1)
-    expect(client.askAgent).toHaveBeenCalledWith(expect.anything(), '/compare', undefined, expect.any(Function), undefined, undefined)
+    expect(client.askAgent).toHaveBeenCalledWith(expect.anything(), '/compare', undefined, expect.any(Function), undefined, undefined, undefined)
   })
 
   it('dismisses slash suggestions on Escape without sending text, and can reopen them', async () => {

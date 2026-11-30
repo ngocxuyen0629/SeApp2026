@@ -1,0 +1,159 @@
+"""LangGraph orchestration for analyzing one paper."""
+
+import asyncio
+import logging
+from typing import TypedDict
+
+from fastapi import HTTPException
+from langgraph.graph import END, START, StateGraph
+from langsmith import tracing_context
+
+from ..core.config import settings
+from ..core.fulltext_cache import lookup_document
+from . import extraction
+from .fulltext import fetch_full_text
+from .schemas import FIELDS, AnalyzeRequest, AnalyzeResponse, FieldResult
+
+log = logging.getLogger(__name__)
+
+
+async def _fetch_full_text_bounded(req: AnalyzeRequest) -> str:
+    """The PDF lookup and download are best effort, so a slow host only costs the fetch budget."""
+    try:
+        return await asyncio.wait_for(fetch_full_text(req.doi, req.source_url),
+                                      settings.fulltext_fetch_timeout_seconds) or ""
+    except asyncio.TimeoutError:
+        log.warning("full text fetch timed out for %r", req.title)
+        return ""
+
+
+class _FullTextState(TypedDict, total=False):
+    header: str
+    full_text: str
+    chunks: list[str]
+    parts: list[dict]
+    raw: dict
+
+
+class _AnalysisState(TypedDict, total=False):
+    request: AnalyzeRequest
+    header: str
+    full_text: str
+    abstract: str
+    scope: str
+    raw: dict
+    response: AnalyzeResponse
+
+
+def _split_full_text(state: _FullTextState) -> dict:
+    return {"chunks": extraction.split_chunks(state["full_text"])}
+
+
+async def _extract_single(state: _FullTextState) -> dict:
+    raw = await extraction.extract_source(state["header"], state["chunks"][0], source_label="Full text")
+    return {"raw": raw}
+
+
+async def _extract_full_text_chunks(state: _FullTextState) -> dict:
+    return {"parts": await extraction.extract_chunks(state["header"], state["chunks"])}
+
+
+async def _merge_full_text_chunks(state: _FullTextState) -> dict:
+    return {"raw": await extraction.merge_chunks(state["header"], state["parts"])}
+
+
+async def _resolve_source(state: _AnalysisState) -> dict:
+    req = state["request"]
+    full = (req.full_text or "").strip()
+    if not full and req.allow_full_text:
+        cached = await lookup_document(req.doi, req.source_url)
+        full = (cached.analysis_text() if cached else "") or await _fetch_full_text_bounded(req)
+    return {"header": extraction.build_paper_header(req), "full_text": full, "abstract": (req.abstract_text or "").strip()}
+
+
+def _source_route(state: _AnalysisState) -> str:
+    if state["full_text"]:
+        return "extract_full_text"
+    return "extract_abstract" if state["abstract"] else "metadata"
+
+
+async def _analyze_full_text(state: _AnalysisState) -> dict:
+    try:
+        # One budget covers splitting, extraction and merging together.
+        result = await asyncio.wait_for(
+            _full_text_graph.ainvoke({"header": state["header"], "full_text": state["full_text"]}),
+            settings.fulltext_analysis_timeout_seconds,
+        )
+        return {"raw": result["raw"], "scope": "FULL_TEXT"}
+    except (asyncio.TimeoutError, HTTPException) as error:
+        if not state["abstract"]:
+            if isinstance(error, HTTPException):
+                raise
+            raise HTTPException(504, "Phân tích toàn văn bài báo quá thời gian") from error
+        log.warning("full text analysis failed for %r, falling back to the abstract: %s", state["request"].title, error)
+        return {"scope": "ABSTRACT"}
+
+
+async def _extract_abstract(state: _AnalysisState) -> dict:
+    raw = await extraction.extract_source(state["header"], state["abstract"], source_label="Abstract")
+    return {"raw": raw, "scope": "ABSTRACT"}
+
+
+def _metadata(state: _AnalysisState) -> dict:
+    return {"response": AnalyzeResponse(fields={k: FieldResult() for k in FIELDS}, confidence=0.0, scope="METADATA")}
+
+
+def _validate_evidence(state: _AnalysisState) -> dict:
+    source = f"{state['request'].title}\n{state['abstract']}"
+    if state["scope"] == "FULL_TEXT":
+        source += f"\n{state['full_text']}"
+    response = extraction.validate_evidence(state["raw"], source)
+    response.scope = state["scope"]
+    return {"response": response}
+
+
+def _build_full_text_graph():
+    graph = StateGraph(_FullTextState)
+    graph.add_node("split_chunks", _split_full_text)
+    graph.add_node("extract_single", _extract_single)
+    graph.add_node("extract_chunks", _extract_full_text_chunks)
+    graph.add_node("merge_chunks", _merge_full_text_chunks)
+    graph.add_edge(START, "split_chunks")
+    graph.add_conditional_edges(
+        "split_chunks", lambda state: "extract_single" if len(state["chunks"]) == 1 else "extract_chunks",
+        ["extract_single", "extract_chunks"],
+    )
+    graph.add_edge("extract_single", END)
+    graph.add_edge("extract_chunks", "merge_chunks")
+    graph.add_edge("merge_chunks", END)
+    return graph.compile()
+
+
+def _build_analysis_graph():
+    graph = StateGraph(_AnalysisState)
+    graph.add_node("resolve_source", _resolve_source)
+    graph.add_node("extract_full_text", _analyze_full_text, subgraphs=[_full_text_graph])
+    graph.add_node("extract_abstract", _extract_abstract)
+    graph.add_node("validate_evidence", _validate_evidence)
+    graph.add_node("metadata", _metadata)
+    graph.add_edge(START, "resolve_source")
+    graph.add_conditional_edges("resolve_source", _source_route, ["extract_full_text", "extract_abstract", "metadata"])
+    graph.add_conditional_edges(
+        "extract_full_text", lambda state: "extract_abstract" if state["scope"] == "ABSTRACT" else "validate_evidence",
+        ["extract_abstract", "validate_evidence"],
+    )
+    graph.add_edge("extract_abstract", "validate_evidence")
+    graph.add_edge("validate_evidence", END)
+    graph.add_edge("metadata", END)
+    return graph.compile()
+
+
+_full_text_graph = _build_full_text_graph()
+_analysis_graph = _build_analysis_graph()
+
+
+async def analyze_paper(req: AnalyzeRequest) -> AnalyzeResponse:
+    # Graph state holds the entire paper, including text outside the model's chunk limit.
+    with tracing_context(enabled=False):
+        result = await _analysis_graph.ainvoke({"request": req})
+    return result["response"]
