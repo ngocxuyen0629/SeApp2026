@@ -28,6 +28,15 @@
 | `docker-compose.yml` | Main frontend/backend/AI/PostgreSQL stack |
 | `docs/`, `.superpowers/` | Ignored local reports, plans and session notes; never force-add these |
 
+## Naming and folder conventions
+
+- Group code by feature within each service. Keep HTTP contracts at the API boundary and place orchestration in the feature that owns the use case. In Python, use `workflow.py` for graph nodes, routing and fallback, `extraction.py` for model calls and extraction logic, and `schemas.py` for typed contracts. Keep one-way imports from the API to the workflow and then to the feature's helpers or shared code. Create modules when they have distinct responsibilities.
+- Use `ai/app/core/` for code shared by multiple features, such as paper identity, full-text caching and model clients. Code in `core/` should be usable independently of feature packages.
+- Use English names for code and filenames, with the user-facing language in UI copy. Prefer semantic names such as `analyze_paper` and `benchmark_search`. Use milestone numbers such as M3 and M4 in docs and eval IDs.
+- Follow language conventions. Use `snake_case` for Python modules and functions, `PascalCase` for classes and React components, and `camelCase` for Java and TypeScript methods and variables. Name actions with a verb and their input or result with a noun.
+- Use consistent nouns across layers. A `paper` is a publication and its metadata, `full_text` is the source text, and an `analysis` is structured output for one paper. `evidence` is support for a claim and `quote` is verbatim text from the source. A `matrix` is the data for comparison and a `report` is the saved narrative and table. A `search_id` identifies one search run and a `benchmark` identifies a benchmark within that run.
+- Preserve existing public names during internal refactors, including HTTP routes, JSON fields such as `fullText`, and configuration keys such as `FULLTEXT_CACHE_PATH`.
+
 ## Trace the right layer
 
 Browser component → project store / API client → Spring controller/service → AI client → FastAPI route/service → model/provider. Start at the observed failure and follow the actual response and logs; do not infer an AI outage from a generic UI error.

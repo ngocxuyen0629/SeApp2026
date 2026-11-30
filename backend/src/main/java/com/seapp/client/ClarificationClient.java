@@ -63,6 +63,11 @@ public class ClarificationClient {
                 .body(body).retrieve().body(JsonNode.class);
     }
 
+    public JsonNode compareCodeMode(JsonNode body) {
+        return restClient.post().uri("/api/v1/papers/compare/code-mode").contentType(MediaType.APPLICATION_JSON)
+                .body(body).retrieve().body(JsonNode.class);
+    }
+
     public String streamPaperSummary(UUID projectId, JsonNode body, ObjectMapper json, Consumer<String> onText) {
         return streamNarrative(projectId, "/paper-summary/stream", body, json, onText);
     }

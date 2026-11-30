@@ -5,13 +5,17 @@ import java.time.Instant;
 import java.util.*;
 import java.util.function.Consumer;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.client.RestClientException;
 import com.fasterxml.jackson.annotation.JsonInclude;
+import com.fasterxml.jackson.annotation.JsonProperty;
 import com.seapp.client.ClarificationClient;
 import com.seapp.dto.BenchmarkSota;
+import com.seapp.dto.LiteratureSearchResponse;
 import com.seapp.dto.gap.GapDto;
 import com.seapp.dto.gap.GapReference;
 import com.seapp.dto.paper.AnalysisFieldDto;
@@ -38,6 +42,8 @@ import tools.jackson.databind.ObjectMapper;
 @RequiredArgsConstructor
 public class WorkspaceReportService {
     private static final String AUTOMATIC_PAPER_SEARCH = "Tự động tìm bài sau khi xác nhận hồ sơ";
+    private static final int MAX_RANKED_COMPARE_PAPERS = 20;
+    private static final int MAX_VERIFIED_COMPARE_PAPERS = 200;
     private final ProjectAccessService access;
     private final PaperService papers;
     private final LiteratureSearchService literature;
@@ -50,6 +56,8 @@ public class WorkspaceReportService {
     private final ObjectMapper json;
     private final TransactionTemplate tx;
     private final EntityManager em;
+    @Value("${M4_CODE_MODE_ENABLED:false}")
+    private boolean codeModeEnabled;
 
     public record Turn(UUID id, String userText, String text, String section, Instant createdAt,
                        List<GapReference> gapReferences,
@@ -61,7 +69,11 @@ public class WorkspaceReportService {
         }
     }
     private record Snapshot(String table, String context, List<GapReference> gapReferences,
-                            List<ReportEvidenceReference> evidenceReferences) { }
+                            List<ReportEvidenceReference> evidenceReferences, CodeModeInput codeMode) { }
+    private record CodeModePaper(String id, String title, String doi,
+                                 @JsonProperty("source_url") String sourceUrl) { }
+    private record CodeModeInput(String benchmark, List<CodeModePaper> papers, List<CodeModePaper> verifiedPapers) { }
+    private record CodeModeReport(String analysis, String table, List<ReportEvidenceReference> sources) { }
     private record CitedEvidence(EvidenceDto source, ReportEvidenceReference reference) { }
     public record Prepared(Turn existing, Snapshot snapshot) { }
     public record PaperReport(Turn existing, String table) { }
@@ -105,8 +117,14 @@ public class WorkspaceReportService {
     public Turn finishReport(UUID userId, UUID projectId, UUID requestId, String text, String section,
                              String executionNote, Prepared prepared, Consumer<String> onText) {
         if (prepared.existing() != null) return prepared.existing();
+        var snapshot = prepared.snapshot();
         String analysis;
-        try {
+        var comparison = snapshot.codeMode() == null ? null : compareWithCodeMode(text, snapshot.codeMode());
+        if (comparison != null) {
+            analysis = comparison.analysis();
+            snapshot = new Snapshot(comparison.table(), snapshot.context(), snapshot.gapReferences(), comparison.sources(), null);
+            if (onText != null) onText.accept(analysis);
+        } else try {
             // No database connection or row lock spans the model call.
             var body = json.valueToTree(Map.of("question", text, "section", section,
                     "snapshot", prepared.snapshot().table(), "context", prepared.snapshot().context(), "execution_note", executionNote));
@@ -120,7 +138,7 @@ public class WorkspaceReportService {
         } catch (RestClientException | tools.jackson.core.JacksonException e) {
             analysis = "Chưa tạo được phần nhận xét AI. Bảng dưới đây là dữ liệu đã lưu; không tự chạy lại thao tác phân tích.";
         }
-        if (prepared.snapshot().evidenceReferences() != null) {
+        if (snapshot.evidenceReferences() != null) {
             analysis = analysis.replaceAll("(\\[E[1-9]\\d*\\])(?=\\[E[1-9]\\d*\\])", "$1 ");
         }
         String content = "## " + switch (section) {
@@ -128,11 +146,48 @@ public class WorkspaceReportService {
             case "gaps" -> "Khoảng trống nghiên cứu";
             case "directions" -> "Hướng nghiên cứu";
             default -> throw new IllegalArgumentException("Unknown report section");
-        } + "\n\n" + citationLinks(prepared.snapshot().evidenceReferences()) + analysis + "\n\n" + prepared.snapshot().table()
+        } + "\n\n" + citationLinks(snapshot.evidenceReferences()) + analysis + "\n\n" + snapshot.table()
                 + "\n\n> Bảng là ảnh chụp dữ liệu tại thời điểm trả lời. Nhận xét AI không thay thế việc kiểm tra nguồn."
                 + (executionNote.isBlank() ? "" : "\n\nKết quả thao tác: " + executionNote);
         return save(userId, projectId, requestId, text, section, content,
-                prepared.snapshot().gapReferences(), prepared.snapshot().evidenceReferences());
+                snapshot.gapReferences(), snapshot.evidenceReferences());
+    }
+
+    private CodeModeReport compareWithCodeMode(String text, CodeModeInput input) {
+        try {
+            var result = ai.compareCodeMode(json.valueToTree(Map.of(
+                    "question", text.isBlank() ? "/compare" : text, "benchmark", input.benchmark(),
+                    "papers", input.papers(), "verified_papers", input.verifiedPapers())));
+            if (result == null) return null;
+            var report = result.path("report");
+            var analysis = report.path("analysis").asText("");
+            var table = report.path("table").asText("");
+            if (analysis.isBlank() || table.isBlank() || !report.path("sources").isObject()) return null;
+            var papersById = Stream.concat(input.papers().stream(), input.verifiedPapers().stream())
+                    .collect(Collectors.toMap(CodeModePaper::id, CodeModePaper::title));
+            var sources = new ArrayList<ReportEvidenceReference>();
+            for (var field : report.path("sources").properties()) {
+                var source = field.getValue();
+                var title = papersById.get(source.path("paper").asText());
+                var quote = source.path("quote").asText("");
+                var url = sourceUrl(source.path("source_url").asText(""));
+                if (!field.getKey().matches("E[1-9][0-9]*") || title == null || quote.isBlank() || url == null) return null;
+                sources.add(new ReportEvidenceReference(field.getKey(), title, null, quote, url,
+                        source.path("protocol_quote").asText(null)));
+            }
+            return sources.isEmpty() ? null : new CodeModeReport(analysis, table, sources);
+        } catch (RestClientException | tools.jackson.core.JacksonException error) {
+            return null;
+        }
+    }
+
+    private List<CodeModePaper> codeModePapers(LiteratureSearchResponse search, Set<String> excluded, int limit) {
+        return search.results().stream().map(result -> result.paper())
+                .filter(paper -> (paper.doi() != null || paper.sourceUrl() != null)
+                        && !excluded.contains(paper.id().toString()))
+                .limit(limit)
+                .map(paper -> new CodeModePaper(paper.id().toString(), paper.title(), paper.doi(), paper.sourceUrl()))
+                .toList();
     }
 
     public PaperReport preparePaperReport(UUID userId, UUID projectId, UUID requestId, String text, UUID searchId) {
@@ -231,6 +286,7 @@ public class WorkspaceReportService {
         }
         List<GapReference> gapReferences = null;
         String verificationTarget = null;
+        CodeModeInput codeMode = null;
         var verificationEvidence = new HashMap<UUID, String>();
         var sources = new LinkedHashMap<UUID, CitedEvidence>();
         var table = new StringBuilder();
@@ -274,6 +330,15 @@ public class WorkspaceReportService {
                         throw new ResourceNotFoundException("Không tìm thấy benchmark trong lượt tìm đã chọn.");
                     }
                     appendBenchmarkSota(table, selectedBenchmarks);
+                    if (codeModeEnabled) {
+                        var ranked = codeModePapers(literature.getById(userId, search.getId()), Set.of(), MAX_RANKED_COMPARE_PAPERS);
+                        var rankedIds = ranked.stream().map(CodeModePaper::id).collect(Collectors.toSet());
+                        var verified = codeModePapers(literature.getById(userId, search.getId(), LiteratureSearchService.View.VERIFIED),
+                                rankedIds, MAX_VERIFIED_COMPARE_PAPERS);
+                        if (ranked.size() + verified.size() >= 2) {
+                            codeMode = new CodeModeInput(benchmarkSelection.benchmark(), ranked, verified);
+                        }
+                    }
                 }
             }
             case "gaps" -> {
@@ -361,7 +426,7 @@ public class WorkspaceReportService {
             reportContext.put("evidence", evidence);
             if (verificationTarget != null) reportContext.put("verification_target", cell(verificationTarget));
             return new Snapshot(table.toString(), json.writeValueAsString(reportContext), gapReferences,
-                    sources.values().stream().map(CitedEvidence::reference).toList());
+                    sources.values().stream().map(CitedEvidence::reference).toList(), codeMode);
         }
         if (!sources.isEmpty()) {
             table.append("\n### Nguồn và bằng chứng đã lưu\n");
@@ -380,7 +445,7 @@ public class WorkspaceReportService {
             });
             table.append("\n\nHiển thị ").append(Math.min(50, sources.size())).append("/").append(sources.size()).append(" mục bằng chứng.\n");
         }
-        return new Snapshot(table.toString(), json.writeValueAsString(context), gapReferences, null);
+        return new Snapshot(table.toString(), json.writeValueAsString(context), gapReferences, null, null);
     }
 
     private static String score(Integer value) { return value == null ? "Chưa đánh giá" : value.toString(); }

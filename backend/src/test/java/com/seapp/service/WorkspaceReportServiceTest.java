@@ -158,6 +158,57 @@ class WorkspaceReportServiceTest {
         verifyNoInteractions(ai);
     }
 
+    @Test void optsIntoCodeModeForTheSelectedSearchAndPreservesFallbackAndReplay() {
+        var benchmark = new BenchmarkSota("Cityscapes", "Segmentation", "Origin", null,
+                "not_found", false, java.util.List.of(), java.util.List.of(), null, java.util.List.of());
+        var search = searches.saveAndFlush(LiteratureSearch.builder().project(projects.getReferenceById(project))
+                .queryText("Cityscapes").status(SearchStatus.COMPLETED).benchmarkSearch(true)
+                .benchmarkSota(java.util.List.of(benchmark)).build());
+        var paperId = UUID.randomUUID();
+        var paper = new com.seapp.dto.paper.PaperDto(paperId, "Atlas", "10.5555/atlas", null, null, null,
+                "https://example.org/atlas", null, null, null, "metadata_only", java.util.List.of());
+        var other = new com.seapp.dto.paper.PaperDto(UUID.randomUUID(), "Beacon", "10.5555/beacon", null, null, null,
+                "https://example.org/beacon", null, null, null, "metadata_only", java.util.List.of());
+        var verified = new com.seapp.dto.paper.PaperDto(UUID.randomUUID(), "Cedar", "10.5555/cedar", null, null, null,
+                "https://example.org/cedar", null, null, null, "metadata_only", java.util.List.of());
+        when(literature.getById(user, search.getId())).thenReturn(new com.seapp.dto.LiteratureSearchResponse(
+                search.getId(), project, "Cityscapes", SearchStatus.COMPLETED, 2,
+                java.util.List.of(new com.seapp.dto.SearchResultItem(paper, null, 1),
+                        new com.seapp.dto.SearchResultItem(other, null, 2)), null, null));
+        when(literature.getById(user, search.getId(), LiteratureSearchService.View.VERIFIED))
+                .thenReturn(new com.seapp.dto.LiteratureSearchResponse(search.getId(), project, "Cityscapes",
+                        SearchStatus.COMPLETED, 2, java.util.List.of(new com.seapp.dto.SearchResultItem(other, null, 1),
+                        new com.seapp.dto.SearchResultItem(verified, null, 2)), null, null));
+        var selection = new WorkspaceReportService.BenchmarkSelection(search.getId(), "Cityscapes");
+        var request = UUID.randomUUID();
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "codeModeEnabled", true);
+        try {
+            when(ai.compareCodeMode(any())).thenReturn(json.readTree("""
+                    {"report":{"analysis":"Cedar đạt 83.7%% [E1].","table":"| Code Mode |",
+                    "sources":{"E1":{"paper":"%s","quote":"Cedar (Ours) | 83.7","source_url":"https://example.org/cedar"}}}}
+                    """.formatted(verified.id())));
+            var turn = service.reply(user, project, request, "/compare Cityscapes", "matrix", "", null, null, selection);
+            assertThat(turn.text()).contains("Code Mode", "83.7%", "#report-evidence-E1");
+            assertThat(turn.evidenceReferences()).singleElement().satisfies(source -> {
+                assertThat(source.title()).isEqualTo("Cedar");
+                assertThat(source.quote()).isEqualTo("Cedar (Ours) | 83.7");
+            });
+            assertThat(service.reply(user, project, request, "/compare Cityscapes", "matrix", "", null, null, selection))
+                    .isEqualTo(turn);
+            verify(ai).compareCodeMode(argThat(body -> body.path("benchmark").asText().equals("Cityscapes")
+                    && body.path("papers").get(0).path("id").asText().equals(paperId.toString())
+                    && body.path("verified_papers").size() == 1
+                    && body.path("verified_papers").get(0).path("id").asText().equals(verified.id().toString())));
+            verify(ai, never()).report(any(), any());
+            when(ai.compareCodeMode(any())).thenThrow(new RestClientException("Cache unavailable"));
+            var fallback = service.reply(user, project, UUID.randomUUID(), "/compare Cityscapes", "matrix", "",
+                    null, null, selection);
+            assertThat(fallback.text()).contains("Kết quả benchmark đã lưu từ M3", "Không có dữ liệu");
+        } finally {
+            org.springframework.test.util.ReflectionTestUtils.setField(service, "codeModeEnabled", false);
+        }
+    }
+
     @Test void savesTheRealTableWithAnExplicitWarningWhenTheWriterFails() {
         when(ai.report(eq(project), any())).thenThrow(new RestClientException("private provider detail"));
         var response = service.reply(user, project, UUID.randomUUID(), "/directions", "directions", "No directions");

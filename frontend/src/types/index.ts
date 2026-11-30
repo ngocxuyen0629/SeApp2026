@@ -37,6 +37,7 @@ export interface EvidenceReference {
   title: string
   claim?: string | null
   quote?: string | null
+  protocolQuote?: string | null
   url?: string | null
 }
 

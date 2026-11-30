@@ -11,6 +11,8 @@ class Settings(BaseSettings):
     llm_base_url: str = ""
     llm_api_key: SecretStr | None = None
     llm_model: str = "gpt-6-luna"
+    m4_llm_model: str = "cx/gpt-6.1-terra"
+    m4_code_mode_enabled: bool = False
     llm_max_tokens: int = 4096
     llm_timeout_seconds: float = 90
     m5_llm_timeout_seconds: float = 240
