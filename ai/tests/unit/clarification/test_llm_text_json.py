@@ -5,9 +5,37 @@ from types import SimpleNamespace
 from langchain_core.messages import AIMessage, AIMessageChunk, ToolMessage
 import pytest
 
+from app.clarification.config import load_settings
 from app.clarification.llm import GatewayLlmClient, preview_text
 from app.clarification.models import Analysis, LlmContext, Profile, Settings
 from app.core.llm.structured import json_object_from_text, tool_arguments
+
+
+@pytest.mark.parametrize(
+    ("file_model", "env_model", "expected"),
+    [
+        (None, None, "shared-model"),
+        ("file-m2", None, "file-m2"),
+        ("file-m2", "env-m2", "env-m2"),
+        ("file-m2", " ", "shared-model"),
+    ],
+)
+def test_model_override_is_used_only_by_m2_client(monkeypatch, tmp_path, file_model, env_model, expected):
+    env_file = tmp_path / ".env"
+    env_file.write_text(f"M2_LLM_MODEL={file_model}\n" if file_model else "", encoding="utf-8")
+    monkeypatch.setenv("LLM_MODEL", "shared-model")
+    monkeypatch.setenv("LLM_API_KEY", "test-key")
+    if env_model is None:
+        monkeypatch.delenv("M2_LLM_MODEL", raising=False)
+    else:
+        monkeypatch.setenv("M2_LLM_MODEL", env_model)
+    monkeypatch.setattr("app.clarification.llm.create_chat_model", lambda **kwargs: kwargs["model"])
+
+    settings = load_settings(offline=False, env_file=env_file)
+    client = GatewayLlmClient(settings, http_client=object(), http_async_client=object())
+
+    assert settings.model == "shared-model"
+    assert client.model == expected
 
 
 def test_plain_json_object_is_accepted():

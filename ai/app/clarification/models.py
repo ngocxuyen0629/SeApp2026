@@ -388,6 +388,7 @@ class Settings(Model):
     api_key: SecretStr | None = None
     offline: StrictBool = False
     model: str = "gpt-6-luna"
+    m2_model: str | None = None
     base_url: str | None = None
     label: str = "LIVE"
     compose_questions: StrictBool = False

@@ -169,7 +169,7 @@ class GatewayLlmClient:
         self.model = create_chat_model(
             base_url=_test_base_url or settings.base_url,
             api_key=settings.require_api_key(),
-            model=settings.model,
+            model=settings.m2_model or settings.model,
             timeout=settings.timeout_seconds,
             max_tokens=settings.analyze_output_tokens,
             http_client=self.http_client,
