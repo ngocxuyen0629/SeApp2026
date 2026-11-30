@@ -24,6 +24,7 @@ from .question_policy import choose_question, normalize_question_history
 from .rendering import (
     local_reply,
     limit_main_reply,
+    render_web_citations,
     question_text,
     render_issue,
     render_review,
@@ -560,15 +561,18 @@ class TurnEngine:
                     "decision": None if shortened else issue,
                 },
             }
-        used_sources = []
+        cited_sources = {}
+        unused_sources = []
+        lookup_term = ""
         if focus:
             if refinement := analysis.web_refinement:
                 if refinement.web_source_ids:
                     history = self.store.web_call_history(self.session)
+                    lookup_term = next((lookup["term"] for _, lookup, _, results in history if results), "")
                     sources = [source for _, _, _, results in history for source in results]
                     if not history:
                         _, sources = self.store.legacy_web_lookup(self.session) or ("empty", [])
-                    used_sources = [sources[index - 1] for index in dict.fromkeys(refinement.web_source_ids)]
+                    cited_sources = {index: sources[index - 1] for index in refinement.web_source_ids}
                 focus = refinement
             target = QuestionTarget(
                 field=focus.field, reason="MISSING" if focus.field == "constraints" else "REFINE",
@@ -582,7 +586,8 @@ class TurnEngine:
         outcome = None
         needs_keywords = not focus and not keywords_current(candidate) and ready
         if focus:
-            question = reply_data.question = focus.question
+            question, unused_sources = render_web_citations(focus.question, cited_sources, lookup_term)
+            reply_data.question = question
             reply_data.options = []
             explanation = ""
         elif not explanation_only and (
@@ -668,8 +673,8 @@ class TurnEngine:
         elif target:
             reply_data.kind = "REVIEW"
         reply, shortened = limit_main_reply(question)
-        if used_sources:
-            links = ", ".join(f"[{index}](<{source.url}>)" for index, source in enumerate(used_sources, 1))
+        if unused_sources:
+            links = ", ".join(f"[{index}](<{source.url}>)" for index, source in enumerate(unused_sources, 1))
             reply += f"\n\nNguồn tra cứu {links}"
         if shortened:
             decision = None

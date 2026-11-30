@@ -20,7 +20,7 @@ type Action =
   | { type: 'thinking'; value: boolean }
   | { type: 'agent-update'; update: AgentUpdate }
 
-interface LiveReply { status: string; steps: string[]; text: string }
+interface LiveReply { scope?: 'clarification'; status: string; steps: string[]; text: string }
 
 interface State {
   status: 'loading' | 'ready' | 'missing' | 'error'
@@ -36,9 +36,9 @@ function reducer(state: State, a: Action): State {
   if (a.type === 'thinking') return { ...state, thinking: a.value, liveReply: undefined }
   if (a.type === 'agent-update') {
     const previous = state.liveReply ?? { status: '', steps: [], text: '' }
-    if (a.update.type === 'status' && previous.status === a.update.text) return state
+    if (a.update.type === 'status' && previous.status === a.update.text && previous.scope === a.update.scope) return state
     const liveReply = a.update.type === 'status'
-      ? { ...previous, status: a.update.text, steps: [...previous.steps.slice(-7), a.update.text] }
+      ? { ...previous, scope: a.update.scope, status: a.update.text, steps: [...previous.steps.slice(-7), a.update.text] }
       : { ...previous, text: a.update.type === 'reset' ? '' : previous.text + a.update.delta }
     return { ...state, liveReply }
   }
@@ -189,7 +189,7 @@ export function ProjectProvider({ projectId, children }: { projectId: string; ch
   const retryClarification = useCallback<ProjectApi['retryClarification']>(async (clientTurnId) => {
     dispatch({ type: 'thinking', value: true })
     try {
-      dispatch({ type: 'agent-update', update: { type: 'status', text: 'Đang tiếp tục lượt làm rõ trước đó…' } })
+      dispatch({ type: 'agent-update', update: { type: 'status', scope: 'clarification', text: 'Đang tiếp tục lượt làm rõ trước đó…' } })
       await retryClarificationApi(projectId, clientTurnId, undefined, (update) => dispatch({ type: 'agent-update', update }))
       await reloadClarification()
     } catch (error) {

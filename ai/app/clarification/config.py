@@ -37,6 +37,7 @@ def load_settings(*, offline: bool, env_file: Path | None = Path(".env")) -> Set
     return Settings(
         api_key=SecretStr(key) if key else None,
         model=setting("LLM_MODEL") or Settings.model_fields["model"].default,
+        m2_model=setting("M2_LLM_MODEL") or None,
         base_url=setting("LLM_BASE_URL") or None,
         compose_questions=compose == "true",
         web_search_enabled=web_search == "true",

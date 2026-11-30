@@ -206,6 +206,7 @@ it('streams clarification drafts and only returns choices from the saved turn', 
     text: 'Câu đã lưu', options: ['Gợi ý'],
   })
   expect(update.mock.calls.flat().map(({ type }) => type)).toEqual(['status', 'status', 'text', 'reset'])
+  expect(update).toHaveBeenCalledWith({ type: 'status', scope: 'clarification', text: 'Đang soạn…' })
   expect(apiRequest).not.toHaveBeenCalled()
 })
 

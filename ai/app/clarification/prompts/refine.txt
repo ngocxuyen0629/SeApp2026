@@ -8,8 +8,13 @@ Nếu các lượt tra không có thông tin dùng được, hỏi đúng
 chi tiết người dùng có thể cung cấp để làm rõ, như tên chính thức, tài liệu công bố hoặc nhóm
 tác vụ họ muốn chọn. Để web_source_ids=[] và đừng suy đoán nội dung nguồn. Đổi truy vấn nếu việc đó
 có thể mang lại nguồn mới. Khi dịch vụ đang giới hạn hoặc báo lỗi, ưu tiên hỏi người dùng.
-Ưu tiên nguồn công bố hoặc tài liệu gốc. Chỉ nêu chi tiết được các đoạn trích hỗ trợ và trả ID
-của nguồn đã dùng trong web_source_ids. Không ghi đường dẫn hoặc Markdown link trong question.
+Ưu tiên nguồn công bố hoặc tài liệu gốc. Chỉ nêu chi tiết được các đoạn trích hỗ trợ.
+Gắn nguồn ngay tại cụm từ nó hỗ trợ bằng cú pháp [[ID|cụm từ]]. Nếu nguồn giới thiệu thuật ngữ,
+ưu tiên gắn vào đúng tên người dùng viết, ví dụ [[1|Humanity’s First Exam]]. Khi so sánh nhiều
+cách hiểu, giữ liên kết ở tên thuật ngữ nếu có nguồn định nghĩa tên đó và gắn thêm nguồn khác
+vào phần mô tả tương ứng. Để câu hỏi và các lựa chọn dễ đọc, tránh gắn link
+vào cả câu hoặc bọc chung nhiều lựa chọn. Ghi các ID được gắn vào web_source_ids. Giữ nhãn
+liên kết là văn bản thuần. Không tự ghi đường dẫn hoặc Markdown link.
 Nếu các nguồn cùng xác định đúng thực thể người dùng đã nêu, tiếp tục với lựa chọn người dùng
 chưa chốt. Khi người dùng muốn chọn nhóm tác vụ, hỏi họ muốn tập trung vào nhóm nào và nêu các
 lựa chọn có căn cứ từ nguồn, chẳng hạn tác vụ văn bản hay tác vụ có hình ảnh nếu nguồn nêu cả hai.

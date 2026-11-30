@@ -1,8 +1,48 @@
 import json
+import re
 
-from .models import FieldValue, Issue, Profile, QuestionTarget, Reply
+from .models import FieldValue, Issue, Profile, QuestionTarget, Reply, WebSource
 from .profile_guidance import QUESTIONS, clarification_reason, open_questions
 from .rules import REQUIRED_FIELDS, evaluate_readiness, issue_values
+
+_WEB_CITATION = re.compile(r"\[\[([1-9][0-9]{0,3})\|([^\[\]\\\r\n]+)\]\]")
+
+
+def render_web_citations(
+    question: str, sources: dict[int, WebSource], lookup_term: str = "",
+) -> tuple[str, list[WebSource]]:
+    linked: set[int] = set()
+    pattern = _WEB_CITATION
+    term_source_id = None
+    if lookup_term and not any(char in lookup_term for char in "[]\\`$"):
+        term_pattern = rf"(?<!\w){re.escape(lookup_term)}(?!\w)"
+        already_linked = any(
+            match[2].casefold() == lookup_term.casefold() and int(match[1]) in sources
+            for match in _WEB_CITATION.finditer(question)
+        )
+        if not already_linked:
+            term_source_id = next((
+                source_id for source_id, source in sources.items()
+                if re.search(term_pattern, source.title, re.IGNORECASE)
+            ), None)
+        if term_source_id is not None:
+            pattern = re.compile(rf"{_WEB_CITATION.pattern}|(?P<term>(?i:{term_pattern}))")
+
+    def replace(match: re.Match[str]) -> str:
+        nonlocal term_source_id
+        if match.lastgroup == "term":
+            source_id, label = term_source_id, match[0]
+            term_source_id = None
+        else:
+            source_id, label = int(match[1]), match[2]
+        source = sources.get(source_id)
+        if source is None or not label.strip():
+            return label
+        linked.add(source_id)
+        return f"[{label}](<{source.url}>)"
+
+    question = pattern.sub(replace, question)
+    return question, [source for source_id, source in sources.items() if source_id not in linked]
 
 GUIDANCE = {
     "research_problem": (
