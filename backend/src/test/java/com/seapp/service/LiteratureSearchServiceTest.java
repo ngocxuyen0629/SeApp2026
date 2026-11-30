@@ -213,7 +213,9 @@ class LiteratureSearchServiceTest {
         projectRepository.saveAndFlush(project);
         var snapshot = new BenchmarkSota("GSM8K", "Solve word problems", "Original paper",
                 "https://example.org/seed", "not_found", false,
-                List.of(new BenchmarkSota.Window("2024-01-01", "2024-12-31")), List.of(), null, List.of());
+                List.of(new BenchmarkSota.Window("2024-01-01", "2024-12-31")), List.of(), null,
+                List.of(new BenchmarkSota.VisualObservation("Qwen study", "https://example.org/qwen", 11,
+                        "Qwen", "pass@1", "95.2", "%", "zero-shot CoT")));
         when(aiScholarClient.benchmarkSearch(eq("word problem solving"), anyString(), any(), eq(null), eq(20), eq(confirmed.getId())))
                 .thenReturn(new AiScholarClient.BenchmarkResults(List.of(), List.of(), List.of(), List.of(snapshot)));
         when(aiScholarClient.search("semanticscholar", "word problem solving", 20, 1)).thenReturn(List.of(
@@ -224,6 +226,8 @@ class LiteratureSearchServiceTest {
 
         assertThat(result.results()).extracting(item -> item.paper().title()).containsExactly("Fallback paper");
         assertThat(searchRepository.findById(result.id()).orElseThrow().getBenchmarkSota()).containsExactly(snapshot);
+        assertThat(literatureSearchService.getById(owner.getId(), result.id(), LiteratureSearchService.View.SCREENED)
+                .benchmarkSota()).containsExactly(snapshot);
     }
 
     @Test

@@ -494,6 +494,19 @@ it('emits actual compare progress and streams the saved report without a second 
   expect(apiRequest).toHaveBeenCalledTimes(2)
 })
 
+it('streams the selected Cityscapes snapshot even with an empty reading bag', async () => {
+  const selection = { searchId: 'city-search', benchmark: 'Cityscapes' }
+  vi.mocked(apiEventStream).mockImplementationOnce(async (_path, _body, receive) => {
+    receive({ type: 'done', turn: savedCompare })
+  })
+
+  const result = await askAgent(bundle, '/compare', undefined, vi.fn(), undefined, undefined, selection)
+
+  expect(apiEventStream).toHaveBeenCalledWith('/projects/p/chat/report/stream',
+    expect.objectContaining({ section: 'matrix', benchmarkSelection: selection }), expect.any(Function))
+  expect(result.message.resultTab).toBe('matrix')
+})
+
 it.each([
   ['/gaps', 'gaps', 'Đang đối chiếu các bài đã phân tích để tìm khoảng trống…'],
   ['/directions', 'directions', 'Đang chuẩn bị bảng và viết báo cáo…'],
