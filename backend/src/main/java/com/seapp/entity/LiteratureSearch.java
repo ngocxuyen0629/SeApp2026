@@ -1,5 +1,6 @@
 package com.seapp.entity;
 
+import com.seapp.dto.BenchmarkSota;
 import com.seapp.enums.SearchPurpose;
 import com.seapp.enums.SearchStatus;
 import jakarta.persistence.*;
@@ -9,6 +10,7 @@ import org.hibernate.annotations.UuidGenerator;
 import org.hibernate.type.SqlTypes;
 
 import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
 
 @Entity
@@ -37,6 +39,13 @@ public class LiteratureSearch {
 
     @Column(name = "after_clarification", nullable = false)
     private boolean afterClarification;
+
+    @Column(name = "benchmark_search", nullable = false)
+    private boolean benchmarkSearch;
+
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(name = "benchmark_sota")
+    private List<BenchmarkSota> benchmarkSota;
 
     @Builder.Default
     @JdbcTypeCode(SqlTypes.NAMED_ENUM)

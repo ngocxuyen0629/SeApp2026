@@ -12,6 +12,7 @@ def test_openapi_paths_and_methods_are_unchanged():
         "/health": ["get"],
         "/health/clarification": ["get"],
         "/api/v1/papers/search": ["get"],
+        "/api/v1/papers/benchmark-search": ["post"],
         "/api/v1/papers/{provider}/{external_id}": ["get"],
         "/api/v1/search": ["get"],
         "/api/v1/papers/analyze": ["post"],

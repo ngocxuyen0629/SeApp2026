@@ -178,7 +178,7 @@ it('reports a real search in Vietnamese without an extra model request, even dur
 
 it('reports empty searches and search failures in Vietnamese', async () => {
   vi.mocked(apiRequest).mockResolvedValueOnce({ results: [] })
-  expect((await askAgent(bundle, 'Tìm bài báo')).message.text).toContain('OpenAlex trả về 0 bài báo')
+  expect((await askAgent(bundle, 'Tìm bài báo')).message.text).toContain('Semantic Scholar trả về 0 bài báo')
   vi.mocked(apiRequest).mockRejectedValueOnce(new Error('source unavailable'))
   expect((await askAgent(bundle, 'Tìm bài báo')).message.text).toContain('Tìm tài liệu chưa thành công')
 })
@@ -299,7 +299,7 @@ it('sends citation controls and distinguishes retrieved papers from already-link
     mostCited: true, minCitations: 20, perPage: 5,
   })
   expect(apiRequest).toHaveBeenCalledTimes(3)
-  expect(reply.message.text).toContain('OpenAlex trả về 2 bài báo')
+  expect(reply.message.text).toContain('Semantic Scholar trả về 2 bài báo')
   expect(reply.message.text).toContain('0 bài mới được thêm')
   expect(reply.message.text).not.toContain('chưa thêm được vào dự án')
 })
@@ -466,8 +466,8 @@ it('streams the slash-paper narrative after the real search and returns the save
   const updates = vi.fn()
   const result = await askAgent(bundle, '/papers', undefined, updates)
   expect(updates.mock.calls.map(([update]) => update)).toEqual([
-    { type: 'status', text: 'Đang tìm bài báo trên OpenAlex…' },
-    { type: 'status', text: 'OpenAlex trả về 1 bài báo. Đang thêm ứng viên…' },
+    { type: 'status', text: 'Đang tìm bài báo trên Semantic Scholar…' },
+    { type: 'status', text: 'Semantic Scholar trả về 1 bài báo. Đang thêm ứng viên…' },
     { type: 'status', text: 'Đang viết tóm tắt kết quả…' },
     { type: 'text', delta: 'Một nghiên cứu' },
   ])

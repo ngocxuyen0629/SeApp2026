@@ -16,14 +16,12 @@ class OpenAlexClient:
     def __init__(
         self,
         base_url: str | None = None,
-        mailto: str | None = None,
         per_page: int = 100,
         timeout: float = 30.0,
     ) -> None:
         self.base_url = (
             base_url or os.getenv("OPENALEX_BASE_URL", DEFAULT_BASE_URL)
         ).rstrip("/")
-        self.mailto = mailto if mailto is not None else os.getenv("OPENALEX_MAILTO", "")
         self.per_page = per_page
         self.timeout = timeout
 
@@ -48,8 +46,6 @@ class OpenAlexClient:
             params["sort"] = "cited_by_count:desc"
         elif newest:
             params["sort"] = "publication_date:desc"
-        if self.mailto:
-            params["mailto"] = self.mailto
         async with httpx.AsyncClient(timeout=self.timeout) as client:
             r = await client.get(f"{self.base_url}/works", params=params)
             r.raise_for_status()
@@ -57,11 +53,8 @@ class OpenAlexClient:
         return [self._to_metadata(w) for w in data.get("results", []) or []]
 
     async def get(self, external_id: str) -> PaperMetadata | None:
-        params: dict[str, object] = {}
-        if self.mailto:
-            params["mailto"] = self.mailto
         async with httpx.AsyncClient(timeout=self.timeout) as client:
-            r = await client.get(f"{self.base_url}/works/{quote(external_id, safe='')}", params=params)
+            r = await client.get(f"{self.base_url}/works/{quote(external_id, safe='')}")
             if r.status_code == 404:
                 return None
             r.raise_for_status()
@@ -80,8 +73,6 @@ class OpenAlexClient:
                 return []
             ids = [source_identifier("openalex", ref.rsplit("/", 1)[-1]) for ref in refs]
             params = {"filter": "openalex_id:" + "|".join(ids), "per-page": limit}
-        if self.mailto:
-            params["mailto"] = self.mailto
         async with httpx.AsyncClient(timeout=self.timeout) as client:
             r = await client.get(f"{self.base_url}/works", params=params)
             r.raise_for_status()

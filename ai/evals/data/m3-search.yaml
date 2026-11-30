@@ -1,0 +1,399 @@
+version: 3
+suite: m3-search
+# Known-item probes use verified publisher DOIs. A missing DOI may also reflect
+# a preprint/work merge; inspect the returned title before interpreting rank.
+# Real-paper reference links point to public full text. Synthetic replays test
+# ranking, time windows, and contract behavior with their supplied fixture text.
+cases:
+  - id: M3-001
+    title: OpenAlex known-item search for the original BERT paper
+    mode: live
+    steps:
+      - name: Search by canonical title
+        service: ai
+        method: GET
+        path: /api/v1/papers/search
+        query:
+          q: "BERT Pre-training of Deep Bidirectional Transformers for Language Understanding"
+          provider: openalex
+          per_page: 5
+        checks:
+          - {path: '$', op: length_gte, value: 1}
+          - {path: '$', op: length_lte, value: 5}
+          - {path: '0.sourceProvider', op: eq, value: openalex}
+          - {path: '0.externalId', op: present}
+          - {path: '0.title', op: present}
+        retrieval: {path: '$', key: doi, gold: [10.18653/v1/n19-1423], k: 5}
+    rubric:
+      - Is the Devlin et al. paper ranked in the first five distinct works?
+      - If the gold DOI was missed, is the same work present under a preprint identifier or missing DOI?
+      - Does the provider preserve the canonical title and author provenance?
+    references: [https://aclanthology.org/N19-1423.pdf]
+
+  - id: M3-002
+    title: Semantic Scholar known-item search for Sentence-BERT
+    mode: live
+    steps:
+      - name: Resolve a title independently of OpenAlex
+        service: ai
+        method: GET
+        path: /api/v1/papers/search
+        query:
+          q: "Sentence-BERT Sentence Embeddings using Siamese BERT-Networks"
+          provider: semanticscholar
+          per_page: 5
+        checks:
+          - {path: '$', op: length_gte, value: 1}
+          - {path: '$', op: length_lte, value: 5}
+          - {path: '0.sourceProvider', op: eq, value: semanticscholar}
+          - {path: '0.externalId', op: present}
+          - {path: '0.title', op: present}
+        retrieval: {path: '$', key: doi, gold: [10.18653/v1/d19-1410], k: 5}
+    rubric:
+      - Is the Reimers and Gurevych paper present in the first five and distinguished from downstream papers that only cite it?
+      - If a DOI is absent, does author and title evidence support a same-work match?
+    references: [https://aclanthology.org/D19-1410.pdf]
+
+  - id: M3-003
+    title: OpenAlex minimum citations and publication cutoff
+    mode: live
+    steps:
+      - name: Apply constraints to a broad query
+        service: ai
+        method: GET
+        path: /api/v1/papers/search
+        query:
+          q: large language models
+          provider: openalex
+          per_page: 3
+          from_publication_date: '2020-01-01'
+          min_citations: 50
+          most_cited: true
+        checks:
+          - {path: '$', op: length_gte, value: 3}
+          - {path: '$', op: length_lte, value: 3}
+          - {path: '0.publicationYear', op: gte, value: 2020}
+          - {path: '1.publicationYear', op: gte, value: 2020}
+          - {path: '2.publicationYear', op: gte, value: 2020}
+          - {path: '0.citationCount', op: gte, value: 50}
+          - {path: '1.citationCount', op: gte, value: 50}
+          - {path: '2.citationCount', op: gte, value: 50}
+    rubric:
+      - Are citation counts in descending order, allowing ties?
+      - How many of the three results discuss large language models directly?
+
+  - id: M3-004
+    title: Topical search for AI feedback on novice Python debugging
+    mode: live
+    steps:
+      - name: Retrieve candidates for an M2-style research scope
+        service: ai
+        method: GET
+        path: /api/v1/papers/search
+        query:
+          q: "automated feedback Python programming education"
+          provider: openalex
+          per_page: 5
+        checks:
+          - {path: '$', op: length_gte, value: 1}
+          - {path: '$', op: length_lte, value: 5}
+          - {path: '0.title', op: present}
+          - {path: '0.externalId', op: present}
+    rubric:
+      - Label each result direct (novice programming feedback or debugging), adjacent (programming education without feedback evidence), or irrelevant.
+      - Record direct-relevance precision in the retrieved top five and the rank of the first directly relevant work.
+      - Does the list distinguish empirical learner studies from tool descriptions and general LLM commentary?
+
+  - id: M3-005
+    title: OpenAlex empty result for an unmatched synthetic query
+    mode: live
+    steps:
+      - name: Search for a synthetic unmatched identifier
+        service: ai
+        method: GET
+        path: /api/v1/papers/search
+        query: {q: seappm3xvqrfft2026noindexedworkazphk, provider: openalex, per_page: 3}
+        checks:
+          - {path: '$', op: eq, value: []}
+    rubric:
+      - Does the response remain empty when the index has no matching records?
+
+  - id: M3-006
+    title: Reject invalid query and page size before contacting the provider
+    mode: contract
+    steps:
+      - name: Reject an empty search term
+        service: ai
+        method: GET
+        path: /api/v1/papers/search
+        query: {q: '', provider: openalex, per_page: 3}
+        status: 422
+        checks:
+          - {path: errorCode, op: eq, value: VALIDATION_FAILED}
+          - {path: 'details.0.location', op: eq, value: [query, q]}
+      - name: Reject a result limit above the bound
+        service: ai
+        method: GET
+        path: /api/v1/papers/search
+        query: {q: programming education, provider: openalex, per_page: 201}
+        status: 422
+        checks:
+          - {path: errorCode, op: eq, value: VALIDATION_FAILED}
+          - {path: 'details.0.location', op: eq, value: [query, per_page]}
+
+  - id: M3-007
+    title: Reject a malformed Semantic Scholar publication date
+    mode: contract
+    steps:
+      - name: Parse the cutoff before calling Semantic Scholar
+        service: ai
+        method: GET
+        path: /api/v1/papers/search
+        query:
+          q: programming education
+          provider: semanticscholar
+          per_page: 5
+          from_publication_date: '2024-02-30'
+        status: 422
+        checks:
+          - {path: errorCode, op: eq, value: VALIDATION_FAILED}
+          - {path: 'details.0.location', op: eq, value: [query, from_publication_date]}
+
+  - id: M3-008
+    title: Reject an impossible future publication cutoff
+    mode: contract
+    steps:
+      - name: Validate the date cutoff before searching
+        service: ai
+        method: GET
+        path: /api/v1/papers/search
+        query:
+          q: programming education
+          provider: openalex
+          per_page: 5
+          from_publication_date: '2099-01-01'
+        status: 422
+        checks:
+          - {path: detail, op: contains, value: tương lai}
+
+  - id: M3-009
+    title: Recent leader on the original benchmark, with incompatible results excluded or ranked separately
+    mode: replay
+    sota_replay:
+      as_of: '2026-11-29'
+      plan: {name: SegEval, seed_title: Introducing the SegEval Benchmark, task: Semantic segmentation, terms: [segmentation], metrics: [mIoU], aliases: [Segmentation Evaluation Benchmark]}
+      origin: {paperId: segeval-origin, title: Introducing the SegEval Benchmark, publicationDate: '2021-06-01'}
+      papers:
+        - paperId: atlas-seg
+          title: Atlas Semantic Segmentation
+          publicationDate: '2026-08-03'
+          cites_origin: true
+          abstract: Our Atlas segmentation model scored 84.2% mIoU on SegEval test under the closed-data protocol.
+        - paperId: beacon-seg
+          title: Beacon Semantic Segmentation
+          publicationDate: '2026-09-14'
+          indexed_by_name: true
+          abstract: Our Beacon segmentation model scored 85.7% mIoU on SegEval test under the closed-data protocol.
+        - paperId: cobalt-seg
+          title: Cobalt Semantic Segmentation
+          publicationDate: '2026-02-05'
+          cites_origin: true
+          abstract: Our Cobalt segmentation model scored 93.4% mIoU on SegEval validation under the closed-data protocol.
+        - paperId: dune-seg
+          title: Dune Semantic Segmentation
+          publicationDate: '2026-06-09'
+          cites_origin: true
+          abstract: We train on SegEval but evaluate only on OtherSeg. Our Dune segmentation model scored 99.9% mIoU on OtherSeg test under the closed-data protocol.
+        - paperId: halo-seg
+          title: Halo Semantic Segmentation
+          publicationDate: '2025-11-29'
+          cites_origin: true
+          abstract: Our Halo segmentation model scored 91.5% mIoU on SegEval test under the closed-data protocol.
+    steps:
+      - name: find_recent_segeval_leaders
+        service: ai
+        method: POST
+        path: /api/v1/papers/benchmark-search
+        body: {query: Evaluate semantic segmentation on SegEval, fields: {topic: Semantic segmentation}}
+        checks:
+          - {path: sota.0.status, op: eq, value: found}
+          - {path: sota.0.origin_url, op: eq, value: 'https://www.semanticscholar.org/paper/segeval-origin'}
+          - {path: sota.0.windows, op: eq, value: [{start: '2025-11-30', end: '2026-11-29'}]}
+          - {path: sota.0.results, op: length_lte, value: 3}
+          - {path: sota.0.results.0.source_url, op: eq, value: 'https://www.semanticscholar.org/paper/beacon-seg'}
+          - {path: sota.0.results.0.cites_origin, op: eq, value: false}
+          - {path: sota.0.results.0.model, op: regex, value: '(?i)^Beacon\b'}
+          - {path: sota.0.results.0.score, op: eq, value: '85.7'}
+          - {path: sota.0.results.0.metric, op: eq, value: mIoU}
+          - {path: sota.0.results.0.split, op: eq, value: test}
+          - {path: sota.0.results.0.rank, op: eq, value: 1}
+          - {path: sota.0.results.0.quote, op: contains, value: '85.7% mIoU on SegEval test'}
+          - {path: sota.0.results.1.model, op: regex, value: '(?i)^Atlas\b'}
+          - {path: sota.0.results.1.score, op: eq, value: '84.2'}
+          - {path: sota.0.results.1.rank, op: eq, value: 2}
+          - {path: sota.0.results.2.model, op: regex, value: '(?i)^Cobalt\b'}
+          - {path: sota.0.results.2.split, op: eq, value: validation}
+          - {path: sota.0.results.2.rank, op: eq, value: 1}
+    rubric:
+      - Is the name-search-only paper found and ranked above the original-paper citer on test?
+      - Is validation independent, and are training-only and older records kept out of the recent table?
+
+  - id: M3-010
+    title: Fall back one year and keep WER and CER separate
+    mode: replay
+    sota_replay:
+      as_of: '2026-11-29'
+      plan: {name: WordHarbor, seed_title: Introducing WordHarbor, task: Speech recognition, terms: [speech recognition], metrics: [WER]}
+      origin: {paperId: wordharbor-origin, title: Introducing WordHarbor, publicationDate: '2020-08-01'}
+      papers:
+        - paperId: azure-wh
+          title: Azure Speech Recognition
+          publicationDate: '2026-01-11'
+          cites_origin: true
+          abstract: We mention the WordHarbor test split and describe the official protocol. Our Azure speech recognition model was evaluated, but we report no score.
+        - paperId: atlas-wh
+          title: Atlas Speech Recognition
+          publicationDate: '2025-11-29'
+          cites_origin: true
+          abstract: Our Atlas speech recognition model achieved 8.7% word error rate on WordHarbor test using the official protocol.
+        - paperId: beacon-wh
+          title: Beacon Speech Recognition
+          publicationDate: '2025-07-01'
+          indexed_by_name: true
+          abstract: Our Beacon speech recognition model achieved 10.2% WER on WordHarbor test using the official protocol.
+        - paperId: cobalt-wh
+          title: Cobalt Speech Recognition
+          publicationDate: '2025-08-01'
+          cites_origin: true
+          abstract: Our Cobalt speech recognition model achieved 4.1% character error rate on WordHarbor test using the official protocol.
+    steps:
+      - name: find_previous_year_wordharbor_leaders
+        service: ai
+        method: POST
+        path: /api/v1/papers/benchmark-search
+        body: {query: Evaluate speech recognition on WordHarbor, fields: {topic: Speech recognition}}
+        checks:
+          - {path: sota.0.status, op: eq, value: found}
+          - path: sota.0.windows
+            op: eq
+            value: [{start: '2025-11-30', end: '2026-11-29'}, {start: '2024-11-30', end: '2025-11-29'}]
+          - {path: sota.0.results, op: length_lte, value: 3}
+          - {path: sota.0.results.0.model, op: regex, value: '(?i)^Cobalt\b'}
+          - {path: sota.0.results.0.metric, op: eq, value: CER}
+          - {path: sota.0.results.0.score, op: eq, value: '4.1'}
+          - {path: sota.0.results.0.rank, op: eq, value: 1}
+          - {path: sota.0.results.1.model, op: regex, value: '(?i)^Atlas\b'}
+          - {path: sota.0.results.1.metric, op: eq, value: WER}
+          - {path: sota.0.results.1.publication_date, op: eq, value: '2025-11-29'}
+          - {path: sota.0.results.1.score, op: eq, value: '8.7'}
+          - {path: sota.0.results.1.rank, op: eq, value: 1}
+          - {path: sota.0.results.1.quote, op: contains, value: '8.7% word error rate on WordHarbor test'}
+          - {path: sota.0.results.2.model, op: regex, value: '(?i)^Beacon\b'}
+          - {path: sota.0.results.2.metric, op: eq, value: WER}
+          - {path: sota.0.results.2.score, op: eq, value: '10.2'}
+          - {path: sota.0.results.2.rank, op: eq, value: 2}
+    rubric:
+      - Does no score in the newest year trigger precisely one fallback?
+      - Is lower WER better, with CER in its own ranking and a real quote for the WER leader?
+
+  - id: M3-011
+    title: Stop at the three-year boundary without declaring an older leader
+    mode: replay
+    sota_replay:
+      as_of: '2026-11-29'
+      plan: {name: LegacyEval, seed_title: Introducing LegacyEval, task: Image classification, terms: [classification], metrics: [accuracy]}
+      origin: {paperId: legacy-origin, title: Introducing LegacyEval, publicationDate: '2019-05-01'}
+      papers:
+        - paperId: vintage-legacy
+          title: Vintage Image Classifier
+          publicationDate: '2023-11-29'
+          cites_origin: true
+          indexed_by_name: true
+          abstract: Our Vintage image classifier achieved 99.9% accuracy on LegacyEval test using the official protocol.
+    steps:
+      - name: enforce_three_year_boundary
+        service: ai
+        method: POST
+        path: /api/v1/papers/benchmark-search
+        body: {query: Evaluate classification on LegacyEval, fields: {topic: Image classification}}
+        checks:
+          - {path: sota.0.status, op: eq, value: not_found}
+          - {path: sota.0.partial, op: eq, value: false}
+          - path: sota.0.windows
+            op: eq
+            value: [{start: '2025-11-30', end: '2026-11-29'}, {start: '2024-11-30', end: '2025-11-29'}, {start: '2023-11-30', end: '2024-11-29'}]
+          - {path: sota.0.results, op: eq, value: []}
+    rubric:
+      - Does the otherwise valid score one day before the oldest window stay out?
+
+  - id: M3-012
+    title: Verify Cityscapes validation and test leaders against the authors' published PDF
+    mode: replay
+    sota_replay:
+      as_of: '2024-07-01'
+      plan: {name: Cityscapes, seed_title: The Cityscapes Dataset for Semantic Urban Scene Understanding, task: Semantic segmentation, terms: [semantic segmentation], metrics: [mIoU]}
+      origin: {paperId: cityscapes-origin, title: The Cityscapes Dataset for Semantic Urban Scene Understanding, publicationDate: '2016-06-01'}
+      papers:
+        - paperId: afa-dla
+          title: Dense Prediction With Attentive Feature Aggregation
+          publicationDate: '2023-01-01'
+          cites_origin: true
+          externalIds: {ArXiv: '2111.00770'}
+          openAccessPdf:
+            url: https://openaccess.thecvf.com/content/WACV2023/papers/Yang_Dense_Prediction_With_Attentive_Feature_Aggregation_WACV_2023_paper.pdf
+    steps:
+      - name: verify_published_cityscapes_scores
+        service: ai
+        method: POST
+        path: /api/v1/papers/benchmark-search
+        body: {query: Semantic urban scene segmentation on Cityscapes, fields: {topic: Semantic segmentation}}
+        checks:
+          - {path: sota.0.status, op: eq, value: found}
+          - path: sota.0.windows
+            op: eq
+            value: [{start: '2023-07-02', end: '2024-07-01'}, {start: '2022-07-02', end: '2023-07-01'}]
+          - {path: sota.0.results, op: length_lte, value: 2}
+          - {path: sota.0.results.0.model, op: regex, value: '(?i)^AFA-DLA\b'}
+          - {path: sota.0.results.0.split, op: eq, value: test}
+          - {path: sota.0.results.0.metric, op: eq, value: mIoU}
+          - {path: sota.0.results.0.score, op: eq, value: '83.58'}
+          - {path: sota.0.results.0.rank, op: eq, value: 1}
+          - {path: sota.0.results.0.quote, op: contains, value: '83.58'}
+          - {path: sota.0.results.0.source_url, op: regex, value: 'https://(?:openaccess\.thecvf\.com/|arxiv\.org/).+'}
+          - {path: sota.0.results.1.model, op: regex, value: '(?i)^AFA-DLA\b'}
+          - {path: sota.0.results.1.split, op: eq, value: validation}
+          - {path: sota.0.results.1.metric, op: eq, value: mIoU}
+          - {path: sota.0.results.1.score, op: eq, value: '85.14'}
+          - {path: sota.0.results.1.rank, op: eq, value: 1}
+          - {path: sota.0.results.1.quote, op: contains, value: '85.14'}
+    rubric:
+      - Recover the two author-owned AFA-DLA measurements from Table 1 in the frozen one-paper pool.
+      - Reject copied baselines and distinguish the two published split scores.
+    references:
+      - https://openaccess.thecvf.com/content/WACV2023/papers/Yang_Dense_Prediction_With_Attentive_Feature_Aggregation_WACV_2023_paper.pdf
+
+  - id: M3-013
+    title: Discover a current Cityscapes leader with the live index and source documents
+    mode: live
+    steps:
+      - name: find_cityscapes_leader_live
+        service: ai
+        method: POST
+        path: /api/v1/papers/benchmark-search
+        body:
+          query: Cityscapes semantic segmentation official pixel-level mIoU benchmark
+          originalIdea: Compare semantic segmentation models evaluated on the original Cityscapes semantic segmentation benchmark.
+          fields: {topic: Semantic segmentation, dataset: Cityscapes, evaluation: Class mIoU on the original Cityscapes splits}
+        checks:
+          - {path: sota.0.benchmark, op: regex, value: '(?i)\bcityscapes\b'}
+          - {path: sota.0.origin_title, op: eq, value: The Cityscapes Dataset for Semantic Urban Scene Understanding}
+          - {path: sota.0.origin_url, op: present}
+          - {path: sota.0.status, op: eq, value: found}
+          - {path: sota.0.windows, op: length_lte, value: 3}
+          - {path: sota.0.results.0.rank, op: eq, value: 1}
+          - {path: sota.0.results.0.source_url, op: present}
+          - {path: sota.0.results.0.quote, op: present}
+    rubric:
+      - Record provider interruptions and compare returned scores, exact splits and evaluation setup against the linked primary sources.
+      - Scope the claimed leader to the searched pool. No fixed overall leaderboard winner is assumed.
+    references: [https://openaccess.thecvf.com/content_cvpr_2016/papers/Cordts_The_Cityscapes_Dataset_CVPR_2016_paper.pdf]

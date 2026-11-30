@@ -22,6 +22,8 @@ services:
       LLM_BASE_URL: ${DOCKER_LLM_BASE_URL:-${LLM_BASE_URL}}
       CLARIFICATION_SERVICE_KEY: ${CLARIFICATION_SERVICE_KEY:-}
       CLARIFICATION_DATA_DIR: /var/lib/clarification
+      FULLTEXT_CACHE_PATH: ${FULLTEXT_CACHE_PATH:-/var/lib/paper-cache/fulltext.sqlite}
+      M3_CHECKPOINT_DIR: ${M3_CHECKPOINT_DIR:-/var/lib/paper-cache/m3-checkpoints}
       CLARIFICATION_OFFLINE: ${CLARIFICATION_OFFLINE:-false}
       CLARIFICATION_TIMEOUT_SECONDS: ${CLARIFICATION_TIMEOUT_SECONDS:-60}
       CLARIFICATION_COMPOSE_QUESTIONS: ${CLARIFICATION_COMPOSE_QUESTIONS:-false}
@@ -29,6 +31,7 @@ services:
       - "${AI_PORT:-8000}:8000"
     volumes:
       - clarification-data:/var/lib/clarification
+      - paper-cache:/var/lib/paper-cache
 
   backend:
     build: ./backend
@@ -64,3 +67,4 @@ services:
 volumes:
   pgdata:
   clarification-data:
+  paper-cache:

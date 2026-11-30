@@ -1,0 +1,1092 @@
+"""Benchmark-first retrieval for an already confirmed research profile."""
+
+import asyncio
+from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
+from contextvars import ContextVar
+from datetime import date
+from difflib import SequenceMatcher
+from hashlib import sha256
+import json
+import logging
+from math import log1p
+import re
+from urllib.parse import quote
+from uuid import UUID
+
+import httpx
+from langgraph.func import entrypoint, task
+from langsmith import tracing_context
+from pydantic import BaseModel, Field
+
+from ..core import fulltext_cache
+from ..core.config import settings
+from . import benchmark_arxiv as arxiv
+from . import benchmark_leaderboard as leaderboard
+from . import benchmark_models as models
+from . import benchmark_open_copies as open_copies
+from . import benchmark_sota as sota
+from . import benchmark_vision as vision
+from .benchmark_author_evidence import read_author_evidence
+from .benchmark_evidence import (
+    confirms_author_test_result, has_only_generation_scores, read_pdf_structure,
+    verification_dataset, verify_evidence,
+)
+from .benchmark_evidence import abstract_excerpt as _abstract_excerpt
+from .benchmark_evidence import abstract_metric_pattern as _abstract_metric
+from .benchmark_rank import evaluation_passages, title_key
+from .benchmark_sota import BenchmarkSota
+from .benchmark_text import benchmark_pattern, document_read_budget, document_slot, experiment_excerpt, score_passages
+from .benchmark_checkpoint import checkpoint
+from .models import PaperMetadata
+from .semanticscholar import BENCHMARK_FIELDS, SemanticScholarClient
+
+log = logging.getLogger(__name__)
+_scholar = SemanticScholarClient()
+_parse_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix='m3-parse')
+_RUN_SECONDS = 245
+_OPENALEX_READ_SECONDS = 5
+_PDF_PREPARATION_SECONDS = 38
+_RECOMMENDATION_PDF_SECONDS = 15
+_SLOT = asyncio.Semaphore(2)
+_PDF_SLOTS = asyncio.Semaphore(12)
+_SOTA_CAPTURE = ContextVar('m3_sota_pdf_capture', default=None)
+_SOTA_VISION_PAGES = 2
+_SOTA_INITIAL_VISION_PAGES = _SOTA_VISION_PAGES - 1
+_SOTA_EXTRACTION_RESERVE_SECONDS = vision.IMAGE_TIMEOUT_SECONDS + 8
+_SOTA_RETRY_PAPERS = 6
+_TASK_QUALIFIERS = re.compile(
+    r'^(?:(?:multi[- ]step|single[- ]step|step[- ]by[- ]step|zero[- ]shot|few[- ]shot|'
+    r'tool[- ]assisted|tool[- ]integrated|\d+(?:\.\d+)?\s*[bm](?:[- ]parameter)?)\s+)+', re.I,
+)
+_read_sota_images = vision.read_images
+
+
+class BenchmarkSearchRequest(BaseModel):
+    query: str = Field(min_length=1, max_length=2000)
+    fields: dict = Field(default_factory=dict)
+    original_idea: str = Field(default='', max_length=8000, alias='originalIdea')
+    from_publication_date: date | None = Field(default=None, alias='fromPublicationDate')
+    limit: int = Field(default=20, ge=1, le=20)
+    run_id: UUID | None = Field(default=None, alias='runId')
+
+
+class BenchmarkSearchResult(BaseModel):
+    candidates: list[PaperMetadata] = Field(default_factory=list)
+    verified: list[str] = Field(default_factory=list)
+    ranked: list[str] = Field(default_factory=list)
+    sota: list[BenchmarkSota] = Field(default_factory=list)
+
+
+async def scholar(client, route, *, params=None, body=None):
+    path = route if route.startswith('/recommendations/') else '/graph/v1' + route
+    try:
+        response = await _scholar.request(client, 'GET' if body is None else 'POST', path,
+                                          params={'fields': BENCHMARK_FIELDS, **(params or {})}, body=body)
+        response.raise_for_status()
+        return response.json()
+    except (httpx.HTTPError, ValueError) as error:
+        log.info('M3 Semantic Scholar operation unavailable (%s)', type(error).__name__)
+        return None
+
+
+def row_from(raw):
+    pdf_url = (raw.get('openAccessPdf') or {}).get('url')
+    ids = raw.get('externalIds') or {}
+    identifier = arxiv.arxiv_id(ids.get('ArXiv')) or arxiv.arxiv_id(pdf_url) or arxiv.arxiv_id(ids.get('DOI'))
+    pid = raw['paperId']
+    return {'id': pid, 'external_id': pid, 'title': raw['title'], 'abstract': raw.get('abstract') or '',
+            'citation_count': raw.get('citationCount'), 'year': raw.get('year'), 'doi': ids.get('DOI'),
+            'publication_date': raw.get('publicationDate'), 'arxiv_id': identifier,
+            'pdf_urls': [pdf_url] if pdf_url and not arxiv.is_arxiv(pdf_url) else [],
+            'raw': raw}
+
+
+def normalize(raw):
+    return [row_from(r) for r in raw if r and r.get('paperId') and r.get('title')]
+
+
+def distinct(rows):
+    out, identities = [], set()
+    for row in rows:
+        keys = {('id', row['id']), ('title', title_key(row['title']))}
+        if row['doi']:
+            keys.add(('doi', row['doi'].casefold()))
+        if identities.isdisjoint(keys):
+            out.append(row)
+        identities.update(keys)
+    return out
+
+
+async def seed_for(client, plan, _profile):
+    seed = None
+    if identifier := models.lookup_id(plan.seed):
+        raw = await scholar(client, f'/paper/{quote(identifier, safe=":")}')
+        if raw and raw.get('paperId') and title_key(raw.get('title') or '') == title_key(plan.seed_title):
+            seed = row_from(raw)
+    if seed is None:
+        payload = await scholar(client, '/paper/search/match', params={'query': plan.seed_title})
+        matches = [r for r in normalize((payload or {}).get('data', []))
+                   if title_key(r['title']) == title_key(plan.seed_title)]
+        seed = max(matches, key=lambda r: r['citation_count'] or 0, default=None)
+    if not seed:
+        return None
+    labels = await models.decide(client, [seed],
+        f'Does this paper introduce original {plan.name} for the requested task {plan.task}?',
+        {'introduces': 'Introduces the exact original benchmark for the requested task.',
+         'other': 'A different task, later adaptation, or secondary reference.'},
+        profile={'benchmark': plan.name, 'task': plan.task})
+    return seed if labels and labels[seed['id']][0] == 'introduces' else None
+
+
+def eligible(row, seed, cutoff):
+    if row['id'] == seed['id'] or title_key(row['title']) == title_key(seed['title']):
+        return False
+    if seed['doi'] and (row['doi'] or '').casefold() == seed['doi'].casefold():
+        return False
+    if cutoff:
+        return (row['publication_date'] or f"{row['year'] or 0:04d}-01-01") >= cutoff.isoformat()
+    return True
+
+
+def phrase(value):
+    return '"' + re.sub(r'["*+|()~]', ' ', value).strip() + '"'
+
+
+def _benchmark_names(plan):
+    return ' | '.join(dict.fromkeys(phrase(value) for value in (plan.name, *plan.aliases) if title_key(value)))
+
+
+async def retrieve(client, plan, seed, cutoff):
+    names = _benchmark_names(plan)
+    task = next((t for t in plan.terms if title_key(t) and title_key(t) != title_key(plan.name)), plan.task)
+    year = date.today().year
+    date_filter = {'publicationDateOrYear': f'{cutoff.isoformat()}:'} if cutoff else {}
+    by_citations = {'sort': 'citationCount:desc'}
+    routes = (
+        ('name', '/paper/search/bulk', {'query': names, **by_citations, **date_filter}, 35),
+        ('relevance', '/paper/search', {'query': f'{plan.name} {task}', 'limit': 45, **date_filter}, 35),
+        ('citing', f"/paper/{quote(seed['external_id'], safe='')}/citations", {'limit': 1000}, 25),
+        ('task', '/paper/search/bulk', {'query': phrase(task), **by_citations, **date_filter}, 26),
+        ('middle', '/paper/search/bulk', {'query': names, 'year': f'{year-5}-{year-2}', **by_citations}, 18),
+        ('recent', '/paper/search/bulk', {'query': names, 'year': f'{year-1}-{year}', **by_citations}, 18),
+    )
+    lanes = {}
+    index = {}
+    pattern = benchmark_pattern(plan.name)
+    for lane, route, params, size in routes:
+        result = await scholar(client, route, params=params)
+        raw = (result or {}).get('data') or []
+        if lane == 'citing':
+            raw = [r.get('citingPaper') for r in raw if r]
+        rows = [r for r in normalize(raw) if eligible(r, seed, cutoff)]
+        index.update({title_key(r['title']): r for r in rows})
+        if lane == 'citing':
+            def signal(row):
+                text = f"{row['title']} {row['abstract']}".casefold()
+                return (2 * bool(pattern.search(text)) + .6 * sum(t.casefold() in text for t in plan.terms)
+                        + .6 * log1p(row['citation_count'] or 0))
+            rows.sort(key=signal, reverse=True)
+        lanes[lane] = rows[:size]
+    return list(dict.fromkeys(title_key(r['title']) for rows in lanes.values() for r in rows)), index
+
+
+async def resolve(client, index, submissions):
+    suggested, wanted = {}, {}
+    for model, proposals in zip(models.MODELS, submissions, strict=True):
+        for entry in proposals:
+            key = title_key(entry.title)
+            suggested.setdefault(key, set()).add(model)
+            wanted.setdefault(key, entry)
+    identifiers = {key: lookup for key, entry in wanted.items() if key not in index
+                   and (lookup := models.lookup_id(entry))}
+    if identifiers:
+        raw = await scholar(client, '/paper/batch', body={'ids': list(identifiers.values())})
+        for key, found in zip(identifiers, raw or []):
+            if found and found.get('paperId') and SequenceMatcher(None, key, title_key(found.get('title') or '')).ratio() >= .85:
+                index[key] = row_from(found)
+    unresolved = sorted((key for key in wanted if key not in index), key=lambda k: -len(suggested[k]))
+    for key in unresolved[:4]:
+        matches = await scholar(client, '/paper/search/match', params={'query': wanted[key].title})
+        for found in normalize((matches or {}).get('data') or []):
+            if SequenceMatcher(None, key, title_key(found['title'])).ratio() >= .87:
+                index[key] = found
+                break
+    resolved = {}
+    nominations = {}
+    for key, sources in suggested.items():
+        if key in index:
+            row = index[key]
+            actual = title_key(row['title'])
+            resolved[actual] = row
+            nominations.setdefault(actual, set()).update(sources)
+    return list(resolved.values()), nominations
+
+
+def _paper_evidence(row, plan, full_text):
+    proof, excerpt = None, None
+    if full_text:
+        url, text, tables = full_text
+        if experiment := experiment_excerpt(text, plan.name):
+            excerpt = {'url': url, 'text': experiment}
+        if match := verify_evidence(plan.name, plan.terms, plan.metrics, row['title'], text, tables):
+            proof = {**match, 'url': url}
+    if proof is None:
+        proof = verify_evidence(plan.name, plan.terms, plan.metrics, row['title'], row['abstract'], field='abstract')
+    return proof, excerpt
+
+
+async def _download(row, client, plan, attempted):
+    if client is None:
+        return None
+    try:
+        async with document_read_budget(7):
+            return await open_copies.read_document(client, row['pdf_urls'][:2], row,
+                                                    lambda resource: _parse_pdf(resource, plan), _parse_journal_html,
+                                                    attempted, indexed=True)
+    except TimeoutError:
+        return None
+
+
+async def _parse_pdf(downloaded, plan):
+    if downloaded:
+        url, pdf = downloaded
+        try:
+            text, tables = await asyncio.get_running_loop().run_in_executor(
+                _parse_pool, read_pdf_structure, pdf, plan.name, plan.metrics)
+            if text.strip() or tables:
+                if (capture := _SOTA_CAPTURE.get()) is not None:
+                    capture.append((url, pdf))
+                return url, text, tables
+        except (RuntimeError, ValueError):
+            pass
+    return None
+
+
+async def _read_arxiv_html(client, identifier):
+    if html := await arxiv.download(client, identifier, pdf=False):
+        url, body = html
+        parsed = await asyncio.get_running_loop().run_in_executor(_parse_pool, arxiv.read_html, body)
+        if parsed:
+            return url, *parsed
+    return None
+
+
+async def _parse_journal_html(body, row):
+    return await asyncio.get_running_loop().run_in_executor(_parse_pool, open_copies.read_journal_html, body, row)
+
+
+async def _cache_document(row, document, source_kind, *, linked=True, requested_url=None):
+    url, text, tables = document
+    await fulltext_cache.store_document(
+        url, text, tables, source_kind=source_kind, requested_url=requested_url,
+        doi=row.get("doi") if linked else None, scholar_id=row["id"] if linked else None,
+    )
+
+
+async def _read_openalex(row, plan, client, attempted, *, find_by_title=False):
+    try:
+        async with document_read_budget(_OPENALEX_READ_SECONDS):
+            doi = row.get('doi')
+            lookup = {}
+            if find_by_title:
+                lookup['title'] = row['title']
+                if not doi and (identifier := row.get('arxiv_id')):
+                    doi = '10.48550/arxiv.' + re.sub(r'v\d+$', '', identifier)
+            if urls := await open_copies._openalex_urls(client, doi, **lookup):
+                async with document_slot(_PDF_SLOTS):
+                    return await open_copies.read_document(client, urls[:4], row,
+                                                            lambda resource: _parse_pdf(resource, plan),
+                                                            _parse_journal_html, attempted)
+    except TimeoutError:
+        pass
+    return None
+
+
+async def _read_full_text(row, plan, client, arxiv_lane, *, arxiv_fallback=True):
+    attempted = set()
+    if copy := await _read_openalex(row, plan, client, attempted, find_by_title=not arxiv_fallback):
+        document, kind, requested_url = copy
+        row['full_text_source'] = f'openalex_{kind}'
+        await _cache_document(row, document, row['full_text_source'], requested_url=requested_url)
+        return document
+
+    if row['pdf_urls']:
+        async with document_slot(_PDF_SLOTS):
+            indexed = await _download(row, client, plan, attempted)
+        if indexed:
+            document, kind, requested_url = indexed
+            row['full_text_source'] = f'semantic_scholar_{kind}'
+            await _cache_document(row, document, row['full_text_source'], requested_url=requested_url)
+            return document
+    capture = _SOTA_CAPTURE.get()
+    quota_fallback = not arxiv_fallback and open_copies.archive_quota_limited() and capture is not None
+    if client is None or not (arxiv_fallback or quota_fallback):
+        return None
+    identifier = row.get('arxiv_id')
+    if quota_fallback and not identifier:
+        return None
+    found_by_title = not identifier
+    if not identifier:
+        match = await arxiv.find_copy(client, row['title'])
+        if not match:
+            return None
+        identifier, abstract = match
+        row['arxiv_id'] = identifier
+        row['arxiv_id_from_title'] = True
+        if not row['abstract'].strip():
+            row['abstract'] = abstract
+
+    async with document_slot(arxiv_lane):
+        if article := await _read_arxiv_html(client, identifier):
+            row['full_text_source'] = 'arxiv_html'
+            await _cache_document(row, article, "arxiv_html", linked=not row.get("arxiv_id_from_title"))
+            if quota_fallback:
+                capture.append((article[0], None))
+            return article
+        if pdf := await _parse_pdf(await arxiv.download(client, identifier, pdf=True), plan):
+            row['full_text_source'] = 'arxiv_pdf'
+            await _cache_document(row, pdf, "arxiv_pdf", linked=not row.get("arxiv_id_from_title"))
+            return pdf
+    if arxiv_fallback and not found_by_title and not row['abstract'].strip():
+        if match := await arxiv.find_copy(client, row['title'], identifier=identifier):
+            row['abstract'] = match[1]
+    return None
+
+
+async def _sota_sources(row, plan, client, arxiv_lane):
+    sources = [{'text': row['abstract'][:2800]}]
+    try:
+        async with document_read_budget(9):
+            document = await _read_full_text(row, plan, client, arxiv_lane, arxiv_fallback=False)
+    except TimeoutError:
+        return sources, True
+    sources[0]['text'] = row['abstract'][:2800]
+    if not document:
+        return sources, False
+    url, text, tables = document
+    passages = score_passages(text, plan.name, plan.metrics)
+    sources.extend({'url': url, 'text': passage} for passage in passages)
+    if excerpt := experiment_excerpt(text, plan.name):
+        sources.append({'url': url, 'text': excerpt[:4200]})
+    for index, table in enumerate(tables):
+        cells = sota.table_sources(table, row, url)
+        sources.extend(cells if index < 4 else (cell for cell in cells if sota.author_table_score(cell, plan)))
+    return sources, False
+
+
+async def _read_sota_sources(row, plan, client, arxiv_lane, capture_pdf):
+    if not capture_pdf:
+        sources, timed_out = await _sota_sources(row, plan, client, arxiv_lane)
+        return sources, timed_out, None
+    captured = []
+    token = _SOTA_CAPTURE.set(captured)
+    try:
+        sources, timed_out = await _sota_sources(row, plan, client, arxiv_lane)
+    finally:
+        _SOTA_CAPTURE.reset(token)
+    return sources, timed_out, captured[-1] if captured else None
+
+
+async def _image_evidence(rows, inputs, measured, plan, state, citing_ids, pdf_client):
+    pages = []
+    by_id = {row['id']: row for row in rows}
+    evidence = {row['id']: sources for row, (sources, _, _) in zip(rows, inputs)}
+    proven_titles = {title_key(item.paper_title) for item in measured if item.split == 'test'}
+    for row, (_, _, document) in zip(rows, inputs):
+        if not document or title_key(row['title']) in proven_titles:
+            continue
+        url, pdf = document
+        if pdf is None:
+            downloaded = await arxiv.download(pdf_client, row['arxiv_id'], pdf=True)
+            if not downloaded:
+                continue
+            url, pdf = downloaded
+        try:
+            page = await asyncio.get_running_loop().run_in_executor(_parse_pool, vision.choose_page, pdf, plan)
+        except (RuntimeError, ValueError):
+            continue
+        if page:
+            pages.append({**page, 'paper_id': row['id'], 'paper_title': row['title'], 'url': url})
+    if not pages:
+        return []
+    state['sota_visual_pages'] = state.get('sota_visual_pages', 0) + len(pages)
+    state.setdefault('sota_visual_examined', set()).update(page['paper_id'] for page in pages)
+    artifact_evidence = await asyncio.gather(*(
+        read_author_evidence(pdf_client, page.get('repositories', []), plan.name) for page in pages
+    ))
+    for page, artifact in zip(pages, artifact_evidence, strict=True):
+        page.update(artifact)
+    query = state.get('sota_query', '')
+    readings = await _read_sota_images(plan, query, pages)
+    result = state['sota']
+    if readings is None:
+        result.partial = True
+        return []
+    ranked, provisional = vision.verified_and_provisional(readings, plan, pages, by_id, evidence, citing_ids, query=query)
+    result.visual_observations.extend(item for item in provisional if item not in result.visual_observations)
+    return ranked
+
+
+def _sota_plan(plan, seed):
+    if (dataset := re.match(r'^(?:The )?(.{2,80}?) Dataset\b', seed['title'], re.I)):
+        name = dataset[1]
+        if title_key(name) != title_key(plan.name) and benchmark_pattern(name).search(plan.name):
+            return plan.model_copy(update={'name': name, 'aliases': [plan.name, *plan.aliases]})
+    return plan
+
+
+async def _search_sota(client, pdf_client, plan, seed, cutoff, state, *, today=None):
+    result = state.setdefault('sota', sota.snapshot(plan, seed))
+    try:
+        async with asyncio.timeout(105) as budget:
+            await _sota_windows(client, pdf_client, _sota_plan(plan, seed), seed, cutoff, state, today or date.today(),
+                                deadline=budget.when())
+    except TimeoutError:
+        result.partial = True
+        log.info('M3 benchmark leaders reached the time budget')
+
+
+async def _recover_sota(client, pdf_client, plan, seed, cutoff, state):
+    result = state['sota']
+    pending = state.get('sota_pending', {})
+    visual_candidates = state.get('sota_visual_candidates', [])
+    if not pending and not state.get('verified') and not visual_candidates:
+        return
+    try:
+        async with asyncio.timeout(48) as budget:
+            plan = _sota_plan(plan, seed)
+            state['sota_visual_limit'] = _SOTA_VISION_PAGES
+            state.pop('sota_visual_targets', None)
+            if result.ranking_scope == 'all_windows' and state.get('sota_visual_pages', 0) < _SOTA_VISION_PAGES:
+                analyzed = state.get('sota_visual_examined', set())
+                verified_titles = {title_key(row.paper_title) for row in result.results if row.split == 'test'}
+                bibliography = state.get('verified', [])
+                bibliography_titles = {title_key(row['title']) for row in bibliography}
+                candidates = distinct(visual_candidates + bibliography)
+                candidates = [row for row in candidates if row['id'] not in analyzed
+                              and title_key(row['title']) not in verified_titles and eligible(row, seed, cutoff)
+                              and (day := sota.published(row)) and any(window.start <= day <= window.end
+                                                                      for window in result.windows)
+                              and _sota_visual_priority(row)[0]]
+                if candidates:
+                    selected = max(candidates, key=lambda row: (
+                        bool(row.get('sota_task_match') and title_key(row['title']) in bibliography_titles),
+                        _sota_visual_priority(row),
+                    ))
+                    await _measure_sota_window([selected], plan, seed, pdf_client, asyncio.Lock(), state,
+                                               state.setdefault('sota_examined', set()),
+                                               state.setdefault('sota_citations', set()), True, budget.when())
+            if pending:
+                await _retry_sota_papers(pdf_client, plan, seed, state, budget.when())
+            if state.get('verified') and (result.status != 'found' or (
+                    result.ranking_scope == 'all_windows' and (result.partial or pending))):
+                await _sota_windows(client, pdf_client, plan, seed, cutoff, state, date.today(),
+                                    from_bibliography=True, deadline=budget.when())
+    except TimeoutError:
+        result.partial = True
+    finally:
+        if pending:
+            result.partial = True
+        if result.status != 'found':
+            result.status = 'incomplete' if result.partial or result.visual_observations else 'not_found'
+
+
+async def _retry_sota_papers(client, plan, seed, state, deadline):
+    result = state['sota']
+    all_windows = result.ranking_scope == 'all_windows'
+    examined = state.setdefault('sota_examined', set())
+    citing_ids = state.setdefault('sota_citations', set())
+    arxiv_lane = asyncio.Lock()
+    remaining = _SOTA_RETRY_PAPERS
+    rows = sorted(state['sota_pending'].values(), key=lambda row: (
+        bool(row['arxiv_id'] or row['pdf_urls'] or row['doi']), row['citation_count'] or 0,
+    ), reverse=True)
+    for window in [None] if all_windows else result.windows:
+        before = result.results
+        first_date = max((score.publication_date for score in before if score.publication_date), default=date.min)
+        if window and first_date > window.end:
+            break
+        selected = [row for row in rows if not window or (
+            (day := sota.published(row)) and window.start <= day <= window.end
+        )][:remaining]
+        if not selected:
+            continue
+        same_window = window is not None and window.start <= first_date <= window.end
+        try:
+            await _measure_sota_window(selected, plan, seed, client, arxiv_lane, state, examined, citing_ids,
+                                       all_windows or same_window, deadline)
+        finally:
+            examined.update(row['id'] for row in selected)
+        remaining -= len(selected)
+        if not remaining or (not all_windows and (same_window or result.results is not before)):
+            break
+
+
+async def _sota_window_shortlist(client, plan, seed, window):
+    date_range = f'{window.start}:{window.end}'
+    terms = [term.strip() for term in (plan.sota_terms or plan.terms) if title_key(term)]
+    names = [benchmark_pattern(name) for name in (plan.name, *plan.aliases) if title_key(name)]
+    broad = []
+    for term in terms:
+        task = term
+        for name in names:
+            task = name.sub(' ', task)
+        task = _TASK_QUALIFIERS.sub('', ' '.join(task.split()).strip(' -,'))
+        if len(task.split()) >= 2:
+            broad.append(task)
+    # The benchmark-name lane already covers specific mentions. Keep the task query short and reusable across years.
+    anchors = list(dict.fromkeys(term.casefold() for term in broad))
+    task_query = ' | '.join(phrase(term) for term in (anchors or terms)[:2]) or phrase(plan.task)
+    name, task = await asyncio.gather(
+        scholar(client, '/paper/search/bulk', params={
+            'query': _benchmark_names(plan), 'sort': 'publicationDate:desc', 'publicationDateOrYear': date_range,
+        }),
+        scholar(client, '/paper/search/bulk', params={
+            'query': task_query, 'sort': 'citationCount:desc', 'publicationDateOrYear': date_range,
+        }),
+    )
+    name_rows = normalize((name or {}).get('data') or [])
+    task_rows = distinct(
+        row for row in normalize((task or {}).get('data') or [])
+        if (day := sota.published(row)) and window.start <= day <= window.end and eligible(row, seed, None)
+    )[:3]
+    for row in task_rows:
+        row['sota_task_match'] = True
+    pool = distinct(task_rows + [row for row in name_rows if eligible(row, seed, None)])
+    rows = sota.candidates(pool, plan, window, set(), task_ids={row['id'] for row in task_rows})
+    return rows, name is None or task is None
+
+
+def _sota_visual_priority(row):
+    return (bool(row['arxiv_id'] or row['pdf_urls'] or row['doi']), bool(row.get('sota_task_match')),
+            row['citation_count'] or 0)
+
+
+async def _sota_check_references(client, seed, rows, result, citing_ids):
+    ids = list(dict.fromkeys(row['id'] for row in rows))
+    if not ids:
+        return
+    batch = await scholar(client, '/paper/batch', params={'fields': 'references.paperId'}, body={'ids': ids})
+    if not isinstance(batch, list):
+        result.partial = True
+        return
+    citing_ids.update(paper['paperId'] for paper in batch if paper and paper.get('paperId') in ids
+                      and any(ref and ref.get('paperId') == seed['id'] for ref in paper.get('references') or []))
+
+
+async def _sota_windows(client, pdf_client, plan, seed, cutoff, state, today, *, from_bibliography=False, deadline=None):
+    result = state['sota']
+    all_windows = result.ranking_scope == 'all_windows'
+    start_date = max(filter(None, (cutoff, sota.published(seed))), default=None)
+    periods = list(sota.windows(today, start_date))
+    if not periods:
+        result.status = 'not_found'
+        return
+    examined = state.setdefault('sota_examined', set())
+    citing_ids = state.setdefault('sota_citations', set())
+    if from_bibliography:
+        citing_ids.update(pid for pid, edges in state.get('edges', {}).items() if seed['id'] in edges)
+    shortlists = []
+    if all_windows and not from_bibliography:
+        for offset in range(0, len(periods), 2):
+            batch = periods[offset:offset + 2]
+            shortlists.extend(await asyncio.gather(*(_sota_window_shortlist(client, plan, seed, period) for period in batch)))
+            result.windows.extend(window for window in batch if window not in result.windows)
+        candidates = [row for rows, _ in shortlists for row in rows]
+        await _sota_check_references(client, seed, candidates, result, citing_ids)
+        # Spend the page budget across the full date range, including influential older papers.
+        ranked = sorted(distinct(candidates), key=_sota_visual_priority, reverse=True)
+        state['sota_visual_candidates'] = distinct(ranked[:_SOTA_VISION_PAGES]
+                                                   + [row for row in ranked if row.get('sota_task_match')])
+        state['sota_visual_targets'] = [row['id'] for row in ranked[:_SOTA_INITIAL_VISION_PAGES]]
+
+    arxiv_lane = asyncio.Lock()
+    clock = asyncio.get_running_loop().time
+    for index, window in enumerate(periods):
+        if window not in result.windows:
+            result.windows.append(window)
+        if from_bibliography:
+            candidates = distinct(row for row in state['verified']
+                                  if row['id'] not in examined and eligible(row, seed, None))
+            rows = sota.candidates(candidates, plan, window, citing_ids)[:6]
+        else:
+            rows, partial = shortlists[index] if all_windows else await _sota_window_shortlist(client, plan, seed, window)
+            result.partial |= partial
+            rows = [row for row in rows if row['id'] not in examined]
+            if not all_windows:
+                await _sota_check_references(client, seed, rows, result, citing_ids)
+        if not rows:
+            continue
+        if index == len(periods) - 1 and (targets := state.get('sota_visual_targets')) is not None:
+            state['sota_visual_targets'] = list(dict.fromkeys([*targets, *(row['id'] for row in rows)]))
+        window_deadline = deadline
+        if all_windows and deadline is not None:
+            now = clock()
+            window_deadline = now + max(0, deadline - now) / (len(periods) - index)
+        try:
+            async with asyncio.timeout_at(window_deadline):
+                await _measure_sota_window(rows, plan, seed, pdf_client, arxiv_lane, state, examined, citing_ids,
+                                           all_windows, window_deadline)
+        except TimeoutError:
+            result.partial = True
+        if result.status == 'found' and not all_windows:
+            return
+    if not result.results:
+        result.status = 'incomplete' if result.partial or result.visual_observations or state.get('sota_pending') else 'not_found'
+
+
+async def _collect_sota_sources(rows, plan, client, arxiv_lane, visual_remaining, deadline, *, visual_targets=None):
+    completed = {}
+
+    async def collect(row, capture):
+        completed[row['id']] = await _read_sota_sources(row, plan, client, arxiv_lane, capture)
+
+    if deadline is not None:
+        remaining = max(0, deadline - asyncio.get_running_loop().time())
+        deadline -= min(remaining / 2, _SOTA_EXTRACTION_RESERVE_SECONDS)
+    try:
+        async with asyncio.timeout_at(deadline), asyncio.TaskGroup() as group:
+            row_ids = {row['id'] for row in rows}
+            capture = [row['id'] for row in rows] if visual_targets is None else [
+                pid for pid in visual_targets if pid in row_ids
+            ]
+            capture_ids = set(capture[:visual_remaining])
+            for row in rows:
+                group.create_task(collect(row, row['id'] in capture_ids))
+    except TimeoutError:
+        log.info('M3 kept %d/%d SOTA papers read before the document budget', len(completed), len(rows))
+    return [completed.get(row['id'], ([{'text': row['abstract'][:2800]}], True, None)) for row in rows]
+
+
+async def _measure_sota_window(rows, plan, seed, pdf_client, arxiv_lane, state, examined, citing_ids,
+                               all_windows, deadline):
+    result = state['sota']
+    accepted = list(result.results) if all_windows else []
+    visual_limit = state.get('sota_visual_limit', _SOTA_INITIAL_VISION_PAGES if all_windows else _SOTA_VISION_PAGES)
+    visual_remaining = max(0, visual_limit - state.get('sota_visual_pages', 0))
+    inputs = await _collect_sota_sources(rows, plan, pdf_client, arxiv_lane, visual_remaining, deadline,
+                                         visual_targets=state.get('sota_visual_targets'))
+    pending = state.setdefault('sota_pending', {})
+    for row, (sources, timed_out, _) in zip(rows, inputs):
+        if timed_out or (pdf_client is not None and (row['arxiv_id'] or row['pdf_urls'] or row['doi'])
+                         and not any(source.get('url') for source in sources)):
+            pending[row['id']] = row
+        else:
+            pending.pop(row['id'], None)
+    sources_by_id = {row['id']: sources for row, (sources, _, _) in zip(rows, inputs)}
+    readable = {row['id'] for row, (_, timed_out, _) in zip(rows, inputs) if not timed_out}
+    batches = [rows[index:index + 3] for index in range(0, len(rows), 3)]
+
+    async def extract(batch):
+        papers = {row['id']: row for row in batch if any(s['text'] for s in sources_by_id[row['id']])}
+        if not papers:
+            return []
+        output = await models._json(sota.EXTRACT_PROMPT, {
+            'benchmark': plan.name, 'aliases': plan.aliases, 'task': plan.task, 'origin': seed['title'],
+            'request': state.get('sota_query', ''),
+            'papers': {pid: {'title': row['title'], 'sources': [s['text'] for s in sources_by_id[pid]]}
+                       for pid, row in papers.items()},
+        }, model=models.MODELS[1], tokens=3500)
+        items = output.get('results')
+        if not isinstance(items, list):
+            result.partial = True
+            return []
+        examined.update(readable & papers.keys())
+        return sota.extract_verified(items, plan, papers, sources_by_id, citing_ids)
+
+    def publish(observations):
+        ranked = sota.rank_results(accepted + observations)
+        if any(row.rank == 1 for row in ranked):
+            result.results = ranked
+            result.status = 'found'
+
+    observations = sota.table_observations(plan, rows, sources_by_id, citing_ids)
+    if observations:
+        publish(observations)
+    measured = {sota.measurement_key(row) for row in observations}
+
+    async def extract_and_publish(batch):
+        measurements = await extract(batch)
+        observations.extend(row for row in measurements if sota.measurement_key(row) not in measured)
+        publish(observations)
+
+    async def image_and_publish():
+        observations.extend(await _image_evidence(rows, inputs, observations, plan, state, citing_ids, pdf_client))
+        publish(observations)
+
+    async with asyncio.TaskGroup() as group:
+        for batch in batches:
+            group.create_task(extract_and_publish(batch))
+        if any(document for _, _, document in inputs):
+            group.create_task(image_and_publish())
+
+
+async def _collect_pdf_evidence(rows, plan, client, seconds):
+    completed = {}
+    arxiv_lane = asyncio.Lock()
+
+    async def read(row):
+        original_abstract = row['abstract']
+        try:
+            full_text = await _read_full_text(row, plan, client, arxiv_lane)
+        except asyncio.CancelledError:
+            if row['abstract'] != original_abstract:
+                completed[row['id']] = _paper_evidence(row, plan, None)
+            raise
+        if full_text or row['abstract'] != original_abstract:
+            completed[row['id']] = await asyncio.get_running_loop().run_in_executor(
+                _parse_pool, _paper_evidence, row, plan, full_text)
+
+    try:
+        async with asyncio.timeout(seconds), asyncio.TaskGroup() as group:
+            for row in rows:
+                if row['pdf_urls'] or client is not None:
+                    group.create_task(read(row))
+    except TimeoutError:
+        log.info('M3 full-text preparation reached its time budget')
+    return completed
+
+
+def _screen(plan, rows, evidence_by_id):
+    dataset = verification_dataset(plan.name)
+    abstract_metric = _abstract_metric(plan.metrics)
+    proof, excerpts = {}, {}
+    screened, uncertain, accepted = [], [], set()
+
+    for row in rows:
+        key = row['id']
+        evidence, excerpt = evidence_by_id[key]
+        if excerpt:
+            excerpts[key] = excerpt
+        if evidence:
+            proof[key] = evidence
+            if (not excerpt or evidence['field'] != 'abstract') and confirms_author_test_result(
+                plan.name, plan.terms, plan.metrics, evidence['text']
+            ):
+                accepted.add(key)
+                screened.append(row)
+                continue
+        if evidence or excerpt or dataset.search(row['abstract']):
+            screened.append(row)
+            text = _abstract_excerpt(row['abstract'], dataset, abstract_metric, 950)
+            passages = list(dict.fromkeys(
+                item['text'] for item in (evidence, excerpt) if item and item.get('field') != 'abstract'
+            ))
+            if passages:
+                text += '\nExperiments evidence:\n' + '\n'.join(passages)[:1340]
+            uncertain.append({**row, 'excerpt': text})
+        elif not row['abstract'].strip() and not row.get('full_text_source') and dataset.search(row['title']):
+            screened.append(row)
+    return screened, uncertain, accepted, proof, excerpts
+
+
+async def verify(client, plan, rows, progress, *, pdf_client=None, pdf_seconds=None):
+    evidence = {r['id']: _paper_evidence(r, plan, None) for r in rows}
+    screened, uncertain, accepted, proof, excerpts = _screen(plan, rows, evidence)
+
+    def update():
+        progress(screened, [r for r in rows if r['id'] in accepted], proof, excerpts)
+
+    update()
+    if additional := await _collect_pdf_evidence(rows, plan, pdf_client, pdf_seconds or _PDF_PREPARATION_SECONDS):
+        evidence.update(additional)
+        screened, uncertain, accepted, proof, excerpts = _screen(plan, rows, evidence)
+        update()
+
+    instruction = (f'Confirm an author-run evaluation on the original {plan.name} for {plan.task}. '
+                   'Tie the reported result or described evaluation protocol to the exact dataset, task and split. '
+                   'A dataset name, standard sample count or generic test language does not establish that link. '
+                   'Exclude training-only use, cited scores, variants or subsets of the requested test split, '
+                   'and scores for a different task or metric. For classification, generating images and '
+                   'evaluating them with a classifier is not image classification. Use other when the link is unclear.')
+    criteria = {'reports_results': 'The authors ran the required test on the exact original dataset.',
+                'other': 'The supplied excerpts do not confirm the required evaluation.'}
+    for i in range(0, len(uncertain), 16):
+        batch = uncertain[i:i+16]
+        labels = await models.decide(client, batch, instruction, criteria)
+        if labels is None:
+            break
+        accepted.update(
+            row['id'] for row in batch
+            if labels.get(row['id'], (None, None))[0] == 'reports_results'
+            and not has_only_generation_scores(plan.task, row['excerpt'])
+        )
+        update()
+
+
+async def references(client, rows):
+    edges = {}
+    for start in range(0, len(rows), 48):
+        batch = rows[start:start+48]
+        raw = await scholar(client, '/paper/batch', params={'fields': 'references.paperId'},
+                            body={'ids': [r['id'] for r in batch]})
+        for paper in raw or []:
+            if paper and paper.get('paperId'):
+                edges[paper['paperId']] = [ref['paperId'] for ref in paper.get('references') or [] if ref.get('paperId')]
+    return edges
+
+
+async def get_recommendations(client, plan, seed, order, pool, cutoff):
+    if len(order) < 20:
+        return []
+    pid = quote(seed['id'], safe='')
+    queries = [
+        (f'/recommendations/v1/papers/forpaper/{pid}', {'from': 'all-cs'}, None),
+        (f'/recommendations/v1/papers/forpaper/{pid}', {'from': 'recent'}, None),
+        ('/recommendations/v1/papers/', {}, {'positivePaperIds': [seed['id'], *[row['id'] for row in order[:3]]], 'negativePaperIds': []}),
+    ]
+    pattern = benchmark_pattern(plan.name)
+    seen_ids = {r['id'] for r in pool}
+    seen_titles = {title_key(r['title']) for r in pool}
+    candidates, positions = {}, Counter()
+    for path, params, body in queries:
+        raw = await scholar(client, path, params={'limit': 300, **params}, body=body)
+        for i, row in enumerate(normalize((raw or {}).get('recommendedPapers') or []), 1):
+            title = title_key(row['title'])
+            if title not in seen_titles and row['id'] not in seen_ids and eligible(row, seed, cutoff):
+                candidates.setdefault(title, row)
+                positions[title] += 12 / (20 + i)
+
+    def score(pair):
+        key, row = pair
+        text = (row['title'] + ' ' + row['abstract']).casefold()
+        hit = pattern.search(text)
+        window = text[max(0, hit.start()-115):hit.end()+200] if hit else ''
+        tests = len(re.findall(r'\btest\b|accuracy|performance|outperform|compared|error|correlation', window))
+        return (positions[key] + 1.4 * bool(hit) + .12 * log1p(row['citation_count'] or 0)
+                + .22 * sum(t.casefold() in text for t in plan.terms) + .22 * min(4, tests))
+
+    return distinct(row for _, row in sorted(candidates.items(), key=score, reverse=True))[:36]
+
+
+async def review_rank(client, plan, rows, proof, excerpts, checks):
+    dataset = verification_dataset(plan.name)
+    metric = _abstract_metric(plan.metrics)
+    samples = [{**r, 'excerpt': '\n'.join(evaluation_passages(r, proof, excerpts, plan.name))[:1000]
+                 + '\nAbstract:\n' + _abstract_excerpt(r['abstract'], dataset, metric, 420)} for r in rows]
+    grades, contribution = {}, {}
+    instruction = (f'Does this include an author-run result on original {plan.name}, task {plan.task}? '
+                   'Keep the metric tied to the correct dataset or table column. ' + ' '.join(checks)[:420])
+    for i in range(0, len(samples), 8):
+        labels = await models.decide(client, samples[i:i+8], instruction, models._RESULT, secondary=plan.task)
+        if labels is None:
+            break
+        grades.update({key: verdict for key, (verdict, _) in labels.items() if verdict in models._RESULT})
+        contribution.update({key: value for key, (_, value) in labels.items() if value in models._CONTRIBUTION})
+    return grades, contribution
+
+
+async def _group(client, plan, seed, profile, cutoff, state, *, pdf_client):
+    @task
+    async def retrieval():
+        return await retrieve(client, plan, seed, cutoff)
+
+    @task
+    async def nominate(model):
+        return [entry.model_dump(mode='json') for entry in await models.nominate(plan, seed, profile, model)]
+
+    @task
+    async def resolve_pool(initial, retrieved, proposals):
+        index = dict(retrieved)
+        proposals = [[models.BibliographyEntry.model_validate(row) for row in batch] for batch in proposals]
+        names, _ = await resolve(client, index, proposals)
+        return distinct(r for r in ([index[k] for k in initial] + names) if eligible(r, seed, cutoff))[:185]
+
+    (initial, index), *proposals = await asyncio.gather(
+        retrieval(), *(nominate(model) for model in models.MODELS),
+    )
+    pool = await resolve_pool(initial, index, proposals)
+
+    @task
+    async def verify_pool():
+        verified_state = {}
+
+        def progress(candidates, verified, proof, excerpts):
+            verified_state.update(candidates=candidates, verified=verified, proof=proof, excerpts=excerpts)
+            state.update(verified_state)
+
+        await verify(client, plan, [dict(row) for row in pool], progress, pdf_client=pdf_client)
+        return verified_state
+
+    state.update(await verify_pool())
+    candidates, verified, proof, excerpts = (state[k] for k in ('candidates', 'verified', 'proof', 'excerpts'))
+    if not verified:
+        return
+    state['edges'] = await task(references)(client, verified)
+    recommendations = await task(get_recommendations)(client, plan, seed, verified, pool, cutoff)
+    searched_ids = {r['id'] for r in pool}
+    recommendations = [r for r in distinct(pool + recommendations) if r['id'] not in searched_ids]
+
+    @task
+    async def verify_recommendations():
+        verified_state = {}
+
+        def progress(screened, confirmed, rec_proof, rec_excerpts):
+            verified_state.update(candidates=distinct(candidates + screened), verified=distinct(verified + confirmed),
+                                  recommendations=confirmed,
+                                  proof={**proof, **rec_proof}, excerpts={**excerpts, **rec_excerpts})
+            state.update(verified_state)
+
+        await verify(client, plan, [dict(row) for row in recommendations], progress,
+                     pdf_client=pdf_client, pdf_seconds=_RECOMMENDATION_PDF_SECONDS)
+        return verified_state
+
+    state.update(await verify_recommendations())
+
+
+def _result(groups, limit):
+    candidates, verified, rankings, annotations = [], [], [], {}
+    for plan, state in groups:
+        verified_here = state.get('verified', [])
+        candidates.extend(state.get('candidates', []))
+        verified.extend(verified_here)
+        rankings.append(verified_here)
+        within = {r['id'] for r in verified_here}
+        for row in state.get('candidates', []):
+            key = row['id']
+            proof = (state.get('proof', {}).get(key) or state.get('excerpts', {}).get(key) or {})
+            annotations.setdefault(key, []).append({
+                'benchmark': plan.name, 'verified': key in within, 'evidence': proof.get('text', '')[:700],
+                'references': [ref for ref in state.get('edges', {}).get(key, []) if ref in within],
+            })
+    raw_ranked = [order[i] for i in range(max(map(len, rankings), default=0)) for order in rankings if i < len(order)]
+    seen = {}
+    for row in [*candidates, *verified, *raw_ranked]:
+        previous = seen.setdefault(row['id'], row)
+        if not previous.get('full_text_source') and (row.get('full_text_source') or not previous['abstract']):
+            seen[row['id']] = row
+    metadata = []
+    for key, row in seen.items():
+        paper = _scholar._to_metadata({**row['raw'], 'abstract': row['abstract']})
+        source = row.get('full_text_source') or ('abstract_only' if row['abstract'].strip() else 'unavailable')
+        paper.metadata_json = json.dumps({**row['raw'], 'm3Benchmarks': annotations.get(key, []),
+                                          'm3FullTextSource': source}, ensure_ascii=False)
+        metadata.append(paper)
+    verified_ids = list(dict.fromkeys(r['id'] for r in verified))
+    ranked_ids = [r['id'] for r in distinct(raw_ranked)[:limit]]
+    return BenchmarkSearchResult(candidates=metadata, verified=verified_ids, ranked=ranked_ids,
+                                 sota=[state['sota'] for _, state in groups if 'sota' in state])
+
+
+def _workflow(saver, client, pdf, groups):
+    @task
+    async def discover(profile, cutoff):
+        if not cutoff and (metrics := leaderboard.robustbench_metrics(profile)):
+            plan = models.BenchmarkPlan(name='CIFAR-10', seed_title=leaderboard.ROBUST_ORIGIN, arxiv='2010.09670',
+                                        task='Adversarially robust image classification',
+                                        terms=['adversarial robustness'], metrics=list(metrics), aliases=['RobustBench'])
+            return [plan.model_dump(mode='json')]
+        return [plan.model_dump(mode='json') for plan in await models.propose(profile)]
+
+    @task
+    async def run_benchmark(proposed, progress, profile, cutoff):
+        @task
+        async def confirm():
+            return await seed_for(client, proposed, profile)
+
+        seed = await confirm()
+        plan = _sota_plan(proposed, seed) if seed else proposed
+        progress.update(plan=plan, sota=sota.snapshot(plan, seed))
+        progress['sota_query'] = profile['query']
+        if sota.all_windows_requested(leaderboard.profile_scope(profile)):
+            progress['sota'].ranking_scope = 'all_windows'
+        robust_metrics = leaderboard.robustbench_metrics(profile) if cutoff is None else ()
+        if not seed and not robust_metrics:
+            return {'plan': plan.model_dump(mode='json'), 'sota': progress['sota'].model_dump(mode='json')}
+        official_requested = leaderboard.requested(plan, profile)
+        submission_dates = official_requested and leaderboard.requests_submission_dates(profile)
+
+        @task
+        async def leaders():
+            state = {'sota': progress['sota'], 'sota_query': profile['query']}
+            if robust_metrics:
+                board = await leaderboard.search_robustbench(pdf, plan, seed, robust_metrics)
+                return {'sota': board.model_dump(mode='json'), 'sota_examined': [], 'sota_citations': []}
+            if official_requested:
+                try:
+                    async with asyncio.timeout(20):
+                        if official := await leaderboard.search(pdf, plan, seed, cutoff, date.today(),
+                                                               submission_dates=submission_dates):
+                            return {'sota': official.model_dump(mode='json'), 'sota_examined': [], 'sota_citations': []}
+                except TimeoutError:
+                    log.info('M3 official leaderboard reached its time budget')
+                if submission_dates:
+                    return {'sota': state['sota'].model_dump(mode='json'), 'sota_examined': [], 'sota_citations': []}
+            await _search_sota(client, pdf, plan, seed, cutoff, state)
+            return {**state, 'sota': state['sota'].model_dump(mode='json'),
+                    'sota_visual_examined': sorted(state.get('sota_visual_examined', ())),
+                    'sota_examined': sorted(state.get('sota_examined', ())), 'sota_citations': sorted(state.get('sota_citations', ()))}
+
+        async def publish_leaders():
+            state = await leaders()
+            progress.update(sota=BenchmarkSota.model_validate(state['sota']),
+                            sota_visual_pages=state.get('sota_visual_pages', 0),
+                            sota_visual_candidates=state.get('sota_visual_candidates', []),
+                            sota_visual_examined=set(state.get('sota_visual_examined', ())),
+                            sota_examined=set(state['sota_examined']), sota_citations=set(state['sota_citations']),
+                            sota_pending=state.get('sota_pending', {}))
+
+        async with asyncio.TaskGroup() as work:
+            work.create_task(publish_leaders())
+            if seed:
+                work.create_task(_group(client, plan, seed, profile, cutoff, progress, pdf_client=pdf))
+
+        @task
+        async def recover():
+            if not submission_dates and not robust_metrics:
+                await _recover_sota(client, pdf, plan, seed, cutoff, progress)
+            return progress['sota'].model_dump(mode='json')
+
+        internal = {'plan', 'sota', 'sota_examined', 'sota_citations', 'sota_query', 'sota_visual_pages', 'sota_pending',
+                    'sota_visual_candidates', 'sota_visual_examined'}
+        result = {key: value for key, value in progress.items() if key not in internal}
+        return {**result, 'plan': plan.model_dump(mode='json'), 'sota': await recover()}
+
+    @entrypoint(checkpointer=saver)
+    async def m3_benchmark_search(payload):
+        request = BenchmarkSearchRequest.model_validate(payload)
+        profile = {'query': request.query, 'originalIdea': request.original_idea, 'fields': request.fields}
+        for value in await discover(profile, request.from_publication_date):
+            plan = models.BenchmarkPlan.model_validate(value)
+            groups.append({'plan': plan, 'sota': sota.snapshot(plan, None)})
+        async def publish_benchmark(progress):
+            result = await run_benchmark(progress['plan'], progress, profile, request.from_publication_date)
+            progress.update({**result, 'plan': models.BenchmarkPlan.model_validate(result['plan']),
+                             'sota': BenchmarkSota.model_validate(result['sota'])})
+
+        async with asyncio.TaskGroup() as work:
+            for state in groups:
+                work.create_task(publish_benchmark(state))
+        return _result([(state['plan'], state) for state in groups], request.limit).model_dump(mode='json')
+
+    return m3_benchmark_search
+
+
+async def benchmark_search(request: BenchmarkSearchRequest):
+    if not (settings.cloudflare_account_id and settings.cloudflare_api_token):
+        return BenchmarkSearchResult()
+    groups = []
+    payload = request.model_dump(mode='json', by_alias=True)
+    version = b'verified-order-sota-scope-v14\n'
+    fingerprint = sha256(version + json.dumps(payload, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+    directory = settings.m3_checkpoint_dir if request.run_id else None
+    config = {'configurable': {'thread_id': fingerprint}}
+    try:
+        async with (
+            asyncio.timeout(_RUN_SECONDS),
+            checkpoint(directory, fingerprint) as saver,
+            httpx.AsyncClient(timeout=8) as client,
+            httpx.AsyncClient(timeout=4) as pdf_client,
+        ):
+            with tracing_context(enabled=False):
+                graph = _workflow(saver, client, pdf_client, groups)
+                snapshot = await graph.aget_state(config) if directory else None
+                if snapshot and snapshot.created_at and not snapshot.next and snapshot.values is not None:
+                    return BenchmarkSearchResult.model_validate(snapshot.values)
+                async with _SLOT:
+                    output = await graph.ainvoke(None if snapshot and snapshot.next else payload, config, durability='sync')
+                return BenchmarkSearchResult.model_validate(output)
+    except TimeoutError:
+        log.info('M3 benchmark search reached its time budget, returning completed stages')
+    return _result([(state['plan'], state) for state in groups], request.limit)

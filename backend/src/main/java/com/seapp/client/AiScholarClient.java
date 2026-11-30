@@ -1,6 +1,7 @@
 package com.seapp.client;
 
 import com.seapp.dto.PaperMetadata;
+import com.seapp.dto.BenchmarkSota;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
@@ -9,6 +10,9 @@ import org.springframework.web.client.RestClient;
 import java.time.Duration;
 import java.util.List;
 import java.time.LocalDate;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.UUID;
 
 /**
  * Calls the Python AI service for scholarly source integration
@@ -19,9 +23,11 @@ import java.time.LocalDate;
 public class AiScholarClient {
 
     private final RestClient restClient;
+    private final RestClient benchmarkClient;
 
     public AiScholarClient(@Value("${seapp.ai.base-url:http://localhost:8000}") String baseUrl,
-                           @Value("${seapp.ai.timeout-seconds:120}") int timeoutSeconds) {
+                           @Value("${seapp.ai.timeout-seconds:120}") int timeoutSeconds,
+                           @Value("${seapp.ai.service-key:}") String serviceKey) {
         SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
         factory.setConnectTimeout(Duration.ofSeconds(5));
         factory.setReadTimeout(Duration.ofSeconds(Math.max(1, timeoutSeconds)));
@@ -29,6 +35,31 @@ public class AiScholarClient {
                 .baseUrl(baseUrl)
                 .requestFactory(factory)
                 .build();
+        var benchmarkFactory = new SimpleClientHttpRequestFactory();
+        benchmarkFactory.setConnectTimeout(Duration.ofSeconds(5));
+        benchmarkFactory.setReadTimeout(Duration.ofSeconds(260));
+        this.benchmarkClient = restClient.mutate().requestFactory(benchmarkFactory)
+                .defaultHeader("X-Service-Key", serviceKey).build();
+    }
+
+    public record BenchmarkResults(List<PaperMetadata> candidates, List<String> verified,
+                                   List<String> ranked, List<BenchmarkSota> sota) {
+        public BenchmarkResults(List<PaperMetadata> candidates, List<String> verified, List<String> ranked) {
+            this(candidates, verified, ranked, List.of());
+        }
+    }
+
+    public BenchmarkResults benchmarkSearch(String query, String originalIdea, Map<?, ?> fields,
+                                            LocalDate fromPublicationDate, int limit, UUID runId) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("query", query);
+        body.put("originalIdea", originalIdea == null ? "" : originalIdea);
+        body.put("fields", fields);
+        body.put("limit", limit);
+        body.put("runId", runId);
+        if (fromPublicationDate != null) body.put("fromPublicationDate", fromPublicationDate.toString());
+        return benchmarkClient.post().uri("/api/v1/papers/benchmark-search").body(body)
+                .retrieve().body(BenchmarkResults.class);
     }
 
     public List<PaperMetadata> search(String provider, String query, int perPage, int page) {

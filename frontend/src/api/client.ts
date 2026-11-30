@@ -358,22 +358,23 @@ async function findPapers(bundle: ProjectBundle, options?: SearchOptions, update
   const id = bundle.project.id
   // The confirmed profile's own search query is better than the raw idea; fall back to the idea when there is none
   let query = options?.query?.trim() || bundle.clarification?.searchQuery?.trim() || bundle.project.originalIdea
+  const byProfile = !options?.query?.trim() && bundle.profileMeta?.searchReady
   const filters = options ? {
     fromPublicationDate: options.published_after ?? undefined, newest: options.newest, perPage: options.limit,
     ...(options.most_cited ? { mostCited: true } : {}),
     ...(options.min_citations != null ? { minCitations: options.min_citations } : {}),
   } : {}
-  update?.({ type: 'status', text: 'Đang tìm bài báo trên OpenAlex…' })
-  let res = await apiRequest<SearchDto>('POST', `/projects/${id}/literature-searches`, { query, ...filters })
+  update?.({ type: 'status', text: 'Đang tìm bài báo trên Semantic Scholar…' })
+  let res = await apiRequest<SearchDto>('POST', `/projects/${id}/literature-searches`, { ...(byProfile ? {} : { query }), ...filters })
   // A confirmed scope may differ from the original idea after the user edits the brief.
   if (res.results.length === 0 && !options?.query && !bundle.profileMeta?.searchReady && query !== bundle.project.originalIdea) {
-    update?.({ type: 'status', text: 'Đang thử lại trên OpenAlex với ý tưởng ban đầu…' })
+    update?.({ type: 'status', text: 'Đang thử lại trên Semantic Scholar với ý tưởng ban đầu…' })
     query = bundle.project.originalIdea
     res = await apiRequest<SearchDto>('POST', `/projects/${id}/literature-searches`, { query, ...filters })
   }
   update?.({ type: 'status', text: res.results.length
-    ? `OpenAlex trả về ${res.results.length} bài báo. Đang thêm ứng viên…`
-    : 'OpenAlex không trả về bài báo phù hợp.' })
+    ? `Semantic Scholar trả về ${res.results.length} bài báo. Đang thêm ứng viên…`
+    : 'Chưa có bài trong danh sách xếp hạng. Bạn có thể kiểm tra kết quả lọc sơ trong tab Papers.' })
   return { ...await linkCandidates(bundle, res.results.map((r) => r.paper.id)), searchId: res.id,
     retrieved: res.results.length, query }
 }
@@ -441,13 +442,13 @@ async function searchReply(bundle: ProjectBundle, options?: SearchOptions, live?
   const scope = options?.published_after ? ` từ ngày ${options.published_after}` : ''
   const ranking = options?.most_cited ? ', xếp theo lượt trích dẫn giảm dần' : ''
   const note = failed ? ` Có ${failed} bài chưa thêm được vào dự án.` : ''
-  const text = `OpenAlex trả về ${retrieved} bài báo${scope} cho “${query}”${ranking}. ${added} bài mới được thêm vào dự án.${note}`
+  const text = `Semantic Scholar trả về ${retrieved} bài báo${scope} cho “${query}”${ranking}. ${added} bài mới được thêm vào dự án.${note}`
   if (live && searchId) {
     live.update({ type: 'status', text: 'Đang viết tóm tắt kết quả…' })
     try {
       const turn = await streamReport(bundle.project.id, 'papers', live, text, { searchId })
       return { message: { id: turn.id, role: 'agent', text: turn.text, resultTab: 'papers', timestamp: turn.createdAt },
-        tab: 'papers', reload: added > 0 || failed > 0 }
+        tab: 'papers', reload: true }
     } catch {
       return { message: { id: `a${Date.now()}`, role: 'agent',
         text: `${text}\n\nLuồng tóm tắt bị gián đoạn. Hãy tải lại dự án để kiểm tra kết quả đã lưu.` },
@@ -764,7 +765,7 @@ export async function searchAfterClarification(bundle: ProjectBundle, update: Up
     const event = raw as { type?: string; delta?: string; turn?: WorkspaceTurnDto } | null
     if (event?.type === 'text' && typeof event.delta === 'string') update({ type: 'text', delta: event.delta })
     if (event?.type === 'done' && event.turn?.section === 'papers') turn = event.turn
-  }, 180000)
+  }, 450000)
   if (!turn) throw new ApiError('Luồng tìm bài bị gián đoạn. Bạn có thể thử lại.', 502)
   return { id: turn.id, role: 'agent', text: turn.text, resultTab: 'papers', timestamp: turn.createdAt, automaticPaperReport: true }
 }

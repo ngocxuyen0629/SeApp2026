@@ -5,6 +5,7 @@ import com.seapp.exception.ApiException;
 import com.seapp.exception.ErrorCode;
 import com.seapp.exception.ResourceNotFoundException;
 import com.seapp.client.AiScholarClient;
+import com.seapp.dto.BenchmarkSota;
 import com.seapp.dto.LiteratureSearchRequest;
 import com.seapp.dto.LiteratureSearchResponse;
 import com.seapp.dto.LiteratureSearchSummary;
@@ -23,21 +24,36 @@ import com.seapp.repository.ProblemProfileRepository;
 import org.springframework.stereotype.Service;
 import org.springframework.http.HttpStatus;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.web.client.RestClientException;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.LockModeType;
 import jakarta.persistence.PersistenceContext;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.ObjectMapper;
 
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Pattern;
 
 @Service
 public class LiteratureSearchService {
+
+    public enum View { RANKED, VERIFIED, SCREENED }
+
+    private static final String SEMANTIC_SCHOLAR = "semanticscholar";
 
     private static final Pattern PUBLICATION_START_YEAR = Pattern.compile(
             "\\b(?:published|publications?|publication\\s+(?:dates?|years?)|xuất\\s+bản|công\\s+bố)\\s+"
@@ -60,6 +76,9 @@ public class LiteratureSearchService {
     private final LiteratureSearchResultRepository resultRepository;
     private final ProblemProfileRepository profileRepository;
     private final ProjectAccessService projectAccess;
+    private final TransactionTemplate tx;
+    private final ObjectMapper json;
+    private final Map<UUID, CompletableFuture<LiteratureSearchResponse>> automaticInFlight = new ConcurrentHashMap<>();
     @PersistenceContext
     private EntityManager entityManager;
 
@@ -68,30 +87,43 @@ public class LiteratureSearchService {
                                   LiteratureSearchRepository searchRepository,
                                   LiteratureSearchResultRepository resultRepository,
                                   ProblemProfileRepository profileRepository,
-                                  ProjectAccessService projectAccess) {
+                                  ProjectAccessService projectAccess, TransactionTemplate tx, ObjectMapper json) {
         this.aiScholarClient = aiScholarClient;
         this.paperService = paperService;
         this.searchRepository = searchRepository;
         this.resultRepository = resultRepository;
         this.profileRepository = profileRepository;
         this.projectAccess = projectAccess;
+        this.tx = tx;
+        this.json = json;
     }
 
-    @Transactional
     public LiteratureSearchResponse search(UUID userId, UUID projectId, LiteratureSearchRequest req) {
+        var plan = Objects.requireNonNull(tx.execute(status -> planSearch(userId, projectId, req)));
+        var loaded = fetch(plan);
+        return tx.execute(status -> persist(plan, loaded, false));
+    }
+
+    private record SearchPlan(ResearchProject project, LiteratureSearchRequest request, String provider, String query,
+                              ProblemProfile profile, boolean benchmark, UUID benchmarkRunId) { }
+
+    private record Lookup(AiScholarClient.BenchmarkResults stages, List<PaperMetadata> papers, LocalDate cutoff) { }
+
+    private SearchPlan planSearch(UUID userId, UUID projectId, LiteratureSearchRequest req) {
         ResearchProject project = projectAccess.requireOwned(userId, projectId);
 
         String provider = (req.provider() == null || req.provider().isBlank())
-                ? "openalex" : req.provider().strip().toLowerCase(Locale.ROOT);
+                ? SEMANTIC_SCHOLAR : req.provider().strip().toLowerCase(Locale.ROOT);
 
         String query = (req.query() != null && !req.query().isBlank()) ? req.query().trim() : null;
+        boolean profileSearch = query == null;
         ProblemProfile profile = req.problemProfileId() == null
                 ? profileRepository.findFirstByProjectIdAndClarificationStatusOrderByVersionDesc(
                         projectId, ClarificationStatus.CLARIFIED).orElse(null)
                 : profileRepository.findByIdAndProjectId(req.problemProfileId(), projectId)
                         .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy hồ sơ của dự án."));
         if (query == null) {
-            ProblemProfile queryProfile = req.problemProfileId() == null
+            ProblemProfile queryProfile = profile == null
                     ? profileRepository.findByProjectIdOrderByVersionDesc(projectId).stream().findFirst().orElse(null)
                     : profile;
             query = buildQueryFromProfile(queryProfile);
@@ -100,17 +132,60 @@ public class LiteratureSearchService {
             }
             if (profile == null) profile = queryProfile;
         }
-        return execute(project, req, provider, query, profile, false);
+        boolean benchmark = profileSearch && SEMANTIC_SCHOLAR.equals(provider)
+                && !Boolean.TRUE.equals(req.newest()) && !Boolean.TRUE.equals(req.mostCited())
+                && req.minCitations() == null && (req.page() == null || req.page() == 1);
+        return new SearchPlan(project, req, provider, query, profile, benchmark, benchmark ? UUID.randomUUID() : null);
     }
 
-    @Transactional
     public LiteratureSearchResponse searchAfterClarification(UUID userId, UUID projectId) {
-        var project = projectAccess.requireOwned(userId, projectId);
-        // Serialize the first automatic search, including a retry from another tab.
-        entityManager.refresh(project, LockModeType.PESSIMISTIC_WRITE);
-        var existing = searchRepository.findByProjectIdAndAfterClarificationTrue(projectId);
-        if (existing.isPresent()) return response(existing.get());
+        tx.executeWithoutResult(status -> projectAccess.requireOwned(userId, projectId));
+        var work = new CompletableFuture<LiteratureSearchResponse>();
+        var prior = automaticInFlight.putIfAbsent(projectId, work);
+        if (prior != null) {
+            try {
+                return prior.join();
+            } catch (CompletionException ex) {
+                if (ex.getCause() instanceof RuntimeException failure) throw failure;
+                throw ex;
+            }
+        }
+        try {
+            var result = runAutomaticSearch(userId, projectId);
+            work.complete(result);
+            return result;
+        } catch (RuntimeException | Error failure) {
+            work.completeExceptionally(failure);
+            throw failure;
+        } finally {
+            automaticInFlight.remove(projectId, work);
+        }
+    }
 
+    private LiteratureSearchResponse runAutomaticSearch(UUID userId, UUID projectId) {
+        var existing = tx.execute(status -> searchRepository.findByProjectIdAndAfterClarificationTrue(projectId)
+                .map(this::response).orElse(null));
+        if (existing != null) return existing;
+        var plan = Objects.requireNonNull(tx.execute(status -> automaticPlan(userId, projectId)));
+        var loaded = fetch(plan);
+        return tx.execute(status -> {
+            var project = projectAccess.requireOwned(userId, projectId);
+            // Only serialize persistence. Network calls can take minutes.
+            entityManager.refresh(project, LockModeType.PESSIMISTIC_WRITE);
+            var saved = searchRepository.findByProjectIdAndAfterClarificationTrue(projectId);
+            if (saved.isPresent()) return response(saved.get());
+            if (!Objects.equals(project.getAutomaticLiteratureProfileId(), plan.profile().getId())) {
+                throw new ApiException(ErrorCode.CONFLICT, "Hồ sơ đã thay đổi trong lúc tìm bài.", HttpStatus.CONFLICT);
+            }
+            var result = persist(new SearchPlan(project, plan.request(), plan.provider(), plan.query(), plan.profile(), true,
+                    plan.benchmarkRunId()), loaded, true);
+            for (var item : result.results()) paperService.linkPaper(userId, projectId, item.paper().id());
+            return result;
+        });
+    }
+
+    private SearchPlan automaticPlan(UUID userId, UUID projectId) {
+        var project = projectAccess.requireOwned(userId, projectId);
         if (project.getAutomaticLiteratureProfileId() == null) {
             throw new ApiException(ErrorCode.CONFLICT, "Cần xác nhận hồ sơ và chuyển sang bước tìm bài.", HttpStatus.CONFLICT);
         }
@@ -118,65 +193,71 @@ public class LiteratureSearchService {
                 .filter(p -> p.getClarificationStatus() == ClarificationStatus.CLARIFIED)
                 .orElseThrow(() -> new ApiException(ErrorCode.CONFLICT, "Không tìm thấy hồ sơ đã xác nhận.", HttpStatus.CONFLICT));
         // Clarification mirrors its initialSearchQuery verbatim in the profile's keywords field.
-        Object keywords = profile.getProfileData().get("keywords");
+        Object keywords = profile.getProfileData() == null ? null : profile.getProfileData().get("keywords");
         String query = keywords instanceof String value && !value.isBlank() ? value : project.getOriginalIdea();
-        var request = new LiteratureSearchRequest(query, null, null, null, "openalex");
-        var result = execute(project, request, "openalex", query, profile, true);
-        for (var item : result.results()) {
-            paperService.linkPaper(userId, projectId, item.paper().id());
-        }
-        return result;
+        var request = new LiteratureSearchRequest(query, null, null, null, SEMANTIC_SCHOLAR);
+        return new SearchPlan(project, request, SEMANTIC_SCHOLAR, query, profile, true, profile.getId());
     }
 
-    private LiteratureSearchResponse execute(ResearchProject project, LiteratureSearchRequest req, String provider,
-                                             String query, ProblemProfile profile, boolean afterClarification) {
+    private Lookup fetch(SearchPlan plan) {
+        var req = plan.request();
+        int perPage = req.perPage() == null ? 0 : req.perPage();
+        int page = req.page() == null ? 1 : req.page();
+        boolean newest = Boolean.TRUE.equals(req.newest());
+        boolean mostCited = Boolean.TRUE.equals(req.mostCited());
+        LocalDate cutoff = req.fromPublicationDate();
+        LocalDate confirmedCutoff = profilePublicationCutoff(plan.profile());
+        if (confirmedCutoff != null && (cutoff == null || confirmedCutoff.isAfter(cutoff))) cutoff = confirmedCutoff;
+        if (cutoff != null && cutoff.isAfter(LocalDate.now())) return new Lookup(null, List.of(), cutoff);
+
+        int limit = perPage > 0 ? Math.min(20, perPage) : 20;
+        var staged = plan.benchmark() ? tryBenchmark(plan, cutoff, limit) : null;
+        if (staged != null && staged.candidates() != null && !staged.candidates().isEmpty()) {
+            return new Lookup(staged, List.of(), cutoff);
+        }
+        try {
+            int pageSize = plan.benchmark() ? limit : perPage;
+            var papers = cutoff == null && !newest && !mostCited && req.minCitations() == null
+                    ? aiScholarClient.search(plan.provider(), plan.query(), pageSize, page)
+                    : aiScholarClient.search(plan.provider(), plan.query(), pageSize, page, cutoff, newest, mostCited, req.minCitations());
+            return new Lookup(staged, papers, cutoff);
+        } catch (Exception unavailable) {
+            if (staged != null && staged.sota() != null && !staged.sota().isEmpty()) {
+                return new Lookup(staged, List.of(), cutoff);
+            }
+            throw new AiServiceException("Search failed: the literature source is unavailable, please try again later", unavailable);
+        }
+    }
+
+    private LiteratureSearchResponse persist(SearchPlan plan, Lookup loaded, boolean afterClarification) {
         LiteratureSearch search = new LiteratureSearch();
-        search.setProject(project);
+        search.setProject(plan.project());
         search.setAfterClarification(afterClarification);
-        if (profile != null) search.setProblemProfile(profile);
-        search.setProvider(provider);
-        search.setQueryText(query);
+        if (plan.profile() != null) search.setProblemProfile(plan.profile());
+        search.setProvider(plan.provider());
+        search.setQueryText(plan.query());
         search.setStatus(SearchStatus.RUNNING);
         search.setStartedAt(Instant.now());
         search = searchRepository.save(search);
 
         List<SearchResultItem> results = new ArrayList<>();
         try {
-            int perPage = req.perPage() == null ? 0 : req.perPage();
-            int page = req.page() == null ? 1 : req.page();
-            boolean newest = Boolean.TRUE.equals(req.newest());
-            boolean mostCited = Boolean.TRUE.equals(req.mostCited());
-            LocalDate cutoff = req.fromPublicationDate();
-            LocalDate confirmedCutoff = profilePublicationCutoff(profile);
-            if (confirmedCutoff != null && (cutoff == null || confirmedCutoff.isAfter(cutoff))) {
-                cutoff = confirmedCutoff;
+            if (loaded.stages() != null && loaded.stages().sota() != null && !loaded.stages().sota().isEmpty()) {
+                search.setBenchmarkSota(loaded.stages().sota());
             }
-            // OpenAlex supports date filtering at the source. The year check also covers providers without it.
-            LocalDate providerCutoff = "openalex".equals(provider) ? cutoff : req.fromPublicationDate();
-            List<PaperMetadata> metaList = List.of();
-            if (cutoff == null || !cutoff.isAfter(LocalDate.now())) {
-                metaList = providerCutoff == null && !newest && !mostCited && req.minCitations() == null
-                        ? aiScholarClient.search(provider, query, perPage, page)
-                        : aiScholarClient.search(provider, query, perPage, page, providerCutoff, newest, mostCited, req.minCitations());
-            }
-            int rank = 1;
-            for (PaperMetadata meta : metaList) {
-                if (cutoff != null && (meta.publicationYear() == null || meta.publicationYear() < cutoff.getYear())) continue;
-                Paper paper = paperService.upsertFromMetadata(meta);
-                if (cutoff != null && paper.getPublicationYear() != null && paper.getPublicationYear() < cutoff.getYear()) continue;
-                LiteratureSearchResult res = new LiteratureSearchResult();
-                res.setSearch(search);
-                res.setPaper(paper);
-                res.setRankPosition(rank++);
-                res.setCitationCount(meta.citationCount());
-                resultRepository.save(res);
-
-                results.add(new SearchResultItem(
-                        paperService.toDto(paper),
-                        null,
-                        res.getRankPosition(),
-                        res.getCitationCount()
-                ));
+            if (loaded.stages() != null && loaded.stages().candidates() != null && !loaded.stages().candidates().isEmpty()) {
+                search.setBenchmarkSearch(true);
+                results = persistStages(search, loaded.stages(), loaded.cutoff());
+            } else {
+                var seen = new java.util.HashSet<UUID>();
+                for (PaperMetadata meta : loaded.papers()) {
+                    Paper paper = storePaper(meta, loaded.cutoff());
+                    if (paper == null || !seen.add(paper.getId())) continue;
+                    var result = newResult(search, paper, meta);
+                    result.setRankPosition(results.size() + 1);
+                    resultRepository.save(result);
+                    results.add(item(result, View.RANKED));
+                }
             }
             search.setStatus(SearchStatus.COMPLETED);
             search.setResultCount(results.size());
@@ -194,14 +275,75 @@ public class LiteratureSearchService {
 
         return new LiteratureSearchResponse(
                 search.getId(),
-                project.getId(),
-                query,
+                plan.project().getId(),
+                plan.query(),
                 search.getStatus(),
                 search.getResultCount(),
                 results,
                 search.getCreatedAt(),
                 search.getCompletedAt()
         );
+    }
+
+    private AiScholarClient.BenchmarkResults tryBenchmark(SearchPlan plan, LocalDate cutoff, int limit) {
+        var profile = plan.profile();
+        if (profile == null || profile.getClarificationStatus() != ClarificationStatus.CLARIFIED
+                || profile.getProfileData() == null || !(profile.getProfileData().get("fields") instanceof Map<?, ?> fields)) {
+            return null;
+        }
+        try {
+            return aiScholarClient.benchmarkSearch(plan.query(), plan.project().getOriginalIdea(), fields,
+                    cutoff, limit, plan.benchmarkRunId());
+        } catch (RestClientException unavailable) {
+            return null;
+        }
+    }
+
+    private Paper storePaper(PaperMetadata meta, LocalDate cutoff) {
+        if (cutoff != null && (meta.publicationYear() == null || meta.publicationYear() < cutoff.getYear())) return null;
+        Paper paper = paperService.upsertFromMetadata(meta);
+        return cutoff == null || paper.getPublicationYear() == null || paper.getPublicationYear() >= cutoff.getYear()
+                ? paper : null;
+    }
+
+    private LiteratureSearchResult newResult(LiteratureSearch search, Paper paper, PaperMetadata meta) {
+        var row = new LiteratureSearchResult();
+        row.setSearch(search);
+        row.setPaper(paper);
+        row.setCitationCount(meta.citationCount());
+        return row;
+    }
+
+    private List<SearchResultItem> persistStages(LiteratureSearch search, AiScholarClient.BenchmarkResults staged, LocalDate cutoff) {
+        var byPaper = new LinkedHashMap<UUID, LiteratureSearchResult>();
+        var bySource = new HashMap<String, LiteratureSearchResult>();
+        for (PaperMetadata meta : staged.candidates()) {
+            if (meta.externalId() == null || bySource.containsKey(meta.externalId())) continue;
+            Paper paper = storePaper(meta, cutoff);
+            if (paper == null) continue;
+            var row = byPaper.get(paper.getId());
+            if (row == null) {
+                row = newResult(search, paper, meta);
+                row.setScreenedPosition(byPaper.size() + 1);
+                row.setRawResult(meta.metadataJson());
+                byPaper.put(paper.getId(), row);
+            }
+            bySource.put(meta.externalId(), row);
+        }
+        int verified = 0;
+        for (String id : staged.verified() == null ? List.<String>of() : staged.verified()) {
+            var row = bySource.get(id);
+            if (row != null && row.getVerifiedPosition() == null) row.setVerifiedPosition(++verified);
+        }
+        var ranked = new ArrayList<SearchResultItem>();
+        for (String id : staged.ranked() == null ? List.<String>of() : staged.ranked()) {
+            var row = bySource.get(id);
+            if (row == null || row.getVerifiedPosition() == null || row.getRankPosition() != null) continue;
+            row.setRankPosition(ranked.size() + 1);
+            ranked.add(item(row, View.RANKED));
+        }
+        resultRepository.saveAll(byPaper.values());
+        return ranked;
     }
 
     @Transactional(readOnly = true)
@@ -224,39 +366,66 @@ public class LiteratureSearchService {
                 search.getErrorMessage(),
                 search.getStartedAt(),
                 search.getCompletedAt(),
-                search.getCreatedAt()
+                search.getCreatedAt(),
+                search.isBenchmarkSearch(),
+                search.getBenchmarkSota() == null ? List.of() : search.getBenchmarkSota().stream()
+                        .map(BenchmarkSota::benchmark).distinct().toList()
         );
     }
 
     @Transactional(readOnly = true)
     public LiteratureSearchResponse getById(UUID userId, UUID searchId) {
+        return getById(userId, searchId, View.RANKED);
+    }
+
+    @Transactional(readOnly = true)
+    public LiteratureSearchResponse getById(UUID userId, UUID searchId, View view) {
         LiteratureSearch search = searchRepository.findById(searchId)
                 .orElseThrow(() -> new IllegalArgumentException("Search not found: " + searchId));
         projectAccess.requireOwned(userId, search.getProject().getId());
-        return response(search);
+        return response(search, view);
     }
 
     private LiteratureSearchResponse response(LiteratureSearch search) {
-        List<LiteratureSearchResult> resList = resultRepository.findBySearch_IdOrderByRankPositionAsc(search.getId());
-        List<SearchResultItem> results = new ArrayList<>();
-        for (LiteratureSearchResult r : resList) {
-            results.add(new SearchResultItem(
-                    paperService.toDto(r.getPaper()),
-                    r.getRelevanceScore(),
-                    r.getRankPosition(),
-                    r.getCitationCount()
-            ));
-        }
+        return response(search, View.RANKED);
+    }
+
+    private LiteratureSearchResponse response(LiteratureSearch search, View view) {
+        List<SearchResultItem> results = resultRepository.findBySearch_IdOrderByRankPositionAsc(search.getId()).stream()
+                .filter(row -> position(row, view) != null)
+                .sorted(Comparator.comparing(row -> position(row, view)))
+                .map(row -> item(row, view)).toList();
         return new LiteratureSearchResponse(
                 search.getId(),
                 search.getProject().getId(),
                 search.getQueryText(),
                 search.getStatus(),
-                search.getResultCount(),
+                results.size(),
                 results,
                 search.getCreatedAt(),
                 search.getCompletedAt()
         );
+    }
+
+    private Integer position(LiteratureSearchResult row, View view) {
+        return switch (view) {
+            case SCREENED -> row.getScreenedPosition();
+            case VERIFIED -> row.getVerifiedPosition();
+            case RANKED -> row.getRankPosition();
+        };
+    }
+
+    private SearchResultItem item(LiteratureSearchResult row, View view) {
+        String fullTextSource = null;
+        if (row.getRawResult() != null) {
+            try {
+                fullTextSource = json.readTree(row.getRawResult()).path("m3FullTextSource").asString(null);
+            } catch (JacksonException malformedLegacyResult) {
+                // Historical searches can be displayed without a full-text status.
+            }
+        }
+        return new SearchResultItem(paperService.toDto(row.getPaper()), row.getRelevanceScore(),
+                position(row, view), row.getCitationCount(), fullTextSource);
     }
 
     private String buildQueryFromProfile(ProblemProfile profile) {

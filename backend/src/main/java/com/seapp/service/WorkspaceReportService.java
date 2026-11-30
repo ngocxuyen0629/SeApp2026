@@ -11,6 +11,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.client.RestClientException;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.seapp.client.ClarificationClient;
+import com.seapp.dto.BenchmarkSota;
 import com.seapp.dto.gap.GapDto;
 import com.seapp.dto.gap.GapReference;
 import com.seapp.dto.paper.AnalysisFieldDto;
@@ -24,8 +25,10 @@ import com.seapp.exception.ApiException;
 import com.seapp.exception.ErrorCode;
 import com.seapp.exception.ResourceNotFoundException;
 import com.seapp.repository.ProjectPaperRepository;
+import com.seapp.repository.LiteratureSearchRepository;
 import com.seapp.repository.WorkspaceChatTurnRepository;
 import com.seapp.enums.RelevanceStatus;
+import com.seapp.enums.SearchStatus;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.LockModeType;
 import lombok.RequiredArgsConstructor;
@@ -38,6 +41,7 @@ public class WorkspaceReportService {
     private final ProjectAccessService access;
     private final PaperService papers;
     private final LiteratureSearchService literature;
+    private final LiteratureSearchRepository searches;
     private final ProjectPaperRepository selections;
     private final GapDiscoveryService gaps;
     private final GapVerificationService verification;
@@ -61,6 +65,8 @@ public class WorkspaceReportService {
     private record CitedEvidence(EvidenceDto source, ReportEvidenceReference reference) { }
     public record Prepared(Turn existing, Snapshot snapshot) { }
     public record PaperReport(Turn existing, String table) { }
+    public record BenchmarkSelection(@jakarta.validation.constraints.NotNull UUID searchId,
+                                     @jakarta.validation.constraints.NotBlank @jakarta.validation.constraints.Size(max = 250) String benchmark) { }
 
     public List<Turn> messages(UUID userId, UUID projectId) {
         return tx.execute(s -> {
@@ -75,17 +81,24 @@ public class WorkspaceReportService {
 
     public Turn reply(UUID userId, UUID projectId, UUID requestId, String text, String section, String executionNote,
                       UUID verificationGapId, UUID verificationSnapshotId) {
-        var prepared = prepareReport(userId, projectId, requestId, text, section, verificationGapId, verificationSnapshotId);
+        return reply(userId, projectId, requestId, text, section, executionNote, verificationGapId, verificationSnapshotId, null);
+    }
+
+    public Turn reply(UUID userId, UUID projectId, UUID requestId, String text, String section, String executionNote,
+                      UUID verificationGapId, UUID verificationSnapshotId, BenchmarkSelection benchmarkSelection) {
+        var prepared = prepareReport(userId, projectId, requestId, text, section, verificationGapId, verificationSnapshotId,
+                benchmarkSelection);
         return finishReport(userId, projectId, requestId, text, section, executionNote, prepared, null);
     }
 
     public Prepared prepareReport(UUID userId, UUID projectId, UUID requestId, String text, String section,
-                                  UUID verificationGapId, UUID verificationSnapshotId) {
+                                  UUID verificationGapId, UUID verificationSnapshotId, BenchmarkSelection benchmarkSelection) {
         return tx.execute(s -> {
             access.requireOwned(userId, projectId);
             var existing = turns.findByProjectIdAndRequestId(projectId, requestId);
             return existing.isPresent() ? new Prepared(replay(existing.get(), text, section), null)
-                    : new Prepared(null, snapshot(userId, projectId, section, verificationGapId, verificationSnapshotId));
+                    : new Prepared(null, snapshot(userId, projectId, section, verificationGapId, verificationSnapshotId,
+                            benchmarkSelection));
         });
     }
 
@@ -129,7 +142,8 @@ public class WorkspaceReportService {
 
         var search = literature.getById(userId, searchId);
         if (!projectId.equals(search.projectId())) throw new ResourceNotFoundException("Literature search not found");
-        if (search.results().isEmpty()) return new PaperReport(null, "OpenAlex chưa trả về bài báo phù hợp.");
+        if (search.results().isEmpty()) return new PaperReport(null,
+                "Danh sách xếp hạng chưa có bài báo. Hãy mở tab Papers để kiểm tra các ứng viên đã lọc sơ nếu có.");
 
         var table = new StringBuilder("| Bài báo | Năm | Trích dẫn | Nơi công bố | Nguồn |\n| --- | --- | ---: | --- | --- |\n");
         search.results().stream().limit(20).forEach(result -> {
@@ -204,7 +218,11 @@ public class WorkspaceReportService {
     }
 
     // shortcut: snapshots show 20 rows and the writer sees 50 sources; add paging for larger chat reports.
-    private Snapshot snapshot(UUID userId, UUID projectId, String section, UUID verificationGapId, UUID verificationSnapshotId) {
+    private Snapshot snapshot(UUID userId, UUID projectId, String section, UUID verificationGapId, UUID verificationSnapshotId,
+                              BenchmarkSelection benchmarkSelection) {
+        if (benchmarkSelection != null && !section.equals("matrix")) {
+            throw new ApiException(ErrorCode.INVALID_REQUEST, "Chỉ dùng lượt tìm benchmark cho báo cáo so sánh.");
+        }
         if (verificationGapId != null && !section.equals("gaps")) {
             throw new ApiException(ErrorCode.INVALID_REQUEST, "Chỉ dùng mã khoảng trống cho báo cáo kiểm chứng.");
         }
@@ -246,6 +264,17 @@ public class WorkspaceReportService {
                     table.append("\n");
                 }
                 table.append("\nHiển thị ").append(Math.min(20, rows.size())).append("/").append(rows.size()).append(" bài đã phân tích.\n");
+                if (benchmarkSelection != null) {
+                    var search = searches.findByIdAndProjectIdAndStatus(benchmarkSelection.searchId(), projectId, SearchStatus.COMPLETED)
+                            .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy lượt tìm benchmark đã hoàn tất."));
+                    var snapshots = search.getBenchmarkSota();
+                    var selectedBenchmarks = snapshots == null ? List.<BenchmarkSota>of() : snapshots.stream()
+                            .filter(item -> item.benchmark().equals(benchmarkSelection.benchmark())).toList();
+                    if (selectedBenchmarks.isEmpty()) {
+                        throw new ResourceNotFoundException("Không tìm thấy benchmark trong lượt tìm đã chọn.");
+                    }
+                    appendBenchmarkSota(table, selectedBenchmarks);
+                }
             }
             case "gaps" -> {
                 var rows = gaps.list(userId, projectId);
@@ -355,6 +384,78 @@ public class WorkspaceReportService {
     }
 
     private static String score(Integer value) { return value == null ? "Chưa đánh giá" : value.toString(); }
+
+    private static void appendBenchmarkSota(StringBuilder table, List<BenchmarkSota> snapshots) {
+        if (snapshots.isEmpty()) return;
+        table.append("\n### Kết quả benchmark đã lưu từ M3\n");
+        for (var benchmark : snapshots) {
+            table.append("\n**").append(cell(benchmark.benchmark())).append("** · ").append(cell(benchmark.task()))
+                    .append("\n\nBài giới thiệu benchmark — ").append(paperLink(benchmark.originTitle(), benchmark.originUrl()));
+            if (benchmark.windows() != null && !benchmark.windows().isEmpty()) {
+                table.append("\n\nCác khoảng tìm kiếm — ").append(benchmark.windows().stream()
+                        .map(window -> cell(window.start()) + " đến " + cell(window.end()))
+                        .collect(Collectors.joining(", ")));
+            }
+            if (benchmark.visualObservations() != null && !benchmark.visualObservations().isEmpty()) {
+                table.append("\n\n**Quan sát từ PDF cần xác minh**\n");
+                for (var item : benchmark.visualObservations()) {
+                    table.append("\n- ").append(cell(item.model())).append(" · ").append(cell(item.metric())).append(" ")
+                            .append(cell(item.score())).append("%".equals(item.unit()) ? "%" : "")
+                            .append(" · ").append(paperLink(item.paperTitle(), item.sourceUrl()))
+                            .append(" (tr. ").append(item.page()).append(")");
+                    if (item.protocol() != null && !item.protocol().isBlank()) {
+                        table.append(" · ").append(cell(item.protocol()));
+                    }
+                }
+            }
+            if (!"found".equals(benchmark.status())) {
+                table.append("\n\nM3 chưa xác minh được kết quả dẫn đầu trong phạm vi tìm kiếm.\n");
+                continue;
+            }
+            boolean leaderboardDates = benchmark.results().stream().anyMatch(item -> item.submissionMonth() != null);
+            if (leaderboardDates) {
+                table.append("\n\nXếp hạng theo tháng nộp trên bảng xếp hạng, xét các khoảng tìm kiếm ở trên.");
+            } else if ("leaderboard".equals(benchmark.rankingScope())) {
+                table.append("\n\nXếp hạng theo số liệu từ bảng xếp hạng chính thức.");
+            } else if ("all_windows".equals(benchmark.rankingScope())) {
+                table.append("\n\nXếp hạng qua các khoảng thời gian đã tìm.");
+            } else {
+                table.append("\n\nXếp hạng trong cửa sổ gần nhất có kết quả xác minh được.");
+            }
+            table.append(" Mỗi metric, split, protocol và đơn vị có xếp hạng riêng.");
+            if (benchmark.partial()) table.append(" Bảng chỉ gồm các điểm đã xác minh.");
+            table.append("\n\n| Hạng | Model | Split | Metric | Protocol | Điểm | Nguồn và bằng chứng |\n")
+                    .append("| ---: | --- | --- | --- | --- | ---: | --- |\n");
+            for (var item : benchmark.results()) {
+                table.append("| ").append(item.rank() > 0 ? item.rank() : "—")
+                        .append(" | ").append(cell(item.model())).append(" | ").append(cell(item.split()))
+                        .append(" | ").append(cell(item.metric())).append(" | ").append(cell(item.protocol()))
+                        .append(" | ").append(cell(item.score())).append("%".equals(item.unit()) ? "%" : "")
+                        .append(" | ").append(paperLink(item.paperTitle(), item.sourceUrl())).append(" (");
+                if (item.submissionMonth() != null) {
+                    table.append("nộp bảng xếp hạng ").append(cell(item.submissionMonth()));
+                } else if (item.publicationDate() == null && "leaderboard".equals(benchmark.rankingScope())) {
+                    table.append("bảng xếp hạng");
+                } else {
+                    table.append(cell(item.publicationDate()));
+                }
+                if (item.page() != null) table.append(", tr. ").append(item.page());
+                if (item.citesOrigin()) table.append(", trích dẫn bài gốc");
+                table.append("). ").append(cell(item.quote()));
+                if (item.protocolSourceUrls() != null && !item.protocolSourceUrls().isEmpty()) {
+                    table.append(" (").append(java.util.stream.IntStream.range(0, item.protocolSourceUrls().size())
+                            .mapToObj(i -> paperLink("Nguồn đánh giá " + (i + 1), item.protocolSourceUrls().get(i)))
+                            .collect(Collectors.joining(", "))).append(")");
+                }
+                table.append(" | \n");
+            }
+        }
+    }
+
+    private static String paperLink(String title, String rawUrl) {
+        String url = sourceUrl(rawUrl);
+        return url == null ? cell(title) : "[" + cell(title) + "](<" + url + ">)";
+    }
 
     private static ReportEvidenceReference cite(Map<UUID, CitedEvidence> sources, EvidenceDto evidence, String analysisClaim) {
         return sources.computeIfAbsent(evidence.id(), id -> {
