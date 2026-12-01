@@ -6,8 +6,6 @@ from importlib.resources import files
 from itertools import chain
 from typing import Literal
 
-from ..core.response_style import CHAT_MARKDOWN
-
 from .intents import requested_suggestion_count
 from .models import Analysis, Composition, LlmContext, Profile, QuestionTarget, Session, WebRefinement
 from .profile_guidance import clarification_reason, open_questions
@@ -17,9 +15,17 @@ from .search import keywords_current
 SCHEMAS = {phase: model.model_json_schema() for phase, model in (
     ("analyze", Analysis), ("refine", WebRefinement), ("compose", Composition),
 )}
+M2_CHAT_MARKDOWN = (
+    "Use Markdown for user-facing prose. Choose paragraphs, short headings, lists, or bold "
+    "emphasis where helpful. A short reply can be a single paragraph. In longer replies, "
+    "separate what is understood from the next question with a blank line. "
+    "Use $...$ for inline formulas and put $$ on separate opening and closing lines for "
+    "display formulas. Use formulas only when needed and keep them outside code blocks. "
+    "Do not use HTML."
+)
 PROMPTS = {
     phase: files(f"{__package__}.prompts").joinpath(f"{phase}.txt").read_text(encoding="utf-8")
-    .replace("{chat_markdown}", CHAT_MARKDOWN)
+    .replace("{chat_markdown}", M2_CHAT_MARKDOWN)
     for phase in SCHEMAS
 }
 

@@ -4,11 +4,12 @@ from app.clarification import context
 from app.clarification.models import Message, QuestionTarget, Reply, Session
 
 
-def test_both_clarification_prompts_allow_flexible_markdown():
-    for phase in ("analyze", "compose"):
-        prompt = context.build_context(Session(), phase=phase).system_prompt
-        assert "tiêu đề nhỏ" in prompt and "danh sách" in prompt
-        assert "không in đậm cả câu" not in prompt
+def test_clarification_prompts_allow_markdown_and_latex():
+    for phase in ("analyze", "compose", "refine"):
+        prompt = context.PROMPTS[phase]
+        assert "short headings, lists, or bold" in prompt
+        assert "$...$ for inline formulas" in prompt
+        assert "$$ on separate opening and closing lines" in prompt
 
 
 def test_compaction_preserves_selected_option_and_reserves_target(monkeypatch):

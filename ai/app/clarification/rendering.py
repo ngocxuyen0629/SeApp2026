@@ -148,7 +148,8 @@ def local_reply(target: QuestionTarget | None, profile: Profile, *, language=Non
 
 def render_suggestions(options: list[str], *, include_unknown: bool = True, language=None) -> str:
     english = language == "en"
-    lines = ["Suggestions to consider:" if english else "Gợi ý để cân nhắc (chưa phải dữ kiện):"]
+    heading = "Suggestions to consider:" if english else "Gợi ý để cân nhắc (chưa phải dữ kiện):"
+    lines = [f"**{heading}**", ""]
     lines.extend(f"{index}. {option}" for index, option in enumerate(options, 1))
     if include_unknown:
         unknown = (
@@ -186,7 +187,7 @@ def question_text(
             return "Use /review to see the profile, or /set or /resolve to clarify the remaining details."
         reply = local_reply(target, profile, language=language)
         options = reply.options[:option_limit]
-        return reply.question + ("\n" + render_suggestions(options, language=language) if options else "")
+        return reply.question + ("\n\n" + render_suggestions(options, language=language) if options else "")
     if target is None:
         return "Dùng /review để xem hồ sơ; /set hoặc /resolve để làm rõ phần còn thiếu."
     if target.reason in {"CONFLICT", "SCOPE"}:
@@ -202,10 +203,10 @@ def question_text(
         return (
             f"Đã ghi nhận “{value.value}”. {clarification_reason(target.field, value)}\n"
             + QUESTIONS[target.field]
-            + "\n"
+            + "\n\n"
             + render_suggestions(list(GUIDANCE.get(target.field, ()))[:option_limit])
             + (
-                "\nCó thể /skip để làm rõ sau khi đọc tài liệu."
+                "\n\nCó thể /skip để làm rõ sau khi đọc tài liệu."
                 if target.field not in REQUIRED_FIELDS
                 else ""
             )
@@ -215,13 +216,13 @@ def question_text(
         value = getattr(fields, target.field)
         if target.reason == "UNCERTAIN":
             return (
-                f"Bạn muốn xác nhận hay điều chỉnh “{value.value}” cho {target.field}?\n"
+                f"Bạn muốn xác nhận hay điều chỉnh “{value.value}” cho {target.field}?\n\n"
                 + render_suggestions(
                     ["Giữ nội dung này", "Sửa nội dung cụ thể", "Nhờ gợi ý phương án khác"][
                         :option_limit
                     ]
                 )
-                + "\nTrường này cần được chốt trước khi xác nhận hồ sơ."
+                + "\n\nTrường này cần được chốt trước khi xác nhận hồ sơ."
             )
         anchor = (
             fields.phenomenon_or_intervention.value
@@ -255,7 +256,7 @@ def question_text(
                 "nhóm nào gặp vấn đề, xảy ra trong bối cảnh nào, và bạn muốn đo hoặc so sánh "
                 "điều gì. Tên công nghệ hay giải pháp chưa thay thế được vấn đề nghiên cứu."
             )
-        return question.strip() + "\n" + meaning + "\n" + render_suggestions(hints[:option_limit])
+        return question.strip() + "\n" + meaning + "\n\n" + render_suggestions(hints[:option_limit])
     if target.reason == "EXPLORE" and profile:
         fields = profile.profile_data.fields
         anchor = fields.research_problem.value or fields.topic.value or fields.context.value
@@ -278,9 +279,9 @@ def question_text(
             question = f"Với hướng “{anchor}”: {QUESTIONS[target.field]}"
         return (
             question
-            + "\n"
+            + "\n\n"
             + render_suggestions(list(GUIDANCE[target.field])[:option_limit])
-            + "\nBạn có thể nêu cách khác, nhờ gợi ý thêm hoặc /skip "
+            + "\n\nBạn có thể nêu cách khác, nhờ gợi ý thêm hoặc /skip "
             "để làm rõ sau khi đọc tài liệu."
         )
     if target.reason == "UNCERTAIN":
@@ -289,7 +290,7 @@ def question_text(
         return f"Bạn muốn xác nhận hay điều chỉnh{detail}? (chưa biết)"
     hint = GUIDANCE.get(target.field)
     return QUESTIONS[target.field] + (
-        "\n" + render_suggestions(list(hint)[:option_limit]) if hint else " (chưa biết)"
+        "\n\n" + render_suggestions(list(hint)[:option_limit]) if hint else " (chưa biết)"
     )
 
 

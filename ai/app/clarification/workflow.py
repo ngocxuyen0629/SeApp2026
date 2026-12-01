@@ -637,7 +637,7 @@ class TurnEngine:
                 ):
                     question = question_text(target, candidate, language=language)
                 elif target and composition.options:
-                    question += "\n" + render_suggestions(composition.options, language=language)
+                    question += "\n\n" + render_suggestions(composition.options, language=language)
                 if target and not (
                     target.field in (*REQUIRED_FIELDS, *EXPLORATION_FIELDS) and len(composition.options) < 2
                 ):
