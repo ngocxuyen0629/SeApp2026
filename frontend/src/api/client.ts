@@ -7,7 +7,7 @@ import type {
   ChatMessage, Direction, Evidence, Gap, MatrixCell, MatrixFieldKey, Paper, PaperAnalysis, PaperRank, ProjectBundle, ProjectSummary,
   StageId, StageState, StageStatus,
 } from '@/types'
-import { ApiError, apiEventStream, apiRequest } from './http'
+import { ApiError, apiBlob, apiEventStream, apiRequest } from './http'
 import { demo, demoEnabled } from './demo'
 import { parseChatCommand } from '@/lib/chatCommands'
 import {
@@ -61,6 +61,7 @@ type FullTextSource = 'semantic_scholar_pdf' | 'semantic_scholar_html' | 'openal
 interface SearchDto {
   id: string
   results: { paper: PaperDto; fullTextSource?: FullTextSource | null }[]
+  benchmarkSota?: BenchmarkEvidence[] | null
 }
 
 // ---- mapping --------------------------------------------------------------------------------
@@ -925,6 +926,86 @@ export async function addPaperManually(projectId: string, p: ManualPaper): Promi
 }
 
 export interface BenchmarkSelection { searchId: string; benchmark: string }
+
+export interface BenchmarkObservation {
+  paper_title: string
+  source_url: string
+  page: number | null
+  model: string
+  metric: string
+  score: string
+  unit: string
+  protocol: string
+}
+
+export interface BenchmarkMeasurement extends BenchmarkObservation {
+  split: string
+  direction: string
+  quote: string
+  protocol_quote: string
+}
+
+export interface BenchmarkEvidence {
+  benchmark: string
+  status: string
+  ranking_scope?: string
+  partial?: boolean
+  windows?: { start: string; end: string }[]
+  results: BenchmarkMeasurement[]
+  visual_observations?: BenchmarkObservation[]
+}
+
+export interface PaperPdfEvidence {
+  uploadId: string
+  paperId?: string | null
+  matchedPaperId?: string | null
+  title: string
+  readStatus: string
+  evidence: BenchmarkEvidence
+  reviewReasons: string[]
+}
+
+const paperPdfPath = (projectId: string) => `/projects/${projectId}/papers/pdf`
+
+export interface PaperPdfBenchmarkSuggestion {
+  benchmark: string
+  page: number
+}
+
+export function suggestPaperPdfBenchmarks(projectId: string, file: File): Promise<PaperPdfBenchmarkSuggestion[] | null> {
+  if (demoEnabled()) return Promise.resolve(null)
+  const body = new FormData()
+  body.set('file', file)
+  return apiRequest('POST', `${paperPdfPath(projectId)}/benchmark-suggestions`, body, 25000)
+}
+
+export function inspectPaperPdf(projectId: string, file: File, benchmark: string): Promise<PaperPdfEvidence> {
+  if (demoEnabled()) throw new Error('PDF uploads are available in your own projects.')
+  const body = new FormData()
+  body.set('file', file)
+  body.set('benchmark', benchmark)
+  return apiRequest('POST', `${paperPdfPath(projectId)}/inspect`, body)
+}
+
+export function confirmPaperPdf(projectId: string, uploadId: string, title?: string): Promise<PaperPdfEvidence> {
+  return apiRequest('POST', `${paperPdfPath(projectId)}/${uploadId}/confirm`, title ? { title } : {})
+}
+
+export function listPaperPdfEvidence(projectId: string, benchmark?: string): Promise<PaperPdfEvidence[]> {
+  if (demoEnabled()) return Promise.resolve([])
+  const query = benchmark ? `?${new URLSearchParams({ benchmark })}` : ''
+  return apiRequest('GET', `${paperPdfPath(projectId)}${query}`)
+}
+
+export function getPaperPdfFile(projectId: string, uploadId: string): Promise<Blob> {
+  return apiBlob(`${paperPdfPath(projectId)}/${uploadId}/file`)
+}
+
+export async function getSearchBenchmarkEvidence(searchId: string): Promise<BenchmarkEvidence[]> {
+  const res = await apiRequest<SearchDto>('GET', `/literature-searches/${searchId}`)
+  return res?.benchmarkSota ?? []
+}
+
 export interface PastSearch { id: string; provider: string; query: string; status: string; resultCount: number; createdAt: string; error: string | null; benchmarkSearch?: boolean; benchmarks?: string[] }
 interface PastSearchDto extends Omit<PastSearch, 'error'> { errorMessage: string | null }
 /** The literature searches run for this project, newest first. */

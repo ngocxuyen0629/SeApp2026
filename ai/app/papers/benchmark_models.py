@@ -48,6 +48,7 @@ class BenchmarkPlan(BaseModel):
     sota_terms: list[str] = Field(default_factory=list, max_length=2)
     metrics: list[str] = Field(min_length=1, max_length=8)
     aliases: list[str] = Field(default_factory=list, max_length=6)
+    exact_benchmark_name: bool = Field(default=False, exclude=True)
 
     @property
     def seed(self):

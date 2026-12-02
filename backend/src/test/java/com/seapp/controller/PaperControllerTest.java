@@ -4,6 +4,7 @@ import static org.hamcrest.Matchers.hasSize;
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -17,6 +18,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
+import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
@@ -37,6 +39,7 @@ import com.seapp.security.JwtUtils;
 @SpringBootTest
 @Transactional
 class PaperControllerTest {
+    private static final String PDF = "/api/projects/{projectId}/papers/pdf";
 
     @Autowired
     private WebApplicationContext context;
@@ -122,6 +125,49 @@ class PaperControllerTest {
                 .andExpect(status().isUnauthorized());
         mockMvc.perform(get("/api/projects/{projectId}/matrix", project.getId()))
                 .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void pdfEndpointsRequireAuthenticationAndProjectOwnership() throws Exception {
+        UUID uploadId = UUID.randomUUID();
+        var file = new MockMultipartFile("file", "paper.pdf", "application/pdf", new byte[] {1});
+        mockMvc.perform(multipart(PDF + "/inspect", project.getId()).file(file).param("benchmark", "GSM8K"))
+                .andExpect(status().isUnauthorized());
+        mockMvc.perform(multipart(PDF + "/benchmark-suggestions", project.getId()).file(file))
+                .andExpect(status().isUnauthorized());
+        mockMvc.perform(post(PDF + "/{uploadId}/confirm", project.getId(), uploadId))
+                .andExpect(status().isUnauthorized());
+        mockMvc.perform(get(PDF, project.getId())).andExpect(status().isUnauthorized());
+        mockMvc.perform(get(PDF + "/{uploadId}/file", project.getId(), uploadId))
+                .andExpect(status().isUnauthorized());
+
+        String authorization = "Bearer " + strangerToken;
+        mockMvc.perform(multipart(PDF + "/inspect", project.getId()).file(file).param("benchmark", "GSM8K")
+                        .header("Authorization", authorization))
+                .andExpect(status().isNotFound());
+        mockMvc.perform(multipart(PDF + "/benchmark-suggestions", project.getId()).file(file)
+                        .header("Authorization", authorization))
+                .andExpect(status().isNotFound());
+        mockMvc.perform(post(PDF + "/{uploadId}/confirm", project.getId(), uploadId)
+                        .contentType(MediaType.APPLICATION_JSON).content("{}").header("Authorization", authorization))
+                .andExpect(status().isNotFound());
+        mockMvc.perform(get(PDF, project.getId()).header("Authorization", authorization))
+                .andExpect(status().isNotFound());
+        mockMvc.perform(get(PDF + "/{uploadId}/file", project.getId(), uploadId)
+                        .header("Authorization", authorization))
+                .andExpect(status().isNotFound());
+    }
+
+    @Test
+    void pdfInspectRejectsOtherContentAndOversizeFiles() throws Exception {
+        var invalid = new MockMultipartFile("file", "paper.pdf", "application/pdf", new byte[] {1});
+        var oversize = new MockMultipartFile("file", "paper.pdf", "application/pdf", new byte[20 * 1024 * 1024 + 1]);
+        mockMvc.perform(multipart(PDF + "/inspect", project.getId()).file(invalid).param("benchmark", "GSM8K")
+                        .header("Authorization", "Bearer " + ownerToken))
+                .andExpect(status().isBadRequest());
+        mockMvc.perform(multipart(PDF + "/inspect", project.getId()).file(oversize).param("benchmark", "GSM8K")
+                        .header("Authorization", "Bearer " + ownerToken))
+                .andExpect(status().isPayloadTooLarge());
     }
 
     @Test

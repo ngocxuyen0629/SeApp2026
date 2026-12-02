@@ -2,7 +2,7 @@
 import { render, screen, fireEvent } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { toChatMessage, replyFromView, type ClarificationView } from '../src/api/mappers'
-import { ApiError, apiEventStream, apiRequest } from '../src/api/http'
+import { ApiError, apiBlob, apiEventStream, apiRequest } from '../src/api/http'
 import { describeError } from '../src/api/client'
 import { ChatPanel } from '../src/features/workspace/ChatPanel'
 const store = vi.hoisted(() => ({
@@ -131,6 +131,38 @@ it('allows long AI work but never automatically replays a timed-out mutation', a
   const error = await Promise.race([result, Promise.resolve(null)])
   expect(error?.status).toBe(408)
   expect(fetchMock).toHaveBeenCalledTimes(1)
+})
+
+it('passes multipart content through to the browser and times out PDF inspection after 105 seconds', async () => {
+  vi.useFakeTimers()
+  const fetchMock = vi.fn(hangUntilAborted)
+  vi.stubGlobal('fetch', fetchMock)
+  const form = new FormData()
+  form.set('file', new File(['%PDF-test'], 'math.pdf'))
+  const result = apiRequest('POST', '/projects/p/papers/pdf/inspect', form).catch(e => e)
+  const init = fetchMock.mock.calls[0][1]
+  expect(init?.body).toBe(form)
+  expect(new Headers(init?.headers).has('Content-Type')).toBe(false)
+  await vi.advanceTimersByTimeAsync(104999)
+  expect(init?.signal?.aborted).toBe(false)
+  await vi.advanceTimersByTimeAsync(1)
+  expect((await result).status).toBe(408)
+  expect(fetchMock).toHaveBeenCalledTimes(1)
+})
+
+it('refreshes the session before fetching the authenticated PDF as binary', async () => {
+  vi.useFakeTimers()
+  localStorage.setItem('seapp.session', JSON.stringify({ token: 'old', refreshToken: 'refresh', email: 'test@example.test', name: 'Test' }))
+  vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit) => {
+    if (url.endsWith('/auth/refresh')) return Response.json({ data: { accessToken: 'new', refreshToken: 'next' } })
+    if (new Headers(init.headers).get('Authorization') === 'Bearer new') {
+      return new Response('%PDF-test', { headers: { 'Content-Type': 'application/pdf' } })
+    }
+    return new Response('{}', { status: 401 })
+  }))
+  const pdf = await apiBlob('/projects/p/papers/pdf/upload/file')
+  expect(pdf.type).toBe('application/pdf')
+  expect(pdf.size).toBe(9)
 })
 
 it('bounds response-body reading, not only response headers', async () => {

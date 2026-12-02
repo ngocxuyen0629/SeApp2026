@@ -2,7 +2,11 @@ package com.seapp.client;
 
 import com.seapp.dto.PaperMetadata;
 import com.seapp.dto.BenchmarkSota;
+import com.seapp.dto.paper.PaperPdfDto.BenchmarkSuggestion;
+import com.fasterxml.jackson.annotation.JsonProperty;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.core.ParameterizedTypeReference;
+import org.springframework.http.MediaType;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
@@ -24,22 +28,52 @@ public class AiScholarClient {
 
     private final RestClient restClient;
     private final RestClient benchmarkClient;
+    private final RestClient uploadClient;
+    private final RestClient suggestionsClient;
 
     public AiScholarClient(@Value("${seapp.ai.base-url:http://localhost:8000}") String baseUrl,
                            @Value("${seapp.ai.timeout-seconds:120}") int timeoutSeconds,
                            @Value("${seapp.ai.service-key:}") String serviceKey) {
-        SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
-        factory.setConnectTimeout(Duration.ofSeconds(5));
-        factory.setReadTimeout(Duration.ofSeconds(Math.max(1, timeoutSeconds)));
         this.restClient = RestClient.builder()
                 .baseUrl(baseUrl)
-                .requestFactory(factory)
+                .requestFactory(requestFactory(Math.max(1, timeoutSeconds)))
                 .build();
-        var benchmarkFactory = new SimpleClientHttpRequestFactory();
-        benchmarkFactory.setConnectTimeout(Duration.ofSeconds(5));
-        benchmarkFactory.setReadTimeout(Duration.ofSeconds(260));
-        this.benchmarkClient = restClient.mutate().requestFactory(benchmarkFactory)
+        this.benchmarkClient = restClient.mutate().requestFactory(requestFactory(260))
                 .defaultHeader("X-Service-Key", serviceKey).build();
+        this.uploadClient = benchmarkClient.mutate().requestFactory(requestFactory(100)).build();
+        this.suggestionsClient = benchmarkClient.mutate().requestFactory(requestFactory(15)).build();
+    }
+
+    private static SimpleClientHttpRequestFactory requestFactory(int readTimeoutSeconds) {
+        var factory = new SimpleClientHttpRequestFactory();
+        factory.setConnectTimeout(Duration.ofSeconds(5));
+        factory.setReadTimeout(Duration.ofSeconds(readTimeoutSeconds));
+        return factory;
+    }
+
+    public record BenchmarkUpload(
+            Metadata metadata,
+            @JsonProperty("read_status") String readStatus,
+            @JsonProperty("full_text") String fullText,
+            BenchmarkSota evidence,
+            @JsonProperty("review_reasons") List<String> reviewReasons) {
+        public record Metadata(String title, String doi, @JsonProperty("arxiv_id") String arxivId) {}
+    }
+
+    public BenchmarkUpload benchmarkUpload(String benchmark, byte[] pdf) {
+        return uploadClient.post()
+                .uri("/api/v1/papers/benchmark-upload?benchmark={benchmark}", benchmark)
+                .contentType(MediaType.APPLICATION_PDF)
+                .body(pdf)
+                .retrieve().body(BenchmarkUpload.class);
+    }
+
+    public List<BenchmarkSuggestion> benchmarkSuggestions(byte[] pdf) {
+        return suggestionsClient.post()
+                .uri("/api/v1/papers/benchmark-suggestions")
+                .contentType(MediaType.APPLICATION_PDF)
+                .body(pdf)
+                .retrieve().body(new ParameterizedTypeReference<List<BenchmarkSuggestion>>() {});
     }
 
     public record BenchmarkResults(List<PaperMetadata> candidates, List<String> verified,

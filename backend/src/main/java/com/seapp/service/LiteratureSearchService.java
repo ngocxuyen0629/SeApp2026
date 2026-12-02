@@ -281,7 +281,8 @@ public class LiteratureSearchService {
                 search.getResultCount(),
                 results,
                 search.getCreatedAt(),
-                search.getCompletedAt()
+                search.getCompletedAt(),
+                search.getBenchmarkSota()
         );
     }
 
@@ -403,7 +404,8 @@ public class LiteratureSearchService {
                 results.size(),
                 results,
                 search.getCreatedAt(),
-                search.getCompletedAt()
+                search.getCompletedAt(),
+                search.getBenchmarkSota()
         );
     }
 

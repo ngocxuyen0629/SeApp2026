@@ -12,11 +12,12 @@ export class ApiError extends Error {
 interface Envelope<T> { status: string; message: string; data: T; errorCode: string | null }
 
 /** Keep the deadline active through body reading; AI mutations may take the backend's full 300-second budget. */
-async function fetchEnvelope<T>(path: string, init: RequestInit, timeoutMs: number) {
+async function fetchEnvelope<T>(path: string, init: RequestInit, timeoutMs: number, binary = false) {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), timeoutMs)
   try {
     const res = await fetch(`${BASE}${path}`, { ...init, signal: controller.signal })
+    if (binary && res.ok) return { res, blob: await res.blob(), json: null }
     const json = res.status === 204 ? null : await res.json().catch(error => {
       if (controller.signal.aborted) throw error
       return null
@@ -130,21 +131,32 @@ export async function apiEventStream(path: string, body: object, receive: (event
 }
 
 /** Authenticated call (Bearer JWT). Renews an expired token once and retries. Resolves to `data`; 204 resolves to undefined. */
-export async function apiRequest<T>(method: string, path: string, body?: object): Promise<T> {
+export async function apiRequest<T>(method: string, path: string, body?: object, timeoutMs?: number): Promise<T> {
+  return authenticatedRequest<T>(method, path, body, false, timeoutMs)
+}
+
+export function apiBlob(path: string): Promise<Blob> {
+  return authenticatedRequest<Blob>('GET', path, undefined, true)
+}
+
+async function authenticatedRequest<T>(method: string, path: string, body?: object, binary = false, timeoutMs?: number): Promise<T> {
+  const multipart = body instanceof FormData
   const send = (token: string | null) => fetchEnvelope<T>(path, {
     method,
-    headers: { ...(body ? { 'Content-Type': 'application/json' } : {}), ...(token ? { Authorization: `Bearer ${token}` } : {}) },
-    body: body ? JSON.stringify(body) : undefined,
-  }, method === 'GET' ? 30000 : 330000)
+    headers: { ...(body && !multipart ? { 'Content-Type': 'application/json' } : {}), ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+    body: multipart ? body : body ? JSON.stringify(body) : undefined,
+  }, timeoutMs ?? (multipart ? 105000 : method === 'GET' ? 30000 : 330000), binary)
   const used = getToken()
-  let { res, json } = await send(used)
-  if (res.status === 401 && used) {
+  let response = await send(used)
+  if (response.res.status === 401 && used) {
     if (!await refreshSession(used)) {
       window.dispatchEvent(new Event(SESSION_EXPIRED_EVENT))
       throw new ApiError('Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.', 401)
     }
-    if (getToken() && getToken() !== used) ({ res, json } = await send(getToken()))
+    if (getToken() && getToken() !== used) response = await send(getToken())
   }
+  const { res, json, blob } = response
+  if (blob) return blob as T
   if (res.status === 204) return undefined as T
   if (!res.ok || !json) throw new ApiError(json?.message ?? `Yêu cầu chưa thành công (${res.status})`, res.status)
   return json.data

@@ -3,6 +3,10 @@ package com.seapp.controller;
 import java.util.List;
 import java.util.UUID;
 
+import org.springframework.http.CacheControl;
+import org.springframework.http.ContentDisposition;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -14,6 +18,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.multipart.MultipartFile;
 
 import com.seapp.dto.ApiResponse;
 import com.seapp.dto.paper.AddPaperRequest;
@@ -21,11 +26,13 @@ import com.seapp.dto.paper.EvidenceDto;
 import com.seapp.dto.paper.PaperAnalysisDto;
 import com.seapp.dto.paper.PaperDetailDto;
 import com.seapp.dto.paper.PaperDto;
+import com.seapp.dto.paper.PaperPdfDto;
 import com.seapp.dto.paper.ResearchMatrixDto;
 import com.seapp.dto.paper.UpdateProjectPaperRequest;
 import com.seapp.security.CustomUserDetails;
 import com.seapp.service.PaperAnalysisService;
 import com.seapp.service.PaperService;
+import com.seapp.service.ProjectPaperPdfService;
 
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -34,9 +41,47 @@ import lombok.RequiredArgsConstructor;
 @RequestMapping("/api")
 @RequiredArgsConstructor
 public class PaperController {
+    private static final String PROJECT_PDFS = "/projects/{projectId}/papers/pdf";
 
     private final PaperService paperService;
     private final PaperAnalysisService analysisService;
+    private final ProjectPaperPdfService pdfService;
+
+    @PostMapping(path = PROJECT_PDFS + "/benchmark-suggestions", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public ResponseEntity<ApiResponse<List<PaperPdfDto.BenchmarkSuggestion>>> suggestPdfBenchmarks(
+            @AuthenticationPrincipal CustomUserDetails user, @PathVariable UUID projectId,
+            @RequestParam(required = false) MultipartFile file) {
+        return ApiResponse.success(pdfService.suggestBenchmarks(user.getId(), projectId, file));
+    }
+
+    @PostMapping(path = PROJECT_PDFS + "/inspect", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public ResponseEntity<ApiResponse<PaperPdfDto>> inspectPdf(@AuthenticationPrincipal CustomUserDetails user,
+            @PathVariable UUID projectId, @RequestParam(required = false) MultipartFile file,
+            @RequestParam(required = false) String benchmark) {
+        return ApiResponse.success(pdfService.inspect(user.getId(), projectId, file, benchmark));
+    }
+
+    @PostMapping(PROJECT_PDFS + "/{uploadId}/confirm")
+    public ResponseEntity<ApiResponse<PaperPdfDto>> confirmPdf(@AuthenticationPrincipal CustomUserDetails user,
+            @PathVariable UUID projectId, @PathVariable UUID uploadId,
+            @Valid @RequestBody(required = false) PaperPdfDto.ConfirmRequest request) {
+        return ApiResponse.success(pdfService.confirm(user.getId(), projectId, uploadId,
+                request == null ? null : request.title()));
+    }
+
+    @GetMapping(PROJECT_PDFS)
+    public ResponseEntity<ApiResponse<List<PaperPdfDto>>> listPdfs(@AuthenticationPrincipal CustomUserDetails user,
+            @PathVariable UUID projectId, @RequestParam(required = false) String benchmark) {
+        return ApiResponse.success(pdfService.list(user.getId(), projectId, benchmark));
+    }
+
+    @GetMapping(PROJECT_PDFS + "/{uploadId}/file")
+    public ResponseEntity<byte[]> pdfFile(@AuthenticationPrincipal CustomUserDetails user,
+            @PathVariable UUID projectId, @PathVariable UUID uploadId) {
+        return ResponseEntity.ok().contentType(MediaType.APPLICATION_PDF).cacheControl(CacheControl.noStore())
+                .header(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.inline().filename("paper.pdf").build().toString())
+                .body(pdfService.file(user.getId(), projectId, uploadId));
+    }
 
     @PostMapping("/projects/{projectId}/papers")
     public ResponseEntity<ApiResponse<PaperDetailDto>> addPaper(@AuthenticationPrincipal CustomUserDetails user,

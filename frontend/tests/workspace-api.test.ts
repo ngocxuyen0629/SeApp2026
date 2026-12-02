@@ -1,16 +1,55 @@
 import { beforeEach, expect, it, vi } from 'vitest'
 
-vi.mock('../src/api/http', () => ({ apiRequest: vi.fn(), apiEventStream: vi.fn(), ApiError: class extends Error {
+vi.mock('../src/api/http', () => ({ apiRequest: vi.fn(), apiBlob: vi.fn(), apiEventStream: vi.fn(), ApiError: class extends Error {
   constructor(message: string, readonly status: number) { super(message) }
 } }))
 vi.mock('../src/api/demo', () => ({ demoEnabled: () => false, demo: {} }))
-import { ApiError, apiEventStream, apiRequest } from '../src/api/http'
-import { askAgent, getProject, intentOf } from '../src/api/client'
+import { ApiError, apiBlob, apiEventStream, apiRequest } from '../src/api/http'
+import { askAgent, confirmPaperPdf, getPaperPdfFile, getProject, getSearchBenchmarkEvidence, inspectPaperPdf, intentOf, listPaperPdfEvidence, suggestPaperPdfBenchmarks } from '../src/api/client'
 import type { ProjectBundle } from '../src/types'
 
 beforeEach(() => {
   vi.mocked(apiRequest).mockReset()
   vi.mocked(apiEventStream).mockReset()
+})
+
+it('sends an inspected PDF as multipart and confirms the title through the project endpoint', async () => {
+  const file = new File(['%PDF-test'], 'math.pdf', { type: 'application/pdf' })
+  const pending = { uploadId: 'upload', title: 'A paper', readStatus: 'read', reviewReasons: [],
+    evidence: { benchmark: 'GSM8K', results: [], visual_observations: [] } }
+  const saved = { ...pending, paperId: 'paper' }
+  vi.mocked(apiRequest).mockResolvedValueOnce(pending).mockResolvedValueOnce(saved).mockResolvedValueOnce([saved])
+  expect(await inspectPaperPdf('p', file, 'GSM8K')).toEqual(pending)
+  const [method, path, body] = vi.mocked(apiRequest).mock.calls[0]
+  expect([method, path]).toEqual(['POST', '/projects/p/papers/pdf/inspect'])
+  expect(body).toBeInstanceOf(FormData)
+  expect((body as FormData).get('file')).toBe(file)
+  expect((body as FormData).get('benchmark')).toBe('GSM8K')
+  expect(await confirmPaperPdf('p', 'upload', 'A paper')).toEqual(saved)
+  expect(apiRequest).toHaveBeenNthCalledWith(2, 'POST', '/projects/p/papers/pdf/upload/confirm', { title: 'A paper' })
+  expect(await listPaperPdfEvidence('p', 'MATH 500')).toEqual([saved])
+  expect(apiRequest).toHaveBeenNthCalledWith(3, 'GET', '/projects/p/papers/pdf?benchmark=MATH+500')
+})
+
+it('loads the uploaded PDF as binary and the original search evidence as its own snapshot', async () => {
+  const blob = new Blob(['%PDF-test'], { type: 'application/pdf' })
+  const evidence = { benchmark: 'GSM8K', ranking_scope: 'latest_window', results: [] }
+  vi.mocked(apiBlob).mockResolvedValueOnce(blob)
+  vi.mocked(apiRequest).mockResolvedValueOnce({ benchmarkSota: [evidence] })
+  expect(await getPaperPdfFile('p', 'upload')).toBe(blob)
+  expect(apiBlob).toHaveBeenCalledExactlyOnceWith('/projects/p/papers/pdf/upload/file')
+  expect(await getSearchBenchmarkEvidence('older')).toEqual([evidence])
+  expect(apiRequest).toHaveBeenCalledExactlyOnceWith('GET', '/literature-searches/older')
+})
+
+it('sends the PDF alone as multipart for benchmark suggestions', async () => {
+  const file = new File(['%PDF-test'], 'math.pdf', { type: 'application/pdf' })
+  const suggestions = [{ benchmark: 'MATH', page: 5 }]
+  vi.mocked(apiRequest).mockResolvedValueOnce(suggestions)
+  expect(await suggestPaperPdfBenchmarks('p', file)).toEqual(suggestions)
+  const [method, path, body] = vi.mocked(apiRequest).mock.calls[0]
+  expect([method, path]).toEqual(['POST', '/projects/p/papers/pdf/benchmark-suggestions'])
+  expect(Array.from((body as FormData).entries())).toEqual([['file', file]])
 })
 
 it('keeps M4/M5 load failures distinct from legitimately empty data', async () => {

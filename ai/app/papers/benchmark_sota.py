@@ -15,19 +15,21 @@ _CANDIDATES = 12
 _DAY = timedelta(days=1)
 _NUMBER = r"(?<![\w.,+-])[+-]?\d+(?:\.\d+)?(?!\w|[.,]\d)"
 _METRIC_ALIASES = {
+    "accuracy": "accuracy", "acc": "accuracy",
     "miou": "mIoU", "mean iou": "mIoU", "mean intersection over union": "mIoU",
     "wer": "WER", "word error rate": "WER",
     "cer": "CER", "character error rate": "CER",
 }
 _SPLIT_ALIASES = {"val": "validation", "validation set": "validation", "validation split": "validation",
                   "test set": "test", "test split": "test"}
-_KNOWN_DIRECTIONS = {"mIoU": "higher", "WER": "lower", "CER": "lower"}
+_KNOWN_DIRECTIONS = {"mIoU": "higher", "WER": "lower", "CER": "lower", "accuracy": "higher"}
 _OWN_ROW = re.compile(r"\s*\(ours\)\s*$", re.I)
 _AUTHOR_MEASUREMENT = re.compile(r"\b(?:our\s+|we\s+(?:achieve|obtain|report|measure|evaluate)\b)", re.I)
 _EXTERNAL_MEASUREMENT = re.compile(r"\b(?:previously (?:published|reported)|(?:reported|taken|copied) from)\b", re.I)
 _DOCUMENTED_SETUP = re.compile(
     r"\bwithout (?:using )?(?:any )?(?:extra|external|additional) (?:segmentation )?(?:datasets|training data)\b"
-    r"|\b(?:using|under|following) (?:the )?official (?:evaluation )?protocol\b", re.I,
+    r"|\b(?:using|under|following) (?:the )?official (?:evaluation )?protocol\b"
+    r"|\b(?:zero|one|few|\d+)[- ]shot (?:chain[- ]of[- ]thought |standard |tool[- ]integrated )?prompting\b", re.I,
 )
 _VARIANT_SUFFIX = re.compile(r'(?:[-‐‑–_]\w|\+)', re.I)
 _SPLIT_LABEL = re.compile(
@@ -172,7 +174,7 @@ def _mentions(value, text):
 
 
 def benchmark_in_evidence(plan, text):
-    canonical = benchmark_pattern(plan.name)
+    canonical = benchmark_pattern(plan.name, literal=plan.exact_benchmark_name)
     features = [canonical]
     for alias in plan.aliases:
         base = canonical.match(alias)
@@ -223,8 +225,16 @@ def supports_measurement_scope(plan, evidence, setup, split, *, column=''):
     return True
 
 
-def table_sources(table, row, url):
+def table_column_scopes(table):
+    if "column_scopes" in table:
+        return table["column_scopes"]
+    labels = [_key(str(label or "")) for label in table["rows"][0][1:]]
+    return {str(index): None for index, label in enumerate(labels, 1) if label and labels.count(label) > 1}
+
+
+def table_sources(table, row, url, *, plan=None):
     header, *records = table["rows"]
+    scopes = table_column_scopes(table)
     records = sorted(records, key=lambda cells: bool(cells[0] and (
         _mentions(str(cells[0]), row["title"]) or re.search(r"\bours\b|\bproposed\b", str(cells[0]), re.I)
     )), reverse=True)
@@ -233,16 +243,21 @@ def table_sources(table, row, url):
         model = record[0]
         if not model:
             continue
-        for label, value in zip(header[1:], record[1:]):
+        for index, (label, value) in enumerate(zip(header[1:], record[1:]), 1):
+            scope = scopes.get(str(index))
+            if str(index) in scopes:
+                if not scope or plan is None or not benchmark_in_evidence(plan, scope):
+                    continue
             raw = str(value or "").strip()
             score = raw.removesuffix("%").strip()
             if not label or not re.fullmatch(_NUMBER, score):
                 continue
+            cell_text = " | ".join(str(item) for item in (model, scope, label, raw) if item is not None)
             cells.append({
                 "url": url, "page": table["page"], "score": score,
                 "unit": "%" if "%" in f"{label} {raw}" else "number",
-                "caption": table["caption"], "model": str(model), "column": str(label),
-                "text": f"{table['caption']}\n{model} | {label} | {raw}"[:1000],
+                "caption": table["caption"], "model": str(model), "column": str(label), "dataset": scope,
+                "text": f"{table['caption']}\n{cell_text}"[:1000],
             })
             if len(cells) == 12:
                 return cells
@@ -289,7 +304,8 @@ def author_table_score(source, plan):
     if not setup or not result or setup.group() not in source["text"]:
         return None
     split, metric = result
-    if not supports_measurement_scope(plan, caption, setup.group(), split, column=source['column']):
+    evidence = f"{source.get('dataset') or ''} {caption}"
+    if not supports_measurement_scope(plan, evidence, setup.group(), split, column=source['column']):
         return None
     return {
         "model": model[:own.start()].strip(), "metric": metric, "split": split, "protocol": setup.group(),
@@ -309,6 +325,26 @@ def table_observations(plan, rows, sources, citing_ids):
     return [_ranked(row, source, citing_ids, result)
             for row in rows for source in sources[row["id"]]
             if (result := author_table_score(source, plan))]
+
+
+def provisional_table_score(source, plan, title):
+    """Keep an identified author-owned table cell when the visible setup is incomplete."""
+    model = source['model']
+    own = _OWN_ROW.search(model)
+    if not own or not benchmark_in_evidence(plan, source.get('dataset') or source['caption']):
+        return None
+    if re.search(r'\bablation\b|\bcorrupt(?:ed|ion|ions)\b', source['caption'], re.I):
+        return None
+    measurement = _column_measurement(source['column'])
+    metric = measurement[1] if measurement else next((
+        normalized for label, normalized in _METRIC_ALIASES.items() if _mentions(label, source['column'])
+    ), None)
+    if not metric:
+        return None
+    setup = _DOCUMENTED_SETUP.search(source['caption'])
+    return VisualObservation(paper_title=title, source_url=source['url'], page=source['page'],
+                             model=model[:own.start()].strip(), metric=metric, score=source['score'],
+                             unit=source['unit'], protocol=setup[0] if setup else '')
 
 
 def measurement_key(row):

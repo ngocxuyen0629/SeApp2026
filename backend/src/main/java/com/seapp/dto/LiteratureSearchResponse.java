@@ -14,5 +14,11 @@ public record LiteratureSearchResponse(
         int resultCount,
         List<SearchResultItem> results,
         Instant createdAt,
-        Instant completedAt
-) {}
+        Instant completedAt,
+        List<BenchmarkSota> benchmarkSota
+) {
+    public LiteratureSearchResponse(UUID id, UUID projectId, String query, SearchStatus status, int resultCount,
+            List<SearchResultItem> results, Instant createdAt, Instant completedAt) {
+        this(id, projectId, query, status, resultCount, results, createdAt, completedAt, null);
+    }
+}

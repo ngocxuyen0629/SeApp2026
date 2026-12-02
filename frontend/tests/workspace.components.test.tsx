@@ -9,6 +9,7 @@ const client = vi.hoisted(() => ({
   advanceStage: vi.fn(), setProfileField: vi.fn(), reviewProfile: vi.fn(), confirmProfile: vi.fn(),
   verifyEvidence: vi.fn(), saveNote: vi.fn(), removePaper: vi.fn(), renameProject: vi.fn(), deleteProject: vi.fn(),
   listAgentRuns: vi.fn(), listSearches: vi.fn(), addSearchResults: vi.fn(), addPaperManually: vi.fn(), getAgentSteps: vi.fn(),
+  listPaperPdfEvidence: vi.fn(), getSearchBenchmarkEvidence: vi.fn(),
   describeError: (e: unknown) => (e instanceof Error ? e.message : 'failed'),
 }))
 vi.mock('../src/api/client', () => client)
@@ -45,6 +46,8 @@ beforeEach(() => {
   store.refresh.mockResolvedValue(undefined)
   client.listAgentRuns.mockResolvedValue([])
   client.listSearches.mockResolvedValue([])
+  client.listPaperPdfEvidence.mockResolvedValue([])
+  client.getSearchBenchmarkEvidence.mockResolvedValue([])
   client.getAgentSteps.mockResolvedValue([])
 })
 

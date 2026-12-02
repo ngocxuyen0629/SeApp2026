@@ -59,6 +59,10 @@ def extract_text(pdf: bytes) -> str:
     """Plain text of the PDF without the reference list (it carries no claims about the paper itself)."""
     with pymupdf.open(stream=pdf, filetype="pdf") as doc:
         text = "\n".join(page.get_text() for page in doc)
+    return clean_pdf_text(text)
+
+
+def clean_pdf_text(text: str) -> str:
     text = re.sub(r"-\n(?=[a-z])", "", text)  # de-hyphenate line breaks
     text = re.sub(r"[ \t]+", " ", text)
     matches = list(_REFS.finditer(text))

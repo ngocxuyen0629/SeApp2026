@@ -11,6 +11,7 @@ import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import org.springframework.web.multipart.MaxUploadSizeExceededException;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 import com.seapp.dto.ApiResponse;
@@ -20,6 +21,11 @@ import java.util.Map;
 
 @RestControllerAdvice
 public class GlobalExceptionHandler {
+
+    @ExceptionHandler(MaxUploadSizeExceededException.class)
+    public ResponseEntity<ApiResponse<Object>> handleOversizeUpload(MaxUploadSizeExceededException ex) {
+        return ApiResponse.error(HttpStatus.CONTENT_TOO_LARGE, "Tệp PDF vượt quá giới hạn 20 MiB.", "INVALID_REQUEST");
+    }
 
     // 1. Bắt lỗi không tìm thấy tài nguyên (404 Not Found)
     @ExceptionHandler(ResourceNotFoundException.class)

@@ -4,11 +4,13 @@ from datetime import date
 from hmac import compare_digest
 
 import httpx
-from fastapi import APIRouter, Header, HTTPException, Query
+from fastapi import APIRouter, Header, HTTPException, Query, Request
 from pydantic import BaseModel
 
 from ..papers.models import PaperMetadata
 from ..papers.benchmark_search import BenchmarkSearchRequest, BenchmarkSearchResult, benchmark_search
+from ..papers.benchmark_suggestions import BenchmarkSuggestion, suggest_benchmarks
+from ..papers.benchmark_upload import BenchmarkUploadAnalysis, MAX_UPLOAD_BYTES, analyze_benchmark_upload
 from ..core.config import settings
 from ..papers.openalex import OpenAlexClient
 from ..papers.semanticscholar import SemanticScholarBusy, SemanticScholarClient
@@ -58,12 +60,55 @@ async def papers_search(
 
 @router.post("/api/v1/papers/benchmark-search", response_model=BenchmarkSearchResult)
 async def papers_benchmark_search(request: BenchmarkSearchRequest, x_service_key: str = Header(default='')):
+    _require_benchmark_key(x_service_key)
+    return await benchmark_search(request)
+
+
+def _require_benchmark_key(x_service_key: str):
     expected = settings.clarification_service_key
     if not expected or not expected.get_secret_value():
         raise HTTPException(503, 'Benchmark search is not configured')
     if not compare_digest(x_service_key.encode(), expected.get_secret_value().encode()):
         raise HTTPException(401, 'Invalid service key')
-    return await benchmark_search(request)
+
+
+@router.post("/api/v1/papers/benchmark-upload", response_model=BenchmarkUploadAnalysis)
+async def papers_benchmark_upload(
+    request: Request,
+    benchmark: str = Query(min_length=2, max_length=100),
+    x_service_key: str = Header(default=''),
+):
+    _require_benchmark_key(x_service_key)
+    if len(benchmark.strip()) < 2:
+        raise HTTPException(422, 'Benchmark is required')
+    return await analyze_benchmark_upload(await _read_uploaded_pdf(request), benchmark)
+
+
+@router.post("/api/v1/papers/benchmark-suggestions", response_model=list[BenchmarkSuggestion])
+async def papers_benchmark_suggestions(request: Request, x_service_key: str = Header(default='')):
+    _require_benchmark_key(x_service_key)
+    pdf = await _read_uploaded_pdf(request)
+    try:
+        return await suggest_benchmarks(pdf)
+    except TimeoutError as exc:
+        raise HTTPException(504, 'PDF benchmark suggestion timed out') from exc
+    except OverflowError as exc:
+        raise HTTPException(413, 'PDF exceeds the page limit') from exc
+    except (ValueError, RuntimeError) as exc:
+        raise HTTPException(422, 'PDF is encrypted or cannot be read') from exc
+
+
+async def _read_uploaded_pdf(request: Request) -> bytes:
+    if request.headers.get('content-type', '').split(';', 1)[0].strip().lower() != 'application/pdf':
+        raise HTTPException(415, 'Expected application/pdf')
+    body = bytearray()
+    async for chunk in request.stream():
+        if len(body) + len(chunk) > MAX_UPLOAD_BYTES:
+            raise HTTPException(413, 'PDF exceeds the size limit')
+        body.extend(chunk)
+    if not body.startswith(b'%PDF-'):
+        raise HTTPException(422, 'Invalid PDF signature')
+    return bytes(body)
 
 
 @router.get("/api/v1/papers/{provider}/{external_id}", response_model=PaperMetadata)

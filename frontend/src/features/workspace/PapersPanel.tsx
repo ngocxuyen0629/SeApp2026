@@ -1,7 +1,7 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useId, useState, type FormEvent } from 'react'
 import clsx from 'clsx'
-import { BarChart3, Check, CheckCircle2, Download, ExternalLink, Library, Loader2, MinusCircle, Plus, Table2, Trash2, X } from 'lucide-react'
-import { addPaperManually, addSearchResults, describeError, getSearchStage, linkSearchPaper, listSearches, removePaper, saveNote, type PaperSearchView, type PastSearch } from '@/api/client'
+import { BarChart3, Check, CheckCircle2, Download, ExternalLink, FileUp, Library, Loader2, MinusCircle, Plus, Table2, Trash2, X } from 'lucide-react'
+import { addPaperManually, addSearchResults, describeError, getSearchBenchmarkEvidence, getSearchStage, linkSearchPaper, listSearches, removePaper, saveNote, type BenchmarkEvidence, type PaperSearchView, type PastSearch } from '@/api/client'
 import { Badge } from '@/components/ui'
 import { LevelBadge } from '@/components/badges'
 import { authorsShort, formatDateTime } from '@/lib/labels'
@@ -9,6 +9,8 @@ import { downloadText, toBibTeX } from '@/lib/evidence'
 import { Search } from 'lucide-react'
 import { useProject } from '@/store/project'
 import type { Paper } from '@/types'
+import { BenchmarkEvidencePanel } from './BenchmarkEvidencePanel'
+import { PaperPdfUpload, pdfButton } from './PaperPdfUpload'
 import { AskButton, CARD, Chips, H3, ProgressBar, RankBadge, Stat, StatRow, SUMMARY, Toolbar, byRank, stagger } from './shared'
 
 /** Add a paper the search missed, by typing what is known about it. */
@@ -106,6 +108,7 @@ function SearchStages({ searches, term }: { searches: PastSearch[]; term: string
   const benchmarks = search.benchmarks ?? []
   const benchmark = benchmarks.find((name) => benchmarkSelection?.searchId === key && benchmarkSelection.benchmark === name) ?? benchmarks[0]
   const [data, setData] = useState<{ key: string; view: PaperSearchView; rows: Awaited<ReturnType<typeof getSearchStage>>; error?: string } | null>(null)
+  const [evidence, setEvidence] = useState<{ key: string; rows: BenchmarkEvidence[]; error?: string } | null>(null)
   const current = data?.key === key && data.view === view ? data : null
   const linked = new Set(bundle!.papers.map((paper) => paper.id))
 
@@ -123,6 +126,15 @@ function SearchStages({ searches, term }: { searches: PastSearch[]; term: string
     return () => { active = false }
   }, [key, view])
 
+  useEffect(() => {
+    if (!benchmarks.length) return
+    let active = true
+    getSearchBenchmarkEvidence(key)
+      .then((rows) => { if (active) setEvidence({ key, rows }) })
+      .catch(() => { if (active) setEvidence({ key, rows: [], error: 'Could not load benchmark evidence.' }) })
+    return () => { active = false }
+  }, [key, benchmarks.length])
+
   const add = async (id: string) => {
     setError(null)
     setBusy(id)
@@ -138,6 +150,7 @@ function SearchStages({ searches, term }: { searches: PastSearch[]; term: string
 
   const visible = current?.rows.filter((paper) => !term ||
     `${paper.title} ${paper.authors.join(' ')} ${paper.publicationVenue ?? ''} ${paper.abstractText ?? ''}`.toLowerCase().includes(term)) ?? []
+  const benchmarkEvidence = evidence?.key === key ? evidence.rows.filter((row) => row.benchmark === benchmark) : []
   return (
     <section aria-label="Search results by stage" className="mb-4">
       <div className="flex flex-wrap items-center gap-x-3 border-b border-line">
@@ -186,6 +199,11 @@ function SearchStages({ searches, term }: { searches: PastSearch[]; term: string
           </li>)}
         </ol>
       </>}
+      {evidence?.key === key && evidence.error && <p role="alert" className="mt-3 text-sm text-bad">{evidence.error}</p>}
+      {benchmarkEvidence.length > 0 && <section aria-label="Search benchmark evidence" className="mt-3 rounded-xl border border-line bg-surface p-3">
+        <h3 className="font-sans text-sm font-semibold text-ink">Search benchmark evidence</h3>
+        {benchmarkEvidence.map((snapshot, index) => <BenchmarkEvidencePanel key={index} evidence={snapshot} />)}
+      </section>}
     </section>
   )
 }
@@ -201,11 +219,13 @@ export function PapersPanel({ onAsk, onCompare = () => onAsk('Compare methods') 
   onAsk: (text: string) => void
   onCompare?: () => void
 }) {
-  const { bundle, updatePaper, thinking, benchmarkSelection } = useProject()
+  const { bundle, updatePaper, thinking, benchmarkSelection, refresh } = useProject()
   const b = bundle!
   const [which, setWhich] = useState<Which>('all')
   const [q, setQ] = useState('')
   const [sortBy, setSortBy] = useState<SortBy>('rank')
+  const [pdfOpen, setPdfOpen] = useState(false)
+  const pdfFormId = useId()
   const [history, setHistory] = useState<{ projectId: string; rows: PastSearch[] } | null>(null)
   const projectId = b.project.id
   useEffect(() => {
@@ -292,10 +312,15 @@ export function PapersPanel({ onAsk, onCompare = () => onAsk('Compare methods') 
             </div>
           </aside>
           <div className="min-w-0">
-            {staged.length > 0 && <SearchStages key={projectId} searches={staged} term={term} />}
+            {staged.length > 0 && <SearchStages key={`search-${projectId}`} searches={staged} term={term} />}
             <PastSearches rows={searches} />
             <AddPaperForm />
-      <Toolbar action={<AskButton busy={thinking} onClick={() => onAsk('Find papers')}>Find more papers</AskButton>}>
+      <Toolbar action={<div className="flex flex-wrap items-center gap-2">
+        <AskButton busy={thinking} onClick={() => onAsk('Find papers')}>Find more papers</AskButton>
+        <button type="button" className={pdfButton} aria-expanded={pdfOpen} aria-controls={pdfOpen ? pdfFormId : undefined} onClick={() => setPdfOpen(!pdfOpen)}>
+          <FileUp size={15} aria-hidden />Upload PDF
+        </button>
+      </div>}>
         <Chips<Which> label="Show papers" value={which} onChange={setWhich} options={[
           { id: 'all', label: 'All', count: b.papers.length },
           { id: 'included', label: 'Included', count: included },
@@ -315,6 +340,8 @@ export function PapersPanel({ onAsk, onCompare = () => onAsk('Compare methods') 
           </select>
         </label>
       </Toolbar>
+      <PaperPdfUpload key={projectId} projectId={projectId} paperCount={b.papers.length} benchmark={benchmarkSelection?.benchmark} formId={pdfFormId}
+        open={pdfOpen} onOpenChange={setPdfOpen} refreshPapers={refresh} />
       <p className="mb-3 text-sm text-ink-soft">Include the papers you want me to read and compare. Excluding one keeps it on the list but out of the analysis.</p>
       {papers.length === 0 && <p className="rounded-xl border border-dashed border-line-strong px-4 py-6 text-center text-sm text-ink-soft">No paper matches.</p>}
       <ul aria-label="Papers" className="space-y-3">

@@ -38,6 +38,9 @@ public class PaperAnalysis {
     @Column(name = "version", nullable = false)
     private int version = 1;
 
+    @Column(name = "source_pdf_sha256", updatable = false, length = 64)
+    private String sourcePdfSha256;
+
     @Column(name = "research_problem", columnDefinition = "TEXT")
     private String researchProblem;
 

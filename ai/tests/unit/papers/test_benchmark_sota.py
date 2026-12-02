@@ -688,3 +688,12 @@ def test_official_robustbench_ranks_both_columns_without_a_scholar_seed(monkeypa
     }
     assert 'potentially unreliable' in snapshot.results[0].quote
     assert '73.10% is due to APGD with BPDA' in snapshot.results[0].quote
+
+
+def test_cached_tables_with_unattributed_duplicate_columns_do_not_emit_scores():
+    plan = BenchmarkPlan(name='GSM8K', seed_title='GSM8K benchmark', task='Arithmetic reasoning',
+                         terms=['arithmetic'], metrics=['Accuracy'])
+    legacy = {"page": 2, "caption": "GSM8K and MATH results under the official protocol.",
+              "rows": [["Model", "Accuracy test (%)", "Accuracy test (%)"], ["StudyNet (Ours)", "80.1", "90.5"]]}
+
+    assert flow.sota.table_sources(legacy, {"title": "StudyNet"}, "https://example.org/paper", plan=plan) == []

@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Gap, ProjectBundle, ProjectSummary, StageState } from '../src/types'
+import { papers as samplePapers } from '../src/api/mock-data'
 
 const client = vi.hoisted(() => ({
   listProjects: vi.fn(), getProject: vi.fn(), askAgent: vi.fn(), patchPaper: vi.fn(),
@@ -11,6 +12,7 @@ const client = vi.hoisted(() => ({
   confirmProfile: vi.fn(), searchAfterClarification: vi.fn(), verifyEvidence: vi.fn(), saveNote: vi.fn(), removePaper: vi.fn(), renameProject: vi.fn(), deleteProject: vi.fn(),
   createProject: vi.fn(), describeError: (e: unknown) => (e instanceof Error ? e.message : 'failed'),
   listSearches: vi.fn(), getSearchStage: vi.fn(), linkSearchPaper: vi.fn(), listAgentRuns: vi.fn(), getAgentSteps: vi.fn(),
+  listPaperPdfEvidence: vi.fn(), inspectPaperPdf: vi.fn(), suggestPaperPdfBenchmarks: vi.fn(), confirmPaperPdf: vi.fn(), getPaperPdfFile: vi.fn(), getSearchBenchmarkEvidence: vi.fn(),
 }))
 vi.mock('../src/api/client', () => client)
 vi.mock('../src/store/auth', () => ({ useAuth: () => ({ user: { name: 'Bob Tran', email: 'bob@x.dev' }, signOut: vi.fn() }) }))
@@ -44,7 +46,7 @@ async function openTool(name: string) {
 }
 
 function app(path: string, state?: object) {
-  render(
+  return render(
     <MemoryRouter initialEntries={[state ? { pathname: path, state } : path]}>
       <Routes>
         <Route element={<Workspace />}>
@@ -72,8 +74,196 @@ beforeEach(() => {
   Element.prototype.scrollIntoView = () => undefined
   client.listProjects.mockResolvedValue([P1, P2])
   client.listSearches.mockResolvedValue([])
+  client.listPaperPdfEvidence.mockReset().mockResolvedValue([])
+  client.inspectPaperPdf.mockReset()
+  client.suggestPaperPdfBenchmarks.mockReset().mockResolvedValue([])
+  client.confirmPaperPdf.mockReset()
+  client.getSearchBenchmarkEvidence.mockResolvedValue([])
   client.listAgentRuns.mockResolvedValue([])
   client.getProject.mockImplementation(async (id: string) => bundleOf(id === 'p2' ? P2 : P1))
+})
+
+const pdfUpload = {
+  uploadId: 'upload-1', title: 'A Math Paper', readStatus: 'read', reviewReasons: [],
+  evidence: { benchmark: 'GSM8K', results: [], visual_observations: [] },
+}
+
+function submitPdfInspection() {
+  const button = screen.getByRole<HTMLButtonElement>('button', { name: 'Verify Benchmark' })
+  expect(button).toBeEnabled()
+  // JSDOM's constraint validation cannot see the FileList assigned by userEvent.upload.
+  fireEvent.submit(button.form!)
+}
+
+describe('Papers PDF upload', () => {
+  it('offers PDF benchmarks with pages and waits for explicit inspection after selection', async () => {
+    const file = new File(['%PDF-test'], 'math.pdf', { type: 'application/pdf' })
+    client.suggestPaperPdfBenchmarks.mockResolvedValueOnce([{ benchmark: 'GSM8K', page: 3 }, { benchmark: 'MATH', page: 5 }])
+    client.inspectPaperPdf.mockResolvedValueOnce({ ...pdfUpload, evidence: { ...pdfUpload.evidence, benchmark: 'MATH' } })
+    app('/projects/p1')
+    await openTool('Papers')
+    await userEvent.click(await screen.findByRole('button', { name: 'Upload PDF' }))
+    await userEvent.upload(screen.getByLabelText('PDF file'), file)
+    const suggestions = within(await screen.findByRole('region', { name: 'Suggested benchmarks' }))
+    expect(suggestions.getByRole('button', { name: 'GSM8K · Page 3' })).toBeVisible()
+    expect(client.suggestPaperPdfBenchmarks).toHaveBeenCalledExactlyOnceWith('p1', file)
+    expect(screen.getByRole('textbox', { name: 'Benchmark' })).toHaveValue('')
+    await userEvent.click(suggestions.getByRole('button', { name: 'MATH · Page 5' }))
+    expect(screen.getByRole('textbox', { name: 'Benchmark' })).toHaveValue('MATH')
+    expect(client.inspectPaperPdf).not.toHaveBeenCalled()
+    submitPdfInspection()
+    expect(client.inspectPaperPdf).toHaveBeenCalledExactlyOnceWith('p1', file, 'MATH')
+  })
+
+  it('keeps manual input usable while discarding suggestions for a replaced PDF', async () => {
+    let completeOld!: (value: { benchmark: string; page: number }[]) => void
+    client.suggestPaperPdfBenchmarks.mockImplementationOnce(() => new Promise(resolve => { completeOld = resolve }))
+      .mockResolvedValueOnce([{ benchmark: 'Current', page: 7 }])
+    app('/projects/p1')
+    await openTool('Papers')
+    await userEvent.click(await screen.findByRole('button', { name: 'Upload PDF' }))
+    const input = screen.getByLabelText('PDF file')
+    await userEvent.upload(input, new File(['%PDF-old'], 'old.pdf', { type: 'application/pdf' }))
+    expect(screen.getByText('Finding benchmarks in the PDF…')).toBeVisible()
+    await userEvent.type(screen.getByRole('textbox', { name: 'Benchmark' }), 'Manual')
+    await userEvent.upload(input, new File(['%PDF-new'], 'new.pdf', { type: 'application/pdf' }))
+    expect(await screen.findByRole('button', { name: 'Current · Page 7' })).toBeVisible()
+    await act(async () => { completeOld([{ benchmark: 'Stale', page: 2 }]) })
+    expect(screen.queryByRole('button', { name: 'Stale · Page 2' })).toBeNull()
+    expect(screen.getByRole('textbox', { name: 'Benchmark' })).toHaveValue('Manual')
+    await userEvent.click(screen.getByRole('button', { name: 'Close', exact: true }))
+    await userEvent.click(screen.getByRole('button', { name: 'Upload PDF' }))
+    expect(screen.queryByRole('region', { name: 'Suggested benchmarks' })).toBeNull()
+  })
+
+  it('accepts a benchmark and confirms the title for a new paper in an empty project', async () => {
+    const file = new File(['%PDF-test'], 'math.pdf', { type: 'application/pdf' })
+    client.inspectPaperPdf.mockResolvedValueOnce(pdfUpload)
+    client.confirmPaperPdf.mockResolvedValueOnce({ ...pdfUpload, title: 'A Revised Math Paper', paperId: 'paper-1' })
+    client.listPaperPdfEvidence.mockResolvedValueOnce([]).mockResolvedValueOnce([{ ...pdfUpload, title: 'A Revised Math Paper', paperId: 'paper-1' }])
+    app('/projects/p1')
+    await openTool('Papers')
+    await userEvent.click(await screen.findByRole('button', { name: 'Upload PDF' }))
+    await userEvent.upload(screen.getByLabelText('PDF file'), file)
+    await userEvent.type(screen.getByLabelText('Benchmark'), 'GSM8K')
+    submitPdfInspection()
+    expect(client.inspectPaperPdf).toHaveBeenCalledExactlyOnceWith('p1', file, 'GSM8K')
+    const input = await screen.findByRole('textbox', { name: 'Paper title' })
+    expect(input).toHaveValue('A Math Paper')
+    await userEvent.clear(input)
+    await userEvent.type(input, 'A Revised Math Paper')
+    await userEvent.click(screen.getByRole('button', { name: 'Save paper' }))
+    expect(client.confirmPaperPdf).toHaveBeenCalledExactlyOnceWith('p1', 'upload-1', 'A Revised Math Paper')
+    expect(await screen.findByText('A Revised Math Paper')).toBeVisible()
+    expect(screen.getByText('No benchmark scores')).toBeVisible()
+  })
+
+  it('uses the active benchmark and links a matched paper without asking for a title', async () => {
+    const file = new File(['%PDF-test'], 'math.pdf', { type: 'application/pdf' })
+    client.listSearches.mockResolvedValueOnce([{ id: 's1', query: 'Word problems', provider: 'semanticscholar',
+      status: 'COMPLETED', benchmarkSearch: true, benchmarks: ['GSM8K'], resultCount: 0, createdAt: '2026-11-28T00:00:00Z' }])
+    client.getSearchStage.mockResolvedValue([])
+    client.inspectPaperPdf.mockResolvedValueOnce({ ...pdfUpload, matchedPaperId: 'paper-1' })
+    client.confirmPaperPdf.mockResolvedValueOnce({ ...pdfUpload, paperId: 'paper-1' })
+    client.listPaperPdfEvidence.mockResolvedValueOnce([]).mockResolvedValueOnce([{ ...pdfUpload, paperId: 'paper-1' }])
+    app('/projects/p1')
+    await openTool('Papers')
+    await screen.findByRole('region', { name: 'Search results by stage' })
+    await userEvent.click(await screen.findByRole('button', { name: 'Upload PDF' }))
+    await userEvent.upload(screen.getByLabelText('PDF file'), file)
+    expect(screen.getByLabelText('Benchmark')).toHaveValue('GSM8K')
+    submitPdfInspection()
+    await waitFor(() => expect(client.confirmPaperPdf).toHaveBeenCalledExactlyOnceWith('p1', 'upload-1', undefined))
+    expect(screen.queryByRole('textbox', { name: 'Paper title' })).toBeNull()
+  })
+
+  it('checks saved results after a timeout and lets the user resume a pending upload', async () => {
+    const file = new File(['%PDF-test'], 'math.pdf', { type: 'application/pdf' })
+    client.inspectPaperPdf.mockRejectedValueOnce(Object.assign(new Error('Request timed out'), { status: 408 }))
+    client.listPaperPdfEvidence.mockResolvedValueOnce([]).mockResolvedValueOnce([pdfUpload]).mockResolvedValueOnce([pdfUpload])
+    const view = app('/projects/p1')
+    await openTool('Papers')
+    await userEvent.click(await screen.findByRole('button', { name: 'Upload PDF' }))
+    await userEvent.upload(screen.getByLabelText('PDF file'), file)
+    await userEvent.type(screen.getByLabelText('Benchmark'), 'GSM8K')
+    submitPdfInspection()
+    const pending = await screen.findByRole('button', { name: 'Resume A Math Paper' })
+    expect(client.listPaperPdfEvidence).toHaveBeenCalledTimes(2)
+    expect(client.inspectPaperPdf).toHaveBeenCalledTimes(1)
+    await userEvent.click(pending)
+    expect(screen.getByRole('textbox', { name: 'Paper title' })).toHaveValue('A Math Paper')
+    view.unmount()
+    app('/projects/p1')
+    await openTool('Papers')
+    expect(await screen.findByRole('button', { name: 'Resume A Math Paper' })).toBeVisible()
+  })
+
+  it('restores saved evidence and revokes the authenticated PDF page URL after viewing', async () => {
+    const blob = new Blob(['%PDF-test'], { type: 'application/pdf' })
+    const create = vi.fn().mockReturnValue('blob:http://localhost/generated')
+    const revoke = vi.fn()
+    vi.stubGlobal('URL', class extends URL {
+      static createObjectURL = create
+      static revokeObjectURL = revoke
+    })
+    const showModal = Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, 'showModal')
+    Object.defineProperty(HTMLDialogElement.prototype, 'showModal', { configurable: true, value(this: HTMLDialogElement) { this.open = true } })
+    try {
+      const row = { paper_title: pdfUpload.title, source_url: 'uploaded-pdf', page: 7, model: 'Model X', metric: 'Accuracy',
+        split: 'test', protocol: '8-shot', score: '81.20', unit: '%', direction: 'higher', quote: 'Result 81.20%', protocol_quote: '8-shot' }
+      client.listPaperPdfEvidence.mockResolvedValueOnce([{ ...pdfUpload, paperId: 'paper-1', reviewReasons: ['One row needs a protocol.'],
+        evidence: { ...pdfUpload.evidence, results: [row], visual_observations: [{ ...row, model: 'Needs review' }] } }])
+      client.getPaperPdfFile.mockResolvedValueOnce(blob)
+      app('/projects/p1')
+      await openTool('Papers')
+      const uploads = within(await screen.findByRole('region', { name: 'Uploaded PDFs' }))
+      expect(uploads.getByText('Verified')).toBeVisible()
+      expect(uploads.getByText('Needs verification')).toBeVisible()
+      expect(uploads.getByText('One row needs a protocol.')).toBeVisible()
+      const chart = within(uploads.getByRole('list', { name: 'Score chart' }))
+      await userEvent.click(chart.getByRole('button', { name: 'Open source for Model X, page 7' }))
+      const dialog = await screen.findByRole('dialog', { name: 'A Math Paper · Page 7' })
+      expect(await within(dialog).findByTitle('PDF contents')).toHaveAttribute('src', 'blob:http://localhost/generated#page=7')
+      expect(client.getPaperPdfFile).toHaveBeenCalledExactlyOnceWith('p1', 'upload-1')
+      expect(create).toHaveBeenCalledExactlyOnceWith(blob)
+      await userEvent.click(within(dialog).getByRole('button', { name: 'Close PDF' }))
+      expect(revoke).toHaveBeenCalledExactlyOnceWith('blob:http://localhost/generated')
+    } finally {
+      vi.unstubAllGlobals()
+      if (showModal) Object.defineProperty(HTMLDialogElement.prototype, 'showModal', showModal)
+      else Reflect.deleteProperty(HTMLDialogElement.prototype, 'showModal')
+    }
+  })
+
+  it('refreshes the upload list when a linked paper is removed', async () => {
+    const paper = { ...samplePapers[0], id: 'paper-1', title: pdfUpload.title }
+    client.getProject.mockResolvedValue({ ...bundleOf(P1), papers: [paper] })
+    client.listPaperPdfEvidence.mockResolvedValueOnce([{ ...pdfUpload, paperId: paper.id }])
+    client.removePaper.mockImplementationOnce(async () => { client.getProject.mockResolvedValue(bundleOf(P1)) })
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
+    try {
+      app('/projects/p1')
+      await openTool('Papers')
+      expect(await screen.findByRole('region', { name: 'Uploaded PDFs' })).toBeVisible()
+      await userEvent.click(screen.getByText('Notes and reading status'))
+      await userEvent.click(screen.getByRole('button', { name: 'Remove' }))
+      await waitFor(() => expect(screen.queryByRole('region', { name: 'Uploaded PDFs' })).not.toBeInTheDocument())
+    } finally { confirm.mockRestore() }
+  })
+
+  it('keeps punctuation in freeform benchmark names when showing the active benchmark', async () => {
+    client.listSearches.mockResolvedValueOnce([{ id: 's1', query: 'A-B', provider: 'semanticscholar',
+      status: 'COMPLETED', benchmarkSearch: true, benchmarks: ['A-B'], resultCount: 0, createdAt: '2026-11-28T00:00:00Z' }])
+    client.getSearchStage.mockResolvedValue([])
+    client.listPaperPdfEvidence.mockResolvedValueOnce([{ ...pdfUpload, paperId: 'paper-1',
+      evidence: { ...pdfUpload.evidence, benchmark: 'AB' } }])
+    app('/projects/p1')
+    await openTool('Papers')
+    const other = await screen.findByText('PDFs for other benchmarks')
+    expect(screen.getByText(pdfUpload.title)).not.toBeVisible()
+    await userEvent.click(other)
+    expect(screen.getByText(pdfUpload.title)).toBeVisible()
+  })
 })
 
 describe('workspace frame', () => {

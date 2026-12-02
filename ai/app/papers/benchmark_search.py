@@ -365,14 +365,39 @@ async def _sota_sources(row, plan, client, arxiv_lane):
     if not document:
         return sources, False
     url, text, tables = document
-    passages = score_passages(text, plan.name, plan.metrics)
-    sources.extend({'url': url, 'text': passage} for passage in passages)
-    if excerpt := experiment_excerpt(text, plan.name):
-        sources.append({'url': url, 'text': excerpt[:4200]})
-    for index, table in enumerate(tables):
-        cells = sota.table_sources(table, row, url)
-        sources.extend(cells if index < 4 else (cell for cell in cells if sota.author_table_score(cell, plan)))
+    sources.extend(sota_document_sources(row, plan, url, [(None, text)], tables))
     return sources, False
+
+
+def sota_document_sources(row, plan, url, pages, tables):
+    sources = []
+    passages = []
+    scoped_tables = [table for table in tables if sota.table_column_scopes(table)]
+    scoped_pages = {table['page'] for table in scoped_tables}
+    scoped_captions = [table['caption'] for table in scoped_tables]
+    for page, text in pages:
+        if page in scoped_pages:
+            continue
+        passages.extend({'url': url, 'page': page, 'text': passage}
+                        for passage in score_passages(text, plan.name, plan.metrics)
+                        if not any(caption in passage for caption in scoped_captions))
+        if (excerpt := experiment_excerpt(text, plan.name)) and not any(caption in excerpt for caption in scoped_captions):
+            passages.append({'url': url, 'page': page, 'text': excerpt[:4200]})
+    for index, table in enumerate(tables):
+        cells = sota.table_sources(table, row, url, plan=plan)
+        sources.extend(cells if index < 4 else (cell for cell in cells if sota.author_table_score(cell, plan)))
+    return [*passages[:30], *sources]
+
+
+async def extract_sota_observations(plan, papers, sources, citing_ids, *, origin, query):
+    output = await models._json(sota.EXTRACT_PROMPT, {
+        'benchmark': plan.name, 'aliases': plan.aliases, 'task': plan.task, 'origin': origin,
+        'request': query,
+        'papers': {pid: {'title': row['title'], 'sources': [s['text'] for s in sources[pid]]}
+                   for pid, row in papers.items()},
+    }, model=models.MODELS[1], tokens=3500)
+    items = output.get('results')
+    return sota.extract_verified(items, plan, papers, sources, citing_ids) if isinstance(items, list) else None
 
 
 async def _read_sota_sources(row, plan, client, arxiv_lane, capture_pdf):
@@ -682,18 +707,14 @@ async def _measure_sota_window(rows, plan, seed, pdf_client, arxiv_lane, state, 
         papers = {row['id']: row for row in batch if any(s['text'] for s in sources_by_id[row['id']])}
         if not papers:
             return []
-        output = await models._json(sota.EXTRACT_PROMPT, {
-            'benchmark': plan.name, 'aliases': plan.aliases, 'task': plan.task, 'origin': seed['title'],
-            'request': state.get('sota_query', ''),
-            'papers': {pid: {'title': row['title'], 'sources': [s['text'] for s in sources_by_id[pid]]}
-                       for pid, row in papers.items()},
-        }, model=models.MODELS[1], tokens=3500)
-        items = output.get('results')
-        if not isinstance(items, list):
+        observations = await extract_sota_observations(
+            plan, papers, sources_by_id, citing_ids, origin=seed['title'], query=state.get('sota_query', ''),
+        )
+        if observations is None:
             result.partial = True
             return []
         examined.update(readable & papers.keys())
-        return sota.extract_verified(items, plan, papers, sources_by_id, citing_ids)
+        return observations
 
     def publish(observations):
         ranked = sota.rank_results(accepted + observations)

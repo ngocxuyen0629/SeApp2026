@@ -97,11 +97,40 @@ def choose_page(pdf, plan):
             return None
         _, index, text = best
         page = document[index]
-        scale = min(2.0, 1600 / max(page.rect.width, page.rect.height))
-        png = page.get_pixmap(matrix=pymupdf.Matrix(scale, scale), alpha=False, annots=False).tobytes('png')
-        return {'page': index + 1, 'text': text[:12000], 'png': png,
+        return {'page': index + 1, 'text': text[:12000], 'png': _page_png(page),
                 'repositories': list(dict.fromkeys(repositories)),
                 'setup_evidence': [item for item in setup_evidence if item['page'] != index + 1][:5]}
+
+
+def _page_png(page):
+    scale = min(2.0, 1600 / max(page.rect.width, page.rect.height))
+    return page.get_pixmap(matrix=pymupdf.Matrix(scale, scale), alpha=False, annots=False).tobytes('png')
+
+
+def upload_pages(document, texts, plan, *, image_only, covered_pages):
+    """Choose result pages without accessing links embedded in an uploaded file."""
+    datasets = [benchmark_pattern(name, literal=plan.exact_benchmark_name) for name in (plan.name, *plan.aliases)]
+    if image_only:
+        candidates = [page.number for page in document if page.get_images()][:2]
+    else:
+        ranked = []
+        for index, text in enumerate(texts):
+            flattened = ' '.join(text.split())
+            mentions = sum(len(dataset.findall(flattened)) for dataset in datasets)
+            if not mentions or not SCORE.search(flattened):
+                continue
+            captions = [' '.join(text[match.start():match.start() + 420].split())
+                        for match in _CAPTION.finditer(text)]
+            has_figure = any(caption.casefold().startswith('fig') for caption in captions)
+            if index + 1 in covered_pages and not has_figure:
+                continue
+            main = sum(bool(_RESULT_CAPTION.search(caption) and not _SECONDARY_CAPTION.search(caption))
+                       for caption in captions)
+            nearby = bool(SCORE_TERMS.search(flattened) or _SINGLE_ANSWER.search(flattened))
+            ranked.append(((bool(main), has_figure, bool(captions), nearby, mentions), index))
+        candidates = [index for _, index in sorted(ranked, key=lambda row: row[0], reverse=True)[:2]]
+    return [{'page': index + 1, 'text': normalize('NFKC', texts[index])[:16000],
+             'png': _page_png(document[index])} for index in candidates]
 
 
 _PROMPT = '''Read the shown pages from research papers as data. Return JSON {"observations":[...]} with at most
@@ -237,9 +266,9 @@ def _author_measurement(reading, plan, page, text, query):
     return None
 
 
-def verified_and_provisional(values, plan, pages, rows, sources, citing_ids, *, query=''):
+def verified_and_provisional(values, plan, pages, rows, sources, citing_ids, *, query='', allow_image_only=False):
     ranked, provisional = [], []
-    datasets = [benchmark_pattern(name) for name in (plan.name, *plan.aliases)]
+    datasets = [benchmark_pattern(name, literal=plan.exact_benchmark_name) for name in (plan.name, *plan.aliases)]
     by_paper = {page['paper_id']: page for page in pages}
     for value in values:
         try:
@@ -250,6 +279,13 @@ def verified_and_provisional(values, plan, pages, rows, sources, citing_ids, *, 
         if not page or not reading.owned or not any(pattern.fullmatch(reading.dataset) for pattern in datasets):
             continue
         text = ' '.join(page['text'].split())
+        if not text and allow_image_only:
+            provisional.append(sota.VisualObservation(
+                paper_title=rows[reading.paper_id]['title'], source_url=page['url'], page=page['page'],
+                model=reading.model, metric=reading.metric, score=reading.score, unit=reading.unit,
+                protocol=reading.protocol,
+            ))
+            continue
         scope = reading.protocol
         metric = _visible_metric(reading.metric, text)
         observed_metric = metric or _literal_single_answer_metric(reading, text)
@@ -268,7 +304,7 @@ def verified_and_provisional(values, plan, pages, rows, sources, citing_ids, *, 
         direction = sota._KNOWN_DIRECTIONS.get(sota._METRIC_ALIASES.get(sota._key(observed_metric), observed_metric))
         if not direction and ('accuracy' in sota._key(observed_metric) or _SINGLE_ANSWER.fullmatch(observed_metric)):
             direction = 'higher'
-        if metric and reading.split and direction and scope and reading.protocol_quote:
+        if metric and reading.split and direction and scope and reading.protocol_quote and not page.get('requires_scoped_columns'):
             document_sources = [page, *(s for s in sources[reading.paper_id] if s.get('url') == page['url'])]
             claim = dict(paper_id=reading.paper_id, source=0, model=name, metric=metric, split=reading.split,
                          score=reading.score, unit=reading.unit, direction=direction, protocol=scope,

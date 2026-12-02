@@ -19,6 +19,10 @@ HEADINGS = re.compile(
 SKIP = re.compile(r"related work|introduction|references|bibliography|discussion|conclusion", re.I)
 TABLE_CAPTION = re.compile(r"\b(?:Table|Tab\.)\s+\d+\b", re.I)
 TABLE_RESULTS = re.compile(r"\b(?:results?|performance|scores?|comparison|evaluation|ablation)\b", re.I)
+_RESULT_TABLE = re.compile(r'\b(?:performance|comparisons?|results?|outperforms?)\b', re.I)
+_REASONING_TRACK = re.compile(
+    r'(?:chain[- ]of[- ]thought|tool[- ]integrated|program[- ]aided|standard) (?:reasoning|prompting)', re.I,
+)
 NUMBER = re.compile(r"(?<![\w-])[+-]?(?:\d+\.\d+|\.\d+|\d+\s*%)(?!\w)", re.I)
 CELL_NUMBER = re.compile(r"^[\s*]*(?:[-+]?\d+(?:\.\d+)?|\.\d+)(?:\s*[%*]|\s*±\s*\d+(?:\.\d+)?)?\s*$")
 REVIEW_TITLE = re.compile(r"\b(?:literature review|systematic review|a review of|a survey of)\b", re.I)
@@ -130,9 +134,9 @@ def result_sections(text):
         yield " ".join(text[heading.end():end].split())
 
 
-def verification_dataset(name):
-    pattern = benchmark_pattern(name).pattern
-    if name.casefold() == "speechocean762":
+def verification_dataset(name, *, literal=False):
+    pattern = benchmark_pattern(name, literal=literal).pattern
+    if not literal and name.casefold() == "speechocean762":
         pattern = f"(?:{pattern}|(?<!\\w)SpeechOcean(?!\\w))"
     return re.compile(pattern + r"(?!\+|[-‐‑–]\s*plus\b)", re.I)
 
@@ -254,15 +258,35 @@ def verify_evidence(name, tasks, metrics, title, text, tables=(), *, field="expe
     return None
 
 
-def read_caption_table(page, caption, captions, dataset, metric):
+def _duplicate_column_scopes(grid, index, headers):
+    labels = [cell[2].casefold() for cell in headers]
+    duplicates = {position for position, label in enumerate(labels) if position and labels.count(label) > 1}
+    if not duplicates:
+        return {}
+    header_y = grid[index][0]
+    for y, cells in reversed(grid[:index]):
+        if header_y - y > 23:
+            break
+        aligned = {}
+        for left, edge, label in cells:
+            position = min(duplicates, key=lambda i: abs(headers[i][0] + headers[i][1] - left - edge))
+            if headers[position][0] <= (left + edge) / 2 <= headers[position][1]:
+                aligned.setdefault(position, []).append(label)
+        if len(aligned) > 1:
+            return {str(i): aligned[i][0] if len(aligned.get(i, [])) == 1 else None for i in sorted(duplicates)}
+    return dict.fromkeys(str(i) for i in sorted(duplicates))
+
+
+def read_caption_table(page, caption, captions, dataset, metric, *, row_gap=18):
     """Recover a nearby rectangular table from positioned text."""
     x0, y0, x1, y1, label, *_ = caption
     columns_boundary = page.rect.width / 2
-    right = columns_boundary if x1 < columns_boundary else page.rect.width
+    parallel_caption = any(other[0] >= columns_boundary and abs(other[1] - y0) < 120 for other in captions)
+    right = columns_boundary if x1 < columns_boundary and parallel_caption else page.rect.width
     left_edge = columns_boundary if x0 >= columns_boundary else 0
     adjacent = [other for other in captions if left_edge <= other[0] < right]
-    top = max([y0 - 120, *(b[3] for b in adjacent if b[3] < y0)])
-    bottom = min([y1 + 120, *(b[1] for b in adjacent if b[1] > y1)])
+    top = max([y0 - 320, *(b[3] for b in adjacent if b[3] < y0)])
+    bottom = min([y1 + 320, *(b[1] for b in adjacent if b[1] > y1)])
     words = [word for word in page.get_text("words")
              if max(left_edge, x0 - 60) <= word[0] < right and (top <= word[1] < y0 or y1 <= word[1] <= bottom)]
     lines = []
@@ -308,7 +332,7 @@ def read_caption_table(page, caption, captions, dataset, metric):
             centers = [(left + edge) / 2 for left, edge, _ in headers]
             previous_y = header_y
             for y, cells in grid[index + 1:]:
-                if y - previous_y > 18 or not any(CELL_NUMBER.fullmatch(value) for _, _, value in cells):
+                if y - previous_y > row_gap or not any(CELL_NUMBER.fullmatch(value) for _, _, value in cells):
                     break
                 row = [""] * len(headers)
                 for left, edge, value in cells:
@@ -317,22 +341,109 @@ def read_caption_table(page, caption, captions, dataset, metric):
                 rows.append(row)
                 previous_y = y
             if len(rows) > 1:
-                return {"page": page.number + 1, "caption": " ".join(label.split()), "scope": scope, "rows": rows}
+                table = {"page": page.number + 1, "caption": " ".join(label.split()), "scope": scope, "rows": rows}
+                if scopes := _duplicate_column_scopes(grid, index, headers):
+                    table["column_scopes"] = scopes
+                return table
     return None
 
 
 def read_pdf_structure(pdf, name, metrics):
     """Extract readable text and structured result tables with page numbers."""
-    dataset, metric = verification_dataset(name), phrase_pattern(metrics)
     text = extract_text(pdf)
-    tables = []
     with pymupdf.open(stream=pdf, filetype="pdf") as document:
-        for page in document:
-            page_text = page.get_text()
-            if not TABLE_CAPTION.search(page_text) or not (dataset.search(page_text) or metric.search(page_text)):
-                continue
-            captions = [block for block in page.get_text("blocks") if TABLE_CAPTION.match(" ".join(block[4].split()))]
-            for caption in captions:
-                if table := read_caption_table(page, caption, captions, dataset, metric):
-                    tables.append(table)
+        tables = read_document_tables(document, (page.get_text() for page in document), name, metrics)
     return text, tables
+
+
+def read_document_tables(document, page_texts, name, metrics, *, literal=False):
+    dataset, metric = verification_dataset(name, literal=literal), phrase_pattern(metrics)
+    tables = []
+    for page, page_text in zip(document, page_texts, strict=True):
+        if not TABLE_CAPTION.search(page_text) or not (dataset.search(page_text) or metric.search(page_text)):
+            continue
+        captions = [block for block in page.get_text("blocks") if TABLE_CAPTION.match(" ".join(block[4].split()))]
+        for caption in captions:
+            if table := read_caption_table(page, caption, captions, dataset, metric):
+                tables.append(table)
+    return tables
+
+
+def positioned_table_lines(page):
+    lines = []
+    for word in sorted(page.get_text('words'), key=lambda word: (word[1] + word[3], word[0])):
+        y = (word[1] + word[3]) / 2
+        if not lines or y - lines[-1][0] > 3:
+            lines.append((y, []))
+        lines[-1][1].append(word)
+    for _, line in lines:
+        line.sort(key=lambda word: word[0])
+    return lines
+
+
+def benchmark_column_measurements(page, text, plan, title):
+    """Locate exact cells under dataset headers when the table lacks a split column."""
+    dataset = verification_dataset(plan.name, literal=plan.exact_benchmark_name)
+    if not dataset.search(text) or not TABLE_CAPTION.search(text):
+        return []
+    lines = positioned_table_lines(page)
+    captions = [block for block in page.get_text('blocks') if TABLE_CAPTION.match(block[4].strip())]
+    title_key = ' '.join(re.findall(r'\w+', title.casefold()))
+    family = title_key.split()[0] if title_key else ''
+    measurements = []
+    for index, (y, line) in enumerate(lines):
+        benchmark_columns = [word for word in line if dataset.fullmatch(word[4])]
+        if len(benchmark_columns) != 1:
+            continue
+        benchmark = benchmark_columns[0]
+        columns = [word for word in line if word[0] > benchmark[0] + 20 and re.fullmatch(r'[A-Z][\w-]+', word[4])]
+        headings = [word for header_y, row in lines[max(0, index - 2):index + 1] if abs(y - header_y) < 23
+                    for word in row if word[0] < benchmark[0] - 18 and word[4].casefold() in {'model', 'prompting'}]
+        if not columns or not headings:
+            continue
+        if not captions:
+            continue
+        caption = min(captions, key=lambda block: min(abs(block[1] - y), abs(block[3] - y)))
+        label = ' '.join(caption[4].split())
+        if not _RESULT_TABLE.search(label) or re.search(r'\bablation\b|\bcorrupt(?:ed|ion|ions)\b', label, re.I):
+            continue
+        above = y < caption[1]
+        end = caption[1] if above else min(
+            [y + 380, *(block[1] for block in captions if block[1] > y)],
+        )
+        prompt_x = next((word[0] for word in headings if word[4].casefold() == 'prompting'), None)
+        prior_model = ''
+        caption_tracks = {match.casefold(): match for match in _REASONING_TRACK.findall(label)}
+        protocol = next(iter(caption_tracks.values())) if len(caption_tracks) == 1 else ''
+        for row_y, row in lines[index + 1:]:
+            if row_y >= end:
+                break
+            labels = [word[4] for word in row if word[0] < benchmark[0] - 9]
+            left = ' '.join(labels)
+            line_text = ' '.join(word[4] for word in row)
+            if _REASONING_TRACK.fullmatch(line_text):
+                protocol = line_text
+            score = next((word[4] for word in row if abs(word[0] - benchmark[0]) <= 11
+                          and re.fullmatch(r'[+-]?\d+(?:\.\d+)?%?', word[4])), '')
+            if not score:
+                continue
+            if prompt_x is not None:
+                model = ' '.join(word[4] for word in row if word[0] < prompt_x - 7)
+                if model:
+                    prior_model = f'{prior_model} {model}'.strip() if model.startswith('(') else model
+                variant = ' '.join(word[4] for word in row if prompt_x - 7 <= word[0] < benchmark[0] - 9)
+                variant_key = ' '.join(re.findall(r'\w+', variant.casefold()))
+                if len(variant_key) < 8 or not title_key.startswith(variant_key + ' '):
+                    continue
+                model, setup = prior_model, variant
+            elif len(family) >= 5 and re.match(rf'{re.escape(family)}\b', left, re.I):
+                model, setup = left, protocol
+            else:
+                continue
+            if not model or not setup:
+                continue
+            metric = 'accuracy' if re.search(r'\baccuracy\b', label, re.I) else 'reported score'
+            unit = '%' if score.endswith('%') or re.search(r'\baccuracy\s*\(\s*%\s*\)', label, re.I) else 'number'
+            measurements.append({'model': model, 'protocol': setup, 'metric': metric, 'unit': unit,
+                                 'score': score.removesuffix('%'), 'page': page.number + 1})
+    return measurements

@@ -185,8 +185,10 @@ class LiteratureSearchServiceTest {
                         "{\"m3FullTextSource\":\"unavailable\"}"),
                 new PaperMetadata("semanticscholar", "c", "Top paper", List.of(), 2025, null, null, null, "Abstract", 3,
                         "{\"m3FullTextSource\":\"abstract_only\"}"));
+        var savedEvidence = new BenchmarkSota("GSM8K", "Math", null, null, "not_found", false,
+                List.of(), List.of(), null, List.of());
         when(aiScholarClient.benchmarkSearch(eq("word problem solving"), anyString(), any(), eq(null), eq(20), eq(confirmed.getId())))
-                .thenReturn(new AiScholarClient.BenchmarkResults(candidates, List.of("a", "c"), List.of("c")));
+                .thenReturn(new AiScholarClient.BenchmarkResults(candidates, List.of("a", "c"), List.of("c"), List.of(savedEvidence)));
 
         var search = literatureSearchService.searchAfterClarification(owner.getId(), project.getId());
         var screened = literatureSearchService.getById(owner.getId(), search.id(), LiteratureSearchService.View.SCREENED);
@@ -199,6 +201,9 @@ class LiteratureSearchServiceTest {
         assertThat(verified.results()).extracting(item -> item.paper().title()).containsExactly("First screened", "Top paper");
         assertThat(literatureSearchService.getById(owner.getId(), search.id()).results())
                 .extracting(item -> item.paper().title()).containsExactly("Top paper");
+        var reloaded = new tools.jackson.databind.ObjectMapper().valueToTree(
+                literatureSearchService.getById(owner.getId(), search.id()));
+        assertThat(reloaded.path("benchmarkSota").path(0).path("benchmark").asText()).isEqualTo("GSM8K");
         assertThat(paperService.list(owner.getId(), project.getId()))
                 .extracting(item -> item.paper().title()).containsExactly("Top paper");
         assertThat(literatureSearchService.listByProject(owner.getId(), project.getId()).getFirst().benchmarkSearch()).isTrue();
