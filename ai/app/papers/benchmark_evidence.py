@@ -486,6 +486,7 @@ def _dataset_row_table(grid, lines, index):
 def read_caption_table(page, caption, captions, dataset, metric, *, row_gap=18, discovery=False):
     """Recover a nearby rectangular table from positioned text."""
     x0, y0, x1, y1, label, *_ = caption
+    cell_gap = 4 if discovery and dataset.search(label) and re.search(r'\bsuccess rate\s*\(SR\)', label, re.I) else 9
     columns_boundary = page.rect.width / 2
     parallel_caption = any(other[0] >= columns_boundary and abs(other[1] - y0) < 120 for other in captions)
     right = columns_boundary if x1 < columns_boundary and (discovery or parallel_caption) else page.rect.width
@@ -510,7 +511,7 @@ def read_caption_table(page, caption, captions, dataset, metric, *, row_gap=18, 
         for y, line in nearby:
             cells = []
             for left, _, edge, _, value, *_ in sorted(line, key=lambda item: item[0]):
-                if cells and left - cells[-1][1] < 9:
+                if cells and left - cells[-1][1] < cell_gap:
                     cells[-1] = (cells[-1][0], edge, cells[-1][2] + " " + value)
                 else:
                     cells.append((left, edge, value))
@@ -575,6 +576,8 @@ def read_pdf_structure(pdf, name, metrics):
 
 
 def read_document_tables(document, page_texts, name, metrics, *, literal=False, discovery=False):
+    if discovery and any(re.search(r'\bsuccess rate\b', metric, re.I) for metric in metrics):
+        metrics = [*metrics, 'SR']
     dataset, metric = verification_dataset(name, literal=literal), phrase_pattern(metrics)
     tables = []
     for page, page_text in zip(document, page_texts, strict=True):

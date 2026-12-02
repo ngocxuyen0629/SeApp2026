@@ -17,14 +17,19 @@ function sourceHref(value?: string | null, page?: number | null) {
 
 const SOURCE_LINK = 'inline-flex min-h-11 items-center gap-1 break-words text-brand underline underline-offset-2 focus-visible:rounded-sm focus-visible:outline-2 focus-visible:outline-brand'
 
-export function BenchmarkBaselinePanel({ snapshots, benchmark }: { snapshots: BenchmarkBaseline[]; benchmark?: string }) {
-  const empty = <p className="mt-3 text-sm text-ink-soft">
-    No source-backed baseline measurements were saved for {benchmark || 'this search'}.
+export function BenchmarkBaselinePanel({ snapshots, benchmark, running = false }: {
+  snapshots: BenchmarkBaseline[]; benchmark?: string; running?: boolean
+}) {
+  const empty = <p role={running ? 'status' : undefined} className="mt-3 text-sm text-ink-soft">
+    {running ? 'Checking papers for source-backed scores…'
+      : `No source-backed baseline measurements were saved for ${benchmark || 'this search'}.`}
   </p>
   return (
     <section aria-label="Baseline comparison" className="my-3 min-w-0 rounded-xl border border-line bg-surface p-4">
       <h3 className={`${H3} text-ink`}>Baseline comparison</h3>
       {benchmark && <p className="mt-1 break-words text-sm text-ink-soft">{benchmark}</p>}
+      {running && snapshots.some(({ results }) => results.length > 0) &&
+        <p role="status" className="mt-2 text-sm text-ink-soft">Checking for more scores…</p>}
       {snapshots.length === 0 ? empty : snapshots.map(({ task, results }, index) => (
         <section key={`${task}:${index}`} aria-label={task || undefined} className="mt-3">
           {task && <h4 className="break-words font-sans text-sm font-medium text-ink">{task}</h4>}

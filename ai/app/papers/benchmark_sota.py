@@ -124,7 +124,7 @@ def _paper_url(row):
 
 def snapshot(plan, seed):
     return BenchmarkSota(benchmark=plan.name, task=plan.task, origin_title=seed["title"] if seed else plan.seed_title,
-                         origin_url=_paper_url(seed) if seed else None)
+                         origin_url=(seed.get('documentation') or _paper_url(seed)) if seed else None)
 
 
 def _anniversary(day, years):

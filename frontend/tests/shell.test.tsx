@@ -305,6 +305,24 @@ describe('workspace frame', () => {
     expect(client.linkSearchPaper).toHaveBeenCalledWith('p1', 'screened')
   })
 
+  it('keeps Papers visible while scores arrive in a running search', async () => {
+    client.listSearches.mockResolvedValue([{ id: 'live', query: 'Cedar QA', provider: 'semanticscholar',
+      status: 'RUNNING', benchmarkSearch: true, resultCount: 1, createdAt: '2026-12-02T00:00:00Z' }])
+    const papers = [{ id: 'cedar', title: 'Cedar paper', authors: [] }]
+    client.getSearchStage.mockResolvedValueOnce({ papers, benchmarkBaselines: [] })
+      .mockResolvedValue({ papers, benchmarkBaselines: [{
+        benchmark: 'CedarQA', task: 'QA', results: [{ paper_title: 'Cedar paper', model: 'Cedar 7B',
+          score: '81.5', unit: '%', metric: 'Accuracy', split: 'test', protocol: 'Standard' }],
+      }] })
+    app('/projects/p1')
+    await openTool('Papers')
+    const stages = within(await screen.findByRole('region', { name: 'Search results by stage' }))
+    expect(await stages.findByText('Cedar paper')).toBeVisible()
+    expect(stages.getByText('Checking papers for source-backed scores…')).toBeVisible()
+    expect(await stages.findByText('Cedar 7B', {}, { timeout: 4500 })).toBeVisible()
+    expect(stages.getByText('Checking for more scores…')).toBeVisible()
+  }, 8000)
+
   it('compares the older selected search and selected benchmark rather than the newest search', async () => {
     const shared = { provider: 'semanticscholar', status: 'COMPLETED', benchmarkSearch: true, resultCount: 0 }
     client.listSearches.mockResolvedValue([

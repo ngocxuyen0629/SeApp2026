@@ -1018,7 +1018,7 @@ export async function getSearchBenchmarkEvidence(searchId: string): Promise<Benc
   return res?.benchmarkSota ?? []
 }
 
-export interface PastSearch { id: string; provider: string; query: string; status: string; resultCount: number; createdAt: string; error: string | null; benchmarkSearch?: boolean; benchmarks?: string[] }
+export interface PastSearch { id: string; provider: string; query: string; status: string; resultCount: number; createdAt: string; error: string | null; benchmarkSearch?: boolean; benchmarks?: string[]; afterClarification?: boolean }
 interface PastSearchDto extends Omit<PastSearch, 'error'> { errorMessage: string | null }
 /** The literature searches run for this project, newest first. */
 export async function listSearches(projectId: string): Promise<PastSearch[]> {

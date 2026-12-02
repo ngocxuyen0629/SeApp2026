@@ -64,7 +64,8 @@ async def live_pipeline(data, report, cutoff, timeout, tracks=(), benchmark=None
         query=data['query'], originalIdea=data.get('originalIdea', ''),
         fields=data.get('fields', {}), fromPublicationDate=cutoff, limit=10,
     )
-    stage = {"first_verified_paper": None, "first_fulltext_verified": None, "first_ranked_measurement": None}
+    stage = {"first_verified_paper": None, "first_fulltext_verified": None,
+             "first_ranked_measurement": None, "first_sourced_baseline": None}
     old_verify = flow.verify
     old_send = httpx.AsyncClient.send
     old_model = flow.models.create_chat_model
@@ -79,10 +80,34 @@ async def live_pipeline(data, report, cutoff, timeout, tracks=(), benchmark=None
         model_calls[kwargs.get('model', args[0] if args else 'default')] += 1
         return old_model(*args, **kwargs)
     old_rank = flow.sota.rank_results
+    old_read_baselines = flow.baseline_vision.read_baselines
+    visual_reads = Counter()
     started = perf_counter()
+
+    def observed_baseline(plan, row):
+        if stage['first_sourced_baseline'] is None and row.get('source_url') and row.get('quote'):
+            stage['first_sourced_baseline'] = {
+                'seconds': now(started), 'benchmark': plan.name, 'paper': row['paper_title'],
+                'score': row['score'], 'source': row['source_url'],
+            }
+
+    async def read_baselines(client, plan, *args, **kwargs):
+        visual_reads['documents'] += 1
+        rows = await old_read_baselines(client, plan, *args, **kwargs)
+        if rows:
+            visual_reads['documents_with_scores'] += 1
+            for row in rows:
+                observed_baseline(plan, row.model_dump(mode='json'))
+        return rows
 
     async def verify(client, plan, rows, progress, **kwargs):
         def measured(candidates, accepted, proof, excerpts):
+            for candidate in candidates:
+                if cutoff and not flow.baseline.date_supported(cutoff.isoformat(), candidate['publication_date']):
+                    continue
+                evidence = proof.get(candidate['id'], {})
+                for row in evidence.get('baseline_rows', ()):
+                    observed_baseline(plan, row)
             for row in accepted:
                 key = row['id']
                 field = (proof.get(key) or {}).get('field')
@@ -108,6 +133,7 @@ async def live_pipeline(data, report, cutoff, timeout, tracks=(), benchmark=None
         return ranked
 
     flow.verify = verify
+    flow.baseline_vision.read_baselines = read_baselines
     flow.sota.rank_results = rank
     httpx.AsyncClient.send = send
     flow.models.create_chat_model = model
@@ -129,11 +155,25 @@ async def live_pipeline(data, report, cutoff, timeout, tracks=(), benchmark=None
             papers.append({"id": paper_id, "title": paper.get('title'), "date": raw.get('publicationDate'),
                            "source": raw.get('m3FullTextSource'), "evidence": raw.get('m3Benchmarks')})
         baselines = [group.model_dump(mode='json') for group in (getattr(response, 'baselines', ()) or ())]
+        scope_papers = {}
+        for body in bodies:
+            raw = json.loads(body.get('metadataJson') or body.get('metadata_json') or '{}')
+            for annotation in raw.get('m3Benchmarks', ()):
+                if scope := annotation.get('searchScope'):
+                    scope_papers.setdefault((scope, annotation['benchmark']), set()).add(key(body.get('title')))
+        scopes = {}
+        for (scope, name), titles in scope_papers.items():
+            scopes.setdefault(scope, {})[name] = sum(
+                key(row['paper_title']) in titles for group in baselines if group['benchmark'] == name
+                for row in group['results']
+            )
         result = {**stage, "elapsed_s": now(started), "program_budget_s": timeout, "cutoff": cutoff,
                   "configured": bool(flow.settings.cloudflare_account_id and flow.settings.cloudflare_api_token),
                   "candidates": len(response.candidates), "verified": len(response.verified),
                   "ranked": len(response.ranked), "papers": papers, "reference_papers_verified": paper_hits,
                   "baseline_comparison": baselines,
+                  "baseline_rows_by_scope": scopes, "visual_reads": dict(visual_reads),
+                  "baseline_rows": sum(len(group['results']) for group in baselines),
                   "reference_baselines_verified": verified_baseline_tracks(tracks, baselines, benchmark),
                   "provider_requests_by_host": dict(provider_calls), "model_calls": dict(model_calls),
                   "benchmarks": [{"name": item.benchmark, "status": item.status,
@@ -141,6 +181,7 @@ async def live_pipeline(data, report, cutoff, timeout, tracks=(), benchmark=None
                                  for item in response.sota]}
     finally:
         flow.verify = old_verify
+        flow.baseline_vision.read_baselines = old_read_baselines
         flow.sota.rank_results = old_rank
         httpx.AsyncClient.send = old_send
         flow.models.create_chat_model = old_model

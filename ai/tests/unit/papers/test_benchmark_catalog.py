@@ -309,3 +309,41 @@ def test_free_text_catalog_match_respects_explicitly_excluded_benchmark(monkeypa
             })
 
     assert asyncio.run(run()) == []
+
+def test_catalog_search_covers_distinct_tasks_before_repeating_task_variants():
+    queries = []
+
+    def respond(request):
+        queries.append(request.url.params['q'])
+        return httpx.Response(200, json={'results': []})
+
+    plans = [_plan(), _plan(name='CedarQA', task='Question answering', terms=['question answering'])]
+
+    async def run():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
+            return await catalog.discover(client, plans)
+
+    assert asyncio.run(run()) == plans
+    assert queries == ['semantic segmentation', 'question answering']
+
+
+def test_datacite_finds_unscaled_metric_without_treating_episode_count_as_a_score():
+    def respond(request):
+        results = []
+        for identifier, abstract in (
+            ('2504.00001', 'Our D4RL normalized score is 74.1 without extra training.'),
+            ('2504.00002', 'We use 1000 episodes on D4RL and report normalized score.'),
+        ):
+            results.append({'attributes': {
+                'doi': f'10.48550/arXiv.{identifier}', 'titles': [{'title': identifier}],
+                'descriptions': [{'descriptionType': 'Abstract', 'description': abstract}],
+                'dates': [{'dateType': 'Submitted', 'date': '2025-04-21'}],
+            }})
+        return httpx.Response(200, json={'data': results})
+
+    async def run():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
+            return await catalog.arxiv_abstract_leads(
+                client, _plan(name='D4RL', metrics=['normalized score']), date(2025, 1, 1))
+
+    assert [identifier for identifier, *_ in asyncio.run(run())] == ['2504.00001']

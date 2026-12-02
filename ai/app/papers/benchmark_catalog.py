@@ -3,6 +3,7 @@
 import asyncio
 from datetime import date
 from html import unescape
+from itertools import zip_longest
 import logging
 import re
 from threading import Lock
@@ -63,13 +64,23 @@ def _catalog_id(value):
 
 
 def _task_queries(plans):
-    queries = {}
+    # Try a distinct capability before spending another query on a synonym.
+    variants = []
     for plan in plans:
+        terms = {}
         for term in (*plan.terms, *plan.sota_terms, plan.task):
             query = ' '.join(term.split())
             key = _key(query)
             if 2 <= len(query) <= 90 and key and key != _key(plan.name):
-                queries.setdefault(key, (query, plan))
+                terms.setdefault(key, (query, plan))
+        variants.append(list(terms.items()))
+    queries = {}
+    for layer in zip_longest(*variants):
+        for item in layer:
+            if item:
+                queries.setdefault(*item)
+                if len(queries) == _TASK_QUERY_LIMIT:
+                    return list(queries.items())
     return list(queries.items())[:_TASK_QUERY_LIMIT]
 
 
@@ -226,7 +237,7 @@ async def expand_proposals(client, proposals, profile):
             'Otherwise return {"index":0} with the zero-based candidate number.',
             {'profile': profile, 'known': [plan.name for plan in proposals],
              'candidates': [{'name': plan.name, 'introducing_paper': plan.seed_title} for plan in additions]},
-            models.MODELS[0], tokens=200, timeout=5,
+            models.MODELS[0], tokens=200, timeout=5, stage='expand_benchmark_catalog',
         )
         index = answer.get('index')
         return [*proposals, additions[index]] if type(index) is int and 0 <= index < len(additions) else proposals
@@ -269,6 +280,7 @@ async def expand_proposals(client, proposals, profile):
         'Return {"index":null} when there is no exact match, otherwise {"index":0,"task":"English task",'
         '"terms":["search term"],"metrics":["metric"]} with the zero-based index of the entry.',
         {'profile': profile, 'candidates': candidates}, models.MODELS[1], tokens=600, timeout=7,
+        stage='select_benchmark_catalog',
     )
     index = answer.get('index')
     if type(index) is not int or not 0 <= index < len(candidates):
@@ -318,15 +330,21 @@ async def paper_ids(client, plan: BenchmarkPlan, cutoff: date | None, *, ranked=
     return list(dict.fromkeys('ARXIV:' + identifier for identifier, _ in evaluations))[:_PAPER_LIMIT]
 
 
-async def paper_leads(client, plan: BenchmarkPlan, cutoff: date | None):
+async def paper_leads(client, plan: BenchmarkPlan, cutoff: date | None, *, prefer_scored=False):
     """Use the ranked catalog as paper leads only, never as score evidence."""
     evaluations = await _paper_evaluations(client, plan, cutoff or date.min, ranked=True)
     candidates = {}
     for identifier, row in evaluations:
         title = row.get('paper_title')
         if isinstance(title, str) and 2 <= len(title.strip()) <= 450:
-            candidates.setdefault(identifier, (identifier, title.strip(), row['paper_published_date']))
-    shortlist = list(candidates.values())[:_PAPER_LIMIT]
+            previous = candidates.get(identifier)
+            lead = (bool(row.get('metric_values')), identifier, title.strip(), row['paper_published_date'])
+            if previous is None or (prefer_scored and lead[0] and not previous[0]):
+                candidates[identifier] = lead
+    if prefer_scored:
+        ordered = sorted(candidates.values(), key=lambda paper: (paper[0], paper[3]), reverse=True)
+        return [paper[1:] for paper in ordered[:_PAPER_LIMIT]]
+    shortlist = [paper[1:] for paper in list(candidates.values())[:_PAPER_LIMIT]]
     # Cover older comparison papers within the requested window before opening the newest variants.
     return sorted(shortlist, key=lambda paper: paper[2])
 
@@ -357,6 +375,8 @@ async def arxiv_abstract_leads(client, plan, cutoff):
         return []
     dataset = benchmark_pattern(plan.name)
     metric = abstract_metric_pattern(plan.metrics)
+    raw_score = re.compile(r'\s*(?:(?:of|is|was|at)\s+|[:=]\s*)?[+−-]?\d+(?:\.\d+)?\b'
+                           r'(?![.,]\d|\s*(?:episodes?|steps?|samples?|parameters?|runs?)\b)', re.I)
     leads = []
     for record in records:
         if not isinstance(record, dict) or not isinstance(attributes := record.get('attributes'), dict):
@@ -376,8 +396,9 @@ async def arxiv_abstract_leads(client, plan, cutoff):
             continue
         windows = [abstract[max(0, found.start() - 55):found.end() + 135]
                    for abstract in abstracts for found in dataset.finditer(abstract)]
-        scores = max((len(re.findall(r'\b\d+(?:\.\d+)?\s*%', window)) for window in windows
-                      if metric.search(window)), default=0)
+        scores = max((max(len(re.findall(r'\b\d+(?:\.\d+)?\s*%', window)),
+                          sum(bool(raw_score.match(window, found.end())) for found in metric.finditer(window)))
+                      for window in windows if metric.search(window)), default=0)
         if not scores:
             continue
         leads.append((min(scores, 3), published[0], identifier, title, abstracts[0]))

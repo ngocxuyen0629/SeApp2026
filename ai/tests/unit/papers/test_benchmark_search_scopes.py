@@ -1,4 +1,5 @@
 import asyncio
+from contextlib import aclosing
 from datetime import date
 from uuid import uuid4
 
@@ -55,6 +56,73 @@ def test_broad_survey_reserves_more_benchmark_proposals(monkeypatch, survey, cou
 
     monkeypatch.setattr(models, '_json', proposals)
     assert len(asyncio.run(models.propose({'survey': survey}))) == count
+
+
+def test_named_jevbench_survives_survey_proposal_omission(monkeypatch):
+    async def proposals(*args, **kwargs):
+        return {'benchmarks': []}
+
+    monkeypatch.setattr(models, '_json', proposals)
+    profile = {'query': 'Survey typed decision model benchmarks including JevBench.', 'survey': True}
+    plans = asyncio.run(models.propose(profile))
+    assert [plan.name for plan in plans] == ['JevBench']
+    assert plans[0].documentation == 'https://github.com/fstandhartinger/jevbench'
+
+    profile['query'] = 'Survey typed decision models and exclude JevBench.'
+    assert asyncio.run(models.propose(profile)) == []
+
+
+@pytest.mark.parametrize('abstract,expected', [('A survey of human choices.', False), ('We benchmark Jev and Clef.', True)])
+def test_survey_origin_check_uses_the_requested_model_family(monkeypatch, abstract, expected):
+    plan = _plan('Example')
+    scope = {'query': 'Survey typed System One decision models such as Jev and Clef.', 'survey': True}
+
+    async def scholar(*args, **kwargs):
+        return {'data': [{'paperId': 'origin', 'title': plan.seed_title, 'abstract': abstract}]}
+
+    async def decide(client, rows, prompt, criteria, *, profile):
+        assert profile.get('survey_scope') == scope['query']
+        return {'origin': ('introduces', None)}
+
+    monkeypatch.setattr(flow, 'scholar', scholar)
+    monkeypatch.setattr(models, 'decide', decide)
+    assert bool(asyncio.run(flow.seed_for(None, plan, scope))) is expected
+
+
+@pytest.mark.parametrize('provider', ['scholar', 'arxiv'])
+@pytest.mark.parametrize('prefix,expected', [('WebArena', True), ('Another benchmark', False)])
+def test_explicit_origin_id_matches_an_optional_benchmark_title_prefix(monkeypatch, provider, prefix, expected):
+    subtitle = 'A Realistic Web Environment for Building Autonomous Agents'
+    plan = _plan('WebArena').model_copy(update={'arxiv': '2307.13854', 'seed_title': subtitle})
+    title = f'{prefix}: {subtitle}'
+
+    async def scholar(_client, route, **kwargs):
+        if route == '/paper/ARXIV:2307.13854' and provider == 'scholar':
+            return {'paperId': 'origin', 'title': title, 'externalIds': {'ArXiv': '2307.13854'}}
+        return None
+
+    async def arxiv_metadata(_client, identifier):
+        assert identifier == '2307.13854'
+        return {'title': title} if provider == 'arxiv' else {}
+
+    async def decide(_client, rows, *_args, **_kwargs):
+        return {rows[0]['id']: ('introduces', None)}
+
+    monkeypatch.setattr(flow, 'scholar', scholar)
+    monkeypatch.setattr(flow.arxiv, 'abstract_metadata', arxiv_metadata)
+    monkeypatch.setattr(models, 'decide', decide)
+    origin = asyncio.run(flow.seed_for(None, plan, {'query': 'WebArena'}))
+    assert (origin is not None) is expected
+    if origin:
+        assert origin['title'] == title and origin['arxiv_id'] == '2307.13854'
+
+
+def test_survey_publishes_only_benchmarks_with_a_confirmed_origin():
+    unverified, confirmed = _plan('Moral Machine'), _plan('WebArena')
+    origin = flow.row_from({'paperId': 'origin', 'title': confirmed.seed_title})
+    groups = [(unverified, {'survey': True, 'sota': flow.sota.snapshot(unverified, None)}),
+              (confirmed, {'survey': True, 'sota': flow.sota.snapshot(confirmed, origin)})]
+    assert [result.benchmark for result in flow._result(groups, 3).sota] == ['WebArena']
 
 
 def test_broad_search_keeps_multiple_alternate_proposals_for_origin_verification(monkeypatch):
@@ -195,3 +263,76 @@ def test_retry_resumes_a_failed_scope_without_repeating_the_completed_scope(tmp_
     assert asyncio.run(flow.benchmark_search(request)).ranked == ['Agents']
     assert asyncio.run(flow.benchmark_search(request)).ranked == ['Agents', 'Planning']
     assert attempts.count('Agents') == 1 and attempts.count('Planning') == 2
+
+@pytest.mark.parametrize(('query', 'expect_leaders'), [
+    ('Survey benchmark evidence for Agents', False),
+    ('Survey benchmarks for Agents and find SOTA', True),
+])
+def test_survey_only_runs_rankings_when_requested(monkeypatch, query, expect_leaders):
+    ranked = []
+    plan = _plan('Agents')
+
+    async def leaders(client, pdf_client, plan, *args):
+        ranked.append(plan.name)
+
+    async def search(client, plan, seed, profile, cutoff, state, *, pdf_client):
+        row = flow.row_from({'paperId': 'evidence', 'title': 'Study on Agents'})
+        state.update(candidates=[row], verified=[row])
+
+    monkeypatch.setattr(models, 'search_profiles',
+                        lambda profile: asyncio.sleep(0, [{**profile, 'survey': True}]))
+    monkeypatch.setattr(models, 'propose', lambda profile: asyncio.sleep(0, [plan]))
+    monkeypatch.setattr(flow.catalog, 'expand_proposals', lambda client, plans, profile: asyncio.sleep(0, plans))
+    monkeypatch.setattr(flow, 'seed_for', lambda *args: asyncio.sleep(0, flow.row_from({
+        'paperId': 'origin', 'title': plan.seed_title,
+    })))
+    monkeypatch.setattr(flow, '_group', search)
+    monkeypatch.setattr(flow, '_search_sota', leaders)
+    monkeypatch.setattr(flow, '_recover_sota', lambda *args: asyncio.sleep(0))
+
+    result = asyncio.run(flow._workflow(None, None, None, []).ainvoke({'query': query}))
+    assert result['ranked'] == ['evidence']
+    assert ranked == (['Agents'] if expect_leaders else [])
+
+def test_progressive_runner_yields_papers_before_completion(monkeypatch):
+    async def run():
+        release_baseline = asyncio.Event()
+        partial = flow.BenchmarkSearchResult(ranked=['first-paper'])
+        final = flow.BenchmarkSearchResult(ranked=['first-paper', 'second-paper'])
+
+        async def search(request, *, on_snapshot, progressive):
+            assert progressive
+            on_snapshot(partial)
+            await release_baseline.wait()
+            return final
+
+        monkeypatch.setattr(flow, 'benchmark_search', search)
+        stream = flow.stream_benchmark_search(flow.BenchmarkSearchRequest(query='Agentic AI'))
+        async with aclosing(stream):
+            status, result = await asyncio.wait_for(anext(stream), 1)
+            assert (status, result) == ('running', partial)
+            release_baseline.set()
+            assert await asyncio.wait_for(anext(stream), 1) == ('completed', final)
+
+    asyncio.run(run())
+
+
+def test_progressive_search_continues_past_the_blocking_request_budget(monkeypatch):
+    class Workflow:
+        async def ainvoke(self, payload, config, *, durability):
+            await asyncio.sleep(.04)
+            return {'ranked': ['late-paper']}
+
+    monkeypatch.setattr(flow.settings, 'cloudflare_account_id', 'fixture')
+    monkeypatch.setattr(flow.settings, 'cloudflare_api_token', SecretStr('fixture'))
+    monkeypatch.setattr(flow, '_RUN_SECONDS', .01)
+    monkeypatch.setattr(flow, '_workflow', lambda *args: Workflow())
+    request = flow.BenchmarkSearchRequest(query='Benchmark acquisition')
+
+    async def run():
+        original = await flow.benchmark_search(request)
+        progressive = await flow.benchmark_search(request, progressive=True)
+        assert original.ranked == []
+        assert progressive.ranked == ['late-paper']
+
+    asyncio.run(run())

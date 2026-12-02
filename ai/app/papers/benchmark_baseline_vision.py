@@ -1,18 +1,22 @@
-"""Locate PDF evidence with Clef and read up to two pages with Luna."""
+"""Locate PDF evidence with Clef and read up to two pages."""
 
 from decimal import Decimal
-import logging
 import re
+from time import perf_counter
 from unicodedata import normalize
 
 import pymupdf
 from pydantic import ValidationError
 
 from . import benchmark_models as models, benchmark_vision as vision
-from .benchmark_baseline import BaselineMeasurement, source_anchor
+from .benchmark_baseline import (
+    BaselineMeasurement, dataset_column_caption, distinct, from_author_tables, from_captioned_success_table, source_anchor,
+)
+from .benchmark_docling import read_tables as read_docling_tables
+from .benchmark_evidence import read_document_tables
 from .benchmark_text import benchmark_pattern
+from .benchmark_trace import record
 
-log = logging.getLogger(__name__)
 _TABLE = re.compile(r'^\s*Table\s+(\d+[a-z]?)\b', re.I)
 _NUMBER = re.compile(r'(?<![\w.,@])\d+(?:\.\d+)?(?![\w.,])')
 _NO_SUBTITLES = re.compile(r'without subtitles?|no subtitles?|w\s*/\s*o\s+sub', re.I)
@@ -20,6 +24,8 @@ _WITH_SUBTITLES = re.compile(r'(?<!out )\bwith subtitles?|w\s+sub\.', re.I)
 _POOL = re.compile(r'\b(pooled|macro)\b', re.I)
 _NAMED_SUBSET = re.compile(r'\b([A-Z][A-Za-z0-9-]{2,})\s+subset\b')
 _THINKING_MODE = re.compile(r'\((non[- ]thinking|thinking)\)|\b(non[- ]thinking|thinking)\s+mode\b', re.I)
+_OVERALL = re.compile(r'\b(?:overall|aggregate|main benchmark|điểm tổng|tổng thể)\b', re.I)
+_MODEL_HEADER = re.compile(r'^\s*(?:method|model|agent|system)\s{2,}', re.I)
 
 
 def _key(value):
@@ -41,11 +47,31 @@ def _dataset(plan):
     return re.compile(r'(?<!\w)(?:' + '|'.join(names) + r')(?=\W|$|w(?:/o)?\s*sub\b)', re.I)
 
 
-def _candidates(document, plan, query):
+def _dataset_column_excerpt(text, plan, title, dataset):
+    lines = text.splitlines()
+    captions = [index for index, line in enumerate(lines) if _TABLE.match(line)]
+    for start, end in zip(captions, (captions + [len(lines)])[1:], strict=True):
+        for header in range(start + 1, end):
+            if not (_MODEL_HEADER.match(lines[header]) and dataset.search(lines[header])):
+                continue
+            caption = ' '.join('\n'.join(lines[start:header]).split('\n\n', 1)[0].split())
+            if details := dataset_column_caption(plan, title, caption):
+                owner = _label(details[0])
+                rows = [line.strip() for line in lines[header + 1:end]
+                        if owner.match(line.strip()) and _NUMBER.search(line)]
+                if rows:
+                    return '\n'.join([caption, lines[header].strip(), *rows[:4]])
+            break
+    return ''
+
+
+def _candidates(document, plan, query, covered_pages=(), *, title=''):
     dataset = _dataset(plan)
     qualifiers = set(re.findall(r'[^\W\d_]{4,}', f'{query} {" ".join(plan.metrics)}'.casefold()))
     choices = []
     for page in document:
+        if page.number + 1 in covered_pages:
+            continue
         text = page.get_text()
         hits = list(dataset.finditer(text))
         if not hits:
@@ -55,9 +81,11 @@ def _candidates(document, plan, query):
         def priority(window):
             return sum(term in window.casefold() for term in qualifiers), min(len(_NUMBER.findall(window)), 12)
         windows.sort(key=priority, reverse=True)
-        choices.append(((bool(captions), *priority(windows[0])),
+        table = _dataset_column_excerpt(page.get_text(sort=True), plan, title, dataset) if captions and title else ''
+        choices.append(((bool(table and _OVERALL.search(query)), bool(captions), *priority(windows[0])),
                         {'id': page.number + 1, 'title': f'PDF page {page.number + 1}',
-                         'abstract': '\n'.join(captions[:5] + windows[:5])}))
+                         'abstract': '\n'.join([part for part in [table, *captions[:5], *windows[:5]] if part]),
+                         'dataset_column_table': bool(table)}))
     return [row for _, row in sorted(choices, key=lambda choice: choice[0], reverse=True)[:12]]
 
 
@@ -106,6 +134,7 @@ def ground_baseline(plan, query, paper_id, title, url, pages, observation):
     try:
         reading = vision.Reading.model_validate(observation)
     except ValidationError:
+        record(plan.name, 'vision.rejected paper=%s reason=invalid_observation', paper_id)
         return None
     dataset = _dataset(plan)
     subset = _NAMED_SUBSET.search(query)
@@ -119,9 +148,11 @@ def ground_baseline(plan, query, paper_id, title, url, pages, observation):
         subset and _label(subset[1]).search(reading.dataset) and dataset.search(reading.dataset))
     if (reading.paper_id != paper_id or not reading.owned or not table or not labeled_dataset
             or not any(metric in metric_names.get(hint, hint) or metric_names.get(hint, hint) in metric for hint in hints)):
+        record(plan.name, 'vision.rejected paper=%s reason=observation_scope', paper_id)
         return None
     quote = _key(reading.result_quote)
     if not quote:
+        record(plan.name, 'vision.rejected paper=%s reason=missing_quote', paper_id)
         return None
     options = []
     for page in pages:
@@ -184,12 +215,16 @@ def ground_baseline(plan, query, paper_id, title, url, pages, observation):
                     score=reading.score, unit=reading.unit, source_url=source_anchor(url, f"page={page['page']}"),
                     page=page['page'], table=f'Table {figure}', quote=' '.join(line.split()),
                 ))
-    return options[0] if len(options) == 1 else None
+    if len(options) != 1:
+        record(plan.name, 'vision.rejected paper=%s reason=printed_cell_match matches=%d', paper_id, len(options))
+        return None
+    return options[0]
 
 
-async def read_baselines(client, plan, query, paper_id, title, url, pdf):
+async def read_baselines(client, plan, query, paper_id, title, url, pdf, *, covered_pages=(), review=None):
     with pymupdf.open(stream=pdf, filetype='pdf') as document:
-        candidates = _candidates(document, plan, query)
+        candidates = _candidates(document, plan, query, covered_pages, title=title)
+        record(plan.name, 'clef.candidates paper=%s pages=%s', paper_id, [row['id'] for row in candidates])
         if not candidates:
             return []
         labels = await models.decide(
@@ -200,18 +235,55 @@ async def read_baselines(client, plan, query, paper_id, title, url, pdf):
              'other': 'No such table is printed on the page.'},
         )
         selected = [row['id'] for row in candidates if labels and labels.get(row['id'], ('other',))[0] == 'table'][:2]
+        if _OVERALL.search(query):
+            preferred = next((row['id'] for row in candidates if row['dataset_column_table']), None)
+            if preferred is not None and preferred not in selected:
+                record(plan.name, 'clef.aggregate_recovered paper=%s page=%s clef_selected=%s', paper_id, preferred, selected)
+                selected = [preferred, *selected][:max(1, len(selected))]
+        record(plan.name, 'clef.selection paper=%s selected=%s status=%s', paper_id, selected,
+               'ok' if labels is not None else 'unavailable')
+        if not selected:
+            return []
+        selected_pages = [document[number - 1] for number in selected]
+        texts = [page.get_text(sort=True) for page in selected_pages]
+        structured = []
+        if any('success rate' in metric.casefold() for metric in plan.metrics):
+            for table in read_document_tables(selected_pages, texts, plan.name, plan.metrics, discovery=True):
+                structured.extend(from_captioned_success_table(plan, title, url, table))
+        # These requests use the visual reader's protocol-level grounding checks.
+        if not any(pattern.search(query) for pattern in (_NO_SUBTITLES, _WITH_SUBTITLES, _POOL, _NAMED_SUBSET,
+                                                         _THINKING_MODE)):
+            if structured:
+                record(plan.name, 'vision.structured paper=%s scores=%d', paper_id, len(structured))
+                return distinct(structured)
+            start = perf_counter()
+            try:
+                tables = await read_docling_tables(pdf, selected)
+                if tables:
+                    paper = {'id': paper_id, 'title': title, 'publication_date': None}
+                    text = '\n'.join(page.get_text(sort=True) for page in document)
+                    structured = from_author_tables(plan, paper, url, text, tables)
+                record(plan.name, 'docling.result paper=%s tables=%d accepted=%d seconds=%.3f',
+                       paper_id, len(tables), len(structured), perf_counter() - start)
+            except Exception as error:
+                record(plan.name, 'docling.error paper=%s type=%s seconds=%.3f',
+                       paper_id, type(error).__name__, perf_counter() - start)
+            if structured:
+                return distinct(structured)
         pages = []
-        for number in selected:
-            page = document[number - 1]
+        for number, page, text in zip(selected, selected_pages, texts, strict=True):
             scale = min(2, 1600 / max(page.rect.width, page.rect.height))
-            pages.append({'paper_id': paper_id, 'paper_title': title, 'page': number,
-                          'text': page.get_text(sort=True),
+            pages.append({'paper_id': paper_id, 'paper_title': title, 'url': url, 'page': number, 'text': text,
                           'layout': vision._word_lines(page, 0, 1),
                           'png': page.get_pixmap(matrix=pymupdf.Matrix(scale, scale), alpha=False, annots=False).tobytes('png')})
-    log.info('M3 baseline Clef selected pages %s for %s', selected, paper_id)
-    if not pages:
-        return []
     readings = await vision.read_images(plan, f'{query}\nRead the exact author measurement from a visible table. '
                                         'Include table number and the whole literal result row.', pages, baseline=True)
-    return [row for observation in readings or ()
-            if (row := ground_baseline(plan, query, paper_id, title, url, pages, observation))]
+    if review is not None:
+        review(readings, pages)
+    grounded = [row for observation in readings or ()
+                if (row := ground_baseline(plan, query, paper_id, title, url, pages, observation))]
+    record(plan.name, 'luna.result paper=%s status=%s returned=%d accepted=%d', paper_id,
+           'ok' if readings is not None else 'unavailable', len(readings or ()), len(grounded))
+    if structured:
+        record(plan.name, 'vision.structured paper=%s scores=%d', paper_id, len(structured))
+    return distinct([*grounded, *structured])

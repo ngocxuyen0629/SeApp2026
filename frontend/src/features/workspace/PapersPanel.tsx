@@ -99,12 +99,14 @@ const SEARCH_VIEWS = [
 ] as const
 
 function SearchStages({ searches, term }: { searches: PastSearch[]; term: string }) {
-  const { bundle, refresh, benchmarkSelection, setBenchmarkSelection } = useProject()
+  const { bundle, refresh, benchmarkSelection, setBenchmarkSelection, retryAutomaticSearch, thinking } = useProject()
   const [selection, setSelection] = useState(benchmarkSelection?.searchId)
+  const [chosenBenchmark, setChosenBenchmark] = useState(benchmarkSelection)
   const [view, setView] = useState<PaperSearchView>('RANKED')
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
   const search = searches.find((item) => item.id === selection) ?? searches[0]
+  const running = search.status === 'RUNNING' || search.status === 'PENDING'
   const key = search.id
   const [data, setData] = useState<({ key: string; view: PaperSearchView; error?: string } & Awaited<ReturnType<typeof getSearchStage>>) | null>(null)
   const [evidence, setEvidence] = useState<{ key: string; rows: BenchmarkEvidence[]; error?: string } | null>(null)
@@ -113,7 +115,8 @@ function SearchStages({ searches, term }: { searches: PastSearch[]; term: string
   const baselines = selectedData?.benchmarkBaselines
   const hasSavedBenchmarks = Boolean(search.benchmarks?.length)
   const benchmarks = [...new Set([...(search.benchmarks ?? []), ...(baselines?.map((item) => item.benchmark) ?? [])])]
-  const benchmark = benchmarks.find((name) => benchmarkSelection?.searchId === key && benchmarkSelection.benchmark === name) ?? benchmarks[0]
+  const benchmark = benchmarks.find((name) => chosenBenchmark?.searchId === key && chosenBenchmark.benchmark === name)
+    ?? baselines?.find((item) => item.results.length > 0)?.benchmark ?? benchmarks[0]
   const benchmarkBaselines = baselines?.filter((item) => item.benchmark === benchmark)
   const linked = new Set(bundle!.papers.map((paper) => paper.id))
 
@@ -125,16 +128,24 @@ function SearchStages({ searches, term }: { searches: PastSearch[]; term: string
 
   useEffect(() => {
     let active = true
-    getSearchStage(key, view)
-      .then((result) => { if (active) setData({ key, view, ...result }) })
-      .catch((err) => {
-        if (active) setData((previous) => ({
-          key, view, papers: [], error: describeError(err),
-          benchmarkBaselines: previous?.key === key ? previous.benchmarkBaselines : undefined,
-        }))
-      })
-    return () => { active = false }
-  }, [key, view])
+    let timer: ReturnType<typeof setTimeout> | undefined
+    async function load() {
+      try {
+        const result = await getSearchStage(key, view)
+        if (active) setData({ key, view, ...result })
+      } catch (err) {
+        if (active) setData((previous) => {
+          if (previous?.key === key && previous.view === view) return { ...previous, error: describeError(err) }
+          return { key, view, papers: [], error: describeError(err),
+            benchmarkBaselines: previous?.key === key ? previous.benchmarkBaselines : undefined }
+        })
+      } finally {
+        if (active && running) timer = setTimeout(() => void load(), 3000)
+      }
+    }
+    void load()
+    return () => { active = false; clearTimeout(timer) }
+  }, [key, view, running])
 
   useEffect(() => {
     if (!hasSavedBenchmarks) return
@@ -181,17 +192,23 @@ function SearchStages({ searches, term }: { searches: PastSearch[]; term: string
         )}
         {benchmarks.length > 1 && (
           <select aria-label="Choose benchmark to compare" value={benchmark}
-            onChange={(event) => setBenchmarkSelection({ searchId: key, benchmark: event.target.value })}
+            onChange={(event) => setChosenBenchmark({ searchId: key, benchmark: event.target.value })}
             className="my-1 min-h-11 max-w-full rounded-md border border-line bg-surface px-2 text-xs text-ink focus-visible:outline-2 focus-visible:outline-brand sm:max-w-56">
             {benchmarks.map((name) => <option key={name} value={name}>{name}</option>)}
           </select>
         )}
       </div>
-      {benchmarkBaselines && <BenchmarkBaselinePanel key={`${key}:${benchmark}`} snapshots={benchmarkBaselines} benchmark={benchmark} />}
+      {search.status === 'FAILED' && <div className="mt-3 flex flex-wrap items-center gap-2 text-sm text-bad" role="status">
+        <span>Search interrupted. Saved results are still available.</span>
+        {search.afterClarification && <button type="button" onClick={() => void retryAutomaticSearch()}
+          disabled={thinking} className="min-h-11 px-2 font-medium text-brand underline disabled:opacity-50">Retry search</button>}
+      </div>}
+      {benchmarkBaselines && <BenchmarkBaselinePanel key={`${key}:${benchmark}`} snapshots={benchmarkBaselines}
+        benchmark={benchmark} running={running} />}
       {!current && <p role="status" className="mt-3 text-sm text-ink-soft">Loading papers…</p>}
       {(current?.error || error) && <p role="alert" className="mt-3 text-sm text-bad">{current?.error || error}</p>}
-      {current && !current.error && <>
-        {visible.length === 0 && <p className="py-3 text-sm text-ink-soft">No papers in this view.</p>}
+      {current && (!current.error || current.papers.length > 0) && <>
+        {visible.length === 0 && <p className="py-3 text-sm text-ink-soft">{running ? 'Looking for papers…' : 'No papers in this view.'}</p>}
         <ol aria-label="Search results" className="max-h-[32rem] divide-y divide-line overflow-y-auto">
           {visible.map((paper) => <li key={paper.id} className="flex items-start justify-between gap-3 py-3">
             <div className="min-w-0">
@@ -240,14 +257,27 @@ export function PapersPanel({ onAsk, onCompare = () => onAsk('Compare methods') 
   const pdfFormId = useId()
   const [history, setHistory] = useState<{ projectId: string; rows: PastSearch[] } | null>(null)
   const projectId = b.project.id
+  const searches = history?.projectId === projectId ? history.rows : []
+  const activeSearch = searches.some((search) => search.status === 'RUNNING' || search.status === 'PENDING')
   useEffect(() => {
     let active = true
-    if (!thinking) listSearches(projectId)
-      .then((rows) => { if (active) setHistory({ projectId, rows }) }).catch(() => {})
-    return () => { active = false }
-  }, [projectId, thinking, b.papers.length])
-  const searches = history?.projectId === projectId ? history.rows : []
-  const staged = searches.filter((search) => search.benchmarkSearch && search.status === 'COMPLETED')
+    let timer: ReturnType<typeof setTimeout> | undefined
+    async function load() {
+      try {
+        const rows = await listSearches(projectId)
+        if (active) {
+          setHistory({ projectId, rows })
+          if (activeSearch && !rows.some((search) => search.status === 'RUNNING' || search.status === 'PENDING')) {
+            void refresh()
+          }
+        }
+      } catch { /* keep saved searches visible during a transient refresh failure */ }
+      if (active && (thinking || activeSearch)) timer = setTimeout(() => void load(), 3000)
+    }
+    void load()
+    return () => { active = false; clearTimeout(timer) }
+  }, [projectId, thinking, b.papers.length, activeSearch, refresh])
+  const staged = searches.filter((search) => search.benchmarkSearch && search.status !== 'PENDING')
   const term = q.trim().toLowerCase()
   const papers = [...b.papers].sort(sortBy === 'year' ? (a, c) => c.year - a.year : sortBy === 'citations' ? (a, c) => c.citations - a.citations : byRank)
     .filter((p) => which === 'all' || (which === 'included' ? p.selection === 'selected' : which === 'excluded' ? p.selection === 'excluded' : p.selection === 'candidate'))

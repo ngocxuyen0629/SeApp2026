@@ -23,9 +23,11 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.test.context.transaction.TestTransaction;
 
 import com.seapp.client.AiScholarClient;
 import com.seapp.dto.BenchmarkSota;
+import com.seapp.dto.BenchmarkBaseline;
 import com.seapp.dto.LiteratureSearchRequest;
 import com.seapp.dto.LiteratureSearchResponse;
 import com.seapp.dto.LiteratureSearchSummary;
@@ -43,6 +45,7 @@ import com.seapp.repository.LiteratureSearchRepository;
 import com.seapp.repository.LiteratureSearchResultRepository;
 import com.seapp.repository.PaperRepository;
 import com.seapp.repository.ProblemProfileRepository;
+import com.seapp.repository.ProjectPaperRepository;
 import com.seapp.repository.ResearchProjectRepository;
 import com.seapp.repository.UserRepository;
 
@@ -68,6 +71,9 @@ class LiteratureSearchServiceTest {
 
     @Autowired
     private PaperRepository paperRepository;
+
+    @Autowired
+    private ProjectPaperRepository projectPaperRepository;
 
     @Autowired
     private PaperService paperService;
@@ -127,6 +133,70 @@ class LiteratureSearchServiceTest {
                         Map.of("value", constraint, "status", "CONFIRMED", "deferred", false),
                         Map.of("value", "Papers published from 2024 onward", "status", "CONFIRMED", "deferred", true)))))
                 .build());
+    }
+
+    @Test
+    void progressiveSearchPublishesRankedPapersAndThenScoresWithoutCreatingAnotherSearch() throws Exception {
+        var profile = confirmedProfile("progressive fixture", "Use the original test split");
+        project.setAutomaticLiteratureProfileId(profile.getId());
+        projectRepository.saveAndFlush(project);
+        var ownerId = owner.getId();
+        var projectId = project.getId();
+        TestTransaction.flagForCommit();
+        TestTransaction.end();
+
+        var paper = new PaperMetadata("arxiv", "2601.00001", "Progressive fixture paper", List.of("A"),
+                2026, null, null, "https://arxiv.org/abs/2601.00001", "", 0, "{}");
+        var ids = List.of("2601.00001");
+        var partial = new AiScholarClient.BenchmarkResults(List.of(paper), ids, ids, List.of(), List.of());
+        var baseline = new BenchmarkBaseline("CedarQA", "Question answering", List.of(
+                new BenchmarkBaseline.Measurement(paper.title(), "Cedar", "Accuracy", "test", "Standard",
+                        "81.5", "%", "https://arxiv.org/pdf/2601.00001#page=2", 2, "Table 1", "Cedar 81.5", List.of())));
+        var terminal = new AiScholarClient.BenchmarkResults(List.of(paper), ids, ids, List.of(), List.of(baseline));
+        var release = new java.util.concurrent.CountDownLatch(1);
+        when(aiScholarClient.streamBenchmarkSearch(anyString(), anyString(), any(), any(), any(), anyInt(), any(), any(), any()))
+                .thenAnswer(call -> {
+                    java.util.function.Consumer<AiScholarClient.BenchmarkResults> progress = call.getArgument(8);
+                    progress.accept(partial);
+                    if (!release.await(10, java.util.concurrent.TimeUnit.SECONDS)) throw new IllegalStateException("Test did not release worker");
+                    progress.accept(terminal);
+                    return terminal;
+                });
+
+        try {
+            var first = literatureSearchService.firstAutomaticResults(ownerId, projectId);
+            assertThat(first.status()).isEqualTo(SearchStatus.RUNNING);
+            assertThat(first.results()).hasSize(1);
+            assertThat(first.benchmarkBaselines()).isEmpty();
+            assertThat(literatureSearchService.firstAutomaticResults(ownerId, projectId).id()).isEqualTo(first.id());
+            release.countDown();
+            LiteratureSearchResponse saved = first;
+            for (int attempt = 0; attempt < 100 && saved.status() == SearchStatus.RUNNING; attempt++) {
+                Thread.sleep(50);
+                saved = literatureSearchService.getById(ownerId, first.id());
+            }
+            assertThat(saved.status()).isEqualTo(SearchStatus.COMPLETED);
+            assertThat(saved.results()).hasSize(1);
+            assertThat(saved.benchmarkBaselines()).containsExactly(baseline);
+            assertThat(literatureSearchService.listByProject(ownerId, projectId)).hasSize(1);
+            verify(aiScholarClient).streamBenchmarkSearch(anyString(), anyString(), any(), any(), any(), anyInt(), any(), any(), any());
+        } finally {
+            release.countDown();
+            TestTransaction.start();
+            projectPaperRepository.deleteAll(projectPaperRepository.findByProjectId(projectId));
+            for (var search : searchRepository.findByProjectIdOrderByCreatedAtDesc(projectId)) {
+                resultRepository.deleteAll(resultRepository.findBySearchId(search.getId()));
+                searchRepository.delete(search);
+            }
+            paperRepository.findBySourceProviderAndExternalId(paper.sourceProvider(), paper.externalId())
+                    .ifPresent(paperRepository::delete);
+            profiles.deleteById(profile.getId());
+            projectRepository.deleteById(projectId);
+            userRepository.deleteById(ownerId);
+            userRepository.deleteById(stranger.getId());
+            TestTransaction.flagForCommit();
+            TestTransaction.end();
+        }
     }
 
     @Test

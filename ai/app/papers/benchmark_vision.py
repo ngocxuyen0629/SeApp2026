@@ -337,8 +337,8 @@ def _page_png(page):
     return page.get_pixmap(matrix=pymupdf.Matrix(scale, scale), alpha=False, annots=False).tobytes('png')
 
 
-def upload_pages(document, texts, plan, *, image_only, covered_pages):
-    """Choose result pages without accessing links embedded in an uploaded file."""
+def upload_review_pages(document, texts, plan, *, image_only):
+    """Choose figure or scan pages that have no table text for the common reader."""
     datasets = [benchmark_pattern(name, literal=plan.exact_benchmark_name) for name in (plan.name, *plan.aliases)]
     if image_only:
         candidates = [page.number for page in document if page.get_images()][:2]
@@ -352,12 +352,12 @@ def upload_pages(document, texts, plan, *, image_only, covered_pages):
             captions = [' '.join(text[match.start():match.start() + 420].split())
                         for match in _CAPTION.finditer(text)]
             has_figure = any(caption.casefold().startswith('fig') for caption in captions)
-            if index + 1 in covered_pages and not has_figure:
+            if not has_figure:
                 continue
             main = sum(bool(_RESULT_CAPTION.search(caption) and not _SECONDARY_CAPTION.search(caption))
                        for caption in captions)
             nearby = bool(SCORE_TERMS.search(flattened) or _SINGLE_ANSWER.search(flattened))
-            ranked.append(((bool(main), has_figure, bool(captions), nearby, mentions), index))
+            ranked.append(((bool(main), nearby, mentions), index))
         candidates = [index for _, index in sorted(ranked, key=lambda row: row[0], reverse=True)[:2]]
     return [{'page': index + 1, 'text': normalize('NFKC', texts[index])[:16000],
              'png': _page_png(document[index])} for index in candidates]

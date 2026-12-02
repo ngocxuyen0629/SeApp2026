@@ -5,14 +5,16 @@ from decimal import Decimal
 import re
 from typing import Literal
 
+import httpx
 from pydantic import BaseModel, Field
 import pymupdf
 
 from ..analysis.fulltext import clean_pdf_text
 from . import benchmark_sota as sota
 from . import benchmark_vision as vision
+from .benchmark_baseline_vision import read_baselines
 from .benchmark_evidence import benchmark_column_measurements, read_document_tables
-from .benchmark_models import MODELS, BenchmarkPlan
+from .benchmark_models import BenchmarkPlan
 from .benchmark_search import _parse_pool, extract_sota_observations, sota_document_sources
 
 MAX_UPLOAD_BYTES = 20 * 1024 * 1024
@@ -20,6 +22,8 @@ MAX_UPLOAD_PAGES = 200
 UPLOAD_TIMEOUT_SECONDS = 90
 UPLOADED_PDF = 'uploaded-pdf'
 _METRICS = ['accuracy', 'solve rate', 'mIoU', 'F1', 'WER', 'CER', 'AUC', 'RMSE']
+_BASELINE_DIRECTIONS = {'task completion rate': 'higher', 'task success rate': 'higher',
+                        'average task success rate': 'higher'}
 _CANONICAL_NAMES = ('GSM8K', 'MATH', 'Cityscapes', 'CIFAR-10', 'CIFAR-100', 'ImageNet-1K')
 _CANONICAL_KEYS = {re.sub(r'[-\s]+', '', name.casefold()): name for name in _CANONICAL_NAMES}
 _ARXIV = re.compile(r'\barxiv:\s*(\d{4}\.\d{4,5})(?:v\d+)?\b', re.I)
@@ -49,9 +53,11 @@ def canonical_benchmark_name(benchmark):
 def _plan(benchmark):
     canonical = canonical_benchmark_name(benchmark)
     task = {'GSM8K': 'arithmetic reasoning math word problems', 'MATH': 'mathematical arithmetic reasoning',
+            'WebArena': 'Evaluate agents on multi-step web tasks',
             'Cityscapes': 'semantic segmentation'}.get(canonical, f'{canonical} benchmark evaluation')
     aliases = ['GSM 8K'] if canonical == 'GSM8K' else []
-    return BenchmarkPlan(name=canonical, task=task, seed_title='Uploaded paper', terms=[canonical], metrics=_METRICS,
+    metrics = ['Task success rate', 'Accuracy'] if canonical.casefold() == 'webarena' else _METRICS
+    return BenchmarkPlan(name=canonical, task=task, seed_title='Uploaded paper', terms=[canonical], metrics=metrics,
                          aliases=aliases, exact_benchmark_name=canonical not in _CANONICAL_NAMES)
 
 
@@ -85,31 +91,28 @@ def _read(pdf, plan):
     try:
         with pymupdf.open(stream=pdf, filetype='pdf') as document:
             if document.needs_pass:
-                return 'encrypted', UploadMetadata(), '', [], [], [], []
+                return 'encrypted', UploadMetadata(), '', [], [], [], [], set()
             if not len(document):
-                return 'unreadable', UploadMetadata(), '', [], [], [], []
+                return 'unreadable', UploadMetadata(), '', [], [], [], [], set()
             if len(document) > MAX_UPLOAD_PAGES:
-                return 'page_limit', UploadMetadata(), '', [], [], [], []
+                return 'page_limit', UploadMetadata(), '', [], [], [], [], set()
             texts = [page.get_text().replace('\x00', '') for page in document]
             metadata = _metadata(document, texts[0])
             tables = read_document_tables(document, texts, plan.name, plan.metrics, literal=plan.exact_benchmark_name)
             full_text = clean_pdf_text('\n'.join(texts))
             image_only = not full_text and any(page.get_images() for page in document)
             if not full_text and not image_only:
-                return 'unreadable', metadata, '', [], [], [], []
+                return 'unreadable', metadata, '', [], [], [], [], set()
             columns = [row for page, text in zip(document, texts, strict=True)
                        for row in benchmark_column_measurements(page, text, plan, metadata.title or '')]
             row = {'id': UPLOADED_PDF, 'title': metadata.title or 'Uploaded paper', 'publication_date': None}
             cells = sota_document_sources(row, plan, UPLOADED_PDF, enumerate(texts, 1), tables)
             measurements = sota.table_observations(plan, [row], {UPLOADED_PDF: cells}, set())
-            covered_pages = {measurement.page for measurement in measurements}
-            figures = vision.upload_pages(document, texts, plan, image_only=image_only, covered_pages=covered_pages)
+            figures = vision.upload_review_pages(document, texts, plan, image_only=image_only)
             scoped_pages = {table['page'] for table in tables if sota.table_column_scopes(table)}
-            for figure in figures:
-                figure['requires_scoped_columns'] = figure['page'] in scoped_pages
     except (RuntimeError, ValueError):
-        return 'unreadable', UploadMetadata(), '', [], [], [], []
-    return 'image_only' if image_only else 'readable', metadata, full_text, cells, measurements, columns, figures
+        return 'unreadable', UploadMetadata(), '', [], [], [], [], set()
+    return 'image_only' if image_only else 'readable', metadata, full_text, cells, measurements, columns, figures, scoped_pages
 
 
 def _same_measurement_key(row):
@@ -134,7 +137,7 @@ async def analyze_benchmark_upload(pdf: bytes, benchmark: str) -> BenchmarkUploa
     try:
         async with asyncio.timeout(UPLOAD_TIMEOUT_SECONDS):
             parsed = await asyncio.get_running_loop().run_in_executor(_parse_pool, _read, pdf, plan)
-            status, metadata, full_text, cells, table_measurements, columns, figures = parsed
+            status, metadata, full_text, cells, table_measurements, columns, figures, scoped_pages = parsed
             result.read_status = status
             result.metadata = metadata
             result.full_text = full_text
@@ -161,20 +164,50 @@ async def analyze_benchmark_upload(pdf: bytes, benchmark: str) -> BenchmarkUploa
                 else:
                     measurements.extend(row for row in found if _same_measurement_key(row) not in deterministic)
 
-            async def collect_image(page):
-                page.update(paper_id=UPLOADED_PDF, paper_title=title, url=UPLOADED_PDF)
-                values = await vision.read_images(plan, plan.name, [page], model_name=MODELS[1])
+            def review_images(values, pages):
                 if values is None:
                     evidence.partial = True
                     return
-                verified, review = vision.verified_and_provisional(values, plan, [page], rows, sources, set(),
+                for page in pages:
+                    page['requires_scoped_columns'] = page['page'] in scoped_pages
+                verified, review = vision.verified_and_provisional(values, plan, pages, rows, sources, set(),
                                                                    allow_image_only=status == 'image_only')
                 measurements.extend(row for row in verified if _same_measurement_key(row) not in deterministic)
                 provisional.extend(review)
 
+            async def collect_table():
+                covered = {item.page for item in table_measurements}
+                query = f'Find overall author results on {plan.name}. Prefer the main benchmark table over category breakdowns.'
+                async with httpx.AsyncClient(timeout=4) as client:
+                    found = await read_baselines(client, plan, query, UPLOADED_PDF, title, UPLOADED_PDF, pdf,
+                                                 covered_pages=covered, review=review_images)
+                for item in found:
+                    metric = sota._METRIC_ALIASES.get(sota._key(item.metric), item.metric)
+                    direction = sota._KNOWN_DIRECTIONS.get(metric) or _BASELINE_DIRECTIONS.get(sota._key(metric))
+                    setup_quote = item.quote.splitlines()[0]
+                    if (item.page not in scoped_pages and direction and item.split in {'test', 'validation'}
+                            and sota._mentions(item.split, setup_quote)
+                            and item.protocol and sota.supports_measurement_scope(plan, item.quote, item.protocol, item.split)):
+                        measurements.append(sota._ranked(row, {'url': UPLOADED_PDF, 'page': item.page}, set(), {
+                            'model': item.model, 'metric': metric, 'split': item.split, 'protocol': item.protocol,
+                            'score': item.score, 'unit': item.unit, 'direction': direction, 'quote': item.quote,
+                            'protocol_quote': setup_quote,
+                        }))
+                    elif item.page not in scoped_pages and item.page is not None:
+                        provisional.append(sota.VisualObservation(
+                            paper_title=title, source_url=UPLOADED_PDF, page=item.page, model=item.model,
+                            metric=metric, protocol=item.protocol, score=item.score, unit=item.unit,
+                        ))
+
+            async def collect_image(page):
+                page.update(paper_id=UPLOADED_PDF, paper_title=title, url=UPLOADED_PDF)
+                review_images(await vision.read_images(plan, plan.name, [page]), [page])
+
             async with asyncio.TaskGroup() as group:
                 if cells:
                     group.create_task(collect_text())
+                if status == 'readable':
+                    group.create_task(collect_table())
                 for figure in figures:
                     group.create_task(collect_image(figure))
     except TimeoutError:

@@ -24,5 +24,6 @@ public record LiteratureSearchSummary(
         Instant completedAt,
         Instant createdAt,
         boolean benchmarkSearch,
+        boolean afterClarification,
         List<String> benchmarks
 ) {}

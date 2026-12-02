@@ -12,6 +12,15 @@ _TABLE = re.compile(r'<table\b[^>]*>.*?</table>', re.I | re.S)
 _CAPTION = re.compile(r'Table\s+\d+[a-z]?\s*[.:|][ \t]*', re.I)
 
 
+def paper_id(url):
+    prefix, suffix = _READ.split('{}')
+    if isinstance(url, str) and url.startswith(prefix) and url.endswith(suffix):
+        identifier = url[len(prefix):-len(suffix)]
+        if _IDENTIFIER.fullmatch(identifier):
+            return identifier
+    return None
+
+
 def read_markdown(body, benchmark):
     """Keep captioned HTML tables alongside the original Markdown."""
     markdown = body.decode('utf-8', errors='replace')

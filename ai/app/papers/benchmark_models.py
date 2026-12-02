@@ -5,6 +5,7 @@ import json
 import logging
 import re
 from enum import Enum
+from time import perf_counter
 from typing import Literal
 
 import httpx
@@ -15,6 +16,7 @@ from ..core.config import settings
 from ..core.llm.factory import create_chat_model
 from .benchmark_evidence import abstract_excerpt, abstract_metric_pattern, verification_dataset
 from .benchmark_rank import title_key
+from .benchmark_trace import run_id
 
 log = logging.getLogger(__name__)
 MODELS = ('cx/gpt-6-luna', 'cx/gpt-6.2-sol')
@@ -52,10 +54,20 @@ class BenchmarkPlan(BaseModel):
     metrics: list[str] = Field(min_length=1, max_length=8)
     aliases: list[str] = Field(default_factory=list, max_length=6)
     exact_benchmark_name: bool = Field(default=False, exclude=True)
+    documentation: str | None = None
 
     @property
     def seed(self):
         return BibliographyEntry(title=self.seed_title, arxiv=self.arxiv, doi=self.doi)
+
+
+_JEVBENCH = BenchmarkPlan(
+    name='JevBench', seed_title='JevBench by Benchmark Heaven',
+    documentation='https://github.com/fstandhartinger/jevbench',
+    task='Evaluate typed decisions from fixed choices, scores and nullable outputs',
+    terms=['typed decision models', 'System One models', 'decision calibration'],
+    metrics=['accuracy', 'calibration', 'latency', 'cost'],
+)
 
 
 def lookup_id(paper):
@@ -74,7 +86,10 @@ class ProposalFailure(Enum):
     PROVIDER_ERROR = 'provider_error'
 
 
-async def _json(prompt, data, model=MODELS[0], *, tokens=2400, timeout=15, report_failure=False):
+async def _json(prompt, data, model=MODELS[0], *, tokens=2400, timeout=15, report_failure=False,
+                stage='unspecified', benchmark=None):
+    started = perf_counter()
+    benchmark = benchmark or data.get('benchmark', '-')
     try:
         # The optional remote tracer must not consume the search's wall-clock budget.
         with tracing_context(enabled=False):
@@ -90,7 +105,9 @@ async def _json(prompt, data, model=MODELS[0], *, tokens=2400, timeout=15, repor
             if isinstance(parsed, dict):
                 return parsed
     except TimeoutError:
-        log.warning('M3 gateway %s failed (TimeoutError)', model)
+        log.warning('M3 gateway run=%s stage=%s benchmark=%s model=%s budget_seconds=%s elapsed_seconds=%.3f '
+                    'error=TimeoutError', run_id.get(), stage, benchmark, model, timeout,
+                    perf_counter() - started)
         return ProposalFailure.TIMEOUT if report_failure else {}
     except (ValueError, TypeError) as error:
         log.info('M3 gateway %s returned invalid JSON (%s)', model, type(error).__name__)
@@ -99,7 +116,9 @@ async def _json(prompt, data, model=MODELS[0], *, tokens=2400, timeout=15, repor
         return ProposalFailure.PROVIDER_ERROR if report_failure else {}
     except Exception as error:
         # The gateway SDK has separate transport and rate-limit exception types.
-        log.warning('M3 gateway %s failed (%s)', model, type(error).__name__)
+        log.warning('M3 gateway run=%s stage=%s benchmark=%s model=%s budget_seconds=%s elapsed_seconds=%.3f error=%s',
+                    run_id.get(), stage, benchmark, model, timeout, perf_counter() - started,
+                    type(error).__name__)
         return ProposalFailure.PROVIDER_ERROR if report_failure else {}
     return ProposalFailure.INVALID_PAYLOAD if report_failure else {}
 
@@ -184,7 +203,7 @@ async def search_profiles(profile):
         'including dates, splits, metrics and exclusions. Do not invent requirements or a benchmark. '
         'Schema {"relation":"single|joint|independent|ambiguous","survey":true,'
         '"scopes":[{"topic":"","request":"","survey":true}]}.',
-        profile, model=MODELS[1], tokens=1000, timeout=14,
+        profile, model=MODELS[1], tokens=1000, timeout=14, stage='plan_search_scope',
     )
     if profiles := _scope_profiles(profile, data, from_model=True):
         return profiles
@@ -195,13 +214,20 @@ async def search_profiles(profile):
 
 async def propose(profile, model=MODELS[0], *, timeout=None) -> list[BenchmarkPlan] | ProposalFailure:
     survey = profile.get('survey') is True
+    query = profile.get('query') or ''
+    named = (_JEVBENCH if re.search(r'\bJevBench\b', query, re.I) and not re.search(
+        r'\b(?:exclude|avoid|without|skip|except|bỏ qua|loại trừ|không (?:dùng|gồm|xét))\b[^.;!?]{0,50}\bJevBench\b',
+        query, re.I) else None)
     focus = (
         'Find up to three established benchmark suites that cover distinct capabilities or task families within '
         'this field. Use a concrete benchmark and protocol rather than a general framework or umbrella name. '
         if survey else 'Find up to two established benchmarks directly matching the research profile. '
     )
     data = await _json(
-        focus + 'Prefer established, widely used '
+        focus + 'Treat the standalone scoped query as authoritative. Preserve explicitly named benchmarks and '
+        'the defining model capabilities and examples from the confirmed scope. Exclude similarly named '
+        'benchmarks aimed at a different model family, setting or evaluation task. Other profile topics may '
+        'provide context but cannot substitute for this scope. Prefer established, widely used '
         'benchmarks and identify their original paper. Return an empty list if the topic has no suitable benchmark. '
         'Write the task, search terms and metrics in English. For sota_terms give one or two conventional '
         'research-area names used in paper titles, broadest first. Keep each to two or three words and include the '
@@ -210,25 +236,28 @@ async def propose(profile, model=MODELS[0], *, timeout=None) -> list[BenchmarkPl
         'for more specific task phrases. Schema {"benchmarks":[{"name":"","seed_title":"","arxiv":"","doi":"",'
         '"task":"","terms":[],"sota_terms":[],"metrics":[],"aliases":[]}]}.',
         profile, model, tokens=2400 if model == MODELS[0] else 900,
-        timeout=timeout or (28 if survey else 15), report_failure=True,
+        timeout=timeout or (28 if survey else 15), report_failure=True, stage='propose_benchmarks',
     )
     if isinstance(data, ProposalFailure):
-        return data
+        return [named] if named else data
     entries = data.get('benchmarks')
     if not isinstance(entries, list):
-        return ProposalFailure.INVALID_PAYLOAD
-    plans = _valid_entries(entries, BenchmarkPlan, 3 if survey else 2)
+        return [named] if named else ProposalFailure.INVALID_PAYLOAD
+    limit = 3 if survey else 2
+    plans = _valid_entries(entries, BenchmarkPlan, limit)
+    if named:
+        return [named, *(plan for plan in plans if title_key(plan.name) != title_key(named.name))][:limit]
     return ProposalFailure.INVALID_PAYLOAD if entries and not plans else plans
 
 
 async def nominate(plan, seed, profile, model):
     data = await _json(
         'Suggest up to 24 scholarly papers that report their own performance on this original benchmark and task. '
-        'Include established and recent methods. Put strongest protocol matches with known arXiv IDs first. '
+        'Respect publication_cutoff if supplied. Put strongest protocol matches with known arXiv IDs first. '
         'Exclude the introductory paper, training-only use, mere references '
         'and evaluations only on variants. Schema {"papers":[{"title":"","arxiv":"","doi":""}]}.',
         {'benchmark': plan.name, 'task': plan.task, 'seed': seed['title'], 'profile': profile},
-        model, tokens=3900, timeout=70,
+        model, tokens=3900, timeout=70, stage='nominate_papers',
     )
     return _valid_entries(data.get('papers'), BibliographyEntry, 24)
 
@@ -248,7 +277,7 @@ async def rank_papers(plan, rows, proof, excerpts, model):
         'reproducible benchmarks, influential and distinct methods, and clear official test results. '
         'Give both foundational and recent evidence a chance. Return up to 35 supplied IDs in priority order. '
         'Schema {"ranked_ids":["1","2"]}.',
-        data, model, tokens=2600,
+        data, model, tokens=2600, stage='rank_papers', benchmark=plan.name,
     )
     ranked = output.get('ranked_ids')
     if not isinstance(ranked, list):
@@ -263,6 +292,7 @@ async def protocol(plan, seed, source_text):
         'Use only the supplied original paper. Schema {"supported_checks":[]}.',
         {'benchmark': plan.name, 'task': plan.task, 'title': seed['title'],
          'abstract': seed['abstract'][:2800], 'source': source_text[:14500]}, MODELS[1], tokens=1000,
+        stage='extract_protocol',
     )
     checks = result.get('supported_checks')
     return [check[:300] for check in checks[:5] if isinstance(check, str)] if isinstance(checks, list) else []

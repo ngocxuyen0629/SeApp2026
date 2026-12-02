@@ -251,12 +251,9 @@ public class WorkspaceReportService {
                                            PaperReport prepared, Consumer<String> onText) {
         if (prepared.existing() != null) return prepared.existing();
         String note = "Đã tìm theo truy vấn “" + query + "”. Có " + count + " bài báo từ lượt tìm này.";
-        return tx.execute(status -> {
-            em.find(LiteratureSearch.class, searchId, LockModeType.PESSIMISTIC_WRITE);
-            var existing = turns.findByProjectIdAndRequestId(projectId, searchId);
-            if (existing.isPresent()) return replay(existing.get(), "", "papers");
-            return finishPaperReport(userId, projectId, searchId, "", note, prepared, onText);
-        });
+        var existing = turns.findByProjectIdAndRequestId(projectId, searchId);
+        if (existing.isPresent()) return replay(existing.get(), "", "papers");
+        return finishPaperReport(userId, projectId, searchId, "", note, prepared, onText);
     }
 
     private Turn save(UUID userId, UUID projectId, UUID requestId, String text, String section, String content,

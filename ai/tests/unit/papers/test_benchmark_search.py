@@ -342,6 +342,23 @@ def test_gateway_call_does_not_depend_on_external_tracing(monkeypatch):
     assert result == {'benchmarks': []}
 
 
+def test_sol_timeout_identifies_nomination_stage_and_run(monkeypatch, caplog):
+    from app.papers import benchmark_models as models, benchmark_trace as trace
+
+    async def timeout(_messages):
+        raise TimeoutError
+
+    monkeypatch.setattr(models, 'create_chat_model', lambda **_: SimpleNamespace(ainvoke=timeout))
+    token = trace.run_id.set('run-test')
+    try:
+        plan = SimpleNamespace(name='WebArena', task='Evaluate web agents')
+        assert asyncio.run(models.nominate(plan, {'title': 'WebArena'}, {}, models.MODELS[1])) == []
+    finally:
+        trace.run_id.reset(token)
+    assert 'run=run-test stage=nominate_papers benchmark=WebArena model=cx/gpt-6.2-sol' in caplog.text
+    assert 'budget_seconds=70' in caplog.text and 'error=TimeoutError' in caplog.text
+
+
 def test_official_test_verification_uses_author_table_scope_and_never_accepts_clef_only(monkeypatch):
     from app.papers import benchmark_search as flow
 
@@ -631,9 +648,10 @@ def test_paper_nomination_allows_the_gateway_to_finish_long_responses(monkeypatc
     plan = models.BenchmarkPlan(name='Cityscapes', seed_title='Benchmark source', task='Semantic segmentation',
                                 terms=['semantic segmentation'], metrics=['mIoU'])
 
-    async def complete(prompt, data, model, *, tokens, timeout):
+    async def complete(prompt, data, model, *, tokens, timeout, stage):
         assert timeout == 70
         assert tokens == 3900
+        assert stage == 'nominate_papers'
         return {'papers': [{'title': 'A proposed paper'}]}
 
     monkeypatch.setattr(models, '_json', complete)

@@ -17,19 +17,19 @@ PLAN = BenchmarkPlan(name='Video-MME', task='Video question answering', seed_tit
 QUERY = 'Compare accuracy without subtitles.'
 
 
-def document():
+def document(benchmark='Video-MME'):
     with pymupdf.open() as pdf:
         for index in range(4):
             page = pdf.new_page()
-            page.insert_text((40, 40), f'Table {index + 1}: Cedar performance on Video-MME')
+            page.insert_text((40, 40), f'Table {index + 1}: Cedar performance on {benchmark}')
             page.insert_text((40, 60), 'Benchmark       Cedar-7B       Other-7B')
-            page.insert_text((40, 80), 'Video-MME w/o sub.    65.1        73.3')
-            page.insert_text((40, 100), 'Video-MME w sub.      71.6        79.1')
+            page.insert_text((40, 80), f'{benchmark} w/o sub.    65.1        73.3')
+            page.insert_text((40, 100), f'{benchmark} w sub.      71.6        79.1')
         return pdf.tobytes()
 
 
 @pytest.mark.parametrize(('positive', 'expected'), [([], []), ([2], [2]), ([1, 2, 3, 4], [1, 2])])
-def test_clef_passes_at_most_two_positive_pages_to_luna(monkeypatch, positive, expected):
+def test_clef_passes_at_most_two_positive_pages_to_luna(monkeypatch, caplog, positive, expected):
     calls = []
 
     async def decide(client, rows, instruction, criteria):
@@ -42,9 +42,79 @@ def test_clef_passes_at_most_two_positive_pages_to_luna(monkeypatch, positive, e
 
     monkeypatch.setattr(visual.models, 'decide', decide)
     monkeypatch.setattr(visual.vision, 'read_images', luna)
-    asyncio.run(visual.read_baselines(object(), PLAN, QUERY, 'paper', 'Cedar Technical Report',
-                                      'https://arxiv.org/pdf/2501.12345', document()))
+    with caplog.at_level('INFO'):
+        asyncio.run(visual.read_baselines(object(), PLAN, QUERY, 'paper', 'Cedar Technical Report',
+                                          'https://arxiv.org/pdf/2501.12345', document()))
     assert calls == ([expected] if expected else [])
+    assert f'clef.selection paper=paper selected={expected} status=ok' in caplog.text
+    assert ('luna.result paper=paper status=ok returned=0 accepted=0' in caplog.text) == bool(expected)
+
+
+@pytest.mark.parametrize('clef_choices', [[], [2], [1, 2]])
+def test_overall_table_keeps_the_author_row_and_recovers_a_missed_page(monkeypatch, clef_choices):
+    plan = PLAN.model_copy(update={'name': 'WebArena', 'metrics': ['Task success rate']})
+    caption = ('Table 1: Performance of Cedar compared to baselines on the test sets of GAIA and WebArena. '
+               'The numbers denote exact task completion rate as a percentage.')
+    with pymupdf.open() as pdf:
+        page = pdf.new_page(width=720)
+        page.insert_textbox(pymupdf.Rect(40, 30, 700, 125), caption)
+        page.insert_text((45, 135), 'Method                              GAIA                  WebArena')
+        for index in range(15):
+            page.insert_text((45, 155 + index * 13), f'Comparator {index:02d}                      42.1                  22.9')
+        page.insert_text((45, 365), 'Cedar (GPT-4o)                    35.4                  32.8')
+        page = pdf.new_page()
+        page.insert_text((45, 70), 'Table 2: WebArena results by category')
+        page.insert_text((45, 95), 'Shopping    33.16')
+        source = pdf.tobytes()
+
+    async def decide(client, candidates, *_args):
+        candidate = next(item for item in candidates if item['id'] == 1)
+        assert '32.8' in candidate['abstract']
+        return {item['id']: ('table' if item['id'] in clef_choices else 'other', None) for item in candidates}
+
+    async def docling(pdf, selected):
+        assert selected == ([1, 2] if len(clef_choices) == 2 else [1])
+        return [{'caption': caption, 'page': 1, 'anchor': 'page=1',
+                 'rows': [['Method', 'GAIA', 'WebArena'], ['Cedar (GPT-4o)', '35.4', '32.8']]}]
+
+    monkeypatch.setattr(visual.models, 'decide', decide)
+    monkeypatch.setattr(visual, 'read_docling_tables', docling)
+    result = asyncio.run(visual.read_baselines(None, plan, 'Find the overall WebArena result.', 'paper',
+                                             'Cedar: a web agent', 'https://example.org/paper.pdf', source))
+    assert [(row.score, row.page) for row in result] == [('32.8', 1)]
+
+
+@pytest.mark.parametrize(('parser_result', 'expected'), [('verified', ['35.8']), ('unverified', []), ('failed', [])])
+def test_docling_verified_scores_bypass_luna_and_other_results_fall_back(monkeypatch, parser_result, expected):
+    plan = PLAN.model_copy(update={'name': 'WebArena', 'metrics': ['Task success rate']})
+    calls = []
+
+    async def decide(client, rows, instruction, criteria):
+        return {2: ('table', None)}
+
+    async def parse(pdf, selected):
+        calls.append(('docling', selected))
+        if parser_result == 'failed':
+            raise RuntimeError('parser unavailable')
+        owner = 'Cedar (ours)' if parser_result == 'verified' else 'Other author'
+        return [{'caption': 'Table 2: Success rate on WebArena', 'page': 2, 'anchor': 'page=2',
+                 'rows': [['Method', 'SR (%)'], [owner, '35.8']]}]
+
+    async def luna(plan, query, pages, *, baseline=False):
+        assert baseline and pages[0]['png']
+        calls.append(('luna', [page['page'] for page in pages]))
+        return []
+
+    monkeypatch.setattr(visual.models, 'decide', decide)
+    monkeypatch.setattr(visual.vision, 'read_images', luna)
+    monkeypatch.setattr(visual, 'read_docling_tables', parse)
+    source = document('WebArena')
+    result = asyncio.run(visual.read_baselines(object(), plan, 'Survey WebArena.', 'paper', 'Cedar Technical Report',
+                                             'https://arxiv.org/pdf/2501.12345', source))
+    assert [row.score for row in result] == expected
+    assert calls == [('docling', [2])] + ([] if expected else [('luna', [2])])
+    if result:
+        assert result[0].source_url.endswith('#page=2')
 
 
 def test_reading_uses_the_physical_page_and_rejects_the_wrong_subtitle_protocol():

@@ -3,6 +3,7 @@
 import asyncio
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import suppress
 from contextvars import ContextVar
 from datetime import date
 from difflib import SequenceMatcher
@@ -42,8 +43,9 @@ from .benchmark_evidence import abstract_excerpt as _abstract_excerpt
 from .benchmark_evidence import abstract_metric_pattern as _abstract_metric
 from .benchmark_rank import evaluation_passages, title_key
 from .benchmark_sota import BenchmarkSota
-from .benchmark_text import benchmark_pattern, document_read_budget, document_slot, experiment_excerpt, score_passages
+from .benchmark_text import benchmark_pattern, document_read_budget, document_slot, experiment_excerpt, fetch_benchmark_resource, score_passages
 from .benchmark_checkpoint import checkpoint
+from . import benchmark_trace as trace
 from .models import PaperMetadata
 from .semanticscholar import BENCHMARK_FIELDS, SemanticScholarClient
 
@@ -51,6 +53,7 @@ log = logging.getLogger(__name__)
 _scholar = SemanticScholarClient()
 _parse_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix='m3-parse')
 _RUN_SECONDS = 245
+_TYPED_DECISION_MODELS = re.compile(r'\b(?:System[- ](?:One|1)|typed decision models?|Jev(?:Bench)?|Cloudflare Clef)\b', re.I)
 _OPENALEX_READ_SECONDS = 5
 _PDF_PREPARATION_SECONDS = 38
 _FULL_TEXT_SHORTLIST = 32
@@ -63,6 +66,7 @@ _SOTA_CAPTURE = ContextVar('m3_sota_pdf_capture', default=None)
 _SEARCH_DEADLINE = ContextVar('m3_search_deadline', default=None)
 _RETRIEVAL_PROGRESS = ContextVar('m3_retrieval_progress', default=None)
 _RANKED_CATALOG = ContextVar('m3_ranked_catalog', default=False)
+_SURVEY_PDF_SLOT = ContextVar('m3_survey_pdf_slot', default=None)
 _SOTA_VISION_PAGES = 2
 _SOTA_INITIAL_VISION_PAGES = _SOTA_VISION_PAGES - 1
 _SOTA_EXTRACTION_RESERVE_SECONDS = vision.IMAGE_TIMEOUT_SECONDS + 8
@@ -72,6 +76,9 @@ _TASK_QUALIFIERS = re.compile(
     r'tool[- ]assisted|tool[- ]integrated|\d+(?:\.\d+)?\s*[bm](?:[- ]parameter)?)\s+)+', re.I,
 )
 _RECENT = re.compile(r'\b(?:recent|latest|gần đây|mới đây|mới nhất)\b', re.I)
+_RANKING_REQUEST = re.compile(
+    r'\b(?:sota|state[- ]of[- ]the[- ]art|leaderboard|top[- ]ranked|bảng xếp hạng|đứng đầu)\b', re.I,
+)
 _SCOPED_START_YEAR = re.compile(
     r'\b(?:since|from|in or after|từ|kể từ|(?P<exclusive>after|sau))\s+(?:the year\s+|năm\s+)?'
     r'(?P<year>[1-9]\d{3})\b(?!\s*(?:[./–—-]\s*\d|(?:to|through|until|đến|tới)\s+(?:năm\s+)?\d{4}))', re.I,
@@ -147,15 +154,37 @@ def _distinct_rows(rows, identities):
             yield row
 
 
-async def seed_for(client, plan, _profile):
+def _origin_title_matches(title, plan):
+    if title_key(title) == title_key(plan.seed_title):
+        return True
+    for prefixed, plain in ((title, plan.seed_title), (plan.seed_title, title)):
+        prefix, separator, subtitle = prefixed.partition(':')
+        if (separator and title_key(prefix) == title_key(plan.name)
+                and title_key(subtitle) == title_key(plain)):
+            return True
+    return False
+
+
+async def seed_for(client, plan, profile):
+    if plan.name == models._JEVBENCH.name and plan.documentation == models._JEVBENCH.documentation:
+        readme = 'https://raw.githubusercontent.com/fstandhartinger/jevbench/main/README.md'
+        try:
+            async with document_read_budget(5):
+                source = await fetch_benchmark_resource(client, readme, max_bytes=300_000)
+        except TimeoutError:
+            source = None
+        if source and b'JevBench' in source[1] and b'Benchmark Heaven' in source[1]:
+            return {**row_from({'paperId': 'GITHUB:fstandhartinger/jevbench', 'title': models._JEVBENCH.seed_title}),
+                    'documentation': plan.documentation}
+        return None
     seed = None
     if identifier := models.lookup_id(plan.seed):
         raw = await scholar(client, f'/paper/{quote(identifier, safe=":")}')
-        if raw and raw.get('paperId') and title_key(raw.get('title') or '') == title_key(plan.seed_title):
+        if raw and raw.get('paperId') and _origin_title_matches(raw.get('title') or '', plan):
             seed = row_from(raw)
     if seed is None and (identifier := _explicit_arxiv_id(plan.arxiv)):
         metadata = await arxiv.abstract_metadata(client, identifier)
-        if title_key(metadata.get('title', '')) == title_key(plan.seed_title):
+        if _origin_title_matches(metadata.get('title', ''), plan):
             seed = _direct_arxiv_row(identifier, metadata['title'], metadata.get('publicationDate'),
                                      metadata.get('abstract', ''))
     if seed is None:
@@ -165,11 +194,23 @@ async def seed_for(client, plan, _profile):
         seed = max(matches, key=lambda r: r['citation_count'] or 0, default=None)
     if not seed:
         return None
+    context = {'benchmark': plan.name, 'task': plan.task}
+    instruction = f'Does this paper introduce original {plan.name} for the requested task {plan.task}?'
+    if profile.get('survey'):
+        scope = profile.get('query', '')
+        context['survey_scope'] = scope
+        if _TYPED_DECISION_MODELS.search(scope) and not _TYPED_DECISION_MODELS.search(f"{seed['title']} {seed['abstract']}"):
+            trace.record(plan.name, 'origin.scope_rejected reason=decision_model_family')
+            return None
+        instruction += (' The paper must also establish a benchmark directly suitable for the survey scope.'
+                        ' Shared words or a multiple-choice format alone do not establish suitability.'
+                        ' When the user names a model family or a specific sense of a term, distinguish it from'
+                        ' other kinds of decision making. Reject unrelated research scopes.')
     labels = await models.decide(client, [seed],
-        f'Does this paper introduce original {plan.name} for the requested task {plan.task}?',
+        instruction,
         {'introduces': 'Introduces the exact original benchmark for the requested task.',
          'other': 'A different task, later adaptation, or secondary reference.'},
-        profile={'benchmark': plan.name, 'task': plan.task})
+        profile=context)
     return seed if labels and labels[seed['id']][0] == 'introduces' else None
 
 
@@ -232,14 +273,20 @@ async def retrieve(client, plan, seed, cutoff):
         if progress and rows:
             progress(list(lanes).index(lane) + 1, rows)
 
-    if _RANKED_CATALOG.get():
+    survey = _SURVEY_PDF_SLOT.get() is not None
+    if _RANKED_CATALOG.get() or survey:
         rows = []
-        for identifier, title, published in await catalog.paper_leads(client, plan, cutoff):
+        leads = (await catalog.paper_leads(client, plan, cutoff, prefer_scored=True) if survey
+                 else await catalog.paper_leads(client, plan, cutoff))
+        if survey:
+            leads = leads[:2]
+        for identifier, title, published in leads:
             row = row_from({'paperId': 'ARXIV:' + identifier, 'title': title, 'publicationDate': published,
                             'url': 'https://arxiv.org/abs/' + identifier, 'year': int(published[:4]),
                             'externalIds': {'ArXiv': identifier, 'DOI': '10.48550/arXiv.' + identifier}})
             if eligible(row, seed, cutoff):
                 rows.append({**row, 'catalog_direct': True})
+        trace.record(plan.name, 'catalog.selected papers=%s', [row['arxiv_id'] for row in rows])
         publish('catalog', rows)
     elif catalog_ids := await catalog.paper_ids(client, plan, cutoff):
         batch = await scholar(client, '/paper/batch', body={'ids': catalog_ids})
@@ -247,6 +294,8 @@ async def retrieve(client, plan, seed, cutoff):
                         if eligible(row, seed, cutoff)]
         publish('catalog', catalog_rows)
     for lane, route, params, size in routes:
+        if lane == 'citing' and seed.get('documentation'):
+            continue
         result = await scholar(client, route, params=params)
         raw = (result or {}).get('data') or []
         if lane == 'citing':
@@ -300,7 +349,7 @@ def _paper_evidence(row, plan, full_text, *, official_origin=None, model_sizes=N
     if full_text:
         url, text, tables = full_text
         if row.get('catalog_direct'):
-            source_id = arxiv.arxiv_id(url)
+            source_id = arxiv.arxiv_id(url) or markdown.paper_id(url)
             intro = sota._key(' '.join(text.splitlines()[:10]))
             if (not source_id or re.sub(r'v\d+$', '', source_id) != row['arxiv_id']
                     or f" {sota._key(row['title'])} " not in f' {intro} '):
@@ -318,10 +367,7 @@ def _paper_evidence(row, plan, full_text, *, official_origin=None, model_sizes=N
                 match['official_test'] = True
                 measurements = [baseline.from_official(row['title'], url, item) for item in official_results]
         elif official_origin is None:
-            sources = [cell for table in tables if table['rows']
-                       for cell in sota.table_sources(table, row, url, plan=plan)]
-            measurements = [baseline.from_ranked(item) for item in
-                            sota.table_observations(plan, [row], {row['id']: sources}, set())]
+            measurements = baseline.from_author_tables(plan, row, url, text, tables)
         if not match:
             match = verify_evidence(plan.name, plan.terms, plan.metrics, row['title'], text, tables)
         if measurements and not match:
@@ -365,8 +411,9 @@ async def _parse_pdf(downloaded, plan):
     return None
 
 
-async def _read_arxiv_html(client, identifier):
-    if html := await arxiv.download(client, identifier, pdf=False):
+async def _read_arxiv_html(client, identifier, *, priority=False):
+    download = arxiv.download(client, identifier, pdf=False, priority=True) if priority else arxiv.download(client, identifier, pdf=False)
+    if html := await download:
         url, body = html
         parsed = await asyncio.get_running_loop().run_in_executor(_parse_pool, arxiv.read_html, body)
         if parsed:
@@ -413,17 +460,25 @@ async def _read_full_text(row, plan, client, arxiv_lane):
     archive_urls = []
     identifier = row.get('arxiv_id')
     linked = not row.get('arxiv_id_from_title')
+    article = None
+    arxiv_attempted = False
 
     async def save(document, kind, *, requested_url=None):
         row['full_text_source'] = kind
         await _cache_document(row, document, kind, requested_url=requested_url, linked=linked)
         return document
 
-    async def from_catalog():
+    async def from_catalog(*, require_baseline=False):
         async with document_slot(_PDF_SLOTS):
-            if paper := await markdown.read_paper(client, identifier, plan.name):
-                return await save(paper, 'paperswithcode_markdown')
-        return None
+            paper = await markdown.read_paper(client, identifier, plan.name)
+        if not paper:
+            return None
+        if require_baseline:
+            proof, _ = await asyncio.get_running_loop().run_in_executor(
+                _parse_pool, _paper_evidence, row, plan, paper)
+            if not proof or not proof.get('baseline_rows'):
+                return None
+        return await save(paper, 'paperswithcode_markdown')
 
     async def from_archive():
         if not archive_urls:
@@ -438,12 +493,35 @@ async def _read_full_text(row, plan, client, arxiv_lane):
         return None
 
     if row.get('catalog_direct') and identifier and client is not None:
+        if _SURVEY_PDF_SLOT.get() is not None:
+            if catalog_paper := await from_catalog(require_baseline=True):
+                return catalog_paper
         async with document_slot(arxiv_lane):
             if article := await _read_arxiv_html(client, identifier):
                 return await save(article, 'arxiv_html')
             if pdf := await _parse_pdf(await arxiv.download(client, identifier, pdf=True), plan):
                 return await save(pdf, 'arxiv_pdf')
         return None
+
+    if identifier and linked and client is not None and _SURVEY_PDF_SLOT.get() is not None:
+        cached = await fulltext_cache.lookup_document(row.get('doi'), f'https://arxiv.org/html/{identifier}')
+        if cached and cached.source_kind == 'arxiv_html' and arxiv.arxiv_id(cached.source_url) == identifier:
+            row['full_text_source'] = cached.source_kind
+            trace.record(plan.name, 'document.cache_hit paper=%s source=arxiv_html', identifier)
+            return cached.source_url, cached.text, cached.tables
+        try:
+            recovering = row.get('full_text_timed_out') or row.get('full_text_deferred')
+            budget = document_read_budget(8) if recovering else asyncio.timeout(8)
+            async with budget, arxiv_lane:
+                article = await (_read_arxiv_html(client, identifier, priority=True) if recovering
+                                 else _read_arxiv_html(client, identifier))
+                if article and (article[2] or score_passages(article[1], plan.name, plan.metrics)):
+                    return await save(article, 'arxiv_html')
+                if pdf := await _parse_pdf(await arxiv.download(client, identifier, pdf=True, priority=True), plan):
+                    return await save(pdf, 'arxiv_pdf')
+                arxiv_attempted = True
+        except TimeoutError:
+            trace.record(plan.name, 'document.arxiv_timeout paper=%s', identifier)
 
     tried_catalog = bool(client is not None and identifier and not row['pdf_urls'])
     if tried_catalog:
@@ -480,12 +558,13 @@ async def _read_full_text(row, plan, client, arxiv_lane):
         if not row['abstract'].strip():
             row['abstract'] = abstract
 
-    async with document_slot(arxiv_lane):
-        article = await _read_arxiv_html(client, identifier)
-        if article and (article[2] or score_passages(article[1], plan.name, plan.metrics)):
-            return await save(article, 'arxiv_html')
-        if pdf := await _parse_pdf(await arxiv.download(client, identifier, pdf=True), plan):
-            return await save(pdf, 'arxiv_pdf')
+    if not arxiv_attempted:
+        async with document_slot(arxiv_lane):
+            article = await _read_arxiv_html(client, identifier)
+            if article and (article[2] or score_passages(article[1], plan.name, plan.metrics)):
+                return await save(article, 'arxiv_html')
+            if pdf := await _parse_pdf(await arxiv.download(client, identifier, pdf=True), plan):
+                return await save(pdf, 'arxiv_pdf')
 
     if article:
         return await save(article, 'arxiv_html')
@@ -539,7 +618,7 @@ async def extract_sota_observations(plan, papers, sources, citing_ids, *, origin
         'request': query,
         'papers': {pid: {'title': row['title'], 'sources': [s['text'] for s in sources[pid]]}
                    for pid, row in papers.items()},
-    }, model=models.MODELS[1], tokens=3500)
+    }, model=models.MODELS[1], tokens=3500, stage='extract_sota_observations')
     items = output.get('results')
     return sota.extract_verified(items, plan, papers, sources, citing_ids) if isinstance(items, list) else None
 
@@ -947,11 +1026,15 @@ async def _collect_pdf_evidence(rows, plan, client, seconds, *, progress=None, o
 
     async def read(row):
         original_abstract = row['abstract']
+        identifier = row.get('arxiv_id') or row['id']
+        trace.record(plan.name, 'document.start paper=%s', identifier)
         captured = []
         token = _SOTA_CAPTURE.set(captured) if on_document else None
         try:
             full_text = await _read_full_text(row, plan, client, arxiv_lane)
         except asyncio.CancelledError:
+            row['full_text_timed_out'] = True
+            trace.record(plan.name, 'document.cancelled paper=%s', identifier)
             if row['abstract'] != original_abstract:
                 save(row, evidence_for(row, plan, None))
             raise
@@ -961,8 +1044,14 @@ async def _collect_pdf_evidence(rows, plan, client, seconds, *, progress=None, o
         if full_text or row['abstract'] != original_abstract:
             evidence = await asyncio.get_running_loop().run_in_executor(_parse_pool, evidence_for, row, plan, full_text)
             save(row, evidence)
-            if on_document and full_text:
+            trace.record(plan.name, 'document.result paper=%s source=%s scores=%d', identifier,
+                         row.get('full_text_source'), len((evidence[0] or {}).get('baseline_rows', ())))
+            if on_document and full_text and not (
+                _SURVEY_PDF_SLOT.get() is not None and (evidence[0] or {}).get('baseline_rows')
+            ):
                 on_document(row, full_text, captured[-1] if captured else None)
+        else:
+            trace.record(plan.name, 'document.unavailable paper=%s', identifier)
 
     try:
         async with asyncio.timeout(seconds), asyncio.TaskGroup() as group:
@@ -972,6 +1061,27 @@ async def _collect_pdf_evidence(rows, plan, client, seconds, *, progress=None, o
     except TimeoutError:
         log.info('M3 full-text preparation reached its time budget')
     return completed
+
+
+async def _retry_survey_document(plan, client, state):
+    proof = state.get('proof', {})
+    if state.get('baseline_visual_rows') or any(item.get('baseline_rows') for item in proof.values()):
+        return
+    dataset = benchmark_pattern(plan.name, literal=True)
+    options = [row for row in state.get('candidates', ()) if row.get('arxiv_id') and not row.get('full_text_source')
+               and (row.get('full_text_timed_out') or row.get('full_text_deferred')) and dataset.search(row['abstract'])
+               and baseline.date_supported(state.get('baseline_cutoff'), row['publication_date'])]
+    if not options:
+        return
+    row = max(options, key=lambda item: (bool(score_passages(item['abstract'], plan.name, plan.metrics)),
+                                        item['citation_count'] or 0))
+    trace.record(plan.name, 'document.retry paper=%s reason=%s', row['arxiv_id'],
+                 'batch_timeout' if row.get('full_text_timed_out') else 'not_shortlisted')
+    evidence = await _collect_pdf_evidence([row], plan, client, 90)
+    found, _ = evidence.get(row['id'], (None, None))
+    if found and found.get('baseline_rows'):
+        proof[row['id']] = found
+        state['verified'] = distinct([*state['verified'], row])
 
 
 def _screen(plan, rows, evidence_by_id):
@@ -1065,6 +1175,15 @@ async def verify(client, plan, rows, progress, *, pdf_client=None, pdf_seconds=N
                                     progress=publish_document, official_origin=official_origin, model_sizes=model_sizes,
                                     on_document=on_document)
         full_text_ready.set()
+
+    shortlist_size = pdf_limit if read_seconds > 0 else 0
+    skipped = priority[shortlist_size:]
+    if _SURVEY_PDF_SLOT.get() is not None:
+        for row in skipped:
+            row['full_text_deferred'] = True
+    trace.record(plan.name, 'document.shortlist selected=%s skipped=%s',
+                 [row.get('arxiv_id') or row['id'] for row in priority[:shortlist_size]],
+                 [row.get('arxiv_id') or row['id'] for row in skipped])
 
     async def judge_early():
         await full_text_ready.wait()
@@ -1164,38 +1283,46 @@ async def _verify_available(client, plan, seed, profile, cutoff, state, pdf_clie
     verify_slots = asyncio.Semaphore(2)
     nomination_slot = asyncio.Semaphore(1)
     visual_targets = set()
-    visual_nominations = visual_documents = _BASELINE_VISUAL_PAPERS
-    visual_indexed = 3
+    survey_pdf_slot = _SURVEY_PDF_SLOT.get()
+    visual_nominations = visual_documents = 1 if survey_pdf_slot is not None else _BASELINE_VISUAL_PAPERS
+    visual_indexed = 1 if survey_pdf_slot is not None else 3
     visual = state.get('baseline_visual_rows') if official_origin is None and pdf_client is not None else None
-    visual_slots = asyncio.Semaphore(2)
+    visual_slots = survey_pdf_slot if survey_pdf_slot is not None else asyncio.Semaphore(2)
 
     async def measure(row, saved_pdf, check_title):
         async with visual_slots:
+            identifier = row.get('arxiv_id') or row['id']
             try:
                 document = saved_pdf
                 if not document and row.get('arxiv_id'):
                     document = await arxiv.download(pdf_client, row['arxiv_id'], pdf=True, priority=True)
                 if not document:
+                    trace.record(plan.name, 'vision.pdf_unavailable paper=%s', identifier)
                     return
                 url, pdf = document
+                trace.record(plan.name, 'vision.pdf_ready paper=%s model_input_id=%s source=%s', identifier,
+                             row['id'], 'saved_pdf' if saved_pdf else 'arxiv_pdf')
                 if check_title and not await asyncio.to_thread(baseline_vision.matches_pdf_title, pdf, row['title']):
                     metadata = await arxiv.abstract_metadata(pdf_client, row['arxiv_id'])
                     canonical_title = metadata.get('title')
                     if not canonical_title or not await asyncio.to_thread(baseline_vision.matches_pdf_title, pdf, canonical_title):
+                        trace.record(plan.name, 'vision.identity_rejected paper=%s', identifier)
                         return
                     row = _direct_arxiv_row(row['arxiv_id'], canonical_title, metadata.get('publicationDate'),
                                             metadata.get('abstract', ''))
                     publication = row['publication_date'] or row.get('publication_floor')
                     if not eligible(row, seed, cutoff) or not baseline.date_supported(state.get('baseline_cutoff'), publication):
+                        trace.record(plan.name, 'vision.eligibility_rejected paper=%s', identifier)
                         return
+                trace.record(plan.name, 'vision.reading paper=%s model_input_id=%s', identifier, row['id'])
                 measurements = await baseline_vision.read_baselines(pdf_client, plan, leaderboard.profile_scope(profile),
-                                                                     row['id'], row['title'], url, pdf)
+                                                                      row['id'], row['title'], url, pdf)
                 visual.extend(item.model_dump(mode='json') for item in measurements)
                 if measurements:
                     source = row.get('full_text_source') if saved_pdf else 'arxiv_pdf'
                     state.setdefault('baseline_visual_verified', []).append({**row, 'full_text_source': source})
             except (RuntimeError, ValueError, httpx.HTTPError) as error:
-                log.info('M3 baseline PDF reading failed (%s)', type(error).__name__)
+                trace.record(plan.name, 'vision.error paper=%s type=%s', identifier, type(error).__name__)
 
     def schedule_visual(row, saved_pdf=None, *, nominated=False, indexed=False, check_title=False):
         nonlocal visual_nominations, visual_documents, visual_indexed
@@ -1203,20 +1330,22 @@ async def _verify_available(client, plan, seed, profile, cutoff, state, pdf_clie
         publication_floor = row['publication_date'] or row.get('publication_floor') or f"{row['year'] or 0:04d}-01-01"
         if (visual is None or key in visual_targets or not (saved_pdf or row.get('arxiv_id'))
                 or not baseline.date_supported(state.get('baseline_cutoff'), publication_floor)):
+            trace.record(plan.name, 'vision.skipped paper=%s reason=%s', key,
+                         'disabled' if visual is None else 'duplicate' if key in visual_targets
+                         else 'missing_pdf' if not (saved_pdf or row.get('arxiv_id')) else 'publication_window')
+            return
+        lane = 'nomination' if nominated else 'index' if indexed else 'document'
+        if not (visual_nominations if nominated else visual_indexed if indexed else visual_documents):
+            trace.record(plan.name, 'vision.skipped paper=%s reason=quota lane=%s', key, lane)
             return
         if nominated:
-            if not visual_nominations:
-                return
             visual_nominations -= 1
         elif indexed:
-            if not visual_indexed:
-                return
             visual_indexed -= 1
         else:
-            if not visual_documents:
-                return
             visual_documents -= 1
         visual_targets.add(key)
+        trace.record(plan.name, 'vision.queued paper=%s lane=%s', key, lane)
         jobs.create_task(measure(dict(row), saved_pdf, check_title))
 
     async def collect_arxiv_index():
@@ -1297,7 +1426,8 @@ async def _verify_available(client, plan, seed, profile, cutoff, state, pdf_clie
 
     @task
     async def nominate(model):
-        return [entry.model_dump(mode='json') for entry in await models.nominate(plan, seed, profile, model)]
+        scoped_profile = {**profile, 'publication_cutoff': cutoff.isoformat()} if cutoff else profile
+        return [entry.model_dump(mode='json') for entry in await models.nominate(plan, seed, scoped_profile, model)]
 
     async def collect_retrieval():
         initial, retrieved = await retrieval()
@@ -1354,6 +1484,8 @@ async def _group(client, plan, seed, profile, cutoff, state, *, pdf_client):
     if not verified:
         return
     state['edges'] = await task(references)(client, verified)
+    if seed.get('documentation'):
+        return
     recommendations = await task(get_recommendations)(client, plan, seed, verified, pool, cutoff)
     searched_ids = {r['id'] for r in pool}
     recommendations = [r for r in distinct(pool + recommendations) if r['id'] not in searched_ids]
@@ -1434,8 +1566,10 @@ def _result(groups, limit):
         metadata.append(paper)
     verified_ids = list(dict.fromkeys(r['id'] for r in verified))
     ranked_ids = [r['id'] for r in raw_ranked[:limit]]
+    results = [state['sota'] for _, state in groups if 'sota' in state
+               and (not state.get('survey') or state['sota'].origin_url)]
     return BenchmarkSearchResult(candidates=metadata, verified=verified_ids, ranked=ranked_ids,
-                                 sota=[state['sota'] for _, state in groups if 'sota' in state], baselines=baseline_groups)
+                                 sota=results, baselines=baseline_groups)
 
 
 def _workflow(saver, client, pdf, groups):
@@ -1460,6 +1594,8 @@ def _workflow(saver, client, pdf, groups):
             return await seed_for(client, proposed, profile)
 
         seed = await confirm()
+        trace.record(proposed.name, 'origin.checked status=%s source=%s', 'confirmed' if seed else 'unavailable',
+                     ('documentation' if seed.get('documentation') else 'paper') if seed else '-')
         plan = _sota_plan(proposed, seed) if seed else proposed
         progress.update(plan=plan, sota=sota.snapshot(plan, seed))
         scope = leaderboard.profile_scope(profile)
@@ -1475,10 +1611,13 @@ def _workflow(saver, client, pdf, groups):
             return {'plan': plan.model_dump(mode='json'), 'sota': progress['sota'].model_dump(mode='json')}
         official_requested = leaderboard.requested(plan, profile)
         submission_dates = official_requested and leaderboard.requests_submission_dates(profile)
-        ranking_requested = re.search(
-            r'\b(?:sota|state[- ]of[- ]the[- ]art|leaderboard|top[- ]ranked|bảng xếp hạng|đứng đầu)\b', scope, re.I,
+        ranking_requested = _RANKING_REQUEST.search(scope)
+        search_leaders = (
+            (not profile.get('survey') and not progress['baseline_official'])
+            or official_requested or bool(robust_metrics or ranking_requested)
         )
-        search_leaders = not progress['baseline_official'] or official_requested or bool(robust_metrics or ranking_requested)
+        if seed and seed.get('documentation'):
+            search_leaders = False
 
         @task
         async def leaders():
@@ -1518,6 +1657,9 @@ def _workflow(saver, client, pdf, groups):
                 work.create_task(publish_leaders())
             if seed:
                 work.create_task(_group(client, plan, seed, profile, cutoff, progress, pdf_client=pdf))
+
+        if seed and pdf is not None and _SURVEY_PDF_SLOT.get() is not None and _SEARCH_DEADLINE.get() is None:
+            await _retry_survey_document(plan, pdf, progress)
 
         @task
         async def recover():
@@ -1572,13 +1714,23 @@ def _workflow(saver, client, pdf, groups):
                 failures.append(error)
                 log.exception('M3 discovery failed in an independent search scope')
                 return
-            async with asyncio.TaskGroup() as benchmarks:
-                for value in plans:
-                    plan = models.BenchmarkPlan.model_validate(value)
-                    progress = {'plan': plan, 'sota': sota.snapshot(plan, None), 'scope_order': index,
-                                'search_scope': scoped_profile.get('search_scope')}
-                    groups.append(progress)
-                    benchmarks.create_task(publish_benchmark(progress))
+            trace.record('-', 'scope.planned index=%d relation=%s survey=%s benchmarks=%s', index,
+                         scoped_profile.get('scope_relation'), scoped_profile.get('survey'),
+                         [plan['name'] for plan in plans])
+            scope = leaderboard.profile_scope(scoped_profile)
+            slot = (asyncio.Semaphore(1) if scoped_profile.get('survey')
+                    and not requests_official_test(scope) and not _RANKING_REQUEST.search(scope) else None)
+            token = _SURVEY_PDF_SLOT.set(slot)
+            try:
+                async with asyncio.TaskGroup() as benchmarks:
+                    for value in plans:
+                        plan = models.BenchmarkPlan.model_validate(value)
+                        progress = {'plan': plan, 'sota': sota.snapshot(plan, None), 'scope_order': index,
+                                    'search_scope': scoped_profile.get('search_scope'), 'survey': scoped_profile.get('survey')}
+                        groups.append(progress)
+                        benchmarks.create_task(publish_benchmark(progress))
+            finally:
+                _SURVEY_PDF_SLOT.reset(token)
 
         async with asyncio.TaskGroup() as work:
             for index, scoped_profile in enumerate(profiles):
@@ -1607,18 +1759,36 @@ def _scope_start_dates(value):
     return [date(year, 1, 1) if year <= date.max.year else date.max for year in years]
 
 
-async def benchmark_search(request: BenchmarkSearchRequest):
+async def benchmark_search(request: BenchmarkSearchRequest, *, progressive=False, on_snapshot=None):
+    token = trace.run_id.set(str(request.run_id or '-'))
+    try:
+        trace.record('-', 'search.started progressive=%s', progressive)
+        result = await _run_search(request, progressive=progressive, on_snapshot=on_snapshot)
+        trace.record('-', 'search.completed ranked=%d scores=%d', len(result.ranked),
+                     sum(len(group.results) for group in result.baselines))
+        return result
+    except asyncio.CancelledError:
+        trace.record('-', 'search.cancelled')
+        raise
+    except Exception as error:
+        trace.record('-', 'search.failed type=%s', type(error).__name__)
+        raise
+    finally:
+        trace.run_id.reset(token)
+
+
+async def _run_search(request, *, progressive, on_snapshot):
     if not (settings.cloudflare_account_id and settings.cloudflare_api_token):
         return BenchmarkSearchResult()
     groups = []
     payload = request.model_dump(mode='json', by_alias=True)
-    version = b'verified-order-shared-full-text-v30\n'
+    version = b'progressive-papers-v5\n' if progressive else b'verified-order-shared-full-text-v33\n'
     fingerprint = sha256(version + json.dumps(payload, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
     directory = settings.m3_checkpoint_dir if request.run_id else None
     config = {'configurable': {'thread_id': fingerprint}}
     try:
         async with (
-            asyncio.timeout(_RUN_SECONDS) as budget,
+            asyncio.timeout(None if progressive else _RUN_SECONDS) as budget,
             checkpoint(directory, fingerprint) as saver,
             httpx.AsyncClient(timeout=8) as client,
             httpx.AsyncClient(timeout=4) as pdf_client,
@@ -1631,12 +1801,66 @@ async def benchmark_search(request: BenchmarkSearchRequest):
                     if snapshot and snapshot.created_at and not snapshot.next and snapshot.values is not None:
                         return BenchmarkSearchResult.model_validate(snapshot.values)
                     async with _SLOT:
-                        output = await graph.ainvoke(None if snapshot and snapshot.next else payload, config, durability='sync')
+                        run = graph.ainvoke(None if snapshot and snapshot.next else payload, config, durability='sync')
+                        if on_snapshot is None:
+                            output = await run
+                        else:
+                            search = asyncio.create_task(run)
+                            previous = None
+                            try:
+                                while not search.done():
+                                    await asyncio.wait({search}, timeout=3)
+                                    result = _result(_ordered_groups(groups), request.limit)
+                                    if (result.ranked or result.baselines) and result != previous:
+                                        on_snapshot(result)
+                                        previous = result
+                                output = await search
+                            finally:
+                                if not search.done():
+                                    search.cancel()
+                                    with suppress(asyncio.CancelledError):
+                                        await search
                     return BenchmarkSearchResult.model_validate(output)
             finally:
                 _SEARCH_DEADLINE.reset(token)
     except TimeoutError:
-        log.info('M3 benchmark search reached its time budget, returning completed stages')
+        trace.record('-', 'search.deadline returning_partial=true')
     except _PartialScopeSearch:
+        if progressive:
+            raise
         log.info('M3 returned completed scopes while keeping failed scopes available for retry')
     return _result(_ordered_groups(groups), request.limit)
+
+
+async def stream_benchmark_search(request):
+    snapshots = asyncio.Queue(maxsize=1)
+
+    def publish(result):
+        if snapshots.full():
+            snapshots.get_nowait()
+        snapshots.put_nowait(result)
+
+    async def run():
+        try:
+            return await benchmark_search(request, progressive=True, on_snapshot=publish)
+        finally:
+            publish(None)
+
+    search = asyncio.create_task(run())
+    try:
+        while True:
+            try:
+                async with asyncio.timeout(5):
+                    snapshot = await snapshots.get()
+            except TimeoutError:
+                yield 'heartbeat', None
+                continue
+            if snapshot is None:
+                yield 'completed', await search
+                return
+            yield 'running', snapshot
+    finally:
+        if not search.done():
+            search.cancel()
+        with suppress(asyncio.CancelledError):
+            await search
