@@ -1,5 +1,6 @@
 """A finite LangGraph; SQLite is the sole durable owner of recovery state."""
 
+import asyncio
 import json
 import time
 from itertools import chain
@@ -37,6 +38,9 @@ from .rules import (
 )
 from .search import keywords_current
 from .web_search import EXTERNAL_LINK, TavilyWebSearch, public_query
+
+WEB_LOOKUP_TIMEOUT_SECONDS = 6
+
 
 class GraphState(TypedDict, total=False):
     session: Session
@@ -92,7 +96,11 @@ class TurnEngine:
             return "blocked", []
         self.status("Đang tra cứu thuật ngữ công khai…")
         try:
-            sources = await self.web_search.search(query)
+            async with asyncio.timeout(WEB_LOOKUP_TIMEOUT_SECONDS):
+                try:
+                    sources = await self.web_search.search(query)
+                except (httpx.TimeoutException, TimeoutError):
+                    sources = await self.web_search.search(query)
             status = "found" if sources else "empty"
         except (httpx.TimeoutException, TimeoutError):
             sources, status = [], "timeout"
