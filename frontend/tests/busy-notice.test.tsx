@@ -32,6 +32,6 @@ describe('describeError for a busy gap engine', () => {
   it('explains what to do instead of showing the raw code', () => {
     const text = describeError(new ApiError('Không tạo được khoảng trống nghiên cứu (GAP_ENGINE_BUSY)', 503))
     expect(text).not.toMatch(/GAP_ENGINE_BUSY/)
-    expect(text).toMatch(/đợi/)
+    expect(text).toMatch(/wait/)
   })
 })

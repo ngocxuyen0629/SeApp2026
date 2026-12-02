@@ -92,7 +92,7 @@ it('searches with the profile query and falls back to the plain idea when that f
   } as never
   const reply = await askAgent(bundle, 'Find papers')
   expect(sent).toEqual(['("a" OR "b") AND "c"', 'plain idea'])
-  expect(reply.message.text).toContain('1 bài mới được thêm')
+  expect(reply.message.text).toContain('1 new paper was added')
 })
 
 const bundle = {
@@ -146,7 +146,7 @@ it('does not count an earlier selected M6 direction as a new proposal', async ()
   await askAgent(bundle, 'Verify this gap', 'g1')
 
   expect(apiRequest).toHaveBeenNthCalledWith(3, 'POST', '/projects/p/chat/report', expect.objectContaining({
-    executionNote: expect.stringContaining('Chưa có hướng nghiên cứu được đề xuất từ kết quả này.'),
+    executionNote: expect.stringContaining('No research directions were proposed from this result.'),
   }))
 })
 
@@ -163,7 +163,7 @@ it('lets the workspace planner resolve verification in natural chat', async () =
   expect(apiRequest).toHaveBeenNthCalledWith(2, 'GET', '/projects/p/gaps')
   expect(apiRequest).toHaveBeenCalledTimes(2)
   expect(reply.message.gapOptions?.map(option => option.id)).toEqual(['g1', 'g2', 'g3'])
-  expect(reply.message.text).toContain('Bạn muốn kiểm chứng gap nào')
+  expect(reply.message.text).toContain('Which gap do you want to verify')
 })
 
 it('uses the open gap as planner context and refuses to verify a removed gap', async () => {
@@ -172,7 +172,7 @@ it('uses the open gap as planner context and refuses to verify a removed gap', a
   expect(apiRequest).toHaveBeenNthCalledWith(1, 'POST', '/projects/p/chat/plan', { text: 'Kiểm chứng đi', activeGapId: 'removed' })
   expect(apiRequest).toHaveBeenNthCalledWith(2, 'GET', '/projects/p/gaps')
   expect(apiRequest).toHaveBeenCalledTimes(2)
-  expect(reply.message.text).toContain('không còn khả dụng')
+  expect(reply.message.text).toContain('no longer available')
 })
 
 it('keeps same-second gap report order and does not guess ordinals from a legacy report', async () => {
@@ -208,7 +208,7 @@ it('reports a real search in Vietnamese without an extra model request, even dur
   const pending = { ...bundle, project: { ...bundle.project, stages: [{ id: 'clarify', status: 'in_progress' }] } } as ProjectBundle
   const result = await askAgent(pending, 'Tìm bài báo')
   expect(result).toMatchObject({ tab: 'papers', reload: true })
-  expect(result.message.text).toContain('1 bài mới được thêm')
+  expect(result.message.text).toContain('1 new paper was added')
   expect(result.message.text).toContain('Sleep and memory')
   expect(apiRequest).toHaveBeenCalledTimes(2)
   expect(apiRequest).toHaveBeenNthCalledWith(1, 'POST', '/projects/p/literature-searches', { query: 'Sleep and memory' })
@@ -217,15 +217,15 @@ it('reports a real search in Vietnamese without an extra model request, even dur
 
 it('reports empty searches and search failures in Vietnamese', async () => {
   vi.mocked(apiRequest).mockResolvedValueOnce({ results: [] })
-  expect((await askAgent(bundle, 'Tìm bài báo')).message.text).toContain('Semantic Scholar trả về 0 bài báo')
+  expect((await askAgent(bundle, 'Tìm bài báo')).message.text).toContain('Semantic Scholar returned 0 papers')
   vi.mocked(apiRequest).mockRejectedValueOnce(new Error('source unavailable'))
-  expect((await askAgent(bundle, 'Tìm bài báo')).message.text).toContain('Tìm tài liệu chưa thành công')
+  expect((await askAgent(bundle, 'Tìm bài báo')).message.text).toContain('The literature search did not succeed')
 })
 
 it('offers Vietnamese commands and keeps the clarification response unchanged', async () => {
   vi.mocked(apiRequest).mockResolvedValueOnce({ action: 'respond', message: 'Bạn muốn làm gì tiếp?' })
   const help = await askAgent(bundle, 'Trợ giúp')
-  expect(help.message.options).toEqual(['Tìm bài báo', 'So sánh bài báo', 'Tìm khoảng trống nghiên cứu', 'Gợi ý hướng nghiên cứu'])
+  expect(help.message.options).toEqual(['Find papers', 'Compare methods', 'Show research gaps', 'Suggest directions'])
   expect(apiRequest).toHaveBeenCalledWith('POST', '/projects/p/chat/plan', { text: 'Trợ giúp' })
   vi.mocked(apiRequest).mockResolvedValueOnce({ displayText: 'Nội dung model: AI tutoring', reply: null })
   const pending = { ...bundle, project: { ...bundle.project, stages: [] } }
@@ -339,9 +339,9 @@ it('sends citation controls and distinguishes retrieved papers from already-link
     mostCited: true, minCitations: 20, perPage: 5,
   })
   expect(apiRequest).toHaveBeenCalledTimes(3)
-  expect(reply.message.text).toContain('Semantic Scholar trả về 2 bài báo')
-  expect(reply.message.text).toContain('0 bài mới được thêm')
-  expect(reply.message.text).not.toContain('chưa thêm được vào dự án')
+  expect(reply.message.text).toContain('Semantic Scholar returned 2 papers')
+  expect(reply.message.text).toContain('0 new papers were added')
+  expect(reply.message.text).not.toContain('could not be added to the project')
 })
 
 it('does not fall back to a keyword mutation when planning fails or the model names an unknown paper', async () => {
@@ -356,7 +356,7 @@ it('does not fall back to a keyword mutation when planning fails or the model na
 it('does not report failed paper links as successful additions', async () => {
   vi.mocked(apiRequest).mockResolvedValueOnce({ results: [{ paper: { id: 'new' } }] }).mockRejectedValueOnce(new Error('link failed'))
   const result = await askAgent(bundle, 'Tìm bài báo')
-  expect(result.message.text).toContain('chưa thêm được vào dự án')
+  expect(result.message.text).toContain('1 paper could not be added to the project')
   expect(result.reload).toBe(false)
 })
 
@@ -385,7 +385,7 @@ it('preserves slash arguments through planning and the persisted report without 
 
 it('rejects a different planned tool behind an explicit slash command before any mutation', async () => {
   vi.mocked(apiRequest).mockResolvedValueOnce({ action: 'search_papers', query: 'wrong action' })
-  await expect(askAgent(bundle, '/compare phương pháp')).rejects.toThrow('không khớp')
+  await expect(askAgent(bundle, '/compare phương pháp')).rejects.toThrow('does not match the selected command')
   expect(apiRequest).toHaveBeenCalledTimes(1)
 })
 
@@ -395,8 +395,8 @@ it('keeps failed report persistence separate from completed analysis and never r
     return undefined
   })
   const result = await askAgent({ ...bundle, papers: [{ id: 'A', selection: 'selected' }], analyses: [] } as unknown as ProjectBundle, '/compare')
-  expect(result.message.text).toContain('Chưa tạo/lưu được tin nhắn có bảng')
-  expect(result.message.text).toContain('Đã phân tích 1 bài báo')
+  expect(result.message.text).toContain('The message with the table could not be created or saved')
+  expect(result.message.text).toContain('Analysed 1 paper')
   expect(vi.mocked(apiRequest).mock.calls.filter(([, path]) => path.endsWith('/analyze'))).toHaveLength(1)
 })
 
@@ -439,9 +439,9 @@ it('looks up a DOI and displays original source metadata without adding or selec
   expect(apiRequest).toHaveBeenCalledTimes(2)
   expect(reply.message.text).toContain('Original English title')
   expect(reply.message.text).toContain('Original abstract.')
-  expect(reply.message.text).toContain('0 trích dẫn')
-  expect(reply.message.text).toContain('Nguồn: openalex')
-  expect(reply.message.text).toContain('không phải phân tích toàn văn')
+  expect(reply.message.text).toContain('0 citations')
+  expect(reply.message.text).toContain('Source: openalex')
+  expect(reply.message.text).toContain('not a full-text analysis')
   expect(reply.reload).toBe(false)
   expect(reply.tab).toBeUndefined()
 })
@@ -456,9 +456,9 @@ it.each(['citations', 'references'] as const)('traverses %s, links only new cand
   expect(apiRequest).toHaveBeenCalledTimes(3)
   expect(apiRequest).toHaveBeenLastCalledWith('POST', '/projects/p/papers/new')
   expect(reply).toMatchObject({ tab: 'papers', reload: true })
-  expect(reply.message.text).toContain(relation === 'citations' ? 'Những bài trích dẫn bài gốc' : 'Tài liệu được bài gốc trích dẫn')
-  expect(reply.message.text).toContain('Đã thêm 1 bài ứng viên mới')
-  expect(reply.message.text).toContain('không chứng minh đồng ý hay bác bỏ')
+  expect(reply.message.text).toContain(relation === 'citations' ? 'Papers that cite the original' : 'Papers cited by the original')
+  expect(reply.message.text).toContain('Added 1 new candidate paper')
+  expect(reply.message.text).toContain('does not show agreement or disagreement')
   expect(project.papers.map((p) => p.selection)).toEqual(['excluded', 'selected'])
 })
 
@@ -469,8 +469,8 @@ it('passes positive/negative recommendation seeds through and reports failed add
   ]).mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('link failed'))
   const reply = await askAgent(bundle, 'Tìm bài tương tự, tránh bài thứ hai')
   expect(apiRequest).toHaveBeenNthCalledWith(2, 'POST', '/projects/p/chat/sources', plan)
-  expect(reply.message.text).toContain('Đã thêm 1 bài ứng viên mới')
-  expect(reply.message.text).toContain('Chưa thêm được 1 bài')
+  expect(reply.message.text).toContain('Added 1 new candidate paper')
+  expect(reply.message.text).toContain('1 paper could not be added')
   expect(reply.reload).toBe(true)
   expect(vi.mocked(apiRequest).mock.calls.some(([method]) => method === 'PATCH')).toBe(false)
 })
@@ -478,11 +478,11 @@ it('passes positive/negative recommendation seeds through and reports failed add
 it('does not fabricate papers when discovery returns no results or fails', async () => {
   const plan = { action: 'recommend_papers', paper_ids: ['seed'], exclude_paper_ids: [], limit: 2 }
   vi.mocked(apiRequest).mockResolvedValueOnce(plan).mockResolvedValueOnce([])
-  expect((await askAgent(bundle, 'Tìm bài liên quan')).message.text).toContain('Nguồn chưa trả về bài báo nào')
+  expect((await askAgent(bundle, 'Tìm bài liên quan')).message.text).toContain('The source returned no matching papers')
   expect(apiRequest).toHaveBeenCalledTimes(2)
   vi.mocked(apiRequest).mockReset().mockResolvedValueOnce(plan).mockRejectedValueOnce(new Error('provider failed'))
   const failed = await askAgent(bundle, 'Tìm bài liên quan')
-  expect(failed.message.text).not.toContain('Đã thêm')
+  expect(failed.message.text).not.toContain('Added')
   expect(apiRequest).toHaveBeenCalledTimes(2)
 })
 
@@ -493,7 +493,7 @@ it('escapes source metadata as text and never turns an unsafe source URL into a 
   expect(reply.message.text).toContain('\\[not a link\\]')
   expect(reply.message.text).toContain('\\<script\\>')
   expect(reply.message.text).toContain('\\$notMath\\$')
-  expect(reply.message.text).not.toContain('[Mở nguồn]')
+  expect(reply.message.text).not.toContain('[Open source]')
 })
 
 it('streams the slash-paper narrative after the real search and returns the saved table', async () => {
@@ -506,9 +506,9 @@ it('streams the slash-paper narrative after the real search and returns the save
   const updates = vi.fn()
   const result = await askAgent(bundle, '/papers', undefined, updates)
   expect(updates.mock.calls.map(([update]) => update)).toEqual([
-    { type: 'status', text: 'Đang tìm bài báo trên Semantic Scholar…' },
-    { type: 'status', text: 'Semantic Scholar trả về 1 bài báo. Đang thêm ứng viên…' },
-    { type: 'status', text: 'Đang viết tóm tắt kết quả…' },
+    { type: 'status', text: 'Searching Semantic Scholar for papers…' },
+    { type: 'status', text: 'Semantic Scholar returned 1 paper. Adding candidates…' },
+    { type: 'status', text: 'Writing a summary of the results…' },
     { type: 'text', delta: 'Một nghiên cứu' },
   ])
   expect(result).toMatchObject({ tab: 'papers', reload: true, message: { id: 'saved', text: expect.stringContaining('| Bài báo | Năm |') } })
@@ -525,9 +525,9 @@ it('emits actual compare progress and streams the saved report without a second 
   const update = vi.fn()
   const result = await askAgent(selected, '/compare', undefined, update)
   expect(update.mock.calls.map(([event]) => event)).toEqual([
-    { type: 'status', text: 'Đang phân tích bài 1/2…' },
-    { type: 'status', text: 'Đang phân tích bài 2/2 · 1 bài đã xong…' },
-    { type: 'status', text: 'Đang chuẩn bị bảng và viết báo cáo…' },
+    { type: 'status', text: 'Analysing paper 1/2…' },
+    { type: 'status', text: 'Analysing paper 2/2 · 1 done…' },
+    { type: 'status', text: 'Preparing the table and writing the report…' },
     { type: 'text', delta: 'Các phương pháp' },
   ])
   expect(result.message).toMatchObject({ id: 'matrix-turn', resultTab: 'matrix' })
@@ -548,8 +548,8 @@ it('streams the selected Cityscapes snapshot even with an empty reading bag', as
 })
 
 it.each([
-  ['/gaps', 'gaps', 'Đang đối chiếu các bài đã phân tích để tìm khoảng trống…'],
-  ['/directions', 'directions', 'Đang chuẩn bị bảng và viết báo cáo…'],
+  ['/gaps', 'gaps', 'Cross-checking the analysed papers for gaps…'],
+  ['/directions', 'directions', 'Preparing the table and writing the report…'],
 ])('shows the active operation and streams the saved %s report', async (command, section, status) => {
   const populated = { ...bundle, analyses: [{}], directions: [{}] } as ProjectBundle
   vi.mocked(apiRequest).mockResolvedValueOnce([])
@@ -570,7 +570,7 @@ it('shows planner and citation lookup as separate operations', async () => {
   const update = vi.fn()
   await askAgent(bundle, 'Xem các bài trích dẫn', undefined, update)
   expect(update.mock.calls.map(([event]) => event.text)).toEqual([
-    'Đang đọc yêu cầu và xác định thao tác…',
-    'Đang tra mạng lưới trích dẫn…',
+    'Reading the request and choosing an action…',
+    'Looking up the citation network…',
   ])
 })

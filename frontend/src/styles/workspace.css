@@ -30,17 +30,48 @@
 .typing-dot:nth-child(2) { animation-delay: 0.15s; }
 .typing-dot:nth-child(3) { animation-delay: 0.3s; }
 
-/* Thin aurora line used as the active-tab indicator and card accents. */
-.dock-launcher { display: inline-flex; align-items: center; justify-content: center; gap: 0.5rem; min-height: 2.5rem; padding: 0.4rem 0.75rem; border-radius: 0.5rem; white-space: nowrap; font-size: 0.8rem; color: var(--color-ink-soft); }
+/* View tabs: flat text at body size; the open view is marked by brand text and a short underline, not a filled pill. */
+.dock-launcher { position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 0.45rem; min-height: 2.5rem; padding: 0.4rem 0.75rem; border-radius: 0.625rem; white-space: nowrap; font-size: 0.875rem; font-weight: 500; color: var(--color-ink-soft); }
 .dock-launcher:hover, .dock-launcher[aria-pressed="true"], .dock-launcher[aria-selected="true"] { background: var(--color-sunken); color: var(--color-brand); }
 .workspace-toolbar > nav { gap: 0.25rem; }
+/* Groups in the tab row: Overview | the five steps | Evidence. */
+.dock-divider { flex-shrink: 0; width: 1px; height: 1.25rem; margin-inline: 0.25rem; background: var(--color-line-strong); }
+/* Step tabs show their journey status: a check when done, a brand dot on the current step. */
+.dock-mark-done { flex-shrink: 0; margin-left: -0.2rem; color: var(--color-ok); }
+.dock-mark-current { flex-shrink: 0; width: 0.4rem; height: 0.4rem; margin-left: -0.15rem; border-radius: 9999px; background: var(--color-brand); }
+.dock-launcher[aria-pressed="true"] > .dock-mark-done, .dock-launcher[aria-pressed="true"] > .dock-mark-current { color: currentColor; }
+.dock-launcher[aria-pressed="true"] > .dock-mark-current { background: currentColor; }
+/* Activity is a history view, not a step: kept apart at the end of the toolbar and quieter than the step tabs. */
+.dock-activity { gap: 0.35rem; margin-left: 0.25rem; border: 1px solid var(--color-line); }
+.dock-activity:not([aria-pressed="true"]) { color: var(--color-ink-faint); }
+.dock-activity:not([aria-pressed="true"]):hover { color: var(--color-brand); }
+@media (max-width: 767px) {
+  .dock-steps { scrollbar-width: thin; }
+  .journey-bar { justify-content: flex-start; }
+}
 .workspace-dock { isolation: isolate; display: grid; flex: 1; min-height: 0; overflow: hidden; margin: 0 1.25rem 1.25rem; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); grid-template-areas: "view"; }
-.dock-chat, .dock-panel { grid-area: view; }
+.dock-panel { grid-area: view; }
 .dock-panel { min-width: 0; min-height: 0; padding: 1rem; overflow: auto; border: 1px solid var(--color-line); border-radius: 0.75rem; background: var(--color-surface); scrollbar-width: thin; }
-.dock-launcher[aria-pressed="true"] { background: var(--color-brand-soft); font-weight: 600; }
+.dock-launcher[aria-pressed="true"] { background: transparent; color: var(--color-brand); font-weight: 600; }
+.dock-launcher[aria-pressed="true"]::after { content: ""; position: absolute; left: 0.75rem; right: 0.75rem; bottom: 0.15rem; height: 2px; border-radius: 9999px; background: var(--color-brand); }
 .workspace-dock [hidden] { display: none !important; }
+/* The panel takes focus only so screen readers land in the new view; it is not a control. Its outline would sit outside
+   the panel and be clipped by the dock's overflow, leaving blue arcs at the rounded corners. */
+.dock-panel:focus { outline: none; }
 @media (max-width: 1023px) {
   .workspace-dock { margin: 0 0.75rem 0.75rem; }
+}
+
+/* Clarify: the clarifying chat beside the profile on wide screens, stacked (chat first) on narrow ones. */
+.dock-panel-split { padding: 0; }
+.understand-split { display: grid; min-height: 100%; grid-template-columns: minmax(0, 1fr); }
+.understand-chat { display: flex; flex-direction: column; min-width: 0; height: min(42rem, 75vh); border-bottom: 1px solid var(--color-line); }
+.understand-profile { min-width: 0; padding: 1rem; }
+@media (min-width: 1024px) {
+  .dock-panel-split { overflow: hidden; }
+  .understand-split { height: 100%; grid-template-columns: minmax(0, 1.15fr) minmax(20rem, 0.85fr); }
+  .understand-chat { height: auto; min-height: 0; border-bottom: 0; border-right: 1px solid var(--color-line); }
+  .understand-profile { min-height: 0; overflow: auto; scrollbar-width: thin; }
 }
 
 .line-aurora { background: var(--color-peach); }
@@ -114,6 +145,9 @@
   .sidebar-compact .sidebar-new, .sidebar-compact nav a, .sidebar-compact nav [aria-disabled], .sidebar-compact button { justify-content: center; padding-inline: 0; }
   .sidebar-compact .sidebar-label { display: none; }
   .sidebar-compact .sidebar-heading { display: none; }
+  .sidebar-compact .sidebar-search { display: none; }
+  .sidebar-compact .sidebar-search-icon { display: flex; }
+  .sidebar-compact .sidebar-user { flex-direction: column; padding-inline: 0.5rem; }
 }
 
 .chat-composer {
@@ -273,10 +307,12 @@
 .on-light :is(button, a).border-line-strong:hover { background-color: var(--color-brand-soft); }
 .on-light tbody tr.border-t { border-color: var(--color-line); }
 
-/* Dock tab bar: a white pill with a filled active tab */
-.on-light .dock-launcher { border-radius: 9999px; padding-inline: 1rem; font-weight: 500; transition: background-color 0.2s, color 0.2s; }
+/* Dock tab bar: flat tabs, soft hover, underlined open view */
+.on-light .dock-launcher { padding-inline: 0.85rem; transition: background-color 0.2s, color 0.2s; }
 .on-light .dock-launcher:hover { background: var(--color-brand-soft); color: var(--color-brand); }
-.on-light .dock-launcher[aria-pressed="true"], .on-light .dock-launcher[aria-selected="true"] { background: var(--color-brand); color: #fff; box-shadow: 0 6px 14px -8px rgb(66 99 216 / 0.8); }
+.on-light .dock-launcher[aria-pressed="true"], .on-light .dock-launcher[aria-selected="true"] { background: transparent; color: var(--color-brand); }
+.on-light .dock-activity:not([aria-pressed="true"]) { background: transparent; border-color: rgb(66 99 216 / 0.14); }
+.on-light .dock-activity:not([aria-pressed="true"]):hover { background: var(--color-brand-soft); }
 
 /* Results area sits on the soft canvas so the white cards stand out and lift on hover */
 .on-light .dock-panel { background: var(--color-canvas); box-shadow: none; }

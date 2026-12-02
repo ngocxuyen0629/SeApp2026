@@ -5,6 +5,7 @@ import { EMAIL_RE, MIN_PASSWORD, useAuth } from '@/store/auth'
 import { Button } from '@/components/ui'
 import { AuthShell, Field, inputCls } from './AuthShell'
 import { PasswordInput } from './PasswordInput'
+import { useDocumentTitle } from '@/lib/useDocumentTitle'
 
 type Errors = { name?: string; email?: string; password?: string; confirm?: string }
 
@@ -15,11 +16,13 @@ function validate(name: string, email: string, password: string, confirm: string
   else if (!EMAIL_RE.test(email.trim())) e.email = 'Enter an email like name@university.edu.'
   if (!password) e.password = 'Choose a password.'
   else if (password.length < MIN_PASSWORD) e.password = `Use at least ${MIN_PASSWORD} characters.`
-  if (confirm !== password) e.confirm = 'Passwords do not match.'
+  if (password && !confirm) e.confirm = 'Enter the password again.'
+  else if (confirm !== password) e.confirm = 'Passwords do not match.'
   return e
 }
 
 export function RegisterPage() {
+  useDocumentTitle('Create account — SEApp')
   const { user, register } = useAuth()
   const location = useLocation()
   const from = (location.state as { from?: Location } | null)?.from

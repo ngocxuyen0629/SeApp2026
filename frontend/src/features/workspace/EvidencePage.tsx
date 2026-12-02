@@ -1,34 +1,32 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Link, useParams } from 'react-router-dom'
+import { Link, Navigate, useParams } from 'react-router-dom'
 import clsx from 'clsx'
-import { ArrowLeft, Bot, Check, Cog, Download, FileJson, FolderOpen, History, MapPin, Package, Quote, Search, ShieldCheck, User } from 'lucide-react'
-import type { LucideIcon } from 'lucide-react'
+import { ArrowLeft, Download, FileJson, FolderOpen, MapPin, Quote, Search, ShieldCheck } from 'lucide-react'
 import { loadMissingEvidence } from '@/api/client'
-import { ProjectProvider, useProject } from '@/store/project'
+import { useProject } from '@/store/project'
 import { Badge } from '@/components/ui'
-import { StageStepper } from '@/components/StageStepper'
-import { STAGES, VERIFICATION, authorsShort, formatDateTime } from '@/lib/labels'
-import { stageLabel } from '@/lib/progress'
-import { readiness } from '@/lib/outline'
+import { VERIFICATION, authorsShort } from '@/lib/labels'
 import { KIND_LABEL, downloadText, evidencePack, evidenceStats, filterEvidence, toBibTeX, type EvidenceFilter } from '@/lib/evidence'
-import type { Evidence, HistoryEvent, Paper } from '@/types'
+import type { Evidence, Paper } from '@/types'
+import { useDocumentTitle } from '@/lib/useDocumentTitle'
 import { ProjectLoadError, Stat } from './shared'
 
 const card = 'rounded-xl border border-line bg-surface'
-const ACTOR: Record<HistoryEvent['actor'], { label: string; icon: LucideIcon }> = {
-  user: { label: 'You', icon: User }, ai: { label: 'AI', icon: Bot }, system: { label: 'System', icon: Cog },
-}
 
+/** The old standalone address now opens the Evidence & history view of the project. */
 export function EvidencePage() {
   const { projectId = '' } = useParams()
-  return <ProjectProvider projectId={projectId}><Content /></ProjectProvider>
+  return <Navigate to={`/projects/${projectId}?tab=evidence`} replace />
 }
 
-/** Evidence library, what happened in the project, and an export for reviewers. All of it is read from the project, nothing is estimated. */
-function Content() {
+/** Evidence library and an export for reviewers; the project's history lives in Activity. All of it is read from the project, nothing is estimated.
+ * `embedded`: shown as a view of the project page, which owns the browser title and the way back. */
+export function EvidenceView({ embedded = false }: { embedded?: boolean }) {
   const { status, loadError, reload, bundle } = useProject()
   const [filter, setFilter] = useState<EvidenceFilter>({ query: '', kind: 'all', verification: 'all' })
-  const [log, setLog] = useState<'pipeline' | 'mine'>('pipeline')
+  useDocumentTitle(embedded ? null : status === 'error' ? 'Project could not be loaded — SEApp'
+    : status === 'missing' ? 'Project not found — SEApp'
+      : bundle ? `Evidence · ${bundle.project.title} — SEApp` : 'Loading evidence — SEApp')
 
   // Quotes the server holds beyond those in the loaded analyses (e.g. ones that only back a gap) are added in
   const [extra, setExtra] = useState<Evidence[]>([])
@@ -44,7 +42,6 @@ function Content() {
 
   const stats = useMemo(() => (data ? evidenceStats(data) : null), [data])
   const shown = useMemo(() => (data ? filterEvidence(data, filter) : []), [data, filter])
-  const ready = useMemo(() => (data ? readiness(data) : null), [data])
 
   if (status === 'error') return <ProjectLoadError message={loadError} onRetry={reload} />
   if (status === 'missing') return (
@@ -54,28 +51,29 @@ function Content() {
       <Link to="/projects" className="btn-aurora mt-6 inline-flex h-11 items-center rounded-lg px-6 text-sm font-semibold no-underline">Back to projects</Link>
     </div>
   )
-  if (!bundle || !stats || !ready) return (
+  if (!bundle || !stats) return (
     <div aria-busy="true" aria-label="Loading evidence" className="mx-auto max-w-5xl space-y-3 p-6"><div className="skeleton h-24" /><div className="skeleton h-32" /><div className="skeleton h-48" /></div>
   )
 
   const paperOf = (id: string) => bundle.papers.find((p) => p.id === id)
   const gapsUsing = (evidenceId: string) => bundle.gaps.filter((g) => g.links.some((l) => l.evidenceId === evidenceId))
-  const events = [...bundle.history].sort((a, b) => b.at.localeCompare(a.at)).filter((e) => (log === 'mine' ? e.actor === 'user' : e.actor !== 'user'))
   const traceable = stats.total > 0 && stats.locatedPct === 100
   const kinds = [...new Set((data ?? bundle).evidence.map((e) => e.kind))]
   const set = (p: Partial<EvidenceFilter>) => setFilter((f) => ({ ...f, ...p }))
   const chip = (on: boolean) => clsx('h-8 shrink-0 rounded-full border px-3 text-xs font-medium transition-colors', on ? 'border-transparent bg-brand text-white shadow-sm' : 'border-transparent bg-sunken text-ink-soft hover:bg-brand-soft hover:text-brand')
 
   return (
-    <div className="mx-auto w-full max-w-6xl px-4 py-6 lg:px-8 lg:py-8">
-      <Link to={`/projects/${bundle.project.id}`} className="mb-3 inline-flex items-center gap-1.5 text-sm text-ink-soft no-underline hover:text-brand"><ArrowLeft aria-hidden size={14} /> Back to the project</Link>
+    <div className={embedded ? 'mx-auto w-full max-w-6xl pb-6' : 'mx-auto w-full max-w-6xl px-4 py-6 lg:px-8 lg:py-8'}>
+      {!embedded && <Link to={`/projects/${bundle.project.id}`} className="mb-3 inline-flex items-center gap-1.5 text-sm text-ink-soft no-underline hover:text-brand"><ArrowLeft aria-hidden size={14} /> Back to the project</Link>}
 
       <header className="relative flex flex-wrap items-start justify-between gap-4 overflow-hidden rounded-3xl bg-brand px-6 py-6 text-white shadow-[0_18px_36px_-18px_rgb(66_99_216/0.7)]">
         <svg aria-hidden viewBox="0 0 400 200" preserveAspectRatio="xMaxYMid slice" className="pointer-events-none absolute inset-y-0 right-0 h-full w-1/2 opacity-25" fill="none" stroke="#fff" strokeWidth="1.2"><path d="M40 200 C80 140 20 100 120 70 S200 90 260 40 S360 20 400 0" /><path d="M100 200 C140 160 100 130 190 110 S280 120 340 80 S390 70 400 50" /><circle cx="330" cy="120" r="46" /><circle cx="330" cy="120" r="80" /></svg>
         <span aria-hidden className="pointer-events-none absolute bottom-4 right-10 size-5 rounded-full bg-pink/80" />
         <div className="relative min-w-0 flex-1 basis-80">
-          <p><span className="inline-flex rounded-lg bg-white/20 px-2.5 py-0.5 font-mono text-[0.7rem] uppercase tracking-[0.08em] text-white">Evidence &amp; history</span></p>
-          <h1 className="mt-2 font-display text-[clamp(1.8rem,3.5vw,2.6rem)] leading-tight text-white">Evidence, audit trail &amp; export</h1>
+          {/* Inside the project page the project title is the page's h1, so this becomes its section heading. */}
+          {embedded
+            ? <h2 className="font-display text-[clamp(1.8rem,3.5vw,2.6rem)] leading-tight text-white">Evidence</h2>
+            : <h1 className="font-display text-[clamp(1.8rem,3.5vw,2.6rem)] leading-tight text-white">Evidence</h1>}
           <p className="mt-1 truncate text-sm text-white/85" title={bundle.project.title}>Project: <span className="font-medium text-white">{bundle.project.title}</span></p>
           <p className="mt-3">
             {traceable
@@ -95,26 +93,12 @@ function Content() {
         </div>
       </header>
 
-      {bundle.journey && (
-        <section aria-label="Pipeline" className={clsx(card, 'mt-5 p-4')}>
-          <p className="mb-3 flex items-center justify-between font-mono text-[0.68rem] uppercase tracking-[0.1em] text-ink-faint">
-            <span>Research pipeline</span><span className="tabular text-brand">{bundle.journey.steps.filter((s) => s.status === 'completed').length}/{bundle.journey.steps.length} steps complete</span>
-          </p>
-          <div className="overflow-x-auto"><div className="min-w-[32rem]">
-            <StageStepper tone="light" compact currentId={bundle.journey.current} label="Pipeline steps"
-              items={bundle.journey.steps.map((s) => ({ id: s.id, label: stageLabel(s.id), status: s.status }))} />
-          </div></div>
-        </section>
-      )}
-
-      <section aria-label="Numbers" className="mt-5 grid grid-cols-2 gap-4 lg:grid-cols-4">
+      <section aria-label="Numbers" className="mt-5 grid gap-4 sm:grid-cols-2">
         <Stat tone="brand" icon={Quote} label="Evidence quotes" value={stats.total} hint={`${stats.located} with a source location`} />
         <Stat tone="ok" icon={ShieldCheck} label="Verified by you" value={`${stats.verifiedPct}%`} hint={`${stats.verified} of ${stats.total} quotes${stats.rejected ? `, ${stats.rejected} rejected` : ''}`} bar={stats.verifiedPct} />
-        <Stat tone="warn" icon={History} label="Recorded events" value={bundle.history.length} hint={`${bundle.history.filter((e) => e.actor === 'ai').length} by the AI, ${bundle.history.filter((e) => e.actor === 'user').length} by you`} />
-        <Stat tone="brand" icon={Package} label="Ready to write up" value={`${ready.score}%`} hint="Papers, gaps, evidence and direction" bar={ready.score} />
       </section>
 
-      <div className="mt-5 grid gap-5 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
+      <div className="mt-5">
         <section aria-label="Evidence library" className="min-w-0 space-y-4">
           <div className={clsx(card, 'space-y-3 p-4')}>
             <label className="relative block">
@@ -147,33 +131,6 @@ function Content() {
           </ul>
         </section>
 
-        <aside aria-label="History" className={clsx(card, 'h-fit min-w-0 p-4')}>
-          <div role="tablist" aria-label="History" className="grid grid-cols-2 rounded-lg bg-sunken p-1">
-            {([['pipeline', 'Pipeline history'], ['mine', 'My actions']] as const).map(([id, label]) => (
-              <button key={id} type="button" role="tab" aria-selected={log === id} onClick={() => setLog(id)}
-                className={clsx('h-9 rounded-md text-sm font-medium transition-colors', log === id ? 'bg-surface text-brand shadow-sm' : 'text-ink-soft hover:text-ink')}>{label}</button>
-            ))}
-          </div>
-          <ol className="relative mt-4 space-y-3 border-l border-line-strong pl-4">
-            {events.length === 0 && <li className="text-sm text-ink-faint">Nothing recorded here yet.</li>}
-            {events.map((e) => {
-              const a = ACTOR[e.actor]
-              return (
-                <li key={e.id} className="relative">
-                  <span aria-hidden className="bg-grad absolute -left-[1.4rem] top-3 flex size-4 items-center justify-center rounded-full"><Check size={9} strokeWidth={3.5} /></span>
-                  <div className="rounded-lg border border-line bg-canvas p-3">
-                    <p className="flex items-center justify-between gap-2 font-mono text-[0.68rem] text-ink-faint">
-                      <span className="inline-flex items-center gap-1"><a.icon aria-hidden size={11} />{a.label} · {STAGES.find((s) => s.id === e.stage)?.label ?? e.stage}</span>
-                      <time dateTime={e.at} className="tabular">{formatDateTime(e.at)}</time>
-                    </p>
-                    <p className="mt-1 text-sm font-medium leading-snug text-ink">{e.title}</p>
-                    {e.detail && <p className="mt-0.5 text-[0.82rem] text-ink-soft">{e.detail}</p>}
-                  </div>
-                </li>
-              )
-            })}
-          </ol>
-        </aside>
       </div>
     </div>
   )

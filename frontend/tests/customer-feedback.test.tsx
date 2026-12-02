@@ -105,7 +105,7 @@ it('distinguishes gateway failure from network failure and keeps the original er
   const error = describeError(new ApiError('GAP_AI_INVALID_OUTPUT', 502))
   expect(error).not.toContain('could not be reached')
   expect(error).toContain('GAP_AI_INVALID_OUTPUT')
-  expect(describeError(new ApiError('network unavailable', 0))).toContain('Không kết nối được máy chủ')
+  expect(describeError(new ApiError('network unavailable', 0))).toContain('Could not reach the server')
 })
 
 function hangUntilAborted(_url: unknown, init?: RequestInit): Promise<Response> {

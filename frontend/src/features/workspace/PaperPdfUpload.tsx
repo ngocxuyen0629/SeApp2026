@@ -294,6 +294,7 @@ export function PaperPdfUpload({ projectId, paperCount, benchmark, formId, open,
           </form>
           {uploadCard(pending)}
         </> : <form className="space-y-3" onSubmit={inspect} aria-busy={busy !== null}>
+          <p className="text-xs text-ink-soft">Upload is for ML papers with benchmark results. For other papers, use “Add a paper by hand”.</p>
           <label className="block text-xs font-medium text-ink-soft">PDF file
             <input ref={fileInput} className={field} type="file" accept="application/pdf,.pdf" required disabled={busy !== null}
               onChange={(event) => {
@@ -330,7 +331,7 @@ export function PaperPdfUpload({ projectId, paperCount, benchmark, formId, open,
           <div className="flex flex-wrap gap-2">
             <button type="submit" disabled={!file || !validBenchmark || busy !== null || recheck} className={primary}>
               {busy === 'reading' ? <Loader2 aria-hidden size={15} className="animate-spin" /> : <FileUp aria-hidden size={15} />}
-              {busy === 'reading' ? 'Verifying benchmark…' : 'Verify Benchmark'}
+              {busy === 'reading' ? 'Verifying benchmark…' : 'Verify benchmark'}
             </button>
             <button type="button" className={pdfButton} onClick={closeForm} disabled={busy !== null}>Close</button>
           </div>
@@ -351,7 +352,7 @@ export function PaperPdfUpload({ projectId, paperCount, benchmark, formId, open,
           {waiting.map((item) =>
             <li key={item.uploadId} className="flex flex-wrap items-center gap-2 text-sm text-ink-soft">
               <button type="button" className={pdfButton} disabled={busy !== null} onClick={() => review(item)}>Resume {item.title}</button>
-              <span>{item.evidence.benchmark} · Awaiting confirmation</span>
+              <span>{item.evidence.benchmark} · Waiting for you to confirm the title</span>
             </li>)}
         </ul>}
         {current.map(uploadCard)}

@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Link, useNavigate, useOutletContext } from 'react-router-dom'
 import { Check, Ellipsis, FileText, Pencil, ShieldCheck, Trash2, X } from 'lucide-react'
 import { deleteProject, describeError, renameProject } from '@/api/client'
 import type { WorkspaceContext } from '@/components/layout/Workspace'
 import { useProject } from '@/store/project'
+import { ConfirmDialog } from '@/components/ConfirmDialog'
 import { OutlineModal } from './OutlineModal'
 
 /**
@@ -19,8 +20,21 @@ export function ProjectHeader() {
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [outline, setOutline] = useState(false)
+  const [confirmingDelete, setConfirmingDelete] = useState(false)
+  const [deleteError, setDeleteError] = useState<string | null>(null)
   const [target, setTarget] = useState<HTMLElement | null>(null)
   const menu = useRef<HTMLDetailsElement>(null)
+  const busyRef = useRef(false)
+  busyRef.current = busy
+  // Stable, so the dialog keeps its focus while it re-renders; a delete in flight cannot be dismissed.
+  const closeOutline = useCallback(() => setOutline(false), [])
+  const cancelDelete = useCallback(() => {
+    if (busyRef.current) return
+    setConfirmingDelete(false)
+    setDeleteError(null)
+    // The Delete item sits in the closed menu (the dialog skips restoring focus there), so return focus to the menu button.
+    menu.current?.querySelector('summary')?.focus()
+  }, [])
   useEffect(() => {
     setTarget(document.getElementById('project-actions'))
     const outside = (e: PointerEvent) => {
@@ -47,16 +61,23 @@ export function ProjectHeader() {
       if (menu.current) { menu.current.open = false; menu.current.querySelector('summary')?.focus() }
     } catch (e) { setError(describeError(e)) } finally { setBusy(false) }
   }
+  /** Deletes only after the user confirms in the dialog; a failure keeps the dialog open with the reason. */
   const remove = async () => {
     if (busy) return
-    if (!window.confirm(`Delete “${title}”? Its papers, gaps and history will be removed too.`)) return
     setBusy(true)
-    setError(null)
+    setDeleteError(null)
     try {
       await deleteProject(id)
+      setConfirmingDelete(false)
       outlet?.refresh()
       navigate('/projects')
-    } catch (e) { setError(describeError(e)) } finally { setBusy(false) }
+    } catch (e) { setDeleteError(describeError(e)) } finally { setBusy(false) }
+  }
+  const askToDelete = () => {
+    if (busy) return
+    setDeleteError(null)
+    setConfirmingDelete(true)
+    if (menu.current) menu.current.open = false
   }
 
   return (
@@ -83,17 +104,17 @@ export function ProjectHeader() {
         ) : <>
           <button type="button" onClick={() => { setOutline(true); if (menu.current) menu.current.open = false }}
             className="flex min-h-10 w-full items-center gap-2 rounded-lg px-3 text-left text-sm font-medium text-brand hover:bg-brand-soft">
-            <FileText aria-hidden size={14} /> Generate outline
+            <FileText aria-hidden size={14} /> Write an outline
           </button>
-          <Link to={`/projects/${id}/evidence`} onClick={() => { if (menu.current) menu.current.open = false }}
+          <Link to={`/projects/${id}?tab=evidence`} onClick={() => { if (menu.current) menu.current.open = false }}
             className="flex min-h-10 w-full items-center gap-2 rounded-lg px-3 text-left text-sm text-ink no-underline hover:bg-sunken">
-            <ShieldCheck aria-hidden size={14} /> Evidence &amp; history
+            <ShieldCheck aria-hidden size={14} /> Evidence
           </Link>
           <button type="button" onClick={() => { setDraft(title); setEditing(true) }} aria-label="Rename project"
             disabled={busy} className="flex min-h-10 w-full items-center gap-2 rounded-lg px-3 text-left text-sm text-ink hover:bg-sunken disabled:opacity-50">
             <Pencil aria-hidden size={14} /> Rename
           </button>
-          <button type="button" onClick={remove} aria-label="Delete project"
+          <button type="button" onClick={askToDelete} aria-label="Delete project"
             disabled={busy} className="flex min-h-10 w-full items-center gap-2 rounded-lg px-3 text-left text-sm text-bad hover:bg-bad-bg disabled:opacity-50">
             <Trash2 aria-hidden size={14} /> Delete
           </button>
@@ -101,7 +122,12 @@ export function ProjectHeader() {
         {error && <p role="alert" className="px-2 pb-1 pt-2 text-xs text-bad">{error}</p>}
         </div>
       </details></div>, target)}
-      {outline && <OutlineModal bundle={bundle} onClose={() => setOutline(false)} />}
+      {outline && <OutlineModal bundle={bundle} onClose={closeOutline} />}
+      {confirmingDelete && <ConfirmDialog title={`Delete “${title}”?`} confirmLabel={busy ? 'Deleting…' : 'Delete project'} tone="danger" busy={busy}
+        onConfirm={() => void remove()} onCancel={cancelDelete}>
+        <p>Its papers, gaps and history will be removed too. This cannot be undone.</p>
+        {deleteError && <p role="alert" className="mt-2 text-bad">{deleteError}</p>}
+      </ConfirmDialog>}
     </>
   )
 }

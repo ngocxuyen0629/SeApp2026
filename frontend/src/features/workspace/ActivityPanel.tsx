@@ -14,7 +14,18 @@ const ACTOR: Record<HistoryEvent['actor'], { label: string; icon: LucideIcon }> 
 }
 
 const RUN_TONE: Record<string, string> = { COMPLETED: 'bg-ok-bg text-ok', FAILED: 'bg-bad-bg text-bad', RUNNING: 'bg-info-bg text-info', WAITING_FOR_USER: 'bg-warn-bg text-warn' }
-const words = (t: string) => t.toLowerCase().replace(/_/g, ' ')
+/** Plain words for the AI run codes the server stores; anything else is shown in sentence case. */
+const RUN_WORDS: Record<string, string> = {
+  GAP_DISCOVERY: 'Gap search', GAP_VERIFICATION: 'Gap validation',
+  PENDING: 'Waiting to start', RUNNING: 'Running', COMPLETED: 'Finished', FAILED: 'Failed', CANCELLED: 'Cancelled',
+  WAITING_FOR_USER: 'Waiting for you', CALL_AI: 'Asking the AI',
+}
+const words = (t: string) => {
+  const known = RUN_WORDS[t] ?? RUN_WORDS[t.toUpperCase()]
+  if (known) return known
+  const text = t.replace(/_/g, ' ').trim().toLowerCase()
+  return text.charAt(0).toUpperCase() + text.slice(1)
+}
 
 /** The AI's own runs on this project (what it was asked to do, how far it got), shown above the event timeline. */
 function RunSteps({ projectId, runId }: { projectId: string; runId: string }) {
@@ -33,8 +44,8 @@ function RunSteps({ projectId, runId }: { projectId: string; runId: string }) {
       {steps.map((s) => (
         <li key={s.id} className="flex flex-wrap items-center gap-x-2 text-xs text-ink-soft">
           <span className="tabular w-4 text-ink-faint">{s.order}</span>
-          <span className="font-mono">{words(s.name)}</span>
-          <span className={clsx('rounded px-1.5 py-px font-mono text-[0.65rem]', RUN_TONE[s.status] ?? 'bg-sunken text-ink-soft')}>{words(s.status)}</span>
+          <span>{words(s.name)}</span>
+          <span className={clsx('rounded px-1.5 py-px text-[0.65rem]', RUN_TONE[s.status] ?? 'bg-sunken text-ink-soft')}>{words(s.status)}</span>
           {s.ms !== null && <span className="tabular text-ink-faint">{s.ms} ms</span>}
           {s.error && <span className="basis-full pl-6 text-bad">{s.error}</span>}
         </li>
@@ -55,19 +66,21 @@ function AgentRuns({ projectId, refreshKey }: { projectId: string; refreshKey: n
   }, [projectId, refreshKey])
   if (!runs || (runs.length === 0 && !failed)) return null
   return (
-    <section aria-label="AI runs" className="mb-4">
-      <h3 className="mb-2 font-sans text-sm font-semibold tracking-normal text-ink">AI runs <span className="tabular font-normal text-ink-faint">· {runs.length}</span></h3>
-      {failed && <p role="alert" className="mb-2 text-xs text-bad">The AI run list could not be loaded.</p>}
-      <ul className="space-y-2">
+    <details aria-label="Technical log" className="mb-4 rounded-xl border border-line bg-surface p-3">
+      <summary className="cursor-pointer font-sans text-sm font-semibold tracking-normal text-ink">
+        Technical log <span className="tabular font-normal text-ink-faint">· {runs.length} AI {runs.length === 1 ? 'run' : 'runs'}</span>
+      </summary>
+      {failed && <p role="alert" className="mt-2 text-xs text-bad">The AI run list could not be loaded.</p>}
+      <ul className="mt-2 space-y-2">
         {runs.map((r) => (
-          <li key={r.id} className="rounded-xl border border-line bg-surface p-3">
+          <li key={r.id} className="rounded-xl border border-line bg-canvas p-3">
             <p className="flex flex-wrap items-center justify-between gap-2">
-              <span className="font-mono text-xs text-ink">{words(r.workflow)}</span>
-              <span className={clsx('rounded-md px-2 py-0.5 font-mono text-[0.68rem]', RUN_TONE[r.status] ?? 'bg-sunken text-ink-soft')}>{words(r.status)}</span>
+              <span className="text-xs font-medium text-ink">{words(r.workflow)}</span>
+              <span className={clsx('rounded-md px-2 py-0.5 text-[0.68rem]', RUN_TONE[r.status] ?? 'bg-sunken text-ink-soft')}>{words(r.status)}</span>
             </p>
             <p className="tabular mt-1 flex flex-wrap items-center gap-x-3 text-xs text-ink-faint">
-              {r.step && <span>step: {words(r.step)}</span>}
-              <span>{r.iterations}/{r.maxIterations} iterations</span>
+              {r.step && <span>Last step: {words(r.step)}</span>}
+              <span>{r.iterations} of {r.maxIterations} attempts used</span>
               {r.startedAt && <time dateTime={r.startedAt}>{formatDateTime(r.startedAt)}</time>}
             </p>
             {(r.error || r.stopReason) && <p className="mt-1 text-xs text-ink-soft">{r.error ?? words(r.stopReason!)}</p>}
@@ -78,7 +91,7 @@ function AgentRuns({ projectId, refreshKey }: { projectId: string; refreshKey: n
           </li>
         ))}
       </ul>
-    </section>
+    </details>
   )
 }
 
@@ -92,7 +105,8 @@ export function ActivityPanel() {
     <ol aria-label="Project activity" className="relative space-y-3 border-l border-line-strong pl-5">
       {events.map((e) => {
         const actor = ACTOR[e.actor]
-        const stage = STAGES.find((s) => s.id === e.stage)?.label
+        // Events the server did not tie to a step show no step label rather than a guessed one
+        const stage = e.stage ? STAGES.find((s) => s.id === e.stage)?.label : undefined
         return (
           <li key={e.id} className="relative">
             <span aria-hidden className={`absolute -left-[1.85rem] top-3.5 flex size-5 items-center justify-center rounded-full border-2 border-surface ${e.actor === 'ai' ? 'bg-lilac text-white' : e.actor === 'user' ? 'bg-brand text-white' : 'bg-ink-faint text-white'}`}>
