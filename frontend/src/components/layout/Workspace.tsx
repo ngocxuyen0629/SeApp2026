@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import clsx from 'clsx'
-import { AlertTriangle, ChevronRight, FileText, FolderKanban, FolderOpen, Lightbulb, LogOut, Menu, PanelLeftClose, PanelLeftOpen, Plus, Search, ShieldCheck, Table2, X } from 'lucide-react'
+import { AlertTriangle, Check, ChevronRight, FileText, FolderKanban, FolderOpen, Lightbulb, LogOut, Menu, PanelLeftClose, PanelLeftOpen, Pencil, Plus, Search, ShieldCheck, Table2, X } from 'lucide-react'
 import { Logo } from '../Logo'
 import { useAuth } from '@/store/auth'
-import { describeError, listProjects } from '@/api/client'
+import { describeError, listProjects, renameProject } from '@/api/client'
 import { demoEnabled, setDemo } from '@/api/demo'
 import type { ProjectSummary } from '@/types'
 
@@ -15,6 +15,8 @@ export interface WorkspaceContext {
   query: string
   /** Keep the breadcrumb current after a project rename. */
   setProjectTitle: (title: string | null) => void
+  /** Keep the sidebar list and breadcrumb in sync when a project title changes. */
+  syncProjectTitle: (id: string, title: string) => void
 }
 
 /** Shortcuts to the parts of the open project (the same ?tab= the project page reads). */
@@ -37,6 +39,10 @@ export function Workspace() {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
   const [query, setQuery] = useState('')
   const [projectTitle, setProjectTitle] = useState<string | null>(null)
+  const [renamingId, setRenamingId] = useState<string | null>(null)
+  const [renameDraft, setRenameDraft] = useState('')
+  const [renameBusy, setRenameBusy] = useState(false)
+  const [renameError, setRenameError] = useState<string | null>(null)
   const search = useRef<HTMLInputElement>(null)
 
   const [loadError, setLoadError] = useState<string | null>(null)
@@ -49,6 +55,7 @@ export function Workspace() {
   }, [])
   useEffect(refresh, [refresh, pathname])
   useEffect(() => setNavOpen(false), [pathname])
+  useEffect(() => { if (sidebarCollapsed) { setRenamingId(null); setRenameError(null) } }, [sidebarCollapsed])
   // Ctrl/Cmd+K jumps to the search box
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); search.current?.focus() } }
@@ -57,6 +64,45 @@ export function Workspace() {
   }, [])
 
   const openId = pathname.match(/^\/projects\/([^/]+)/)?.[1]
+  const syncProjectTitle = useCallback((id: string, title: string) => {
+    setProjects((prev) => {
+      if (!prev) return prev
+      let changed = false
+      const next = prev.map((p) => {
+        if (p.id !== id || p.title === title) return p
+        changed = true
+        return { ...p, title }
+      })
+      return changed ? next : prev
+    })
+    if (id === openId) setProjectTitle(title)
+  }, [openId])
+
+  const startRename = (p: ProjectSummary) => {
+    setRenamingId(p.id)
+    setRenameDraft(p.title)
+    setRenameError(null)
+  }
+  const cancelRename = () => {
+    setRenamingId(null)
+    setRenameError(null)
+  }
+  const submitRename = async (p: ProjectSummary) => {
+    if (renameBusy) return
+    const next = renameDraft.trim()
+    if (!next || next === p.title) { cancelRename(); return }
+    setRenameBusy(true)
+    setRenameError(null)
+    try {
+      await renameProject(p.id, next)
+      syncProjectTitle(p.id, next)
+      setRenamingId(null)
+    } catch (e) {
+      setRenameError(describeError(e))
+    } finally {
+      setRenameBusy(false)
+    }
+  }
   const open = projects?.find((p) => p.id === openId)
   // The shortcuts point at the open project, or the most recently updated one
   const navId = openId ?? [...(projects ?? [])].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0]?.id
@@ -175,18 +221,66 @@ export function Workspace() {
               <ul className="stagger space-y-0.5">
                 {shown.map((p) => (
                   <li key={p.id}>
-                    <NavLink to={`/projects/${p.id}`} title={p.title} aria-label={p.title}
-                      className={({ isActive }) => clsx(
-                        'relative flex items-center gap-2.5 rounded-xl px-3 py-2 text-sm no-underline transition-[background-color,color] duration-200',
-                        isActive ? 'bg-white font-semibold text-brand shadow-sm' : 'text-white/90 hover:bg-white/15 hover:text-white')}>
-                      {({ isActive }) => (
-                        <>
-                          {isActive && <span aria-hidden className="absolute inset-y-2 left-0 w-0.5 rounded-full bg-transparent" />}
-                          <FolderOpen aria-hidden size={16} className="shrink-0 opacity-80" />
-                          <span className="sidebar-label truncate">{p.title}</span>
-                        </>
-                      )}
-                    </NavLink>
+                    {renamingId === p.id && !sidebarCollapsed ? (
+                      <form
+                        onSubmit={(e) => { e.preventDefault(); void submitRename(p) }}
+                        onKeyDown={(e) => { if (e.key === 'Escape') { e.preventDefault(); cancelRename() } }}
+                        className="sidebar-label rounded-xl bg-white/15 p-1.5"
+                      >
+                        <div className="flex items-center gap-1">
+                          <input
+                            aria-label={`Project title for ${p.title}`}
+                            value={renameDraft}
+                            maxLength={255}
+                            autoFocus
+                            disabled={renameBusy}
+                            onChange={(e) => setRenameDraft(e.target.value)}
+                            className="h-7 min-w-0 flex-1 rounded-lg bg-white px-2 text-sm text-ink outline-none ring-2 ring-white/40 focus:ring-white"
+                          />
+                          <button type="submit" disabled={renameBusy || !renameDraft.trim()} aria-label="Save project title" title="Save"
+                            className="sidebar-inline-btn inline-flex size-7 shrink-0 items-center justify-center rounded-lg text-white hover:bg-white/20 disabled:opacity-50">
+                            <Check aria-hidden size={14} />
+                          </button>
+                          <button type="button" disabled={renameBusy} onClick={cancelRename} aria-label="Cancel rename" title="Cancel"
+                            className="sidebar-inline-btn inline-flex size-7 shrink-0 items-center justify-center rounded-lg text-white/80 hover:bg-white/20 disabled:opacity-50">
+                            <X aria-hidden size={14} />
+                          </button>
+                        </div>
+                        {renameError && <p role="alert" className="mt-1 px-1 text-xs text-red-100">{renameError}</p>}
+                      </form>
+                    ) : (
+                      <div className="group relative flex items-center">
+                        <NavLink to={`/projects/${p.id}`} title={p.title} aria-label={p.title}
+                          className={({ isActive }) => clsx(
+                            'relative flex min-w-0 flex-1 items-center gap-2.5 rounded-xl px-3 py-2 text-sm no-underline transition-[background-color,color] duration-200',
+                            !sidebarCollapsed && 'pr-9',
+                            isActive ? 'bg-white font-semibold text-brand shadow-sm' : 'text-white/90 hover:bg-white/15 hover:text-white')}>
+                          {({ isActive }) => (
+                            <>
+                              {isActive && <span aria-hidden className="absolute inset-y-2 left-0 w-0.5 rounded-full bg-transparent" />}
+                              <FolderOpen aria-hidden size={16} className="shrink-0 opacity-80" />
+                              <span className="sidebar-label truncate">{p.title}</span>
+                            </>
+                          )}
+                        </NavLink>
+                        {!sidebarCollapsed && (
+                          <button
+                            type="button"
+                            aria-label={`Rename ${p.title}`}
+                            title="Rename project"
+                            onClick={() => startRename(p)}
+                            className={clsx(
+                              'sidebar-inline-btn sidebar-label absolute right-1.5 inline-flex size-7 items-center justify-center rounded-lg opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100',
+                              p.id === openId
+                                ? 'text-brand/70 hover:bg-brand/10 hover:text-brand'
+                                : 'text-white/75 hover:bg-white/20 hover:text-white',
+                            )}
+                          >
+                            <Pencil aria-hidden size={14} />
+                          </button>
+                        )}
+                      </div>
+                    )}
                   </li>
                 ))}
               </ul>
@@ -216,7 +310,7 @@ export function Workspace() {
                 className="rounded-md border border-red-300 bg-white px-3 py-1 font-medium text-red-800 transition-colors hover:bg-red-100">Retry</button>
             </div>
           )}
-          <Outlet context={{ projects, refresh, query, setProjectTitle } satisfies WorkspaceContext} />
+          <Outlet context={{ projects, refresh, query, setProjectTitle, syncProjectTitle } satisfies WorkspaceContext} />
         </main>
       </div>
     </div>

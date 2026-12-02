@@ -12,5 +12,11 @@ public record CreateProjectRequest(
         String originalIdea,
 
         @Size(max = 255, message = "Lĩnh vực nghiên cứu không được vượt quá 255 ký tự")
-        String domain) {
+        String domain,
+
+        Boolean customTitle) {
+
+    public CreateProjectRequest(String title, String originalIdea, String domain) {
+        this(title, originalIdea, domain, null);
+    }
 }

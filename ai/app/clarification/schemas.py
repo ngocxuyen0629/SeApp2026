@@ -130,6 +130,7 @@ class SessionView(Contract):
     pending_question: QuestionView | None
     last_reviewed_version: int | None
     initial_search_query: str | None
+    suggested_title: str | None = None
     reply: Reply | None = None
     display_text: str | None = None
 

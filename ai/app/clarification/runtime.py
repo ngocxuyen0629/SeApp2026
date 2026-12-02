@@ -111,6 +111,7 @@ class ApiRuntime:
             pending_question=QuestionView(**question.model_dump()) if question else None,
             last_reviewed_version=session.last_reviewed_version,
             initial_search_query=initial_search_query(profile),
+            suggested_title=session.suggested_title,
             reply=reply,
             display_text=text,
         )

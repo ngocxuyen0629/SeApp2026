@@ -1,5 +1,6 @@
 package com.seapp.service;
 
+import java.time.Instant;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
@@ -195,6 +196,15 @@ public class ClarificationService {
                 row.setProfileData(data == null ? new HashMap<>() : data);
                 row.setClarificationStatus(status);
                 profileRepository.save(row);
+                String suggestedTitle = normalizeSuggestedTitle(view.path("suggestedTitle").asText(null));
+                if (suggestedTitle != null) {
+                    ResearchProject project = projectAccess.requireOwnedProject(projectId);
+                    if (!project.isTitleLocked()) {
+                        project.setTitle(suggestedTitle);
+                        project.setTitleLocked(true);
+                        project.setUpdatedAt(Instant.now());
+                    }
+                }
                 // Only a confirmed profile completes the stage; a draft must not skip the conversation
                 if (status == ClarificationStatus.CLARIFIED) {
                     boolean advanced = workflow.autoAdvanceIfEligible(projectId, JourneyStage.IDEA_CLARIFICATION);
@@ -208,6 +218,14 @@ public class ClarificationService {
             log.warn("Could not mirror clarification profile for project {}", projectId, ex);
         }
         return view;
+    }
+
+    private static String normalizeSuggestedTitle(String value) {
+        if (value == null) return null;
+        String cleaned = value.trim().replaceAll("\\s+", " ")
+                .replaceAll("^[\"'“”‘’`]+|[\"'“”‘’`.]+$", "").trim();
+        if (cleaned.isEmpty()) return null;
+        return cleaned.length() > 120 ? cleaned.substring(0, 120).trim() : cleaned;
     }
 
     private static ClarificationStatus status(String value) {

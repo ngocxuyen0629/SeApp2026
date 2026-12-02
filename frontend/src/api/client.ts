@@ -241,8 +241,8 @@ export async function createProject(
   const text = (typeof input === 'string' ? input : input.originalIdea).trim()
   if (demoEnabled()) return demo.createProject(text)
   const body = typeof input === 'string'
-    ? { title: text.length > 60 ? `${text.slice(0, 57)}…` : text, originalIdea: text }
-    : { ...input, originalIdea: text }
+    ? { title: text.length > 60 ? `${text.slice(0, 57)}…` : text, originalIdea: text, customTitle: false }
+    : { ...input, originalIdea: text, customTitle: true }
   const created = await apiRequest<ProjectDto>('POST', '/projects', body)
   // The project exists either way; if the clarification service is down the user can still continue without it.
   if (!deferClarification) {

@@ -109,7 +109,7 @@
 @media (min-width: 1024px) {
   .workspace-sidebar { width: 16rem; }
   .workspace-sidebar .sidebar-new { justify-content: flex-start; padding-inline: 0.75rem; overflow: hidden; }
-  .workspace-sidebar nav button, .workspace-sidebar nav a, .workspace-sidebar nav [aria-disabled] { height: 2.75rem; padding-inline: 1.25rem; overflow: hidden; }
+  .workspace-sidebar nav button:not(.sidebar-inline-btn), .workspace-sidebar nav a, .workspace-sidebar nav [aria-disabled] { height: 2.75rem; padding-inline: 1.25rem; overflow: hidden; }
   .workspace-sidebar.sidebar-compact { width: 4.5rem; }
   .sidebar-compact .sidebar-new, .sidebar-compact nav a, .sidebar-compact nav [aria-disabled], .sidebar-compact button { justify-content: center; padding-inline: 0; }
   .sidebar-compact .sidebar-label { display: none; }

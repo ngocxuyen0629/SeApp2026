@@ -43,10 +43,13 @@ function Frame() {
     catch (e) { setError(describeError(e)) }
   }, [originalIdea, sendMessage])
   const setProjectTitle = outlet?.setProjectTitle
+  const syncProjectTitle = outlet?.syncProjectTitle
+  const currentProjectId = bundle?.project.id
   useEffect(() => {
     setProjectTitle?.(title ?? null)
+    if (currentProjectId && title) syncProjectTitle?.(currentProjectId, title)
     return () => setProjectTitle?.(null)
-  }, [setProjectTitle, title])
+  }, [setProjectTitle, syncProjectTitle, currentProjectId, title])
 
   useEffect(() => {
     if (!bundle || !location.state?.startClarification || started.current) return

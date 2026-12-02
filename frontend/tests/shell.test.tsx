@@ -810,4 +810,33 @@ describe('project page in the frame', () => {
     expect(screen.getByRole('button', { name: 'Rename project' })).toBeVisible()
     expect(screen.getByRole('button', { name: 'Delete project' })).toBeVisible()
   })
+
+  it('renames a project inline from the sidebar pencil action and updates the breadcrumb', async () => {
+    client.renameProject.mockResolvedValueOnce(undefined)
+    app('/projects/p2')
+    const yourProjects = await screen.findByRole('navigation', { name: 'Your projects' })
+    await userEvent.click(within(yourProjects).getByRole('button', { name: 'Rename AI tutoring' }))
+    const input = within(yourProjects).getByRole('textbox', { name: 'Project title for AI tutoring' })
+    await userEvent.clear(input)
+    await userEvent.type(input, 'Adaptive tutoring study{Enter}')
+    await waitFor(() => expect(client.renameProject).toHaveBeenCalledWith('p2', 'Adaptive tutoring study'))
+    expect(await within(yourProjects).findByRole('link', { name: 'Adaptive tutoring study' })).toBeInTheDocument()
+    const breadcrumb = screen.getByRole('navigation', { name: 'Breadcrumb' })
+    expect(within(breadcrumb).getByText('Adaptive tutoring study')).toBeInTheDocument()
+  })
+
+  it('syncs an auto-generated project title into the sidebar after a chat refresh', async () => {
+    client.askAgent.mockImplementationOnce(async () => {
+      client.getProject.mockResolvedValue({
+        ...bundleOf({ ...P2, title: 'Auto-named AI tutoring' }),
+      })
+      return { message: { id: 'a1', role: 'agent', text: 'Clarifying…' }, reload: true }
+    })
+    app('/projects/p2')
+    const yourProjects = await screen.findByRole('navigation', { name: 'Your projects' })
+    expect(within(yourProjects).getByRole('link', { name: 'AI tutoring' })).toBeInTheDocument()
+    await userEvent.type(await screen.findByRole('textbox', { name: 'Message' }), 'AI tutoring for Python')
+    await userEvent.click(screen.getByRole('button', { name: 'Send', exact: true }))
+    expect(await within(yourProjects).findByRole('link', { name: 'Auto-named AI tutoring' })).toBeInTheDocument()
+  })
 })
