@@ -4,13 +4,13 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
 
 public record CreateProjectRequest(
-        @NotBlank(message = "Tiêu đề dự án không được để trống")
-        @Size(max = 255, message = "Tiêu đề không được vượt quá 255 ký tự")
+        @NotBlank(message = "Project title is required.")
+        @Size(max = 255, message = "Title must be at most 255 characters.")
         String title,
 
-        @NotBlank(message = "Ý tưởng nghiên cứu ban đầu không được để trống")
+        @NotBlank(message = "Research idea is required.")
         String originalIdea,
 
-        @Size(max = 255, message = "Lĩnh vực nghiên cứu không được vượt quá 255 ký tự")
+        @Size(max = 255, message = "Research field must be at most 255 characters.")
         String domain) {
 }

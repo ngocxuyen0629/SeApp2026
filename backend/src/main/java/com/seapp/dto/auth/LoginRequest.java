@@ -4,6 +4,6 @@ import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
 
 public record LoginRequest(
-        @NotBlank(message = "Vui lòng nhập email") @Email(message = "Email không hợp lệ") String email,
-        @NotBlank(message = "Vui lòng nhập mật khẩu") String password) {
+        @NotBlank(message = "Enter your email.") @Email(message = "Enter a valid email address.") String email,
+        @NotBlank(message = "Enter your password.") String password) {
 }

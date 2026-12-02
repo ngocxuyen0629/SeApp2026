@@ -91,7 +91,7 @@ public class PaperService {
     public PaperDetailDto linkPaper(UUID userId, UUID projectId, UUID paperId) {
         ResearchProject project = projectAccess.requireOwned(userId, projectId);
         Paper paper = paperRepository.findById(paperId)
-                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy bài báo: " + paperId));
+                .orElseThrow(() -> new ResourceNotFoundException("Paper not found: " + paperId));
 
         entityManager.lock(project, LockModeType.PESSIMISTIC_WRITE);
         var existing = projectPaperRepository.findByProjectIdAndPaperId(projectId, paper.getId());
@@ -108,7 +108,7 @@ public class PaperService {
             UpdateProjectPaperRequest req) {
         projectAccess.requireOwned(userId, projectId);
         ProjectPaper link = projectPaperRepository.findByProjectIdAndPaperId(projectId, paperId)
-                .orElseThrow(() -> new ResourceNotFoundException("Bài báo không thuộc dự án: " + paperId));
+                .orElseThrow(() -> new ResourceNotFoundException("Paper is not in this project: " + paperId));
 
         if (req.relevanceStatus() != null) {
             link.setRelevanceStatus(req.relevanceStatus());
@@ -131,7 +131,7 @@ public class PaperService {
     public void removeProjectPaper(UUID userId, UUID projectId, UUID paperId) {
         projectAccess.requireOwned(userId, projectId);
         ProjectPaper link = projectPaperRepository.findByProjectIdAndPaperId(projectId, paperId)
-                .orElseThrow(() -> new ResourceNotFoundException("Bài báo không thuộc dự án: " + paperId));
+                .orElseThrow(() -> new ResourceNotFoundException("Paper is not in this project: " + paperId));
         projectPaperRepository.delete(link);
     }
 
@@ -147,7 +147,7 @@ public class PaperService {
     public PaperDetailDto detail(UUID userId, UUID projectId, UUID paperId) {
         projectAccess.requireOwned(userId, projectId);
         ProjectPaper link = projectPaperRepository.findByProjectIdAndPaperId(projectId, paperId)
-                .orElseThrow(() -> new ResourceNotFoundException("Bài báo không thuộc dự án: " + paperId));
+                .orElseThrow(() -> new ResourceNotFoundException("Paper is not in this project: " + paperId));
         return detailOf(link, latestAnalyses(projectId, List.of(link)).get(paperId));
     }
 
@@ -189,7 +189,7 @@ public class PaperService {
     public EvidenceDto evidence(UUID userId, UUID projectId, UUID evidenceId) {
         projectAccess.requireOwned(userId, projectId);
         Evidence e = evidenceRepository.findByIdAndProjectId(evidenceId, projectId)
-                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy evidence: " + evidenceId));
+                .orElseThrow(() -> new ResourceNotFoundException("Evidence not found: " + evidenceId));
         return mapper.toDto(e);
     }
 
@@ -224,7 +224,7 @@ public class PaperService {
     @Transactional(readOnly = true)
     public Paper findPaper(UUID id) {
         return paperRepository.findById(id)
-                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy bài báo: " + id));
+                .orElseThrow(() -> new ResourceNotFoundException("Paper not found: " + id));
     }
 
     public PaperDto toDto(Paper paper) {

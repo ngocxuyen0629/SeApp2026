@@ -60,7 +60,7 @@ public class JwtUtils {
                     .parseSignedClaims(token);
             return true;
         } catch (Exception e) {
-            System.err.println("JWT Token không hợp lệ: " + e.getMessage());
+            System.err.println("Invalid JWT: " + e.getMessage());
             return false;
         }
     }

@@ -5,9 +5,9 @@ import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 
 public record AdvanceStageRequest(
-        @NotNull(message = "Stage không được để trống")
+        @NotNull(message = "Step is required.")
         JourneyStage stage,
 
-        @Size(max = 1000, message = "Ghi chú hoàn thành không quá 1000 ký tự")
+        @Size(max = 1000, message = "Completion note must be at most 1000 characters.")
         String completionNote
 ) {}

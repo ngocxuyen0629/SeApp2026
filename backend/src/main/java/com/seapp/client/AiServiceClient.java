@@ -71,7 +71,7 @@ public class AiServiceClient {
         try {
             return JSON.writeValueAsString(value);
         } catch (JsonProcessingException ex) {
-            throw new IllegalArgumentException("Không thể tạo yêu cầu xác minh gap", ex);
+            throw new IllegalArgumentException("Could not build the gap validation request", ex);
         }
     }
 }

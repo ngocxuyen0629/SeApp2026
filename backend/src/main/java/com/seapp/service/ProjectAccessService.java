@@ -19,12 +19,12 @@ public class ProjectAccessService {
     /** Returns the project only if it belongs to the user; otherwise behaves as if it does not exist. */
     public ResearchProject requireOwned(UUID userId, UUID projectId) {
         return projectRepository.findByIdAndUserId(projectId, userId)
-                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy dự án: " + projectId));
+                .orElseThrow(() -> new ResourceNotFoundException("Project not found: " + projectId));
     }
 
     /** Project lookup without an owner check, for callers that already verified access in the same flow. */
     public ResearchProject requireOwnedProject(UUID projectId) {
         return projectRepository.findById(projectId)
-                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy dự án: " + projectId));
+                .orElseThrow(() -> new ResourceNotFoundException("Project not found: " + projectId));
     }
 }

@@ -4,7 +4,7 @@ import com.seapp.enums.JourneyStatus;
 import jakarta.validation.constraints.NotNull;
 
 public record UpdateStageRequest(
-        @NotNull(message = "Trạng thái giai đoạn không được để trống")
+        @NotNull(message = "Step status is required.")
         JourneyStatus status,
 
         String completionNote) {
