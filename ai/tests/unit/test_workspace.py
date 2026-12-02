@@ -106,7 +106,7 @@ def test_planner_allows_markdown_for_direct_user_replies():
     plan = asyncio.run(plan_action(request(), client))
     assert plan.message == text
     prompt = client.bind_tools.return_value.ainvoke.call_args.args[0][0].content
-    assert "tiêu đề nhỏ" in prompt and "danh sách" in prompt
+    assert "small headings" in prompt and "lists" in prompt
 
 
 def test_gateway_json_text_is_parsed_by_langchain_and_still_validated():

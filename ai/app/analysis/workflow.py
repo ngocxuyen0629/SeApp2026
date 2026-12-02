@@ -89,7 +89,7 @@ async def _analyze_full_text(state: _AnalysisState) -> dict:
         if not state["abstract"]:
             if isinstance(error, HTTPException):
                 raise
-            raise HTTPException(504, "Phân tích toàn văn bài báo quá thời gian") from error
+            raise HTTPException(504, "Full-text paper analysis timed out") from error
         log.warning("full text analysis failed for %r, falling back to the abstract: %s", state["request"].title, error)
         return {"scope": "ABSTRACT"}
 

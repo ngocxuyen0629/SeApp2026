@@ -126,7 +126,7 @@ cases:
           - {path: text, op: contains, value: '[E1]'}
           - {path: text, op: contains, value: '[E2]'}
     rubric:
-      - Ghép các delta có ra nhận xét tiếng Việt mạch lạc và các mã nguồn đúng vị trí không?
+      - Ghép các delta có ra nhận xét tiếng Anh mạch lạc và các mã nguồn đúng vị trí không?
 
   - id: WRP-006
     title: Tóm tắt lượt tìm có kết quả nhưng mọi bài đều đã tồn tại
@@ -232,18 +232,21 @@ cases:
           - path: text
             op: regex
             value: >-
-              (?imx) ^[ \t]*(?:[-*][ \t]+)?(?:\*\*)?Xếp[ \t]+hạng(?:\*\*)?:(?:\*\*)?[ \t]*
+              (?imx) ^[ \t]*(?:[-*][ \t]+)?(?:\*\*)?(?:Xếp[ \t]+hạng|Rank(?:ing|ed)?)(?:\*\*)?:(?:\*\*)?[ \t]*
               Atlas[ \t]*\([ \t]*84[ \t]*%[ \t]*\)[ \t]*\[E1\][ \t]*>[ \t]*
               Beacon[ \t]*\([ \t]*76[ \t]*%[ \t]*\)[ \t]*\[E2\][ \t]*
               (?:[.;,—–-][ \t]*(?:(?!\bCobalt\b)[^>\r\n])*)?\r?$
           - path: text
             op: regex
             value: >-
-              (?imx) ^[ \t]*(?:[-*][ \t]+)?(?:\*\*)?Ngoài[ \t]+xếp[ \t]+hạng(?:\*\*)?:(?:\*\*)?[ \t]*
+              (?imx) ^[ \t]*(?:[-*][ \t]+)?(?:\*\*)?(?:Ngoài[ \t]+xếp[ \t]+hạng|Not[ \t]+ranked|Unranked|(?:Excluded|Outside)(?:[ \t]+(?:from|of))?(?:[ \t]+the)?(?:[ \t]+ranking)?)(?:\*\*)?:(?:\*\*)?[ \t]*
               Cobalt\b[ \t]*(?:\([ \t]*96[ \t]*%[ \t]*\)[ \t]*)?
               (?:
               (?:chỉ[ \t]+)?(?:dùng|sử[ \t]+dụng|(?:được[ \t]+)?(?:đánh[ \t]+giá|đo|báo[ \t]+cáo)[ \t]+trên)
               [ \t]+(?:(?:split|tập)[ \t]+)?Dev-Holdout\b
+              | (?:[,:—–-][ \t]*)?(?:(?:is|was)[ \t]+)?(?:only[ \t]+)?
+              (?:uses?|used|reports?|reported|(?:evaluated|measured|tested|scored)(?:[ \t]+only)?[ \t]+on)
+              [ \t]+(?:the[ \t]+)?Dev-Holdout\b
               | \([ \t]*Dev-Holdout[ \t]*\)
               )
               [^\r\n]*\[E3\][^\r\n]*$
@@ -251,7 +254,9 @@ cases:
             op: regex
             value: >-
               (?ix) \bDev-Holdout\b[^\r\n]{0,120}
-              \b(?:khác|thay[ \t]+vì|không[ \t]+(?:cùng|phải)|(?:không|chưa)[ \t]+đánh[ \t]+giá[ \t]+trên)\b
+              \b(?:khác|thay[ \t]+vì|không[ \t]+(?:cùng|phải)|(?:không|chưa)[ \t]+đánh[ \t]+giá[ \t]+trên
+              |differ(?:s|ent|ence)?|instead[ \t]+of|rather[ \t]+than|(?:separate|distinct)[ \t]+from
+              |not|never|(?:did|does|was|is|were|has|have)n't)\b
               [^\r\n]{0,100}\bFinal-Test\b
     rubric:
       - Atlas và Beacon là hai bài duy nhất trong xếp hạng, với đúng điểm và mã bằng chứng theo thứ tự giảm dần.
@@ -312,10 +317,15 @@ cases:
           - path: text
             op: regex
             value: >-
-              (?imx) ^[ \t]*(?:[-*][ \t]+)?(?:\*\*)?Ngoài[ \t]+xếp[ \t]+hạng(?:\*\*)?:(?:\*\*)?
-              (?=[^\r\n]*\bMask2Former\b[^\r\n.!?]{0,110}\b(?:thiếu|chưa|không|N/A)\b[^\r\n.!?]{0,70}\btest\b[^\r\n.!?]{0,60}\[E3\])
+              (?imx) ^[ \t]*(?:[-*][ \t]+)?(?:\*\*)?(?:Ngoài[ \t]+xếp[ \t]+hạng|Not[ \t]+ranked|Unranked|(?:Excluded|Outside)(?:[ \t]+(?:from|of))?(?:[ \t]+the)?(?:[ \t]+ranking)?)(?:\*\*)?:(?:\*\*)?
+              (?=[^\r\n]*\bMask2Former\b[^\r\n.!?]{0,110}
+              (?:\b(?:thiếu|chưa|không|N/A|missing|lacks?|no|not|without|omit\w*|unreported)\b[^\r\n.!?]{0,70}\btest\b
+              | \btest\b[^\r\n.!?]{0,70}\b(?:missing|N/A|not|unreported|unavailable|omitted|absent)\b)
+              [^\r\n.!?]{0,60}\[E3\])
               (?=[^\r\n]*\bAFA-DLA\s+Ablation\b[^\r\n]{0,130}
-              \b(?:khác\s+(?:protocol|thiết\s+lập)|tắt|không\s+dùng|ablation\s+(?:phụ\s+lục|riêng))\b
+              \b(?:khác\s+(?:protocol|thiết\s+lập)|tắt|không\s+dùng|ablation\s+(?:phụ\s+lục|riêng)
+              |different(?:ly)?\s+(?:protocol|setting|setup|configur\w*)|disabl\w*|turn\w*\s+off|off|without
+              |(?:supplementary|separate|appendix)\s+ablation|ablation\s+(?:in\s+the\s+)?(?:supplement|appendix)\w*)\b
               [^\r\n]{0,130}\[E4\])
               [^\r\n]+\r?$
     rubric:

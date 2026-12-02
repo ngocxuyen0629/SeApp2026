@@ -29,7 +29,7 @@ from .models import (
     WebSearchCall,
     now,
 )
-from .intents import REGENERATE_KEYWORDS, decision_answer
+from .intents import decision_answer, is_regenerate_keywords
 from .rendering import decision_question
 from .rules import _validate_source, canonical_payload, chat_budget_exhausted, issue_fingerprint, source_ids
 
@@ -333,7 +333,7 @@ class SqliteSessionStore:
             base_profile_id=session.current_profile.id,
             base_profile_version=session.current_profile.version,
         )
-        if text.strip().casefold() != REGENERATE_KEYWORDS:
+        if not is_regenerate_keywords(text):
             updated.user_message_count += 1
         if not updated.original_idea:
             updated.original_idea = text
@@ -541,7 +541,9 @@ class SqliteSessionStore:
             if not preserve_decision or updated.current_profile.id != session.current_profile.id:
                 updated.pending_decision = None
             if decision:
-                reply += "\n\n" + decision_question(updated.current_profile.version, decision)
+                reply += "\n\n" + decision_question(
+                    updated.current_profile.version, decision, language=updated.reply_language
+                )
                 if len(reply.encode()) > 32768:
                     raise ValueError("Reply exceeds 32 KiB")
             message = Message(

@@ -293,7 +293,7 @@ def test_focused_question_search_citations_and_saved_profile(tmp_path, monkeypat
         response.raise_for_status()
         if streaming:
             events = [json.loads(line) for line in response.text.splitlines()]
-            assert any(event.get("text") == "Đang tra cứu thuật ngữ công khai…" for event in events)
+            assert any(event.get("text") == "Looking up public terminology…" for event in events)
             assert events[-1]["type"] == "done"
             view = events[-1]["view"]
         else:

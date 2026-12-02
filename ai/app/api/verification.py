@@ -32,7 +32,7 @@ async def verify_gap_endpoint(
     expected = os.getenv("SEAPP_SERVICE_KEY", "")
     # shortcut: without SEAPP_SERVICE_KEY the internal endpoint stays open for dev; set the key in prod
     if expected and (x_service_key or "") != expected:
-        return _error(status.HTTP_401_UNAUTHORIZED, "UNAUTHORIZED", "Khóa dịch vụ không hợp lệ.")
+        return _error(status.HTTP_401_UNAUTHORIZED, "UNAUTHORIZED", "Invalid service key.")
     try:
         return await verify_gap(req)
     except HTTPException as exc:
