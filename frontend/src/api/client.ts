@@ -57,11 +57,12 @@ interface PaperDetailDto {
 }
 interface MatrixDto { rows: { paper: { id: string }; rank: PaperRank | null }[] }
 type FullTextSource = 'semantic_scholar_pdf' | 'semantic_scholar_html' | 'openalex_pdf' | 'openalex_html'
-  | 'arxiv_html' | 'arxiv_pdf' | 'abstract_only' | 'unavailable'
+  | 'arxiv_html' | 'arxiv_pdf' | 'paperswithcode_markdown' | 'abstract_only' | 'unavailable'
 interface SearchDto {
   id: string
   results: { paper: PaperDto; fullTextSource?: FullTextSource | null }[]
   benchmarkSota?: BenchmarkEvidence[] | null
+  benchmarkBaselines?: BenchmarkBaseline[] | null
 }
 
 // ---- mapping --------------------------------------------------------------------------------
@@ -955,6 +956,17 @@ export interface BenchmarkEvidence {
   visual_observations?: BenchmarkObservation[]
 }
 
+export interface BenchmarkBaseline {
+  benchmark: string
+  task: string
+  results: (BenchmarkObservation & {
+    split: string | null
+    table?: string | null
+    quote: string
+    protocol_source_urls?: string[] | null
+  })[]
+}
+
 export interface PaperPdfEvidence {
   uploadId: string
   paperId?: string | null
@@ -1017,9 +1029,12 @@ export async function listSearches(projectId: string): Promise<PastSearch[]> {
 }
 
 export type PaperSearchView = 'RANKED' | 'VERIFIED' | 'SCREENED'
-export async function getSearchStage(searchId: string, view: PaperSearchView): Promise<(PaperDto & { fullTextSource?: FullTextSource | null })[]> {
+export async function getSearchStage(searchId: string, view: PaperSearchView) {
   const res = await apiRequest<SearchDto>('GET', `/literature-searches/${searchId}?view=${view}`)
-  return res?.results.map(({ paper, fullTextSource }) => ({ ...paper, fullTextSource })) ?? []
+  return {
+    papers: res?.results.map(({ paper, fullTextSource }) => ({ ...paper, fullTextSource })) ?? [],
+    benchmarkBaselines: res?.benchmarkBaselines ?? undefined,
+  }
 }
 
 export async function linkSearchPaper(projectId: string, paperId: string): Promise<void> {

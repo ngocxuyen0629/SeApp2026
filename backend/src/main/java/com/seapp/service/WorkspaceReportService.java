@@ -14,6 +14,7 @@ import org.springframework.web.client.RestClientException;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.seapp.client.ClarificationClient;
+import com.seapp.dto.BenchmarkBaseline;
 import com.seapp.dto.BenchmarkSota;
 import com.seapp.dto.LiteratureSearchResponse;
 import com.seapp.dto.gap.GapDto;
@@ -72,7 +73,8 @@ public class WorkspaceReportService {
                             List<ReportEvidenceReference> evidenceReferences, CodeModeInput codeMode) { }
     private record CodeModePaper(String id, String title, String doi,
                                  @JsonProperty("source_url") String sourceUrl) { }
-    private record CodeModeInput(String benchmark, List<CodeModePaper> papers, List<CodeModePaper> verifiedPapers) { }
+    private record CodeModeInput(String benchmark, List<CodeModePaper> papers, List<CodeModePaper> verifiedPapers,
+                                 String baselineTable) { }
     private record CodeModeReport(String analysis, String table, List<ReportEvidenceReference> sources) { }
     private record CitedEvidence(EvidenceDto source, ReportEvidenceReference reference) { }
     public record Prepared(Turn existing, Snapshot snapshot) { }
@@ -122,7 +124,8 @@ public class WorkspaceReportService {
         var comparison = snapshot.codeMode() == null ? null : compareWithCodeMode(text, snapshot.codeMode());
         if (comparison != null) {
             analysis = comparison.analysis();
-            snapshot = new Snapshot(comparison.table(), snapshot.context(), snapshot.gapReferences(), comparison.sources(), null);
+            snapshot = new Snapshot(comparison.table() + snapshot.codeMode().baselineTable(), snapshot.context(),
+                    snapshot.gapReferences(), comparison.sources(), null);
             if (onText != null) onText.accept(analysis);
         } else try {
             // No database connection or row lock spans the model call.
@@ -197,8 +200,12 @@ public class WorkspaceReportService {
 
         var search = literature.getById(userId, searchId);
         if (!projectId.equals(search.projectId())) throw new ResourceNotFoundException("Literature search not found");
-        if (search.results().isEmpty()) return new PaperReport(null,
-                "Danh sách xếp hạng chưa có bài báo. Hãy mở tab Papers để kiểm tra các ứng viên đã lọc sơ nếu có.");
+        if (search.results().isEmpty()) {
+            var table = new StringBuilder(
+                    "Danh sách xếp hạng chưa có bài báo. Hãy mở tab Papers để kiểm tra các ứng viên đã lọc sơ nếu có.");
+            appendBenchmarkBaselines(table, search.benchmarkBaselines());
+            return new PaperReport(null, table.toString());
+        }
 
         var table = new StringBuilder("| Bài báo | Năm | Trích dẫn | Nơi công bố | Nguồn |\n| --- | --- | ---: | --- | --- |\n");
         search.results().stream().limit(20).forEach(result -> {
@@ -220,6 +227,7 @@ public class WorkspaceReportService {
             table.append(" Trong toàn bộ lượt tìm, ").append(withoutAbstract).append(" bài chưa có tóm tắt trong chỉ mục.");
         }
         table.append(" Hãy kiểm tra ngôn ngữ và tình trạng bình duyệt ở nguồn gốc trước khi chọn bài.");
+        appendBenchmarkBaselines(table, search.benchmarkBaselines());
         return new PaperReport(null, table.toString());
     }
 
@@ -323,20 +331,17 @@ public class WorkspaceReportService {
                 if (benchmarkSelection != null) {
                     var search = searches.findByIdAndProjectIdAndStatus(benchmarkSelection.searchId(), projectId, SearchStatus.COMPLETED)
                             .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy lượt tìm benchmark đã hoàn tất."));
-                    var snapshots = search.getBenchmarkSota();
-                    var selectedBenchmarks = snapshots == null ? List.<BenchmarkSota>of() : snapshots.stream()
-                            .filter(item -> item.benchmark().equals(benchmarkSelection.benchmark())).toList();
-                    if (selectedBenchmarks.isEmpty()) {
-                        throw new ResourceNotFoundException("Không tìm thấy benchmark trong lượt tìm đã chọn.");
-                    }
-                    appendBenchmarkSota(table, selectedBenchmarks);
+                    var benchmarkTable = new StringBuilder();
+                    appendSelectedBenchmark(benchmarkTable, search, benchmarkSelection.benchmark());
+                    table.append(benchmarkTable);
                     if (codeModeEnabled) {
                         var ranked = codeModePapers(literature.getById(userId, search.getId()), Set.of(), MAX_RANKED_COMPARE_PAPERS);
                         var rankedIds = ranked.stream().map(CodeModePaper::id).collect(Collectors.toSet());
                         var verified = codeModePapers(literature.getById(userId, search.getId(), LiteratureSearchService.View.VERIFIED),
                                 rankedIds, MAX_VERIFIED_COMPARE_PAPERS);
                         if (ranked.size() + verified.size() >= 2) {
-                            codeMode = new CodeModeInput(benchmarkSelection.benchmark(), ranked, verified);
+                            var baselineTable = search.getBenchmarkBaselines() == null ? "" : benchmarkTable.toString();
+                            codeMode = new CodeModeInput(benchmarkSelection.benchmark(), ranked, verified, baselineTable);
                         }
                     }
                 }
@@ -449,6 +454,62 @@ public class WorkspaceReportService {
     }
 
     private static String score(Integer value) { return value == null ? "Chưa đánh giá" : value.toString(); }
+
+    private static void appendSelectedBenchmark(StringBuilder table, LiteratureSearch search, String name) {
+        var baselines = search.getBenchmarkBaselines();
+        var sota = search.getBenchmarkSota();
+        var legacy = sota == null ? List.<BenchmarkSota>of() : sota.stream()
+                .filter(item -> name.equals(item.benchmark())).toList();
+        if (baselines != null) {
+            var selected = baselines.stream().filter(item -> name.equals(item.benchmark())).toList();
+            if (!selected.isEmpty()) {
+                appendBenchmarkBaselines(table, selected);
+                return;
+            }
+            if (!legacy.isEmpty()) {
+                appendBenchmarkBaselines(table, List.of(new BenchmarkBaseline(name, legacy.getFirst().task(), List.of())));
+                return;
+            }
+        } else if (!legacy.isEmpty()) {
+            appendBenchmarkSota(table, legacy);
+            return;
+        }
+        throw new ResourceNotFoundException("Không tìm thấy benchmark trong lượt tìm đã chọn.");
+    }
+
+    private static void appendBenchmarkBaselines(StringBuilder table, List<BenchmarkBaseline> baselines) {
+        if (baselines == null || baselines.isEmpty()) return;
+        table.append("\n\n### Kết quả baseline theo benchmark\n");
+        for (var benchmark : baselines) {
+            table.append("\n**").append(cell(benchmark.benchmark())).append("** · ").append(cell(benchmark.task()))
+                    .append("\n\n");
+            if (benchmark.results() == null || benchmark.results().isEmpty()) {
+                table.append("Chưa xác minh được kết quả baseline.\n");
+                continue;
+            }
+            table.append("| Model | Metric | Split | Protocol | Điểm | Nguồn và bằng chứng |\n")
+                    .append("| --- | --- | --- | --- | ---: | --- |\n");
+            for (var item : benchmark.results()) {
+                table.append("| ").append(cell(item.model())).append(" | ").append(cell(item.metric()))
+                        .append(" | ").append(cell(item.split())).append(" | ").append(cell(item.protocol()))
+                        .append(" | ").append(cell(item.score()));
+                if ("%".equals(item.unit())) table.append("%");
+                else if (item.unit() != null && !item.unit().isBlank() && !"number".equals(item.unit())) {
+                    table.append(" ").append(cell(item.unit()));
+                }
+                table.append(" | ").append(paperLink(item.paperTitle(), item.sourceUrl()));
+                if (item.table() != null && !item.table().isBlank()) table.append(" · ").append(cell(item.table()));
+                if (item.page() != null) table.append(" · tr. ").append(item.page());
+                if (item.quote() != null && !item.quote().isBlank()) table.append(" · ").append(cell(item.quote()));
+                if (item.protocolSourceUrls() != null) {
+                    for (int i = 0; i < item.protocolSourceUrls().size(); i++) {
+                        table.append(" · ").append(paperLink("Nguồn đánh giá " + (i + 1), item.protocolSourceUrls().get(i)));
+                    }
+                }
+                table.append(" |\n");
+            }
+        }
+    }
 
     private static void appendBenchmarkSota(StringBuilder table, List<BenchmarkSota> snapshots) {
         if (snapshots.isEmpty()) return;

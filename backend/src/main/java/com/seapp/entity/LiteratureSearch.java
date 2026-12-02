@@ -1,5 +1,6 @@
 package com.seapp.entity;
 
+import com.seapp.dto.BenchmarkBaseline;
 import com.seapp.dto.BenchmarkSota;
 import com.seapp.enums.SearchPurpose;
 import com.seapp.enums.SearchStatus;
@@ -46,6 +47,10 @@ public class LiteratureSearch {
     @JdbcTypeCode(SqlTypes.JSON)
     @Column(name = "benchmark_sota")
     private List<BenchmarkSota> benchmarkSota;
+
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(name = "benchmark_baselines")
+    private List<BenchmarkBaseline> benchmarkBaselines;
 
     @Builder.Default
     @JdbcTypeCode(SqlTypes.NAMED_ENUM)

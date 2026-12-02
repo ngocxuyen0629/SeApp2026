@@ -31,8 +31,14 @@ def replay_case(case, run_case, client):
     real_search = flow._search_sota
     real_extract = flow.models._json
 
+    async def fixed_scope(profile):
+        return [profile]
+
     async def propose(_profile):
         return [plan]
+
+    async def catalog_discover(_client, plans):
+        return plans
 
     async def confirm_origin(_client, candidates, _instruction, criteria, **_options):
         assert "introduces" in criteria
@@ -90,7 +96,9 @@ def replay_case(case, run_case, client):
 
     service_key = "m3-sota-replay"
     with (
+        patch.object(flow.models, "search_profiles", fixed_scope),
         patch.object(flow.models, "propose", propose),
+        patch.object(flow.catalog, "discover", catalog_discover),
         patch.object(flow.models, "decide", confirm_origin),
         patch.object(flow.models, "_json", extract),
         patch.object(flow._scholar, "request", index),

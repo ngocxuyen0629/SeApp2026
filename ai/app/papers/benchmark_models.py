@@ -4,10 +4,12 @@ import asyncio
 import json
 import logging
 import re
+from enum import Enum
+from typing import Literal
 
 import httpx
 from langsmith import tracing_context
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, Field, StrictBool, ValidationError
 
 from ..core.config import settings
 from ..core.llm.factory import create_chat_model
@@ -16,6 +18,7 @@ from .benchmark_rank import title_key
 
 log = logging.getLogger(__name__)
 MODELS = ('cx/gpt-6-luna', 'cx/gpt-6.2-sol')
+_SURVEY_REQUEST = re.compile(r'\b(?:survey|overview|landscape|khảo sát|tổng quan|tìm hiểu các benchmark)\b', re.I)
 _RESULT = {
     'result': 'The authors report their own measured result on the exact original benchmark and requested task.',
     'setup': 'Authors explicitly used the original benchmark for this test, without a result in these excerpts.',
@@ -65,7 +68,13 @@ def lookup_id(paper):
     return None
 
 
-async def _json(prompt, data, model=MODELS[0], *, tokens=2400, timeout=15):
+class ProposalFailure(Enum):
+    TIMEOUT = 'timeout'
+    INVALID_PAYLOAD = 'invalid_payload'
+    PROVIDER_ERROR = 'provider_error'
+
+
+async def _json(prompt, data, model=MODELS[0], *, tokens=2400, timeout=15, report_failure=False):
     try:
         # The optional remote tracer must not consume the search's wall-clock budget.
         with tracing_context(enabled=False):
@@ -80,12 +89,19 @@ async def _json(prompt, data, model=MODELS[0], *, tokens=2400, timeout=15):
             parsed = json.loads(content[content.index('{'):content.rindex('}') + 1])
             if isinstance(parsed, dict):
                 return parsed
-    except (ValueError, TypeError, httpx.HTTPError, RuntimeError) as error:
+    except TimeoutError:
+        log.warning('M3 gateway %s failed (TimeoutError)', model)
+        return ProposalFailure.TIMEOUT if report_failure else {}
+    except (ValueError, TypeError) as error:
+        log.info('M3 gateway %s returned invalid JSON (%s)', model, type(error).__name__)
+    except (httpx.HTTPError, RuntimeError) as error:
         log.info('M3 gateway %s unavailable (%s)', model, type(error).__name__)
+        return ProposalFailure.PROVIDER_ERROR if report_failure else {}
     except Exception as error:
         # The gateway SDK has separate transport and rate-limit exception types.
         log.warning('M3 gateway %s failed (%s)', model, type(error).__name__)
-    return {}
+        return ProposalFailure.PROVIDER_ERROR if report_failure else {}
+    return ProposalFailure.INVALID_PAYLOAD if report_failure else {}
 
 
 def _valid_entries(values, kind, limit):
@@ -102,9 +118,90 @@ def _valid_entries(values, kind, limit):
     return list(result.values())
 
 
-async def propose(profile):
+class SearchScope(BaseModel):
+    topic: str = Field(min_length=2, max_length=150)
+    request: str = Field(min_length=2, max_length=1800)
+    survey: StrictBool = True
+
+
+class ScopePlan(BaseModel):
+    relation: Literal['single', 'joint', 'independent', 'ambiguous']
+    survey: StrictBool = True
+    scopes: list[SearchScope] = Field(default_factory=list, max_length=3)
+
+
+def _scope_profiles(profile, data, *, from_model=False):
+    try:
+        plan = ScopePlan.model_validate(data)
+    except ValidationError:
+        return None
+    if plan.relation != 'independent':
+        return [{**profile, 'survey': plan.survey and plan.relation != 'ambiguous', 'scope_relation': plan.relation}]
+
+    topics = [title_key(scope.topic) for scope in plan.scopes]
+    source = title_key(' '.join((profile.get('query', ''), profile.get('originalIdea', ''),
+                                json.dumps(profile.get('fields', {}), ensure_ascii=False))))
+    if (len(topics) < 2 or not all(topics) or len(set(topics)) != len(topics)
+            or any(topic not in title_key(scope.request) or (from_model and topic not in source)
+                   for scope, topic in zip(plan.scopes, topics, strict=True))):
+        return None
+    def apply_scope(scope, topic):
+        other_topics = set(topics) - {topic}
+
+        def applies(value):
+            text = title_key(json.dumps(value, ensure_ascii=False))
+            return topic in text or not any(other in text for other in other_topics)
+
+        fields = {
+            key: [item for item in value if applies(item)] if isinstance(value, list) else value
+            for key, value in profile.get('fields', {}).items()
+            if key not in {'search_scopes', 'topic'} and (isinstance(value, list) or applies(value))
+        }
+        fields['topic'] = scope.topic.strip()
+        return {'query': scope.request, 'originalIdea': scope.request, 'fields': fields,
+                'search_scope': fields['topic'], 'survey': scope.survey, 'scope_relation': plan.relation}
+
+    return [apply_scope(scope, topic) for scope, topic in zip(plan.scopes, topics, strict=True)]
+
+
+async def search_profiles(profile):
+    stored = profile.get('fields', {}).get('search_scopes')
+    if isinstance(stored, dict) and 'value' in stored:
+        stored = stored['value']
+    if stored and (profiles := _scope_profiles(profile, stored)):
+        return profiles
     data = await _json(
-        'Find up to two established benchmarks directly matching the research profile. Prefer established, widely used '
+        'Route a request for benchmark and paper discovery. Classify it as single (one topic), joint (one benchmark '
+        'must satisfy the combination), independent (the user wants a separate set of results for each topic), or '
+        'ambiguous (the relationship cannot be inferred). Coordinated words for modalities, metrics, methods or '
+        'constraints on a task are not independent topics. For example, evaluating decision-making in LLM agents '
+        'or reasoning jointly over audio and video is joint, while surveying agentic AI and decision models '
+        'separately is independent. Explicit scope in the confirmed profile takes priority. Default survey to true '
+        'when the user wants benchmark discovery across a field or capability and has not fixed the evaluation. '
+        'Use false when they specify a benchmark, split, or precise evaluation protocol. For independent requests only, '
+        'return two or three distinct topics in user order, copying each label from the input. Write a standalone '
+        'request for each topic with that exact label, retaining the applicable shared and topic-specific constraints, '
+        'including dates, splits, metrics and exclusions. Do not invent requirements or a benchmark. '
+        'Schema {"relation":"single|joint|independent|ambiguous","survey":true,'
+        '"scopes":[{"topic":"","request":"","survey":true}]}.',
+        profile, model=MODELS[1], tokens=1000, timeout=14,
+    )
+    if profiles := _scope_profiles(profile, data, from_model=True):
+        return profiles
+    if _SURVEY_REQUEST.search(profile.get('originalIdea') or profile.get('query', '')):
+        return [{**profile, 'survey': True}]
+    return [profile]
+
+
+async def propose(profile, model=MODELS[0], *, timeout=None) -> list[BenchmarkPlan] | ProposalFailure:
+    survey = profile.get('survey') is True
+    focus = (
+        'Find up to three established benchmark suites that cover distinct capabilities or task families within '
+        'this field. Use a concrete benchmark and protocol rather than a general framework or umbrella name. '
+        if survey else 'Find up to two established benchmarks directly matching the research profile. '
+    )
+    data = await _json(
+        focus + 'Prefer established, widely used '
         'benchmarks and identify their original paper. Return an empty list if the topic has no suitable benchmark. '
         'Write the task, search terms and metrics in English. For sota_terms give one or two conventional '
         'research-area names used in paper titles, broadest first. Keep each to two or three words and include the '
@@ -112,15 +209,23 @@ async def propose(profile):
         'labeling. Omit benchmark names, model sizes, languages and evaluation settings from sota_terms. Use terms '
         'for more specific task phrases. Schema {"benchmarks":[{"name":"","seed_title":"","arxiv":"","doi":"",'
         '"task":"","terms":[],"sota_terms":[],"metrics":[],"aliases":[]}]}.',
-        profile,
+        profile, model, tokens=2400 if model == MODELS[0] else 900,
+        timeout=timeout or (28 if survey else 15), report_failure=True,
     )
-    return _valid_entries(data.get('benchmarks'), BenchmarkPlan, 2)
+    if isinstance(data, ProposalFailure):
+        return data
+    entries = data.get('benchmarks')
+    if not isinstance(entries, list):
+        return ProposalFailure.INVALID_PAYLOAD
+    plans = _valid_entries(entries, BenchmarkPlan, 3 if survey else 2)
+    return ProposalFailure.INVALID_PAYLOAD if entries and not plans else plans
 
 
 async def nominate(plan, seed, profile, model):
     data = await _json(
         'Suggest up to 24 scholarly papers that report their own performance on this original benchmark and task. '
-        'Include established and recent methods. Exclude the introductory paper, training-only use, mere references '
+        'Include established and recent methods. Put strongest protocol matches with known arXiv IDs first. '
+        'Exclude the introductory paper, training-only use, mere references '
         'and evaluations only on variants. Schema {"papers":[{"title":"","arxiv":"","doi":""}]}.',
         {'benchmark': plan.name, 'task': plan.task, 'seed': seed['title'], 'profile': profile},
         model, tokens=3900, timeout=70,

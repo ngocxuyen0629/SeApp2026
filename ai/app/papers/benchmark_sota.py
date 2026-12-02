@@ -9,6 +9,7 @@ from urllib.parse import quote
 
 from pydantic import BaseModel, Field, ValidationError
 
+from .benchmark_evidence import table_model_columns, table_score
 from .benchmark_text import benchmark_pattern
 
 _CANDIDATES = 12
@@ -42,6 +43,8 @@ _ATTACK_NORM = re.compile(
     r'(\d+(?:\.\d+)?(?:\s*/\s*\d+)?)(?!\s*%|[\w/]|\.\d))?', re.I,
 )
 _SAMPLING = re.compile(r'\b(pass|maj|rm)\s*@\s*(\d+)\b', re.I)
+_ROW_QUALIFIERS = {"arch", "architecture", "data", "training data", "param", "params", "parameters",
+                   "image size", "resolution", "subset", "text sup"}
 
 
 class Window(BaseModel):
@@ -235,32 +238,48 @@ def table_column_scopes(table):
 def table_sources(table, row, url, *, plan=None):
     header, *records = table["rows"]
     scopes = table_column_scopes(table)
-    records = sorted(records, key=lambda cells: bool(cells[0] and (
-        _mentions(str(cells[0]), row["title"]) or re.search(r"\bours\b|\bproposed\b", str(cells[0]), re.I)
-    )), reverse=True)
+    caption = "\n".join(part for part in (table["caption"], table.get("scope")) if part)
+    model_columns = table_model_columns(header)
+
+    def owner_signal(model):
+        model = str(model or "")
+        family = model.split("-", 1)[0]
+        return (bool(re.search(r"\bours\b|\bproposed\b", model, re.I)),
+                bool(model and (_mentions(model, row["title"]) or len(family) >= 5 and _mentions(family, row["title"]))))
+
+    if model_columns is None:
+        def row_sources():
+            for record in sorted(filter(None, records), key=lambda row: owner_signal(row[0]), reverse=True):
+                fields = list(zip(header[1:], record[1:]))
+                qualifiers = [f"{label} | {value}" for label, value in fields
+                              if label and value and _key(label) in _ROW_QUALIFIERS]
+                source_row = " | ".join([str(record[0] or ""), *qualifiers])
+                for index, (label, value) in enumerate(fields, 1):
+                    if label and _key(label) not in _ROW_QUALIFIERS:
+                        yield index, record[0], label, value, source_row
+
+        record_sources = row_sources()
+    else:
+        columns = sorted(enumerate(model_columns, start=1), key=lambda item: owner_signal(item[1]), reverse=True)
+        record_sources = ((index, model, record[0], record[index], header[index])
+                          for index, model in columns for record in records if index < len(record))
     cells = []
-    for record in records:
-        model = record[0]
-        if not model:
+    for index, model, label, value, source_header in record_sources:
+        scope = scopes.get(str(index))
+        if str(index) in scopes and (not scope or plan is None or not benchmark_in_evidence(plan, scope)):
             continue
-        for index, (label, value) in enumerate(zip(header[1:], record[1:]), 1):
-            scope = scopes.get(str(index))
-            if str(index) in scopes:
-                if not scope or plan is None or not benchmark_in_evidence(plan, scope):
-                    continue
-            raw = str(value or "").strip()
-            score = raw.removesuffix("%").strip()
-            if not label or not re.fullmatch(_NUMBER, score):
-                continue
-            cell_text = " | ".join(str(item) for item in (model, scope, label, raw) if item is not None)
-            cells.append({
-                "url": url, "page": table["page"], "score": score,
-                "unit": "%" if "%" in f"{label} {raw}" else "number",
-                "caption": table["caption"], "model": str(model), "column": str(label), "dataset": scope,
-                "text": f"{table['caption']}\n{cell_text}"[:1000],
-            })
-            if len(cells) == 12:
-                return cells
+        raw = str(value or "").strip()
+        if not model or not label or not (score := table_score(raw)):
+            continue
+        evidence = " | ".join(str(part) for part in (source_header or model, scope, label, raw) if part)
+        cells.append({
+            "url": url, "page": table["page"], "score": score,
+            "unit": "%" if "%" in f"{label} {raw}" else "number",
+            "caption": caption, "model": str(model), "column": str(label), "dataset": scope,
+            "text": f"{caption}\n{evidence}"[:1000],
+        })
+        if len(cells) == 12:
+            break
     return cells
 
 

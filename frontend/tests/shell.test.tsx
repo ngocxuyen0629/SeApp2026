@@ -162,7 +162,7 @@ describe('Papers PDF upload', () => {
     const file = new File(['%PDF-test'], 'math.pdf', { type: 'application/pdf' })
     client.listSearches.mockResolvedValueOnce([{ id: 's1', query: 'Word problems', provider: 'semanticscholar',
       status: 'COMPLETED', benchmarkSearch: true, benchmarks: ['GSM8K'], resultCount: 0, createdAt: '2026-11-28T00:00:00Z' }])
-    client.getSearchStage.mockResolvedValue([])
+    client.getSearchStage.mockResolvedValue({ papers: [] })
     client.inspectPaperPdf.mockResolvedValueOnce({ ...pdfUpload, matchedPaperId: 'paper-1' })
     client.confirmPaperPdf.mockResolvedValueOnce({ ...pdfUpload, paperId: 'paper-1' })
     client.listPaperPdfEvidence.mockResolvedValueOnce([]).mockResolvedValueOnce([{ ...pdfUpload, paperId: 'paper-1' }])
@@ -254,7 +254,7 @@ describe('Papers PDF upload', () => {
   it('keeps punctuation in freeform benchmark names when showing the active benchmark', async () => {
     client.listSearches.mockResolvedValueOnce([{ id: 's1', query: 'A-B', provider: 'semanticscholar',
       status: 'COMPLETED', benchmarkSearch: true, benchmarks: ['A-B'], resultCount: 0, createdAt: '2026-11-28T00:00:00Z' }])
-    client.getSearchStage.mockResolvedValue([])
+    client.getSearchStage.mockResolvedValue({ papers: [] })
     client.listPaperPdfEvidence.mockResolvedValueOnce([{ ...pdfUpload, paperId: 'paper-1',
       evidence: { ...pdfUpload.evidence, benchmark: 'AB' } }])
     app('/projects/p1')
@@ -286,7 +286,7 @@ describe('workspace frame', () => {
     }
     client.listSearches.mockResolvedValue([{ id: 's1', query: 'word problems', provider: 'semanticscholar',
       status: 'COMPLETED', benchmarkSearch: true, resultCount: 1, createdAt: '2026-11-28T00:00:00Z' }])
-    client.getSearchStage.mockImplementation(async (_id: string, view: keyof typeof rows) => rows[view])
+    client.getSearchStage.mockImplementation(async (_id: string, view: keyof typeof rows) => ({ papers: rows[view] }))
     client.linkSearchPaper.mockResolvedValue(undefined)
     app('/projects/p1')
     await openTool('Papers')
@@ -311,7 +311,7 @@ describe('workspace frame', () => {
       { ...shared, id: 'gsm', query: 'GSM8K', benchmarks: ['GSM8K'], createdAt: '2026-11-29T00:00:00Z' },
       { ...shared, id: 'city', query: 'Cityscapes', benchmarks: ['BDD100K', 'Cityscapes'], createdAt: '2026-11-28T00:00:00Z' },
     ])
-    client.getSearchStage.mockResolvedValue([])
+    client.getSearchStage.mockResolvedValue({ papers: [] })
     client.askAgent.mockResolvedValueOnce({ message: { id: 'city-report', role: 'agent', text: 'Cityscapes report', resultTab: 'matrix' } })
     app('/projects/p1')
     await openTool('Papers')
@@ -322,6 +322,78 @@ describe('workspace frame', () => {
     expect(client.askAgent).toHaveBeenCalledExactlyOnceWith(expect.anything(), 'Compare methods',
       undefined, expect.any(Function), undefined, undefined, { searchId: 'city', benchmark: 'Cityscapes' })
     expect(await screen.findByText('Cityscapes report')).toBeVisible()
+  })
+
+  it('compares source-backed baselines by setup and preserves the historical score chart', async () => {
+    const shared = { provider: 'semanticscholar', status: 'COMPLETED', benchmarkSearch: true, resultCount: 0 }
+    client.listSearches.mockResolvedValue([
+      { ...shared, id: 'new', query: 'Baseline search', createdAt: '2026-11-30T00:00:00Z' },
+      { ...shared, id: 'empty', query: 'Empty baseline search', createdAt: '2026-11-29T00:00:00Z' },
+      { ...shared, id: 'old', query: 'Historical search', benchmarks: ['GSM8K'], createdAt: '2026-11-28T00:00:00Z' },
+    ])
+    const result = { paper_title: 'Table source paper', model: 'Atlas 7B', metric: 'accuracy', split: 'test',
+      protocol: 'zero-shot CoT', unit: '%', score: '88.2', source_url: 'https://example.org/atlas.pdf',
+      page: 7, table: 'Table 2', quote: 'Atlas 7B produces 88.2 accuracy.',
+      protocol_source_urls: ['https://example.org/atlas.pdf#page=3'] }
+    client.getSearchBenchmarkEvidence.mockImplementation(async (id: string) => id === 'old' ? [{
+      benchmark: 'GSM8K', results: [{ ...result, model: 'Historical model', direction: 'higher' }],
+    }] : [])
+    client.getSearchStage.mockImplementation(async (id: string, view: string) => ({
+      papers: view === 'VERIFIED' ? [{ id: 'p-atlas', title: 'Verified Atlas paper', authors: [] }] : [],
+      benchmarkBaselines: id === 'old' ? undefined : id === 'empty' ? [] : [
+        { benchmark: 'GSM8K', task: 'Math reasoning', results: [result,
+          { ...result, model: 'Cedar 7B', score: '86.0', quote: 'Cedar 7B produces 86.0 accuracy.', source_url: 'https://example.org/cedar#table-2' },
+          { ...result, model: 'Validation model', split: 'validation' },
+          { ...result, model: 'Tool model', protocol: 'tool reasoning' },
+          { ...result, model: 'Count model', unit: 'number', source_url: 'javascript:alert(1)' },
+        ] },
+        { benchmark: 'GSM8K', task: 'Multilingual reasoning', results: [
+          { ...result, model: 'Willow 7B', score: '82.4' },
+        ] },
+        { benchmark: 'Alternate', task: 'Math reasoning', results: [] },
+      ],
+    }))
+    app('/projects/p1')
+    await openTool('Papers')
+
+    const baseline = within(await screen.findByRole('region', { name: 'Baseline comparison' }))
+    const math = within(baseline.getByRole('region', { name: 'Math reasoning' }))
+    const multilingual = within(baseline.getByRole('region', { name: 'Multilingual reasoning' }))
+    const setup = math.getByRole('table', { name: 'accuracy · test · % · zero-shot CoT' })
+    expect(setup).toHaveTextContent('Atlas 7B')
+    expect(setup).toHaveTextContent('86.0%')
+    expect(setup).not.toHaveTextContent('Validation model')
+    expect(setup).not.toHaveTextContent('Tool model')
+    expect(setup).not.toHaveTextContent('Count model')
+    expect(setup).not.toHaveTextContent('Willow 7B')
+    expect(math.getAllByRole('table')).toHaveLength(4)
+    expect(multilingual.getByRole('table', { name: 'accuracy · test · % · zero-shot CoT' })).toHaveTextContent('Willow 7B')
+    expect(within(setup).getByRole('link', { name: /Open result source for Atlas 7B/ }))
+      .toHaveAttribute('href', 'https://example.org/atlas.pdf#page=7')
+    expect(within(setup).getByRole('link', { name: /Open result source for Cedar 7B/ }))
+      .toHaveAttribute('href', 'https://example.org/cedar#table-2')
+    expect(baseline.queryByRole('link', { name: /Open result source for Count model/ })).not.toBeInTheDocument()
+    const disclosure = within(setup).getByText('Evidence for Atlas 7B')
+    const details = disclosure.closest('details')!
+    await userEvent.click(disclosure)
+    expect(details).toHaveAttribute('open')
+    expect(within(details).getByText('Atlas 7B produces 88.2 accuracy.')).toBeVisible()
+    expect(within(details).getByRole('link', { name: 'Protocol source 1' }))
+      .toHaveAttribute('href', 'https://example.org/atlas.pdf#page=3')
+
+    await userEvent.click(screen.getByRole('button', { name: 'Verified' }))
+    expect(await screen.findByText('Verified Atlas paper')).toBeVisible()
+    expect(within(details).getByText('Atlas 7B produces 88.2 accuracy.')).toBeVisible()
+    expect(multilingual.getByText('Willow 7B')).toBeVisible()
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Choose benchmark to compare' }), 'Alternate')
+    expect(await screen.findByText('No source-backed baseline measurements were saved for Alternate.')).toBeVisible()
+    const search = screen.getByRole('combobox', { name: 'Choose literature search' })
+    await userEvent.selectOptions(search, 'empty')
+    expect(await screen.findByText('No source-backed baseline measurements were saved for this search.')).toBeVisible()
+    await userEvent.selectOptions(search, 'old')
+    const chart = await screen.findByRole('list', { name: 'Score chart' })
+    expect(within(chart).getByText('Historical model')).toBeVisible()
+    expect(screen.queryByRole('region', { name: 'Baseline comparison' })).not.toBeInTheDocument()
   })
 
   it('confirms the profile before starting an automatic paper report and can retry the search alone', async () => {

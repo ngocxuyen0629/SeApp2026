@@ -25,6 +25,40 @@ _REASONING_TRACK = re.compile(
 )
 NUMBER = re.compile(r"(?<![\w-])[+-]?(?:\d+\.\d+|\.\d+|\d+\s*%)(?!\w)", re.I)
 CELL_NUMBER = re.compile(r"^[\s*]*(?:[-+]?\d+(?:\.\d+)?|\.\d+)(?:\s*[%*]|\s*±\s*\d+(?:\.\d+)?)?\s*$")
+_REPORTED_SCORE = re.compile(
+    r"(?P<score>[+-]?\d+(?:\.\d+)?)\s*%?"
+    r"(?:\s*±\s*\d+(?:\.\d+)?\s*%?"
+    r"|\s*[-−]\s*\d+(?:\.\d+)?\s*,\s*\+\s*\d+(?:\.\d+)?)?"
+)
+_DATASET_AXIS = re.compile(r"datasets?|benchmarks?", re.I)
+_AUTHOR_COLUMN = re.compile(r"^ours\b", re.I)
+_OFFICIAL_TEST = r"(?:(?:official\s+(?:original\s+)?|original\s+(?:official\s+)?)(?:held[- ]out\s+)?)?test"
+_OFFICIAL_TEST_REQUEST = re.compile(
+    r"\b(?:(?:official|original)\s+(?:(?:official|original|held[- ]out)\s+)?test"
+    r"(?:[- ](?:set|split|data))?|tập (?:test|kiểm thử|kiểm tra) (?:gốc|chính thức))\b", re.I,
+)
+_LOCAL_VALIDATION = re.compile(
+    r"\b(?:questions?|examples?|samples?|subset)\b[^.]{0,120}\bfrom (?:the )?(?:official )?validation\b"
+    r"[^.]{0,100}\b(?:divided|partitioned|split into|held[- ]out)\b"
+    r"|\b(?:split|(?:re)?partition|(?:sub)?divid)\w*\b[^.]{0,110}\bvalidation\b"
+    r"[^.]{0,40}\binto\b[^.]{0,80}\btest\b"
+    r"|\bvalidation\b[^.]{0,60}\b(?:split|(?:re)?partition|(?:sub)?divid)\w* into\b[^.]{0,80}\btest\b"
+    r"|\btest (?:set|split|subset)\b[^.]{0,45}\b(?:drawn|sampled|derived|constructed|taken) from\b"
+    r"[^.]{0,55}\bvalidation\b", re.I,
+)
+_ALTERNATE_METRIC = re.compile(r"\b(?:(?:pass rate|success rate|threshold\w*|exact match|accuracy)\b|acc\.)", re.I)
+_TABLE_PROTOCOL = re.compile(
+    r"\b(?:zero[- ]shot|few[- ]shot|\d+[- ]shot|chain[- ]of[- ]thought|tool[- ]integrated|"
+    r"test[- ]time (?:augmentation|scaling)|(?:no|without|with) (?:extra |external |additional )?training data)\b", re.I,
+)
+_MODEL_SIZE = r"(\d+(?:\.\d+)?)\s*([bm])\b"
+_MODEL_SIZE_RANGE = re.compile(rf"(?<![\w.])(\d+(?:\.\d+)?)\s*([bm])?\s*(?:to|[-–—])\s*{_MODEL_SIZE}", re.I)
+_MODEL_SIZE_HINT = re.compile(rf"(?<![\w.]){_MODEL_SIZE}(?=[ -]+(?:parameter\b|parameters\b|"
+                              r"(?:[w-]+\s+){0,2}models?\b))", re.I)
+# Introducer's primary metric for explicitly test-labeled single-document results.
+_ORIGIN_METRIC = {
+    '2007.00398': ('ANLS', 'Average Normalized Levenshtein Similarity', 'https://arxiv.org/html/2007.00398#S5.SS1'),
+}
 REVIEW_TITLE = re.compile(r"\b(?:literature review|systematic review|a review of|a survey of)\b", re.I)
 PRIOR = re.compile(r"\b(?:prior work|previous work|earlier stud(?:y|ies)|other authors|as reported by)\b", re.I)
 OWN = re.compile(r"\b(?:we|our|this (?:work|paper|study)|the proposed (?:model|method|approach)|"
@@ -158,6 +192,120 @@ def roles_in_tables(tables, dataset):
     return roles
 
 
+def table_score(raw):
+    match = _REPORTED_SCORE.fullmatch(raw.strip().replace("−", "-"))
+    return match["score"] if match else None
+
+
+def requests_official_test(scope):
+    return bool(_OFFICIAL_TEST_REQUEST.search(scope))
+
+
+def documented_primary_metric(identifier):
+    metric = _ORIGIN_METRIC.get(re.sub(r'v\d+$', '', identifier))
+    return metric[:2] if metric else ()
+
+
+def _size(value, unit):
+    return float(value) * (1000 if unit.casefold() == 'b' else 1)
+
+
+def requested_model_size_range(scope):
+    match = _MODEL_SIZE_RANGE.search(scope)
+    if match:
+        low, low_unit, high, high_unit = match.groups()
+        return _size(low, low_unit or high_unit), _size(high, high_unit)
+    sizes = {_size(*match) for match in _MODEL_SIZE_HINT.findall(scope)}
+    return (min(sizes), max(sizes)) if len(sizes) == 1 else None
+
+
+def official_test_conflicts(name, text):
+    dataset = verification_dataset(name)
+    return any(dataset.search(match[0]) and _LOCAL_VALIDATION.search(match[0])
+               for match in _ABSTRACT_SENTENCE.finditer(' '.join(normalize('NFKC', text).split())))
+
+
+def official_test_table_result(name, metrics, title, tables, origin, sizes=None):
+    return next(official_test_table_results(name, metrics, title, tables, origin, sizes), None)
+
+
+def official_test_table_results(name, metrics, title, tables, origin, sizes=None):
+    """Return source rows that tie an author's scores to the exact benchmark test."""
+    dataset = verification_dataset(name)
+    metric = abstract_metric_pattern(metrics)
+    fallback = _ORIGIN_METRIC.get(origin)
+    if fallback and not any(metric.fullmatch(label) for label in fallback[:2]):
+        fallback = None
+    family = re.match(r'[\w][\w.\-]{3,}', title)
+    family_pattern = (re.compile(rf'^{re.escape(family[0])}(?=$|[-_\s(])', re.I) if family else None)
+    test_label = re.compile(rf'{dataset.pattern}\s+{_OFFICIAL_TEST}(?:\s+(?:set|split))?(?:\s+(?P<metric>.+))?', re.I)
+
+    def owned(model):
+        if re.search(r'\[\s*\d+|\bet al\.', model):
+            return False
+        if sizes and not any(sizes[0] <= _size(*match) <= sizes[1] for match in re.findall(_MODEL_SIZE, model, re.I)):
+            return False
+        return bool(re.search(r'\b(?:ours|proposed)\b', model, re.I) or (family_pattern and family_pattern.match(model)))
+
+    def result(table, label, model, raw_score):
+        label, model, raw_score = (str(value or '') for value in (label, model, raw_score))
+        split = test_label.fullmatch(' '.join(re.sub(r'[()|]', ' ', label).split()))
+        score = table_score(raw_score)
+        if not split or score is None or not owned(model):
+            return None
+        explicit = split['metric']
+        sources = []
+        if explicit and metric.fullmatch(explicit):
+            metric_name = explicit
+        elif not explicit and fallback and not _ALTERNATE_METRIC.search(table['caption']):
+            metric_name = fallback[0]
+            sources.append(fallback[2])
+        else:
+            return None
+        caption = table['caption']
+        scope = str(table.get('scope') or '')
+        modes = list(dict.fromkeys(
+            match[0] for qualifier in scope.split(' | ') for match in _TABLE_PROTOCOL.finditer(qualifier)
+        ))
+        return {'field': 'table', 'page': table.get('page'), 'dataset_roles': ['test'],
+                'metric_values': {metric_name: score}, 'protocol_source_urls': sources,
+                'anchor': table.get('anchor'), 'protocol_modes': modes,
+                'model': model, 'unit': '%' if '%' in raw_score or '%' in label else 'number',
+                'text': '\n'.join(value for value in (caption, scope, f'{label} | {model} | {raw_score}') if value)}
+
+    for table in tables:
+        if not table['rows'] or re.search(r'\bablation\b|\bcorrupt(?:ed|ion|ions)\b', table['caption'], re.I):
+            continue
+        header, *rows = table['rows']
+        models = table_model_columns(header)
+        for row in rows:
+            if not row:
+                continue
+            for column, value in zip(header[1:], row[1:]):
+                label, model = (row[0], column) if models is not None else (column, row[0])
+                if proof := result(table, label, model, value):
+                    yield proof
+
+
+def table_model_columns(header):
+    """Identify layouts with benchmarks on rows and model labels on columns."""
+    header = [str(value or "") for value in header]
+    if not header or not (_DATASET_AXIS.fullmatch(header[0]) or (
+        not header[0] and any(_AUTHOR_COLUMN.match(label) for label in header[1:])
+    )):
+        return None
+    models = []
+    for label in header[1:]:
+        parts = label.split(" | ")
+        model = parts[-1]
+        if model.startswith("(") and model.endswith(")"):
+            model = model[1:-1]
+        if len(parts) > 1 and _AUTHOR_COLUMN.match(parts[0]):
+            model += " (Ours)"
+        models.append(model)
+    return models
+
+
 def linked_table_result(table, dataset, metric, model_name):
     caption = table["caption"]
     rows = [[str(cell or "") for cell in row] for row in table["rows"]]
@@ -171,6 +319,20 @@ def linked_table_result(table, dataset, metric, model_name):
 
     def proof(header, row, values):
         return {"text": " | ".join(header) + "\n" + " | ".join(row), "metric_values": values}
+
+    if models := table_model_columns(rows[0]):
+        if not (caption_metric := metric.search(caption)):
+            return None
+        model_pattern = benchmark_pattern(model_name) if model_name else None
+        for index, (raw_header, model) in enumerate(zip(rows[0][1:], models), start=1):
+            owned = model.endswith(" (Ours)") or _AUTHOR_COLUMN.match(raw_header)
+            if not owned and not (model_pattern and model_pattern.search(model)):
+                continue
+            for record in rows[1:]:
+                if len(record) > index and dataset.fullmatch(record[0]):
+                    if table_score(value := record[index]) is not None:
+                        return proof([rows[0][0], raw_header], [record[0], value], {caption_metric.group(): value})
+        return None
 
     def metric_values(row):
         return {name: row[index] for index, name in metric_columns.items()
@@ -277,26 +439,73 @@ def _duplicate_column_scopes(grid, index, headers):
     return dict.fromkeys(str(i) for i in sorted(duplicates))
 
 
-def read_caption_table(page, caption, captions, dataset, metric, *, row_gap=18):
+def _dataset_row_table(grid, lines, index):
+    y, first = grid[index]
+    width = len(first)
+    centers = [(left + right) / 2 for left, right, _ in first]
+    headers = []
+    scope = ""
+    for heading_y, words in reversed(lines):
+        if not y - 38 <= heading_y < y:
+            continue
+        words = sorted(words, key=lambda word: word[0])
+        if len(words) == 1:
+            scope = scope or words[0][4]
+            continue
+        if any(CELL_NUMBER.fullmatch(word[4]) for word in words):
+            break
+        parts = [[] for _ in first]
+        for left, _, right, _, value, *_ in words:
+            column = min(range(width), key=lambda i: abs(centers[i] - (left + right) / 2))
+            parts[column].append(value)
+        if all(parts[1:]):
+            headers.append([" ".join(part) for part in parts])
+        if len(headers) == 2:
+            break
+    if not headers:
+        return None
+    header = [" | ".join(dict.fromkeys(label for label in labels if label))
+              for labels in zip(*reversed(headers))]
+    if not table_model_columns(header):
+        return None
+
+    records = []
+    previous = y
+    for row_y, cells in grid[index:]:
+        if (row_y - previous > 18 or len(cells) != width
+                or sum(CELL_NUMBER.fullmatch(value) is not None for _, _, value in cells[1:]) < 2):
+            break
+        if any(min(range(width), key=lambda i: abs(centers[i] - (left + right) / 2)) != column
+               for column, (left, right, _) in enumerate(cells)):
+            break
+        records.append([value for _, _, value in cells])
+        previous = row_y
+    return (scope, [header, *records]) if records else None
+
+
+def read_caption_table(page, caption, captions, dataset, metric, *, row_gap=18, discovery=False):
     """Recover a nearby rectangular table from positioned text."""
     x0, y0, x1, y1, label, *_ = caption
     columns_boundary = page.rect.width / 2
     parallel_caption = any(other[0] >= columns_boundary and abs(other[1] - y0) < 120 for other in captions)
-    right = columns_boundary if x1 < columns_boundary and parallel_caption else page.rect.width
+    right = columns_boundary if x1 < columns_boundary and (discovery or parallel_caption) else page.rect.width
     left_edge = columns_boundary if x0 >= columns_boundary else 0
     adjacent = [other for other in captions if left_edge <= other[0] < right]
-    top = max([y0 - 320, *(b[3] for b in adjacent if b[3] < y0)])
-    bottom = min([y1 + 320, *(b[1] for b in adjacent if b[1] > y1)])
+    above, header_above, below = (120, 155, 240) if discovery else (320, 320, 320)
+    previous_caption = max((b[3] for b in adjacent if b[3] < y0), default=0)
+    top = max(y0 - above, previous_caption)
+    header_top = max(y0 - header_above, previous_caption)
+    bottom = min([y1 + below, *(b[1] for b in adjacent if b[1] > y1)])
     words = [word for word in page.get_text("words")
-             if max(left_edge, x0 - 60) <= word[0] < right and (top <= word[1] < y0 or y1 <= word[1] <= bottom)]
+             if max(left_edge, x0 - 60) <= word[0] < right and (header_top <= word[1] < y0 or y1 <= word[1] <= bottom)]
     lines = []
     for word in sorted(words, key=lambda value: ((value[1] + value[3]) / 2, value[0])):
         y = (word[1] + word[3]) / 2
         if not lines or y - lines[-1][0] > 3:
             lines.append((y, []))
         lines[-1][1].append(word)
-    for above in (True, False):
-        nearby = [(y, line) for y, line in lines if (y < y0 if above else y > y1)]
+    for above_caption in (True, False):
+        nearby = [(y, line) for y, line in lines if (y < y0 if above_caption else y > y1)]
         grid = []
         for y, line in nearby:
             cells = []
@@ -316,6 +525,14 @@ def read_caption_table(page, caption, captions, dataset, metric, *, row_gap=18):
                 return {"page": page.number + 1, "caption": " ".join(label.split()),
                         "rows": [aligned, [value for _, _, value in splits]]}
         for index, (header_y, headers) in enumerate(grid[:-1]):
+            caption_text = " ".join(label.split())
+            if (discovery and dataset.search(headers[0][2]) and
+                    sum(CELL_NUMBER.fullmatch(value) is not None for _, _, value in headers[1:]) >= 2 and
+                    (axis := _dataset_row_table(grid, nearby, index))):
+                scope, rows = axis
+                return {"page": page.number + 1, "caption": caption_text, "scope": scope, "rows": rows}
+            if discovery and header_y < top:
+                continue
             header_text = " ".join(value for _, _, value in headers)
             if not (metric.search(header_text) or dataset.search(header_text)):
                 continue
@@ -341,7 +558,7 @@ def read_caption_table(page, caption, captions, dataset, metric, *, row_gap=18):
                 rows.append(row)
                 previous_y = y
             if len(rows) > 1:
-                table = {"page": page.number + 1, "caption": " ".join(label.split()), "scope": scope, "rows": rows}
+                table = {"page": page.number + 1, "caption": caption_text, "scope": scope, "rows": rows}
                 if scopes := _duplicate_column_scopes(grid, index, headers):
                     table["column_scopes"] = scopes
                 return table
@@ -352,11 +569,12 @@ def read_pdf_structure(pdf, name, metrics):
     """Extract readable text and structured result tables with page numbers."""
     text = extract_text(pdf)
     with pymupdf.open(stream=pdf, filetype="pdf") as document:
-        tables = read_document_tables(document, (page.get_text() for page in document), name, metrics)
+        tables = read_document_tables(document, (page.get_text() for page in document),
+                                      name, metrics, discovery=True)
     return text, tables
 
 
-def read_document_tables(document, page_texts, name, metrics, *, literal=False):
+def read_document_tables(document, page_texts, name, metrics, *, literal=False, discovery=False):
     dataset, metric = verification_dataset(name, literal=literal), phrase_pattern(metrics)
     tables = []
     for page, page_text in zip(document, page_texts, strict=True):
@@ -364,7 +582,7 @@ def read_document_tables(document, page_texts, name, metrics, *, literal=False):
             continue
         captions = [block for block in page.get_text("blocks") if TABLE_CAPTION.match(" ".join(block[4].split()))]
         for caption in captions:
-            if table := read_caption_table(page, caption, captions, dataset, metric):
+            if table := read_caption_table(page, caption, captions, dataset, metric, discovery=discovery):
                 tables.append(table)
     return tables
 

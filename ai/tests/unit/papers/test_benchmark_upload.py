@@ -101,7 +101,8 @@ def test_image_only_page_enters_visual_review(client, monkeypatch):
         image_pdf = pdf.tobytes()
     called_pages = []
 
-    async def images(plan, query, pages):
+    async def images(plan, query, pages, *, model_name):
+        assert model_name == 'cx/gpt-6.2-sol'
         called_pages.extend(page["page"] for page in pages)
         return [{"paper_id": pages[0]["paper_id"], "dataset": "GSM8K", "model": "ImageNet example",
                  "metric": "Accuracy", "score": "88.2", "unit": "%", "owned": True}]
@@ -185,7 +186,7 @@ def test_upload_reviews_figure_when_other_pages_already_have_verified_tables(cli
         figure.insert_text((70, 135), "StudyNet with tools: 91.4%")
         data = mixed.tobytes()
 
-    async def read_figure(plan, query, pages):
+    async def read_figure(plan, query, pages, **kwargs):
         return [{"paper_id": page["paper_id"], "dataset": "GSM8K", "model": "StudyNet with tools",
                  "metric": "Accuracy", "score": "91.4", "unit": "%", "owned": True}
                 for page in pages if page["page"] == 3]
@@ -239,7 +240,7 @@ def test_upload_reads_only_the_requested_dataset_from_a_shared_metric_table(clie
 def test_table_and_figure_readings_share_provisional_score_without_merging_protocols(
     client, results_pdf, monkeypatch, protocols, expected,
 ):
-    async def reread_table(plan, query, pages):
+    async def reread_table(plan, query, pages, **kwargs):
         return [{"paper_id": page["paper_id"], "dataset": "GSM8K", "model": "StudyNet (Ours)",
                  "metric": "Accuracy", "score": "88.2", "unit": "%", "owned": True, "protocol": protocol}
                 for page in pages if page["page"] == 3 for protocol in protocols]

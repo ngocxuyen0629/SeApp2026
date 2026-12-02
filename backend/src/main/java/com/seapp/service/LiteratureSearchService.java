@@ -5,7 +5,6 @@ import com.seapp.exception.ApiException;
 import com.seapp.exception.ErrorCode;
 import com.seapp.exception.ResourceNotFoundException;
 import com.seapp.client.AiScholarClient;
-import com.seapp.dto.BenchmarkSota;
 import com.seapp.dto.LiteratureSearchRequest;
 import com.seapp.dto.LiteratureSearchResponse;
 import com.seapp.dto.LiteratureSearchSummary;
@@ -38,6 +37,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -205,16 +205,19 @@ public class LiteratureSearchService {
         int page = req.page() == null ? 1 : req.page();
         boolean newest = Boolean.TRUE.equals(req.newest());
         boolean mostCited = Boolean.TRUE.equals(req.mostCited());
-        LocalDate cutoff = req.fromPublicationDate();
+        LocalDate explicitCutoff = req.fromPublicationDate();
+        LocalDate cutoff = explicitCutoff;
         LocalDate confirmedCutoff = profilePublicationCutoff(plan.profile());
         if (confirmedCutoff != null && (cutoff == null || confirmedCutoff.isAfter(cutoff))) cutoff = confirmedCutoff;
-        if (cutoff != null && cutoff.isAfter(LocalDate.now())) return new Lookup(null, List.of(), cutoff);
+        if (explicitCutoff != null && explicitCutoff.isAfter(LocalDate.now())) return new Lookup(null, List.of(), explicitCutoff);
 
         int limit = perPage > 0 ? Math.min(20, perPage) : 20;
-        var staged = plan.benchmark() ? tryBenchmark(plan, cutoff, limit) : null;
+        var staged = plan.benchmark() ? tryBenchmark(plan, explicitCutoff, confirmedCutoff, limit) : null;
         if (staged != null && staged.candidates() != null && !staged.candidates().isEmpty()) {
-            return new Lookup(staged, List.of(), cutoff);
+            // Modern AI applies the profile cutoff to each search scope.
+            return new Lookup(staged, List.of(), staged.baselines() == null ? cutoff : explicitCutoff);
         }
+        if (cutoff != null && cutoff.isAfter(LocalDate.now())) return new Lookup(staged, List.of(), cutoff);
         try {
             int pageSize = plan.benchmark() ? limit : perPage;
             var papers = cutoff == null && !newest && !mostCited && req.minCitations() == null
@@ -222,7 +225,8 @@ public class LiteratureSearchService {
                     : aiScholarClient.search(plan.provider(), plan.query(), pageSize, page, cutoff, newest, mostCited, req.minCitations());
             return new Lookup(staged, papers, cutoff);
         } catch (Exception unavailable) {
-            if (staged != null && staged.sota() != null && !staged.sota().isEmpty()) {
+            if (staged != null && ((staged.sota() != null && !staged.sota().isEmpty())
+                    || (staged.baselines() != null && !staged.baselines().isEmpty()))) {
                 return new Lookup(staged, List.of(), cutoff);
             }
             throw new AiServiceException("Search failed: the literature source is unavailable, please try again later", unavailable);
@@ -244,6 +248,11 @@ public class LiteratureSearchService {
         try {
             if (loaded.stages() != null && loaded.stages().sota() != null && !loaded.stages().sota().isEmpty()) {
                 search.setBenchmarkSota(loaded.stages().sota());
+            }
+            if (loaded.stages() != null && loaded.stages().baselines() != null) {
+                var baselines = loaded.stages().baselines();
+                search.setBenchmarkBaselines(baselines);
+                search.setBenchmarkSearch(!baselines.isEmpty());
             }
             if (loaded.stages() != null && loaded.stages().candidates() != null && !loaded.stages().candidates().isEmpty()) {
                 search.setBenchmarkSearch(true);
@@ -282,17 +291,22 @@ public class LiteratureSearchService {
                 results,
                 search.getCreatedAt(),
                 search.getCompletedAt(),
-                search.getBenchmarkSota()
+                search.getBenchmarkSota(),
+                search.getBenchmarkBaselines()
         );
     }
 
-    private AiScholarClient.BenchmarkResults tryBenchmark(SearchPlan plan, LocalDate cutoff, int limit) {
+    private AiScholarClient.BenchmarkResults tryBenchmark(SearchPlan plan, LocalDate cutoff, LocalDate profileCutoff, int limit) {
         var profile = plan.profile();
         if (profile == null || profile.getClarificationStatus() != ClarificationStatus.CLARIFIED
                 || profile.getProfileData() == null || !(profile.getProfileData().get("fields") instanceof Map<?, ?> fields)) {
             return null;
         }
         try {
+            if (profileCutoff != null) {
+                return aiScholarClient.benchmarkSearch(plan.query(), plan.project().getOriginalIdea(), fields,
+                        cutoff, profileCutoff, limit, plan.benchmarkRunId());
+            }
             return aiScholarClient.benchmarkSearch(plan.query(), plan.project().getOriginalIdea(), fields,
                     cutoff, limit, plan.benchmarkRunId());
         } catch (RestClientException unavailable) {
@@ -356,6 +370,13 @@ public class LiteratureSearchService {
     }
 
     private LiteratureSearchSummary toSummary(LiteratureSearch search) {
+        var benchmarks = new LinkedHashSet<String>();
+        if (search.getBenchmarkSota() != null) {
+            search.getBenchmarkSota().forEach(item -> benchmarks.add(item.benchmark()));
+        }
+        if (search.getBenchmarkBaselines() != null) {
+            search.getBenchmarkBaselines().forEach(item -> benchmarks.add(item.benchmark()));
+        }
         return new LiteratureSearchSummary(
                 search.getId(),
                 search.getProject().getId(),
@@ -369,8 +390,7 @@ public class LiteratureSearchService {
                 search.getCompletedAt(),
                 search.getCreatedAt(),
                 search.isBenchmarkSearch(),
-                search.getBenchmarkSota() == null ? List.of() : search.getBenchmarkSota().stream()
-                        .map(BenchmarkSota::benchmark).distinct().toList()
+                benchmarks.stream().toList()
         );
     }
 
@@ -405,7 +425,8 @@ public class LiteratureSearchService {
                 results,
                 search.getCreatedAt(),
                 search.getCompletedAt(),
-                search.getBenchmarkSota()
+                search.getBenchmarkSota(),
+                search.getBenchmarkBaselines()
         );
     }
 

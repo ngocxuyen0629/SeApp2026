@@ -12,7 +12,7 @@ from ..analysis.fulltext import clean_pdf_text
 from . import benchmark_sota as sota
 from . import benchmark_vision as vision
 from .benchmark_evidence import benchmark_column_measurements, read_document_tables
-from .benchmark_models import BenchmarkPlan
+from .benchmark_models import MODELS, BenchmarkPlan
 from .benchmark_search import _parse_pool, extract_sota_observations, sota_document_sources
 
 MAX_UPLOAD_BYTES = 20 * 1024 * 1024
@@ -163,7 +163,7 @@ async def analyze_benchmark_upload(pdf: bytes, benchmark: str) -> BenchmarkUploa
 
             async def collect_image(page):
                 page.update(paper_id=UPLOADED_PDF, paper_title=title, url=UPLOADED_PDF)
-                values = await vision.read_images(plan, plan.name, [page])
+                values = await vision.read_images(plan, plan.name, [page], model_name=MODELS[1])
                 if values is None:
                     evidence.partial = True
                     return

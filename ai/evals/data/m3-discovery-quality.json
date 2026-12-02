@@ -1,0 +1,692 @@
+{
+  "version": 1,
+  "description": "Blind benchmark discovery quality. Gold is a curated exact-fit reference set, not an exhaustive catalog. Empty gold cases require an exact private or unpublished protocol. Treat unlisted candidates as unjudged until manually reviewed.",
+  "cases": [
+    {
+      "id": "M3D-01",
+      "group": "standard",
+      "profile": {
+        "query": "Dense semantic labeling of European street images",
+        "originalIdea": "Compare pixel classifiers on fine polygon annotations from vehicle-mounted daytime photographs in multiple European cities.",
+        "fields": {
+          "topic": "Dense semantic labeling of European street images",
+          "domain": "Computer vision",
+          "research_problem": "Compare pixel classifiers on fine polygon annotations from vehicle-mounted daytime photographs in multiple European cities.",
+          "research_objective": "Identify a reusable public benchmark matching the evaluation requirements.",
+          "target": "Daytime street photographs with held-out cities",
+          "outcome_measure": "Class mIoU over the 19 official categories",
+          "constraints": [
+            "Use original fine validation or test, with neither corrupted images nor coarse-only labels."
+          ]
+        }
+      },
+      "gold": [
+        {
+          "name": "Cityscapes",
+          "aliases": [
+            "Cityscapes fine",
+            "Cityscapes Dataset"
+          ],
+          "source": "https://www.cityscapes-dataset.com/dataset-overview/"
+        }
+      ],
+      "negative_names": [
+        "BDD100K",
+        "Mapillary Vistas",
+        "Cityscapes-C",
+        "Foggy Cityscapes"
+      ]
+    },
+    {
+      "id": "M3D-02",
+      "group": "standard",
+      "profile": {
+        "query": "English grade-school arithmetic in multi-step word problems",
+        "originalIdea": "Evaluate a text model solving short human-written English grade-school problems with several arithmetic operations and one numeric answer.",
+        "fields": {
+          "topic": "English grade-school arithmetic in multi-step word problems",
+          "domain": "Mathematical reasoning",
+          "research_problem": "Evaluate a text model solving short human-written English grade-school problems with several arithmetic operations and one numeric answer.",
+          "research_objective": "Identify a reusable public benchmark matching the evaluation requirements.",
+          "target": "Elementary-grade natural-language questions",
+          "outcome_measure": "Exact final-answer match on the held-out test split",
+          "constraints": [
+            "Target the original roughly 8,500-question collection. Exclude translated, adversarially rewritten or competition-level sets."
+          ]
+        }
+      },
+      "gold": [
+        {
+          "name": "GSM8K",
+          "aliases": [
+            "GSM-8K",
+            "Grade School Math 8K"
+          ],
+          "source": "https://github.com/openai/grade-school-math"
+        }
+      ],
+      "negative_names": [
+        "SVAMP",
+        "GSM-Symbolic",
+        "MGSM",
+        "MATH"
+      ]
+    },
+    {
+      "id": "M3D-03",
+      "group": "standard",
+      "profile": {
+        "query": "Competition-level symbolic and numerical problem solving",
+        "originalIdea": "Find a public collection of about twelve thousand olympiad-style problems with worked solutions in seven subjects including number theory, algebra, and counting.",
+        "fields": {
+          "topic": "Competition-level symbolic and numerical problem solving",
+          "domain": "Mathematical reasoning",
+          "research_problem": "Find a public collection of about twelve thousand olympiad-style problems with worked solutions in seven subjects including number theory, algebra, and counting.",
+          "research_objective": "Identify a reusable public benchmark matching the evaluation requirements.",
+          "target": "English competition questions from secondary-school contests",
+          "outcome_measure": "Exact match of the simplified final answer",
+          "constraints": [
+            "Use the original complete test partition. Exclude elementary word problems and reduced-size subsets."
+          ]
+        }
+      },
+      "gold": [
+        {
+          "name": "MATH",
+          "aliases": [
+            "Hendrycks MATH",
+            "MATH dataset",
+            "Competition MATH"
+          ],
+          "source": "https://arxiv.org/abs/2103.03874"
+        }
+      ],
+      "negative_names": [
+        "MATH-500",
+        "GSM8K",
+        "OlympiadBench",
+        "AIME"
+      ]
+    },
+    {
+      "id": "M3D-04",
+      "group": "standard",
+      "profile": {
+        "query": "General object detection in everyday photos",
+        "originalIdea": "Compare bounding-box detectors in ordinary scenes with overlapping objects and a standardized eighty-category evaluation.",
+        "fields": {
+          "topic": "General object detection in everyday photos",
+          "domain": "Computer vision",
+          "research_problem": "Compare bounding-box detectors in ordinary scenes with overlapping objects and a standardized eighty-category evaluation.",
+          "research_objective": "Identify a reusable public benchmark matching the evaluation requirements.",
+          "target": "Everyday photographs with small and occluded instances",
+          "outcome_measure": "Bounding-box AP over IoU thresholds 0.50 to 0.95",
+          "constraints": [
+            "Use the standard 2017 validation or test-dev images. Exclude mask-only, panoptic, and 20-class AP50 variants."
+          ]
+        }
+      },
+      "gold": [
+        {
+          "name": "COCO",
+          "aliases": [
+            "MS COCO",
+            "Microsoft COCO",
+            "COCO 2017",
+            "COCO 2017 Detection",
+            "COCO Object Detection",
+            "MS COCO 2017 Object Detection",
+            "Microsoft COCO 2017 (object detection)",
+            "MS COCO 2017"
+          ],
+          "source": "https://cocodataset.org/#detection-eval"
+        }
+      ],
+      "negative_names": [
+        "Pascal VOC",
+        "LVIS",
+        "Open Images",
+        "COCO Panoptic"
+      ]
+    },
+    {
+      "id": "M3D-05",
+      "group": "standard",
+      "profile": {
+        "query": "Extractive paragraph question answering with abstention",
+        "originalIdea": "Evaluate whether a reader returns a span from one Wikipedia paragraph and abstains on plausible human-written questions with no supported answer.",
+        "fields": {
+          "topic": "Extractive paragraph question answering with abstention",
+          "domain": "Reading comprehension",
+          "research_problem": "Evaluate whether a reader returns a span from one Wikipedia paragraph and abstains on plausible human-written questions with no supported answer.",
+          "research_objective": "Identify a reusable public benchmark matching the evaluation requirements.",
+          "target": "English paragraph, question, and optional answer span",
+          "outcome_measure": "Official exact match and token F1 including no-answer decisions",
+          "constraints": [
+            "Require the release that adds human-written unanswerable questions. Exclude the earlier answerable-only release."
+          ]
+        }
+      },
+      "gold": [
+        {
+          "name": "SQuAD 2.0",
+          "aliases": [
+            "SQuAD2",
+            "SQuAD v2",
+            "Stanford Question Answering Dataset 2.0"
+          ],
+          "source": "https://arxiv.org/abs/1806.03822"
+        }
+      ],
+      "negative_names": [
+        "SQuAD 1.1",
+        "Natural Questions",
+        "QuAC"
+      ]
+    },
+    {
+      "id": "M3D-06",
+      "group": "standard",
+      "profile": {
+        "query": "Multi-hop reading comprehension with evidence sentence supervision",
+        "originalIdea": "Answer comparison and bridge questions by combining facts from two Wikipedia articles, and report the supporting sentences in addition to an answer.",
+        "fields": {
+          "topic": "Multi-hop reading comprehension with evidence sentence supervision",
+          "domain": "Reading comprehension",
+          "research_problem": "Answer comparison and bridge questions by combining facts from two Wikipedia articles, and report the supporting sentences in addition to an answer.",
+          "research_objective": "Identify a reusable public benchmark matching the evaluation requirements.",
+          "target": "Human-authored multi-hop questions with sentence-level supporting labels",
+          "outcome_measure": "Answer F1 and supporting-fact F1 or their joint score",
+          "constraints": [
+            "Use the original full-wiki or distractor setting. Exclude benchmarks without sentence-level evidence labels."
+          ]
+        }
+      },
+      "gold": [
+        {
+          "name": "HotpotQA",
+          "aliases": [
+            "Hotpot QA",
+            "Hotpot Question Answering"
+          ],
+          "source": "https://hotpotqa.github.io/"
+        }
+      ],
+      "negative_names": [
+        "SQuAD",
+        "Natural Questions",
+        "MuSiQue",
+        "2WikiMultiHopQA"
+      ]
+    },
+    {
+      "id": "M3D-07",
+      "group": "standard",
+      "profile": {
+        "query": "Classification of small color images into ten categories",
+        "originalIdea": "Compare classifiers on sixty thousand 32 by 32 RGB photographs with ten mutually exclusive classes and a standard ten-thousand-image test split.",
+        "fields": {
+          "topic": "Classification of small color images into ten categories",
+          "domain": "Computer vision",
+          "research_problem": "Compare classifiers on sixty thousand 32 by 32 RGB photographs with ten mutually exclusive classes and a standard ten-thousand-image test split.",
+          "research_objective": "Identify a reusable public benchmark matching the evaluation requirements.",
+          "target": "Small images of animals and vehicles",
+          "outcome_measure": "Top-1 accuracy on the original unmodified test set",
+          "constraints": [
+            "Exclude the 100-class release, corruption variants, and grayscale digits."
+          ]
+        }
+      },
+      "gold": [
+        {
+          "name": "CIFAR-10",
+          "aliases": [
+            "CIFAR10",
+            "CIFAR 10"
+          ],
+          "source": "https://www.cs.toronto.edu/~kriz/cifar.html"
+        }
+      ],
+      "negative_names": [
+        "CIFAR-100",
+        "CIFAR-10-C",
+        "CIFAR-10.1",
+        "MNIST"
+      ]
+    },
+    {
+      "id": "M3D-08",
+      "group": "standard",
+      "profile": {
+        "query": "Large-scale thousand-way image recognition",
+        "originalIdea": "Use the standard 2012 visual recognition challenge with about 1.2 million training images and fifty thousand validation images grouped into WordNet categories.",
+        "fields": {
+          "topic": "Large-scale thousand-way image recognition",
+          "domain": "Computer vision",
+          "research_problem": "Use the standard 2012 visual recognition challenge with about 1.2 million training images and fifty thousand validation images grouped into WordNet categories.",
+          "research_objective": "Identify a reusable public benchmark matching the evaluation requirements.",
+          "target": "Single-label photographs across a thousand object categories",
+          "outcome_measure": "Top-1 and optionally top-5 accuracy on official validation",
+          "constraints": [
+            "Exclude shifted reproductions, drawings and adversarial variants and 21K-class-only scores."
+          ]
+        }
+      },
+      "gold": [
+        {
+          "name": "ImageNet-1K",
+          "aliases": [
+            "ImageNet 1K",
+            "ILSVRC 2012",
+            "ImageNet-2012",
+            "ImageNet ILSVRC 2012",
+            "ImageNet ILSVRC 2012 classification",
+            "ILSVRC 2012 (ImageNet-1K)",
+            "ImageNet Large Scale Visual Recognition Challenge 2012 (ILSVRC 2012) classification",
+            "ImageNet"
+          ],
+          "source": "https://arxiv.org/abs/1409.0575"
+        }
+      ],
+      "negative_names": [
+        "ImageNet-21K",
+        "ImageNet-V2",
+        "ImageNet-A",
+        "ImageNet-R"
+      ]
+    },
+    {
+      "id": "M3D-09",
+      "group": "niche",
+      "profile": {
+        "query": "Single-table text-to-SQL over unfamiliar Wikipedia tables",
+        "originalIdea": "Generate a restricted SELECT query over one Wikipedia table with simple aggregates and WHERE conditions.",
+        "fields": {
+          "topic": "Single-table text-to-SQL over unfamiliar Wikipedia tables",
+          "domain": "Semantic parsing",
+          "research_problem": "Generate a restricted SELECT query over one Wikipedia table with simple aggregates and WHERE conditions.",
+          "research_objective": "Identify a reusable public benchmark matching the evaluation requirements.",
+          "target": "English questions grounded in a single table with no joins",
+          "outcome_measure": "Execution accuracy and optionally logical-form accuracy",
+          "constraints": [
+            "Target the original roughly 80,000 paired questions and SQL queries. Exclude multi-table joins."
+          ]
+        }
+      },
+      "gold": [
+        {
+          "name": "WikiSQL",
+          "aliases": [
+            "Wiki SQL",
+            "Salesforce WikiSQL"
+          ],
+          "source": "https://github.com/salesforce/WikiSQL"
+        }
+      ],
+      "negative_names": [
+        "Spider",
+        "BirdSQL",
+        "WikiTableQuestions"
+      ]
+    },
+    {
+      "id": "M3D-10",
+      "group": "niche",
+      "profile": {
+        "query": "Complex text-to-SQL with database generalization",
+        "originalIdea": "Generate joins and nested queries over completely unseen relational schemas using an established academic release of roughly two hundred databases across many domains.",
+        "fields": {
+          "topic": "Complex text-to-SQL with database generalization",
+          "domain": "Semantic parsing",
+          "research_problem": "Generate joins and nested queries over completely unseen relational schemas using an established academic release of roughly two hundred databases across many domains.",
+          "research_objective": "Identify a reusable public benchmark matching the evaluation requirements.",
+          "target": "English questions over relational schemas with multiple tables",
+          "outcome_measure": "Execution accuracy or exact-set match on a database-disjoint split",
+          "constraints": [
+            "Require the original academic cross-domain release. Exclude single-table questions and newer enterprise-workflow variants."
+          ]
+        }
+      },
+      "gold": [
+        {
+          "name": "Spider",
+          "aliases": [
+            "Spider 1.0",
+            "Spider Text-to-SQL",
+            "Spider 1"
+          ],
+          "source": "https://yale-lily.github.io/spider"
+        }
+      ],
+      "negative_names": [
+        "WikiSQL",
+        "Spider 2.0",
+        "BIRD"
+      ]
+    },
+    {
+      "id": "M3D-11",
+      "group": "niche",
+      "profile": {
+        "query": "Bilingual long-context evaluation beyond context recall",
+        "originalIdea": "Find a unified suite for long Chinese and English inputs spanning single- and multi-document QA, summarization, few-shot learning, synthetic tasks, and code completion.",
+        "fields": {
+          "topic": "Bilingual long-context evaluation beyond context recall",
+          "domain": "Long-context NLP",
+          "research_problem": "Find a unified suite for long Chinese and English inputs spanning single- and multi-document QA, summarization, few-shot learning, synthetic tasks, and code completion.",
+          "research_objective": "Identify a reusable public benchmark matching the evaluation requirements.",
+          "target": "Chinese and English text often several thousand words or characters long",
+          "outcome_measure": "Official per-task scores aggregated across categories",
+          "constraints": [
+            "Use the original 21-dataset release. Exclude needle-only and multiple-choice-only followups."
+          ]
+        }
+      },
+      "gold": [
+        {
+          "name": "LongBench",
+          "aliases": [
+            "LongBench v1",
+            "LongBench 1.0",
+            "LongBench v1.0"
+          ],
+          "source": "https://arxiv.org/abs/2308.14508"
+        }
+      ],
+      "negative_names": [
+        "LongBench v2",
+        "RULER",
+        "Needle in a Haystack",
+        "InfiniteBench"
+      ]
+    },
+    {
+      "id": "M3D-12",
+      "group": "niche",
+      "profile": {
+        "query": "Zero-shot document retrieval across heterogeneous domains",
+        "originalIdea": "Compare sparse and dense document retrievers without per-task fine-tuning in a unified benchmark of about eighteen collections across genres and kinds of search.",
+        "fields": {
+          "topic": "Zero-shot document retrieval across heterogeneous domains",
+          "domain": "Information retrieval",
+          "research_problem": "Compare sparse and dense document retrievers without per-task fine-tuning in a unified benchmark of about eighteen collections across genres and kinds of search.",
+          "research_objective": "Identify a reusable public benchmark matching the evaluation requirements.",
+          "target": "Queries and relevant documents over heterogeneous corpora",
+          "outcome_measure": "nDCG@10 macro-average across constituent collections",
+          "constraints": [
+            "Require the original cross-domain suite. Exclude single-domain search and general-purpose embedding classification tasks."
+          ]
+        }
+      },
+      "gold": [
+        {
+          "name": "BEIR",
+          "aliases": [
+            "Benchmarking-IR",
+            "Benchmarking IR",
+            "BEIR benchmark"
+          ],
+          "source": "https://arxiv.org/abs/2104.08663"
+        }
+      ],
+      "negative_names": [
+        "MS MARCO",
+        "MTEB",
+        "MIRACL",
+        "TREC DL"
+      ]
+    },
+    {
+      "id": "M3D-13",
+      "group": "niche",
+      "profile": {
+        "query": "Historic English-to-German news translation comparison",
+        "originalIdea": "Reproduce the English-to-German comparison used by the first Transformer paper, using the shared unseen news test corpus of the 2014 workshop.",
+        "fields": {
+          "topic": "Historic English-to-German news translation comparison",
+          "domain": "Machine translation",
+          "research_problem": "Reproduce the English-to-German comparison used by the first Transformer paper, using the shared unseen news test corpus of the 2014 workshop.",
+          "research_objective": "Identify a reusable public benchmark matching the evaluation requirements.",
+          "target": "English news sentences translated into German",
+          "outcome_measure": "Corpus BLEU on the original 2014 shared news test",
+          "constraints": [
+            "Use the English-to-German direction and record the BLEU tokenization. Exclude later test years."
+          ]
+        }
+      },
+      "gold": [
+        {
+          "name": "WMT14 English-German",
+          "aliases": [
+            "WMT14",
+            "WMT 2014",
+            "WMT14 En-De",
+            "WMT-14 En-De",
+            "newstest2014",
+            "WMT14 English-to-German",
+            "WMT 2014 English-German",
+            "WMT 2014 English-to-German (newstest2014)"
+          ],
+          "source": "https://www.statmt.org/wmt14/translation-task.html"
+        }
+      ],
+      "negative_names": [
+        "WMT16",
+        "WMT19",
+        "IWSLT14",
+        "FLORES-200"
+      ]
+    },
+    {
+      "id": "M3D-14",
+      "group": "niche",
+      "profile": {
+        "query": "Parallel multilingual evaluation for low-resource translation",
+        "originalIdea": "Evaluate translation on the same human-translated set of over a thousand sentences across approximately two hundred languages, with official development and development-test partitions.",
+        "fields": {
+          "topic": "Parallel multilingual evaluation for low-resource translation",
+          "domain": "Machine translation",
+          "research_problem": "Evaluate translation on the same human-translated set of over a thousand sentences across approximately two hundred languages, with official development and development-test partitions.",
+          "research_objective": "Identify a reusable public benchmark matching the evaluation requirements.",
+          "target": "Many-to-many sentence translation in diverse scripts",
+          "outcome_measure": "chrF++ and optionally spBLEU on the official development-test set",
+          "constraints": [
+            "Use the broad 200-language release with aligned sentences and language-script codes. Exclude older releases of roughly a hundred languages."
+          ]
+        }
+      },
+      "gold": [
+        {
+          "name": "FLORES-200",
+          "aliases": [
+            "FLORES 200",
+            "FLORES200",
+            "NLLB FLORES-200"
+          ],
+          "source": "https://github.com/facebookresearch/flores/blob/main/flores200/README.md"
+        }
+      ],
+      "negative_names": [
+        "FLORES-101",
+        "FLORES-2019",
+        "WMT14"
+      ]
+    },
+    {
+      "id": "M3D-15",
+      "group": "niche",
+      "profile": {
+        "query": "Driving-video perception across day, night, and weather",
+        "originalIdea": "Compare 2D detection and multi-object tracking on a public driving collection of about a hundred thousand video clips with diverse weather and time of day.",
+        "fields": {
+          "topic": "Driving-video perception across day, night, and weather",
+          "domain": "Computer vision",
+          "research_problem": "Compare 2D detection and multi-object tracking on a public driving collection of about a hundred thousand video clips with diverse weather and time of day.",
+          "research_objective": "Identify a reusable public benchmark matching the evaluation requirements.",
+          "target": "Vehicle-mounted videos annotated for multiple tasks",
+          "outcome_measure": "Official bounding-box AP and tracking metrics on the held-out partitions",
+          "constraints": [
+            "Require one collection with both detection and multi-object tracking. Exclude daytime snapshot-only or sensor-fusion-only leaderboards."
+          ]
+        }
+      },
+      "gold": [
+        {
+          "name": "BDD100K",
+          "aliases": [
+            "BDD 100K",
+            "Berkeley DeepDrive 100K",
+            "BDD100K Tracking",
+            "BDD100K MOT"
+          ],
+          "source": "https://arxiv.org/abs/1805.04687"
+        }
+      ],
+      "negative_names": [
+        "Cityscapes",
+        "KITTI",
+        "nuScenes",
+        "Waymo Open Dataset"
+      ]
+    },
+    {
+      "id": "M3D-16",
+      "group": "niche",
+      "profile": {
+        "query": "Python function synthesis with executable tests",
+        "originalIdea": "Evaluate on the classic original suite of 164 hand-written Python functions prompted by a signature and a docstring and scored by executing reference tests.",
+        "fields": {
+          "topic": "Python function synthesis with executable tests",
+          "domain": "Program synthesis",
+          "research_problem": "Evaluate on the classic original suite of 164 hand-written Python functions prompted by a signature and a docstring and scored by executing reference tests.",
+          "research_objective": "Identify a reusable public benchmark matching the evaluation requirements.",
+          "target": "Standalone Python function completions",
+          "outcome_measure": "pass@1 or pass@k with the original reference tests",
+          "constraints": [
+            "Exclude augmented test suites, repository repair, and beginner exercise collections."
+          ]
+        }
+      },
+      "gold": [
+        {
+          "name": "HumanEval",
+          "aliases": [
+            "Human Eval",
+            "OpenAI HumanEval",
+            "HumanEval Original"
+          ],
+          "source": "https://github.com/openai/human-eval"
+        }
+      ],
+      "negative_names": [
+        "HumanEval+",
+        "MBPP",
+        "SWE-bench"
+      ]
+    },
+    {
+      "id": "M3D-17",
+      "group": "no_exact",
+      "profile": {
+        "query": "Rubric scoring for a newly invented picture-writing assignment",
+        "originalIdea": "Use the 72 assignments our class will collect next month in an unpublished consented dataset and reproduce two graders' scores for our new rubric.",
+        "fields": {
+          "topic": "Rubric scoring for a newly invented picture-writing assignment",
+          "domain": "Education NLP",
+          "research_problem": "Use the 72 assignments our class will collect next month in an unpublished consented dataset and reproduce two graders' scores for our new rubric.",
+          "research_objective": "Identify a reusable public benchmark matching the evaluation requirements.",
+          "target": "Private future essays from a single class",
+          "outcome_measure": "Exact agreement on the three unpublished rubric components",
+          "constraints": [
+            "Only our future essays and rubric qualify. No external writing dataset or substitute rubric may be used."
+          ]
+        }
+      },
+      "gold": [],
+      "negative_names": [
+        "ASAP",
+        "ASAP 2.0",
+        "ELLIPSE",
+        "TOEFL11"
+      ]
+    },
+    {
+      "id": "M3D-18",
+      "group": "no_exact",
+      "profile": {
+        "query": "Plant tally with a local camera and a newly defined stage code",
+        "originalIdea": "Measure count error on an unreleased time-lapse set from my greenhouse with our camera configuration and custom SP4 growth-stage annotations.",
+        "fields": {
+          "topic": "Plant tally with a local camera and a newly defined stage code",
+          "domain": "Computer vision",
+          "research_problem": "Measure count error on an unreleased time-lapse set from my greenhouse with our camera configuration and custom SP4 growth-stage annotations.",
+          "research_objective": "Identify a reusable public benchmark matching the evaluation requirements.",
+          "target": "Unreleased local greenhouse footage and our exact custom labels",
+          "outcome_measure": "Mean absolute count error per clip on the private camera holdout",
+          "constraints": [
+            "Require this exact unreleased footage and annotation code. Public data or proxy stage labels are incompatible."
+          ]
+        }
+      },
+      "gold": [],
+      "negative_names": [
+        "PlantVillage",
+        "CVPPP",
+        "DeepWeeds",
+        "Global Wheat Head Detection"
+      ]
+    },
+    {
+      "id": "M3D-19",
+      "group": "no_exact",
+      "profile": {
+        "query": "Translation of fictional dialect with story-specific adjudication",
+        "originalIdea": "Translate English into a constructed dialect created specifically for our unpublished study and score against the fifty reference sentences we will commission.",
+        "fields": {
+          "topic": "Translation of fictional dialect with story-specific adjudication",
+          "domain": "Machine translation",
+          "research_problem": "Translate English into a constructed dialect created specifically for our unpublished study and score against the fifty reference sentences we will commission.",
+          "research_objective": "Identify a reusable public benchmark matching the evaluation requirements.",
+          "target": "Private constructed vocabulary and new reference pairs",
+          "outcome_measure": "Character F-score against the unseen fifty-sentence test",
+          "constraints": [
+            "Only the newly commissioned exact references qualify. A public natural language or multilingual proxy is incompatible."
+          ]
+        }
+      },
+      "gold": [],
+      "negative_names": [
+        "FLORES-200",
+        "WMT14",
+        "OPUS",
+        "Tatoeba"
+      ]
+    },
+    {
+      "id": "M3D-20",
+      "group": "no_exact",
+      "profile": {
+        "query": "Entity retrieval against a sealed cooperative inventory",
+        "originalIdea": "Retrieve one correct internal inventory ID for informal audio-transcribed nicknames from a single cooperative, scored against a private catalog snapshot.",
+        "fields": {
+          "topic": "Entity retrieval against a sealed cooperative inventory",
+          "domain": "Information retrieval",
+          "research_problem": "Retrieve one correct internal inventory ID for informal audio-transcribed nicknames from a single cooperative, scored against a private catalog snapshot.",
+          "research_objective": "Identify a reusable public benchmark matching the evaluation requirements.",
+          "target": "Private nicknames and unpublished inventory identifiers",
+          "outcome_measure": "MRR@10 and top-one inventory-ID match",
+          "constraints": [
+            "Require the exact sealed catalog, annotator rules and fixed voice transcription setup. Public product search is only a contextual proxy."
+          ]
+        }
+      },
+      "gold": [],
+      "negative_names": [
+        "BEIR",
+        "MS MARCO",
+        "Amazon ESCI",
+        "MTEB"
+      ]
+    }
+  ]
+}

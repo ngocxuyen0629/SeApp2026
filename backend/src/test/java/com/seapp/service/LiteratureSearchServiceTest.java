@@ -81,6 +81,12 @@ class LiteratureSearchServiceTest {
     @Autowired
     private ProblemProfileRepository profiles;
 
+    @Autowired
+    private jakarta.persistence.EntityManager entityManager;
+
+    @Autowired
+    private tools.jackson.databind.ObjectMapper json;
+
     private User owner;
     private User stranger;
     private ResearchProject project;
@@ -211,6 +217,31 @@ class LiteratureSearchServiceTest {
                 .isInstanceOf(ResourceNotFoundException.class);
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void automaticBenchmarkSearchUsesScopeSpecificDatesForModernResponses(boolean modern) {
+        var query = "compare agents and decision models separately";
+        var confirmed = confirmedProfile(query, "Agentic AI papers published since 2025.");
+        project.setAutomaticLiteratureProfileId(confirmed.getId());
+        projectRepository.saveAndFlush(project);
+        var paper = new PaperMetadata("semanticscholar", "decision", "Decision models paper", List.of(),
+                2022, null, null, null, null, 1, null);
+        when(aiScholarClient.benchmarkSearch(eq(query), anyString(), any(), eq(null),
+                eq(LocalDate.of(2025, 1, 1)), eq(20), eq(confirmed.getId())))
+                .thenReturn(new AiScholarClient.BenchmarkResults(List.of(paper), List.of("decision"),
+                        List.of("decision"), List.of(), modern ? List.of() : null));
+
+        var result = literatureSearchService.searchAfterClarification(owner.getId(), project.getId());
+
+        assertThat(result.results()).extracting(item -> item.paper().title())
+                .containsExactlyElementsOf(modern ? List.of("Decision models paper") : List.of());
+        if (modern) {
+            assertThat(result.benchmarkBaselines()).isEmpty();
+            assertThat(literatureSearchService.listByProject(owner.getId(), project.getId()).getFirst().benchmarkSearch())
+                    .isTrue();
+        }
+    }
+
     @Test
     void benchmarkSnapshotSurvivesFallbackBibliography() {
         var confirmed = confirmedProfile("word problem solving", "English research papers");
@@ -229,6 +260,49 @@ class LiteratureSearchServiceTest {
 
         assertThat(result.results()).extracting(item -> item.paper().title()).containsExactly("Fallback paper");
         assertThat(searchRepository.findById(result.id()).orElseThrow().getBenchmarkSota()).containsExactly(snapshot);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"legacy", "empty", "populated"})
+    void benchmarkBaselinesSurviveBibliographyFallbackAndReload(String kind) {
+        var confirmed = confirmedProfile("word problem solving", "English research papers");
+        project.setAutomaticLiteratureProfileId(confirmed.getId());
+        projectRepository.saveAndFlush(project);
+        var baselines = switch (kind) {
+            case "populated" -> """
+                    [{"benchmark":"GSM8K","task":"Solve word problems","results":[{
+                      "paper_title":"Reported paper","model":"Fixture-7B","metric":"accuracy","split":"test",
+                      "protocol":"zero-shot","score":"92.50","unit":"%","source_url":"https://example.org/paper",
+                      "page":5,"table":"Table 2","quote":"Fixture-7B | 92.50",
+                      "protocol_source_urls":["https://example.org/protocol"]
+                    }]}]
+                    """;
+            case "empty" -> "[]";
+            default -> "null";
+        };
+        var payload = "{\"candidates\":[],\"verified\":[],\"ranked\":[]"
+                + (kind.equals("legacy") ? "" : ",\"baselines\":" + baselines) + "}";
+        when(aiScholarClient.benchmarkSearch(eq("word problem solving"), anyString(), any(), eq(null), eq(20), eq(confirmed.getId())))
+                .thenReturn(json.readValue(payload, AiScholarClient.BenchmarkResults.class));
+        when(aiScholarClient.search("semanticscholar", "word problem solving", 20, 1))
+                .thenReturn(kind.equals("populated") ? List.of() : List.of(
+                        new PaperMetadata("semanticscholar", "paper", "Fallback paper", List.of(),
+                                2025, null, null, null, null, 0, null)));
+
+        var result = literatureSearchService.searchAfterClarification(owner.getId(), project.getId());
+        entityManager.flush();
+        entityManager.clear();
+
+        var reloaded = literatureSearchService.getById(owner.getId(), result.id(), LiteratureSearchService.View.VERIFIED);
+        var expected = json.readTree(baselines);
+        assertThat(json.valueToTree(result).path("benchmarkBaselines")).isEqualTo(expected);
+        assertThat(json.valueToTree(reloaded).path("benchmarkBaselines")).isEqualTo(expected);
+        var summary = literatureSearchService.listByProject(owner.getId(), project.getId()).getFirst();
+        assertThat(result.results()).extracting(item -> item.paper().title())
+                .containsExactlyElementsOf(kind.equals("populated") ? List.of() : List.of("Fallback paper"));
+        assertThat(reloaded.results()).isEmpty();
+        assertThat(summary.benchmarkSearch()).isEqualTo(kind.equals("populated"));
+        assertThat(summary.benchmarks()).isEqualTo(kind.equals("populated") ? List.of("GSM8K") : List.of());
     }
 
     @Test

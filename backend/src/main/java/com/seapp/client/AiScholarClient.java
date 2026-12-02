@@ -1,6 +1,7 @@
 package com.seapp.client;
 
 import com.seapp.dto.PaperMetadata;
+import com.seapp.dto.BenchmarkBaseline;
 import com.seapp.dto.BenchmarkSota;
 import com.seapp.dto.paper.PaperPdfDto.BenchmarkSuggestion;
 import com.fasterxml.jackson.annotation.JsonProperty;
@@ -77,7 +78,12 @@ public class AiScholarClient {
     }
 
     public record BenchmarkResults(List<PaperMetadata> candidates, List<String> verified,
-                                   List<String> ranked, List<BenchmarkSota> sota) {
+                                   List<String> ranked, List<BenchmarkSota> sota, List<BenchmarkBaseline> baselines) {
+        public BenchmarkResults(List<PaperMetadata> candidates, List<String> verified, List<String> ranked,
+                                List<BenchmarkSota> sota) {
+            this(candidates, verified, ranked, sota, null);
+        }
+
         public BenchmarkResults(List<PaperMetadata> candidates, List<String> verified, List<String> ranked) {
             this(candidates, verified, ranked, List.of());
         }
@@ -85,6 +91,12 @@ public class AiScholarClient {
 
     public BenchmarkResults benchmarkSearch(String query, String originalIdea, Map<?, ?> fields,
                                             LocalDate fromPublicationDate, int limit, UUID runId) {
+        return benchmarkSearch(query, originalIdea, fields, fromPublicationDate, null, limit, runId);
+    }
+
+    public BenchmarkResults benchmarkSearch(String query, String originalIdea, Map<?, ?> fields,
+                                            LocalDate fromPublicationDate, LocalDate profileFromPublicationDate,
+                                            int limit, UUID runId) {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("query", query);
         body.put("originalIdea", originalIdea == null ? "" : originalIdea);
@@ -92,6 +104,7 @@ public class AiScholarClient {
         body.put("limit", limit);
         body.put("runId", runId);
         if (fromPublicationDate != null) body.put("fromPublicationDate", fromPublicationDate.toString());
+        if (profileFromPublicationDate != null) body.put("profileFromPublicationDate", profileFromPublicationDate.toString());
         return benchmarkClient.post().uri("/api/v1/papers/benchmark-search").body(body)
                 .retrieve().body(BenchmarkResults.class);
     }

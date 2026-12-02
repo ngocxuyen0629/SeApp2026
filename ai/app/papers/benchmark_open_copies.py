@@ -91,6 +91,10 @@ def _openalex_headers():
     return {'Authorization': f'Bearer {key.get_secret_value()}'} if key else None
 
 
+def is_archive_pdf(url):
+    return bool(_ARCHIVE_PDF.fullmatch(url))
+
+
 def archive_quota_limited():
     with _pace_lock:
         return monotonic() < _archive_retry_at
@@ -221,7 +225,7 @@ async def read_document(client, urls, row, parse_pdf, parse_html, attempted, *, 
 
         attempted.add(requested)
         budget -= 1
-        archive = bool(_ARCHIVE_PDF.fullmatch(requested))
+        archive = is_archive_pdf(requested)
         if archive:
             if not settings.openalex_api_key or archive_quota_limited():
                 continue

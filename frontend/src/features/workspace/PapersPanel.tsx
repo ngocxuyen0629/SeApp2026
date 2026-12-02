@@ -9,6 +9,7 @@ import { downloadText, toBibTeX } from '@/lib/evidence'
 import { Search } from 'lucide-react'
 import { useProject } from '@/store/project'
 import type { Paper } from '@/types'
+import { BenchmarkBaselinePanel } from './BenchmarkBaselinePanel'
 import { BenchmarkEvidencePanel } from './BenchmarkEvidencePanel'
 import { PaperPdfUpload, pdfButton } from './PaperPdfUpload'
 import { AskButton, CARD, Chips, H3, ProgressBar, RankBadge, Stat, StatRow, SUMMARY, Toolbar, byRank, stagger } from './shared'
@@ -105,11 +106,15 @@ function SearchStages({ searches, term }: { searches: PastSearch[]; term: string
   const [busy, setBusy] = useState<string | null>(null)
   const search = searches.find((item) => item.id === selection) ?? searches[0]
   const key = search.id
-  const benchmarks = search.benchmarks ?? []
-  const benchmark = benchmarks.find((name) => benchmarkSelection?.searchId === key && benchmarkSelection.benchmark === name) ?? benchmarks[0]
-  const [data, setData] = useState<{ key: string; view: PaperSearchView; rows: Awaited<ReturnType<typeof getSearchStage>>; error?: string } | null>(null)
+  const [data, setData] = useState<({ key: string; view: PaperSearchView; error?: string } & Awaited<ReturnType<typeof getSearchStage>>) | null>(null)
   const [evidence, setEvidence] = useState<{ key: string; rows: BenchmarkEvidence[]; error?: string } | null>(null)
-  const current = data?.key === key && data.view === view ? data : null
+  const selectedData = data?.key === key ? data : null
+  const current = selectedData?.view === view ? selectedData : null
+  const baselines = selectedData?.benchmarkBaselines
+  const hasSavedBenchmarks = Boolean(search.benchmarks?.length)
+  const benchmarks = [...new Set([...(search.benchmarks ?? []), ...(baselines?.map((item) => item.benchmark) ?? [])])]
+  const benchmark = benchmarks.find((name) => benchmarkSelection?.searchId === key && benchmarkSelection.benchmark === name) ?? benchmarks[0]
+  const benchmarkBaselines = baselines?.filter((item) => item.benchmark === benchmark)
   const linked = new Set(bundle!.papers.map((paper) => paper.id))
 
   useEffect(() => {
@@ -121,19 +126,24 @@ function SearchStages({ searches, term }: { searches: PastSearch[]; term: string
   useEffect(() => {
     let active = true
     getSearchStage(key, view)
-      .then((rows) => { if (active) setData({ key, view, rows }) })
-      .catch((err) => { if (active) setData({ key, view, rows: [], error: describeError(err) }) })
+      .then((result) => { if (active) setData({ key, view, ...result }) })
+      .catch((err) => {
+        if (active) setData((previous) => ({
+          key, view, papers: [], error: describeError(err),
+          benchmarkBaselines: previous?.key === key ? previous.benchmarkBaselines : undefined,
+        }))
+      })
     return () => { active = false }
   }, [key, view])
 
   useEffect(() => {
-    if (!benchmarks.length) return
+    if (!hasSavedBenchmarks) return
     let active = true
     getSearchBenchmarkEvidence(key)
       .then((rows) => { if (active) setEvidence({ key, rows }) })
       .catch(() => { if (active) setEvidence({ key, rows: [], error: 'Could not load benchmark evidence.' }) })
     return () => { active = false }
-  }, [key, benchmarks.length])
+  }, [key, hasSavedBenchmarks])
 
   const add = async (id: string) => {
     setError(null)
@@ -148,7 +158,7 @@ function SearchStages({ searches, term }: { searches: PastSearch[]; term: string
     }
   }
 
-  const visible = current?.rows.filter((paper) => !term ||
+  const visible = current?.papers.filter((paper) => !term ||
     `${paper.title} ${paper.authors.join(' ')} ${paper.publicationVenue ?? ''} ${paper.abstractText ?? ''}`.toLowerCase().includes(term)) ?? []
   const benchmarkEvidence = evidence?.key === key ? evidence.rows.filter((row) => row.benchmark === benchmark) : []
   return (
@@ -177,6 +187,7 @@ function SearchStages({ searches, term }: { searches: PastSearch[]; term: string
           </select>
         )}
       </div>
+      {benchmarkBaselines && <BenchmarkBaselinePanel key={`${key}:${benchmark}`} snapshots={benchmarkBaselines} benchmark={benchmark} />}
       {!current && <p role="status" className="mt-3 text-sm text-ink-soft">Loading papers…</p>}
       {(current?.error || error) && <p role="alert" className="mt-3 text-sm text-bad">{current?.error || error}</p>}
       {current && !current.error && <>
@@ -186,6 +197,7 @@ function SearchStages({ searches, term }: { searches: PastSearch[]; term: string
             <div className="min-w-0">
               <p className="text-sm font-medium text-ink">{paper.title}</p>
               <p className="mt-0.5 text-xs text-ink-soft">{[authorsShort(paper.authors), paper.publicationYear, paper.publicationVenue].filter(Boolean).join(' · ')}</p>
+              {paper.fullTextSource === 'paperswithcode_markdown' && <Badge className="mt-1">Papers with Code</Badge>}
               {paper.fullTextSource === 'abstract_only' && <Badge tone="warn" className="mt-1">Abstract only</Badge>}
               {paper.fullTextSource === 'unavailable' && <Badge tone="warn" className="mt-1">Full text unavailable</Badge>}
               {paper.abstractText && <details className="mt-1 text-xs text-ink-soft"><summary className="cursor-pointer">Abstract</summary><p className="mt-1">{paper.abstractText}</p></details>}
@@ -199,8 +211,8 @@ function SearchStages({ searches, term }: { searches: PastSearch[]; term: string
           </li>)}
         </ol>
       </>}
-      {evidence?.key === key && evidence.error && <p role="alert" className="mt-3 text-sm text-bad">{evidence.error}</p>}
-      {benchmarkEvidence.length > 0 && <section aria-label="Search benchmark evidence" className="mt-3 rounded-xl border border-line bg-surface p-3">
+      {baselines === undefined && evidence?.key === key && evidence.error && <p role="alert" className="mt-3 text-sm text-bad">{evidence.error}</p>}
+      {baselines === undefined && benchmarkEvidence.length > 0 && <section aria-label="Search benchmark evidence" className="mt-3 rounded-xl border border-line bg-surface p-3">
         <h3 className="font-sans text-sm font-semibold text-ink">Search benchmark evidence</h3>
         {benchmarkEvidence.map((snapshot, index) => <BenchmarkEvidencePanel key={index} evidence={snapshot} />)}
       </section>}

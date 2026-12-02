@@ -15,10 +15,11 @@ public record LiteratureSearchResponse(
         List<SearchResultItem> results,
         Instant createdAt,
         Instant completedAt,
-        List<BenchmarkSota> benchmarkSota
+        List<BenchmarkSota> benchmarkSota,
+        List<BenchmarkBaseline> benchmarkBaselines
 ) {
     public LiteratureSearchResponse(UUID id, UUID projectId, String query, SearchStatus status, int resultCount,
             List<SearchResultItem> results, Instant createdAt, Instant completedAt) {
-        this(id, projectId, query, status, resultCount, results, createdAt, completedAt, null);
+        this(id, projectId, query, status, resultCount, results, createdAt, completedAt, null, null);
     }
 }
