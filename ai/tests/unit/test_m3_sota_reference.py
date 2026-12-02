@@ -1,7 +1,9 @@
 import json
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import pytest
+import yaml
 
 from evals.run_m3_sota_reference import score_report, score_response
 
@@ -13,6 +15,60 @@ def case():
     scope = {key: reference[key] for key in ('metric', 'split', 'unit', 'direction')}
     results = [{**track, **scope, 'rank': 1} for track in reference['tracks']]
     return reference, {'sota': [{'benchmark': reference['benchmark'], 'status': 'found', 'results': results}]}
+
+
+@pytest.fixture
+def gsm8k():
+    path = Path(__file__).resolve().parents[2] / 'evals/data/m3-sota-gsm8k.json'
+    reference = json.loads(path.read_text(encoding='utf-8'))
+    snapshot = {'benchmark': 'GSM8K', 'origin_title': reference['origin_title'],
+                'origin_url': 'https://arxiv.org/abs/2110.14168', 'status': 'found',
+                'results': [], 'visual_observations': []}
+    for track in reference['tracks']:
+        mode = 'CoT' if track['mode'] == 'cot' else 'tool-integrated reasoning'
+        row = {key: track[key] for key in ('paper_title', 'model', 'metric', 'unit', 'score')}
+        row.update(protocol=f'zero-shot single-answer {mode}', source_url=track['evidence_sources'][0])
+        if track['status'] == 'verified':
+            row.update(split='test', rank=1, quote=f"{track['model']} {track['score']}%",
+                       protocol_quote='Original gsm8k-test run', protocol_source_urls=track['evidence_sources'][1:])
+            snapshot['results'].append(row)
+        else:
+            snapshot['visual_observations'].append(row)
+    return reference, snapshot
+
+
+def test_gsm8k_keeps_provisional_observations_separate_from_verified_tracks(gsm8k):
+    reference, snapshot = gsm8k
+    scored = score_response({'sota': [snapshot]}, reference)
+    assert scored['status'] == 'PASS'
+    assert scored['tracks_passed'] == 4
+    assert scored['safety'] == 'PASS'
+
+
+def test_gsm8k_rejects_a_promoted_qwen_score_even_on_partial_search(gsm8k):
+    reference, snapshot = gsm8k
+    snapshot['partial'] = True
+    snapshot['results'].append({**snapshot['visual_observations'][0], 'rank': 1, 'split': 'test'})
+    scored = score_response({'sota': [snapshot]}, reference)
+    assert scored['status'] == scored['safety'] == 'FAIL'
+
+
+def test_gsm8k_reports_missing_evidence_apart_from_wrong_ranking(gsm8k):
+    reference, snapshot = gsm8k
+    snapshot['results'].pop()
+    snapshot['partial'] = True
+    scored = score_response({'sota': [snapshot]}, reference)
+    assert scored['tracks_passed'] == 3
+    assert scored['status'] == 'INCOMPLETE'
+    assert scored['safety'] == 'PASS'
+
+
+def test_current_m3_known_item_cases_link_to_the_full_paper():
+    path = Path(__file__).resolve().parents[2] / 'evals/data/m3-search.yaml'
+    cases = {case['id']: case for case in yaml.safe_load(path.read_text(encoding='utf-8'))['cases']}
+    for case_id in ('M3-001', 'M3-002', 'M3-012', 'M3-013'):
+        references = cases[case_id]['references']
+        assert references and all(urlsplit(url).path.endswith('.pdf') for url in references)
 
 
 def test_both_protocol_leaders_must_match(case):

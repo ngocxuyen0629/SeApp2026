@@ -15,6 +15,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.client.RestClientException;
 import com.seapp.client.ClarificationClient;
+import com.seapp.dto.BenchmarkBaseline;
 import com.seapp.dto.BenchmarkSota;
 import com.seapp.entity.LiteratureSearch;
 import com.seapp.enums.SearchStatus;
@@ -158,12 +159,18 @@ class WorkspaceReportServiceTest {
         verifyNoInteractions(ai);
     }
 
-    @Test void optsIntoCodeModeForTheSelectedSearchAndPreservesFallbackAndReplay() {
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void optsIntoCodeModeForTheSelectedSearchAndPreservesFallbackAndReplay(boolean modern) {
         var benchmark = new BenchmarkSota("Cityscapes", "Segmentation", "Origin", null,
                 "not_found", false, java.util.List.of(), java.util.List.of(), null, java.util.List.of());
+        var baselines = java.util.List.of(new BenchmarkBaseline("Cityscapes", "Segmentation", java.util.List.of(
+                new BenchmarkBaseline.Measurement("Baseline paper", "Fixture-7B", "mIoU", "test", "official test",
+                        "84.10", "%", "https://example.org/baseline", 12, "Table 3", "Fixture-7B 84.10",
+                        java.util.List.of("https://example.org/protocol")))));
         var search = searches.saveAndFlush(LiteratureSearch.builder().project(projects.getReferenceById(project))
                 .queryText("Cityscapes").status(SearchStatus.COMPLETED).benchmarkSearch(true)
-                .benchmarkSota(java.util.List.of(benchmark)).build());
+                .benchmarkSota(java.util.List.of(benchmark)).benchmarkBaselines(modern ? baselines : null).build());
         var paperId = UUID.randomUUID();
         var paper = new com.seapp.dto.paper.PaperDto(paperId, "Atlas", "10.5555/atlas", null, null, null,
                 "https://example.org/atlas", null, null, null, "metadata_only", java.util.List.of());
@@ -189,6 +196,12 @@ class WorkspaceReportServiceTest {
                     """.formatted(verified.id())));
             var turn = service.reply(user, project, request, "/compare Cityscapes", "matrix", "", null, null, selection);
             assertThat(turn.text()).contains("Code Mode", "83.7%", "#report-evidence-E1");
+            if (modern) {
+                assertThat(turn.text()).contains("Fixture-7B", "84.10%", "https://example.org/baseline",
+                        "https://example.org/protocol");
+            } else {
+                assertThat(turn.text()).doesNotContain("Kết quả benchmark đã lưu từ M3");
+            }
             assertThat(turn.evidenceReferences()).singleElement().satisfies(source -> {
                 assertThat(source.title()).isEqualTo("Cedar");
                 assertThat(source.quote()).isEqualTo("Cedar (Ours) | 83.7");
@@ -203,7 +216,11 @@ class WorkspaceReportServiceTest {
             when(ai.compareCodeMode(any())).thenThrow(new RestClientException("Cache unavailable"));
             var fallback = service.reply(user, project, UUID.randomUUID(), "/compare Cityscapes", "matrix", "",
                     null, null, selection);
-            assertThat(fallback.text()).contains("Kết quả benchmark đã lưu từ M3", "Không có dữ liệu");
+            if (modern) {
+                assertThat(fallback.text()).contains("Fixture-7B", "84.10%", "https://example.org/baseline");
+            } else {
+                assertThat(fallback.text()).contains("Kết quả benchmark đã lưu từ M3", "Không có dữ liệu");
+            }
         } finally {
             org.springframework.test.util.ReflectionTestUtils.setField(service, "codeModeEnabled", false);
         }
@@ -488,6 +505,53 @@ class WorkspaceReportServiceTest {
         var replay = service.preparePaperReport(user, project, searchId, "", searchId);
         assertThat(service.finishAutomaticPaperReport(user, project, searchId, "sleep memory", 0, replay, text -> {})).isEqualTo(saved);
         verify(ai, times(1)).streamPaperSummary(eq(project), any(), same(json), any());
+    }
+
+    @Test void paperReportSnapshotsBaselineEvidenceWithoutRankedBibliographyRows() {
+        var searchId = UUID.randomUUID();
+        var requestId = UUID.randomUUID();
+        var response = json.readValue("""
+                {"id":"%s","projectId":"%s","query":"fixture","status":"COMPLETED","resultCount":0,
+                 "results":[],"benchmarkBaselines":[{"benchmark":"DocVQA","task":"Document QA","results":[{
+                 "paper_title":"Baseline paper","model":"Fixture-7B","metric":"ANLS","split":"test",
+                 "protocol":"official test","score":"95.70","unit":"%%","source_url":"https://example.org/paper",
+                 "page":12,"table":"Table 3","quote":"Fixture-7B | 95.70",
+                 "protocol_source_urls":["https://example.org/protocol"]}]}]}
+                """.formatted(searchId, project), com.seapp.dto.LiteratureSearchResponse.class);
+        when(literature.getById(user, searchId)).thenReturn(response);
+        when(ai.streamPaperSummary(eq(project), any(), same(json), any())).thenReturn("Tóm tắt tài liệu.");
+
+        var prepared = service.preparePaperReport(user, project, requestId, "/papers", searchId);
+        var saved = service.finishPaperReport(user, project, requestId, "/papers", "", prepared, ignored -> {});
+        assertThat(saved.text()).contains("DocVQA", "Document QA", "Fixture-7B", "ANLS", "test", "95.70%",
+                "Table 3", "tr. 12", "Baseline paper", "Fixture-7B \\| 95.70",
+                "https://example.org/paper", "https://example.org/protocol");
+
+        em.flush();
+        em.clear();
+        var replay = service.preparePaperReport(user, project, requestId, "/papers", searchId);
+        assertThat(replay.existing()).isEqualTo(saved);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void matrixReportUsesSelectedBaselineSnapshot(boolean found) {
+        var baselines = found ? java.util.List.of(new BenchmarkBaseline("DocVQA", "Document QA", java.util.List.of(
+                new BenchmarkBaseline.Measurement("Baseline paper", "Fixture-7B", "ANLS", "test", "official test",
+                        "95.70", "%", "https://example.org/paper", null, "Table 3", "Fixture-7B 95.70", null))))
+                : java.util.List.<BenchmarkBaseline>of();
+        var legacy = new BenchmarkSota("DocVQA", "Document QA", "Earlier origin", null, "not_found", false,
+                java.util.List.of(), java.util.List.of(), null, java.util.List.of());
+        var search = searches.saveAndFlush(LiteratureSearch.builder().project(projects.getReferenceById(project))
+                .queryText("DocVQA search").status(SearchStatus.COMPLETED).benchmarkSearch(true)
+                .benchmarkBaselines(baselines).benchmarkSota(found ? null : java.util.List.of(legacy)).build());
+        em.clear();
+
+        var report = service.reply(user, project, UUID.randomUUID(), "/compare", "matrix", "", null, null,
+                new WorkspaceReportService.BenchmarkSelection(search.getId(), "DocVQA"));
+        assertThat(report.text()).contains("DocVQA").doesNotContain("Earlier origin", "kết quả dẫn đầu");
+        if (found) assertThat(report.text()).contains("Fixture-7B", "95.70%", "https://example.org/paper");
+        else assertThat(report.text()).contains("Chưa xác minh được kết quả baseline");
     }
 
     @Test void escapesSourceTextAndRejectsUnsafeSourceLinks() {

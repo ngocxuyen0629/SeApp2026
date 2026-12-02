@@ -193,6 +193,41 @@ def read_response(response, response_format):
         return response.text
 
 
+def read_sse(response, started):
+    if response.headers.get("content-type", "").split(";", 1)[0].strip().lower() != "text/event-stream":
+        raise ValueError("Expected a text/event-stream response")
+    events = []
+    pending = []
+    text = []
+    timings = dict.fromkeys(("connected_ms", "first_event_ms", "first_text_ms", "done_ms"))
+    for line in response.iter_lines():
+        if line.startswith(":"):
+            if timings["connected_ms"] is None:
+                timings["connected_ms"] = round((perf_counter() - started) * 1000, 1)
+        elif line.startswith("data:"):
+            pending.append(line[5:].removeprefix(" "))
+        elif not line and pending:
+            event = json.loads("\n".join(pending))
+            pending.clear()
+            if not isinstance(event, dict):
+                raise ValueError("Expected a JSON object in the SSE data frame")
+            elapsed = round((perf_counter() - started) * 1000, 1)
+            events.append(event)
+            if timings["first_event_ms"] is None:
+                timings["first_event_ms"] = elapsed
+            delta = event.get("delta")
+            if event.get("type") == "text" and isinstance(delta, str):
+                text.append(delta)
+                if delta.strip() and timings["first_text_ms"] is None:
+                    timings["first_text_ms"] = elapsed
+            if event.get("type") == "done" and timings["done_ms"] is None:
+                timings["done_ms"] = elapsed
+    types = [event.get("type") for event in events]
+    done = not pending and types[-1:] == ["done"] and types.count("done") == 1 and "error" not in types
+    return {"events": events, "types": types, "done": done, "final": events[-1] if done else None,
+            "text": "".join(text).strip(), **timings}
+
+
 def retrieval_metrics(data, spec):
     rows = lookup(data, spec["path"])
     if not isinstance(rows, list):
@@ -242,15 +277,26 @@ def run_case(case, clients, service_keys=None):
                     headers["X-Service-Key"] = key
             elif token := variables.get("access_token"):
                 headers["Authorization"] = f"Bearer {token}"
+            client = clients[step["service"]]
+            method = step.get("method", "GET")
+            query = expand(step.get("query"), variables)
+            body = expand(step.get("body"), variables)
+            response_format = step.get("format")
             started = perf_counter()
             try:
-                response = clients[step["service"]].request(
-                    step.get("method", "GET"), path, headers=headers,
-                    params=expand(step.get("query"), variables), json=expand(step.get("body"), variables),
-                )
+                if response_format == "sse":
+                    with client.stream(method, path, headers=headers, params=query, json=body) as response:
+                        entry["http_status"] = response.status_code
+                        if response.is_success:
+                            data = read_sse(response, started)
+                        else:
+                            response.read()
+                            data = read_response(response, None)
+                else:
+                    response = client.request(method, path, headers=headers, params=query, json=body)
+                    data = read_response(response, response_format)
             finally:
                 entry["duration_ms"] = round((perf_counter() - started) * 1000, 1)
-            data = read_response(response, step.get("format"))
             entry.update(http_status=response.status_code, response=redact(data), failures=[])
             expected_status = step.get("status", 200)
             if response.status_code != expected_status:

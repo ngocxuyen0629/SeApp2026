@@ -79,8 +79,7 @@ def test_m3_pdf_is_downloaded_once_and_m4_reuses_the_split_columns(monkeypatch):
         assert [q.text for q in response.fields["main_findings"].evidence] == ["AFA-DLA (Ours) | 85.14 | 83.58"]
 
     asyncio.run(run())
-    assert requests[0].startswith('https://api.openalex.org/works/https://doi.org/')
-    assert requests[1:] == [url, final_url]
+    assert requests == [url, final_url]
 
 
 def test_cache_respects_expiry_and_arxiv_revision(monkeypatch):

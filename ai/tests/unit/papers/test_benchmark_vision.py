@@ -1,12 +1,30 @@
 import asyncio
 from datetime import date
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock
 
 import pymupdf
 import pytest
 
-from app.papers import benchmark_search as flow
+from app.papers import benchmark_search as flow, benchmark_vision
 from app.papers.benchmark_models import BenchmarkPlan
 from app.papers.benchmark_vision import choose_page, verified_and_provisional
+
+
+def test_read_images_calls_luna_for_benchmark_evidence(monkeypatch):
+    plan = BenchmarkPlan(name='CedarQA', seed_title='Dataset paper', task='Question answering',
+                         terms=['question answering'], metrics=['accuracy'])
+    invoke = AsyncMock(return_value=SimpleNamespace(content='{"observations":[]}'))
+    factory = Mock(return_value=SimpleNamespace(ainvoke=invoke))
+    monkeypatch.setattr(benchmark_vision.models, 'create_chat_model', factory)
+
+    result = asyncio.run(benchmark_vision.read_images(plan, 'Read Table 7', [
+        {'paper_id': 'cedar', 'paper_title': 'Cedar report', 'page': 2, 'png': b'fake png'},
+    ]))
+
+    assert result == []
+    assert factory.call_args.kwargs['model'] == 'cx/gpt-6-luna'
+    invoke.assert_awaited_once()
 
 
 def test_visual_measurement_without_a_verified_split_does_not_get_ranked(monkeypatch):

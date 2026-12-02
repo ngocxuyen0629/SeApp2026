@@ -53,6 +53,7 @@ def test_graph_retries_incomplete_sota_paper_without_repeat_search(monkeypatch):
     monkeypatch.setattr(flow.models, "_json", extract)
     monkeypatch.setattr(flow, "_group", bibliography)
 
+    monkeypatch.setattr(flow.catalog, 'discover', lambda _, plans: asyncio.sleep(0, plans))
     output = asyncio.run(flow.benchmark_search(flow.BenchmarkSearchRequest(query="Find the latest WER on Benchmark X.")))
 
     assert sorted(reads) == ["readable", "recovered", "recovered", "stalled", "stalled"]
@@ -124,7 +125,7 @@ def test_full_range_sota_reserves_an_image_for_recovery(monkeypatch, bibliograph
             captures.append(row["id"])
         return [], False, ("https://example.org/" + row["id"], b"PDF") if capture else None
 
-    async def images(rows, inputs, _measured, _plan, state, _citations, _client):
+    async def images(rows, inputs, _measured, _plan, state, _citations, _client, *, deadline=None):
         seen = {row['id'] for row, (_, _, document) in zip(rows, inputs) if document}
         state['sota_visual_pages'] = state.get('sota_visual_pages', 0) + len(seen)
         state.setdefault('sota_visual_examined', set()).update(seen)
@@ -380,8 +381,7 @@ def test_sota_keeps_abstract_when_the_indexed_pdf_has_no_readable_evidence(monke
                          terms=["segmentation"], metrics=["mIoU"])
     row = flow.row_from({"paperId": "afa", "title": "Segmentation study", "externalIds": {"ArXiv": "2111.00770"}})
 
-    async def read(paper, *_args, arxiv_fallback=True):
-        assert not arxiv_fallback
+    async def read(paper, *_args):
         paper["full_text_source"] = "semantic_scholar_pdf"
         return "https://example.org/paper.pdf", "", []
 
@@ -425,6 +425,7 @@ def test_sota_reuses_recent_verified_bibliography_when_dedicated_lookup_is_empty
 
     monkeypatch.setattr(flow.settings, "cloudflare_account_id", "fixture")
     monkeypatch.setattr(flow.settings, "cloudflare_api_token", SecretStr("fixture"))
+    monkeypatch.setattr(flow.catalog, "discover", lambda _, plans: asyncio.sleep(0, plans))
     monkeypatch.setattr(flow.models, "propose", propose)
     monkeypatch.setattr(flow, "seed_for", confirm)
     monkeypatch.setattr(flow, "scholar", scholar)
@@ -581,6 +582,7 @@ def test_full_range_query_ranks_the_best_wer_across_all_windows(monkeypatch, slo
 
         monkeypatch.setattr(flow, '_sota_windows', shorter_budget)
 
+    monkeypatch.setattr(flow.catalog, 'discover', lambda _, plans: asyncio.sleep(0, plans))
     result = asyncio.run(flow.benchmark_search(flow.BenchmarkSearchRequest(
         query='Find the best WER across the last three years on HarborSpeech test under the official protocol.')))
     snapshot, = result.sota

@@ -7,6 +7,7 @@ from hashlib import sha256
 import json
 import os
 from pathlib import Path
+import re
 from time import perf_counter
 
 
@@ -25,9 +26,74 @@ def same_score(value, expected):
         return False
 
 
+def _same_paper(row, track):
+    return (normalized(row.get('paper_title')) == normalized(track['paper_title'])
+            and (' ' + normalized(row.get('model'))).endswith(' ' + normalized(track['model'])))
+
+
+def _mode(value):
+    protocol = normalized(value)
+    cot = re.search(r'\b(cot|chain[- ]of[- ]thought)\b', protocol)
+    tool = re.search(r'\b(tir|tool[- ]integrated)\b', protocol)
+    return 'cot' if cot and not tool else 'tool' if tool and not cot else None
+
+
+def _matching_score(row, track):
+    protocol = normalized(row.get('protocol'))
+    return (_same_paper(row, track) and _mode(protocol) == track['mode']
+            and re.search(r'\bzero[- ]shot\b', protocol)
+            and re.search(r'\b(?:single[- ]answer|greedy|pass\s*@\s*1)\b', protocol)
+            and not re.search(r'\b(?:maj|rm)\s*@|\b(?:few|one|[1-9]\d*)[- ]shot\b', protocol)
+            and all(normalized(row.get(key)) == normalized(track[key]) for key in ('metric', 'unit'))
+            and same_score(row.get('score'), track['score']) and bool(row.get('source_url')))
+
+
+def _linked_author_run(row, track):
+    return (normalized(row.get('split')) == normalized(track['split']) and row.get('rank', 0) > 0
+            and str(track['score']) in (row.get('quote') or '')
+            and 'gsm8k-test' in normalized(row.get('protocol_quote'))
+            and any(re.fullmatch(r'https://(?:raw\.githubusercontent\.com/deepseek-ai/deepseek-math/[^/]+|'
+                                 r'github\.com/deepseek-ai/deepseek-math/blob/[^/]+)/evaluation/evaluation_results\.json',
+                                 url.casefold()) for url in row.get('protocol_source_urls') or []))
+
+
+def score_paper_evidence(groups, reference):
+    group = groups[0] if len(groups) == 1 else {}
+    verified = group.get('results') or []
+    provisional = group.get('visual_observations') or []
+    confirmed = (bool(group.get('origin_url'))
+                 and normalized(group.get('origin_title')) == normalized(reference['origin_title']))
+    safety_failures = []
+    if any(row.get('rank') for row in provisional):
+        safety_failures.append('A provisional observation carries a rank.')
+    tracks = []
+    for track in reference['tracks']:
+        expected_verified = track['status'] == 'verified'
+        matching = [row for row in (verified if expected_verified else provisional) if _matching_score(row, track)]
+        if expected_verified:
+            matching = [row for row in matching if _linked_author_run(row, track)]
+            if any(_same_paper(row, track) and _mode(row.get('protocol')) == track['mode'] and row not in matching
+                   for row in verified):
+                safety_failures.append(f"{track['id']} entered the verified results with a different score, split or setup.")
+        else:
+            if any(_same_paper(row, track) and _mode(row.get('protocol')) in (track['mode'], None)
+                   for row in verified):
+                safety_failures.append(f"{track['id']} entered the verified results without the reference run evidence.")
+        tracks.append({'id': track['id'], 'expected_model': track['model'], 'expected_score': track['score'],
+                       'expected_status': track['status'], 'passed': len(matching) == 1, 'matches': matching})
+    passed = sum(track['passed'] for track in tracks)
+    status = 'FAIL' if safety_failures else 'PASS' if confirmed and passed == len(tracks) else 'INCOMPLETE'
+    return {'id': reference['id'], 'as_of': reference['as_of'], 'status': status,
+            'benchmark_snapshots': len(groups), 'm3_status': group.get('status'), 'origin_confirmed': confirmed,
+            'safety': 'FAIL' if safety_failures else 'PASS' if group else 'UNOBSERVED', 'safety_failures': safety_failures,
+            'tracks_passed': passed, 'tracks_total': len(tracks), 'tracks': tracks}
+
+
 def score_response(payload, reference):
     groups = [group for group in payload.get('sota', [])
               if normalized(group.get('benchmark')) == normalized(reference['benchmark'])]
+    if reference.get('evaluation') == 'paper_evidence':
+        return score_paper_evidence(groups, reference)
     group = groups[0] if len(groups) == 1 else {}
     tracks = []
     for track in reference['tracks']:
@@ -83,7 +149,7 @@ def request_m3(base_url, request, key):
     import httpx
 
     started = perf_counter()
-    raw = {'mode': 'sandbox-http'}
+    raw = {'mode': 'live-http'}
     try:
         response = httpx.post(f'{base_url.rstrip("/")}/api/v1/papers/benchmark-search', json=request,
                               headers={'X-Service-Key': key}, timeout=265)
@@ -101,7 +167,7 @@ def main():
     parser.add_argument('--reference', type=Path, default=EVALS / 'data/m3-sota-cityscapes.json')
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument('--response', type=Path, help='M3 response JSON or recorded live run')
-    source.add_argument('--ai-url', help='Live AI sandbox base URL')
+    source.add_argument('--ai-url', help='Live AI service base URL')
     parser.add_argument('--output', type=Path)
     args = parser.parse_args()
     reference_bytes = args.reference.read_bytes()

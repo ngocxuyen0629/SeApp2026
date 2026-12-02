@@ -27,6 +27,7 @@ class Settings(BaseSettings):
     cloudflare_api_token: SecretStr | None = None
     clarification_service_key: SecretStr | None = None
     m3_checkpoint_dir: Path | None = None
+    m3_docling_models_path: Path | None = None
     # Full texts up to single_pass_chars go in one call; longer ones are split into chunks of ~chunk_chars
     # (at most max_chunks, the rest of a very long paper is dropped) and merged.
     single_pass_chars: int = 60000

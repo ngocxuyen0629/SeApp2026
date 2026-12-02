@@ -1,5 +1,6 @@
 package com.seapp.controller;
 
+import com.seapp.client.AiScholarClient.BenchmarkChoice;
 import com.seapp.dto.ApiResponse;
 import com.seapp.dto.LiteratureSearchRequest;
 import com.seapp.dto.LiteratureSearchResponse;
@@ -37,6 +38,19 @@ public class LiteratureSearchController {
             @Valid @RequestBody LiteratureSearchRequest req) {
         LiteratureSearchResponse res = service.search(user.getId(), projectId, req);
         return ApiResponse.created(res);
+    }
+
+    @PostMapping("/benchmarks")
+    public ResponseEntity<ApiResponse<List<BenchmarkChoice>>> findBenchmarks(
+            @AuthenticationPrincipal CustomUserDetails user, @PathVariable UUID projectId) {
+        return ApiResponse.success(service.findBenchmarks(user.getId(), projectId));
+    }
+
+    @PostMapping("/benchmark-runs")
+    public ResponseEntity<ApiResponse<LiteratureSearchResponse>> startBenchmark(
+            @AuthenticationPrincipal CustomUserDetails user, @PathVariable UUID projectId,
+            @RequestBody BenchmarkChoice selection) {
+        return ApiResponse.created(service.startBenchmark(user.getId(), projectId, selection));
     }
 
     @GetMapping
