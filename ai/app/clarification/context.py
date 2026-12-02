@@ -2,9 +2,12 @@
 
 import json
 import re
+from functools import cache
 from importlib.resources import files
 from itertools import chain
 from typing import Literal
+
+import tiktoken
 
 from .intents import requested_suggestion_count
 from .models import Analysis, Composition, LlmContext, Profile, QuestionTarget, Session, WebRefinement
@@ -30,7 +33,21 @@ PROMPTS = {
 }
 
 
-MAX_CONTEXT_CHARS = 24000
+MAX_CONTEXT_TOKENS = 100_000
+HARD_CONTEXT_TOKENS = 120_000
+
+
+class ContextBudgetExceeded(ValueError):
+    pass
+
+
+@cache
+def _tokenizer():
+    return tiktoken.get_encoding("o200k_base")
+
+
+def token_count(text: str) -> int:
+    return len(_tokenizer().encode_ordinary(text))
 
 
 def target_suffix(phase, target):
@@ -148,13 +165,16 @@ def build_context(
         f"{PROMPTS[phase]}\n{language_instruction}"
         " Preserve exact source quotes, user-provided values, and schema keys."
     )
-    budget = MAX_CONTEXT_CHARS - len(prompt) - len(target_suffix(phase, target))
+    overhead = token_count(prompt) + token_count(target_suffix(phase, target))
+    budget = MAX_CONTEXT_TOKENS - overhead
     payload = encode(selected)
-    if len(payload) > budget:
-        raise ValueError("Mandatory context exceeds 24000 characters")
+    tokens = token_count(payload)
+    if tokens + overhead > HARD_CONTEXT_TOKENS:
+        raise ContextBudgetExceeded("Mandatory context exceeds the token budget")
+    remaining = budget - tokens
     # Preserve a bounded extractive memory independently of the six-turn verbatim window.
     # Quotes are historical evidence. The current profile remains authoritative.
-    if current:
+    if current and remaining > 0:
         terms = set(re.findall(r"\w{3,}", current[0].text.casefold()))
         ranked = []
         for message in chain(history, session.recent_messages[:-1]):
@@ -171,17 +191,19 @@ def build_context(
             entry = {"message_id": str(message.id), "role": message.role, "quotes": spans}
             ranked.append((relevance(passage), message.role == "USER", message.sequence, entry, message))
 
-        allowance = min(3600, (budget - len(payload)) // 3)
+        allowance = remaining // 3
         for _, _, sequence, entry, message in sorted(ranked, key=lambda item: item[:3], reverse=True):
             memory.append((sequence, entry, message))
-            if len(encode(selected)) - len(payload) > allowance:
+            trial_payload = encode(selected)
+            if len(trial_payload) - len(payload) > 3600 or token_count(trial_payload) - tokens > allowance:
                 memory.pop()
         memory.sort(key=lambda item: item[0])
         payload = encode(selected)
-    for message in reversed(session.recent_messages[:-1]):
+    recent = session.recent_messages[:-1] if remaining > 0 else ()
+    for message in reversed(recent):
         trial = [message] + selected
         trial_payload = encode(trial)
-        if len(trial_payload) <= budget:
+        if token_count(trial_payload) <= budget:
             selected, payload = trial, trial_payload
     sources.update({message.id: message for message in selected})
     sources.update({message.id: message for _, _, message in memory})

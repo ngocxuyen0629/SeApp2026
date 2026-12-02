@@ -397,7 +397,6 @@ class Settings(Model):
     max_questions: Counter = 8
     max_user_messages: Counter = 20
     max_input_chars: Version = 8000
-    max_context_chars: Version = 24000
     max_profile_bytes: Version = 65536
     max_analysis_bytes: Version = 65536
     max_reply_bytes: Version = 32768

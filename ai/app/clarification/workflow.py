@@ -13,7 +13,7 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.prebuilt import ToolNode, ToolRuntime
 from pydantic import ValidationError
 
-from .context import build_context
+from .context import ContextBudgetExceeded, build_context
 from .intents import (
     AFFIRMATIONS, EXPLAIN_DECISION, REGENERATE_KEYWORDS, decision_answer, normalized_answer,
     requested_suggestion_count, wants_question_help,
@@ -310,7 +310,24 @@ class TurnEngine:
                 self.session, candidate, analysis, expected_revision=self.session.revision
             )
             return {"session": self.session}
-        context = self.context(phase="analyze")
+        try:
+            context = self.context(phase="analyze")
+        except ContextBudgetExceeded:
+            text = (
+                "This turn has too much context. Your current profile has been kept. "
+                "Send a shorter clarification or edit the profile directly."
+                if self.session.reply_language == "en"
+                else "Ngữ cảnh cho lượt này quá dài. Hồ sơ hiện tại vẫn được giữ. "
+                "Bạn có thể gửi một phần ngắn cần làm rõ trước hoặc cập nhật trực tiếp trong hồ sơ."
+            )
+            return {
+                "session": self.session,
+                "analyze_next": "commit",
+                "prepared": {
+                    "candidate": profile, "reply": text, "target": question, "outcome": None,
+                    "reply_data": Reply(kind="NOTICE"), "preserve_decision": True,
+                },
+            }
 
         async def operation():
             started = time.perf_counter()
@@ -451,8 +468,6 @@ class TurnEngine:
             self.session.recent_messages[-1].text, analysis.acts
         )
         if suggestion_count:
-            context = self.context(phase="compose", candidate=candidate)
-
             async def synthesize():
                 started = time.perf_counter()
                 try:
@@ -464,8 +479,9 @@ class TurnEngine:
                 return validate_composition(raw, None, suggestion_count=suggestion_count)
 
             try:
+                context = self.context(phase="compose", candidate=candidate)
                 composition, outcome = await self._call("COMPOSE", synthesize)
-            except (ValueError, TimeoutError, ConnectionError, OSError):
+            except (ValueError, TimeoutError, ConnectionError, OSError) as error:
                 focus = self.session.pending_question or choose_question(self.session, candidate)
                 text = self.session.recent_messages[-1].text.casefold()
                 labels = {
@@ -479,7 +495,7 @@ class TurnEngine:
                     "context": ("bối cảnh",),
                     "target": ("đối tượng",),
                 }
-                if not (
+                if not isinstance(error, ContextBudgetExceeded) and not (
                     focus
                     and focus.field in labels
                     and any(
@@ -608,8 +624,6 @@ class TurnEngine:
             )
             or needs_keywords
         ):
-            context = self.context(phase="compose", candidate=candidate, target=target)
-
             async def operation():
                 started = time.perf_counter()
                 try:
@@ -626,6 +640,7 @@ class TurnEngine:
                 return composition
 
             try:
+                context = self.context(phase="compose", candidate=candidate, target=target)
                 composition, outcome = await self._call("COMPOSE", operation)
                 explanation = composition.explanation or explanation
                 if needs_keywords and composition.search_keywords.limited().core_terms:
@@ -740,7 +755,7 @@ def build_graph(llm, store, settings, on_event=None, web_search=None):
     graph.add_node("commit", engine.commit)
     graph.add_edge(START, "analyze")
     graph.add_conditional_edges(
-        "analyze", lambda state: state.get("analyze_next", "compose"), ["tool", "compose"],
+        "analyze", lambda state: state.get("analyze_next", "compose"), ["tool", "compose", "commit"],
     )
     graph.add_edge("tool", "analyze")
     graph.add_edge("compose", "commit")

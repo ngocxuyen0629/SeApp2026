@@ -102,10 +102,10 @@ def test_lookup_reservation_survives_reopen_and_user_retry(tmp_path):
     store.close()
 
 
-def test_analyze_routes_to_tool_or_directly_to_compose():
+def test_analyze_routes_to_tool_compose_or_saved_budget_notice():
     graph = workflow.build_graph(None, None, Settings()).get_graph()
     assert set(graph.nodes) == {"__start__", "analyze", "tool", "compose", "commit", "__end__"}
-    assert {edge.target for edge in graph.edges if edge.source == "analyze"} == {"tool", "compose"}
+    assert {edge.target for edge in graph.edges if edge.source == "analyze"} == {"tool", "compose", "commit"}
     assert {edge.target for edge in graph.edges if edge.source == "tool"} == {"analyze"}
 
 

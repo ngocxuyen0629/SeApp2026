@@ -315,3 +315,30 @@ def test_unindexed_seed_is_reported_without_inventing_recommendations(monkeypatc
         assert result.status_code == 422
         assert result.json()["errorCode"] == "SOURCE_SEED_NOT_FOUND"
         assert "private" not in result.text
+
+
+def test_oversize_context_returns_saved_guidance_and_accepts_next_turn(monkeypatch, tmp_path):
+    from app.clarification import context
+
+    headers = {"X-Service-Key": "test-key"}
+    base = f"/api/v1/clarification/projects/{uuid4()}/sessions"
+    session_id = str(uuid4())
+    url = f"{base}/{session_id}"
+    with _client(monkeypatch, tmp_path) as client:
+        opened = client.post(base, headers=headers, json={"sessionId": session_id, "originalIdea": "AI tutoring"}).json()
+        payload = {"clientTurnId": str(uuid4()), "expectedRevision": opened["revision"], "text": "Mình muốn làm rõ đề tài."}
+        with monkeypatch.context() as limits:
+            limits.setattr(context, "MAX_CONTEXT_TOKENS", 1)
+            limits.setattr(context, "HARD_CONTEXT_TOKENS", 1)
+            response = client.post(f"{url}/turns", headers=headers, json=payload)
+        assert response.status_code == 200
+        saved = response.json()
+        assert saved["pendingTurn"] is None and saved["profile"]["id"] == opened["profile"]["id"]
+        assert saved["reply"]["kind"] == "NOTICE"
+        assert "phần ngắn" in saved["displayText"]
+        replay = client.post(f"{url}/turns", headers=headers, json=payload)
+        assert replay.json()["displayText"] == saved["displayText"]
+        followup = client.post(f"{url}/turns", headers=headers, json={
+            "clientTurnId": str(uuid4()), "expectedRevision": saved["revision"], "text": "domain=education; topic=AI tutoring",
+        })
+        assert followup.status_code == 200
