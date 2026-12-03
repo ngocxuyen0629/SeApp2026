@@ -74,19 +74,19 @@ public class ActivityHistoryService {
                         s.getStartedAt(),
                         "SYSTEM",
                         s.getStage(),
-                        "Bắt đầu chặng " + s.getStage().name(),
-                        "Chặng " + s.getStage().name() + " đã được khởi tạo và chuyển sang trạng thái " + s.getStatus().name(),
+                        "Started: " + s.getStage().label(),
+                        "Step \"" + s.getStage().label() + "\" started.",
                         Map.of("stage", s.getStage().name(), "status", s.getStatus().name())
                 ));
             }
             if (s.getCompletedAt() != null) {
-                String note = s.getCompletionNote() != null ? s.getCompletionNote() : ("Hoàn thành chặng " + s.getStage().name());
+                String note = s.getCompletionNote() != null ? s.getCompletionNote() : ("Finished: " + s.getStage().label());
                 events.add(new HistoryEventResponse(
                         UUID.nameUUIDFromBytes(("stage-completed-" + s.getId()).getBytes()),
                         s.getCompletedAt(),
                         "USER",
                         s.getStage(),
-                        "Hoàn thành chặng " + s.getStage().name(),
+                        "Finished: " + s.getStage().label(),
                         note,
                         Map.of("stage", s.getStage().name(), "status", "COMPLETED")
                 ));
@@ -98,8 +98,8 @@ public class ActivityHistoryService {
         for (ProjectPaper pp : papers) {
             Instant eventTime = pp.getReviewedAt() != null ? pp.getReviewedAt() : pp.getAddedAt();
             if (eventTime != null) {
-                String paperTitle = pp.getPaper() != null ? pp.getPaper().getTitle() : "Bài báo ID " + pp.getId();
-                String action = pp.getRelevanceStatus() == RelevanceStatus.SELECTED ? "Đã chọn bài báo nghiên cứu" : "Cập nhật bài báo nghiên cứu";
+                String paperTitle = pp.getPaper() != null ? pp.getPaper().getTitle() : "Paper ID " + pp.getId();
+                String action = pp.getRelevanceStatus() == RelevanceStatus.SELECTED ? "Paper included" : "Paper updated";
                 events.add(new HistoryEventResponse(
                         UUID.nameUUIDFromBytes(("paper-" + pp.getId()).getBytes()),
                         eventTime,
@@ -125,7 +125,7 @@ public class ActivityHistoryService {
                         eventTime,
                         "USER",
                         JourneyStage.GAP_DISCOVERY,
-                        "Phát hiện Gap nghiên cứu: " + g.getTitle(),
+                        "Gap proposed: " + g.getTitle(),
                         g.getDescription() != null && g.getDescription().length() > 200
                                 ? g.getDescription().substring(0, 200) + "..."
                                 : (g.getDescription() != null ? g.getDescription() : ""),
@@ -147,8 +147,8 @@ public class ActivityHistoryService {
                         eventTime,
                         "USER",
                         JourneyStage.DIRECTION_SELECTION,
-                        "Hướng nghiên cứu: " + rd.getTitle(),
-                        "Trạng thái lựa chọn: " + rd.getSelectionStatus().name(),
+                        "Direction: " + rd.getTitle(),
+                        "Status: " + words(rd.getSelectionStatus().name()),
                         Map.of(
                                 "directionId", rd.getId().toString(),
                                 "selectionStatus", rd.getSelectionStatus().name()
@@ -173,8 +173,8 @@ public class ActivityHistoryService {
                         eventTime,
                         "AI",
                         mapWorkflowToStage(ar.getWorkflowType()),
-                        "Thực thi AI Agent: " + ar.getWorkflowType(),
-                        "Trạng thái: " + ar.getStatus().name() + (ar.getStopReason() != null ? " (" + ar.getStopReason() + ")" : ""),
+                        "AI run: " + ar.getWorkflowType(),
+                        "Status: " + words(ar.getStatus().name()) + (ar.getStopReason() != null ? " (" + ar.getStopReason() + ")" : ""),
                         meta
                 ));
             }
@@ -238,7 +238,7 @@ public class ActivityHistoryService {
         projectAccessService.requireOwned(userId, projectId);
 
         AgentRun run = agentRunRepository.findByIdAndProjectId(runId, projectId)
-                .orElseThrow(() -> new ApiException(ErrorCode.RESOURCE_NOT_FOUND, "Không tìm thấy lần chạy của Agent", HttpStatus.NOT_FOUND));
+                .orElseThrow(() -> new ApiException(ErrorCode.RESOURCE_NOT_FOUND, "Agent run not found.", HttpStatus.NOT_FOUND));
 
         return mapToAgentRunDetail(run);
     }
@@ -246,7 +246,7 @@ public class ActivityHistoryService {
     @Transactional
     public AgentRun startAgentRun(UUID projectId, String workflowType, String inputRef, int maxIterations) {
         ResearchProject project = projectRepository.findById(projectId)
-                .orElseThrow(() -> new ApiException(ErrorCode.RESOURCE_NOT_FOUND, "Không tìm thấy dự án", HttpStatus.NOT_FOUND));
+                .orElseThrow(() -> new ApiException(ErrorCode.RESOURCE_NOT_FOUND, "Project not found.", HttpStatus.NOT_FOUND));
 
         AgentRun run = AgentRun.builder()
                 .project(project)
@@ -265,7 +265,7 @@ public class ActivityHistoryService {
     public AgentStepLog logStep(UUID agentRunId, String stepName, int stepOrder, String inputRef, String outputRef,
                                 AgentStepStatus status, Long executionTimeMs, String errorMessage) {
         AgentRun run = agentRunRepository.findById(agentRunId)
-                .orElseThrow(() -> new ApiException(ErrorCode.RESOURCE_NOT_FOUND, "Không tìm thấy Agent run", HttpStatus.NOT_FOUND));
+                .orElseThrow(() -> new ApiException(ErrorCode.RESOURCE_NOT_FOUND, "Agent run not found.", HttpStatus.NOT_FOUND));
 
         run.setCurrentStep(stepName);
         run.setIterationCount(Math.max(run.getIterationCount(), stepOrder));
@@ -291,7 +291,7 @@ public class ActivityHistoryService {
     @Transactional
     public AgentRun completeAgentRun(UUID agentRunId, AgentRunStatus status, String outputRef, String stopReason, String errorSummary) {
         AgentRun run = agentRunRepository.findById(agentRunId)
-                .orElseThrow(() -> new ApiException(ErrorCode.RESOURCE_NOT_FOUND, "Không tìm thấy Agent run", HttpStatus.NOT_FOUND));
+                .orElseThrow(() -> new ApiException(ErrorCode.RESOURCE_NOT_FOUND, "Agent run not found.", HttpStatus.NOT_FOUND));
 
         run.setStatus(status != null ? status : AgentRunStatus.COMPLETED);
         run.setOutputReference(outputRef);
@@ -355,5 +355,10 @@ public class ActivityHistoryService {
             return JourneyStage.DIRECTION_SELECTION;
         }
         return JourneyStage.IDEA_CLARIFICATION;
+    }
+
+    /** Status code as lower-case words for people, e.g. NEEDS_REVIEW -> "needs review". */
+    private static String words(String code) {
+        return code.toLowerCase(java.util.Locale.ROOT).replace('_', ' ');
     }
 }

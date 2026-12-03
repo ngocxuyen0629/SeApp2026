@@ -188,7 +188,7 @@ public class GapVerificationService {
         var snapshot = snapshotId == null ? snapshots.findFirstByGapIdAndStatusOrderByStartedAtDesc(gapId, "COMPLETED")
                 : snapshots.findById(snapshotId).filter(s -> gapId.equals(s.getGapId()) && "COMPLETED".equals(s.getStatus()));
         if (snapshotId != null && snapshot.isEmpty()) {
-            throw new ResourceNotFoundException("Không tìm thấy lượt kiểm chứng đã hoàn tất cho khoảng trống này.");
+            throw new ResourceNotFoundException("No completed validation was found for this gap.");
         }
         return snapshot.map(GapVerificationService::readSnapshotReport);
     }
@@ -206,9 +206,9 @@ public class GapVerificationService {
         var project = access.requireOwned(userId, projectId);
         entityManager.lock(project, LockModeType.PESSIMISTIC_WRITE);
         ResearchDirection direction = directionRepository.findById(directionId)
-                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy hướng nghiên cứu: " + directionId));
+                .orElseThrow(() -> new ResourceNotFoundException("Direction not found: " + directionId));
         if (!projectId.equals(direction.getProject().getId())) {
-            throw new ResourceNotFoundException("Không tìm thấy hướng nghiên cứu: " + directionId);
+            throw new ResourceNotFoundException("Direction not found: " + directionId);
         }
         if (selected) {
             for (ResearchDirection previous : directionRepository.findByProjectIdAndSelectionStatus(projectId, DirectionStatus.SELECTED)) {
@@ -321,7 +321,7 @@ public class GapVerificationService {
                         .direction(direction)
                         .evidence(evidence)
                         .relationshipType(RelationType.CONTRADICTING)
-                        .explanation("Bằng chứng thu được khi kiểm chứng gap")
+                        .explanation("Evidence found while validating the gap")
                         .createdAt(Instant.now())
                         .build());
             }
@@ -344,7 +344,7 @@ public class GapVerificationService {
     private ResearchGap ownedGap(UUID projectId, UUID gapId) {
         return gapRepository.findById(gapId)
                 .filter(g -> projectId.equals(g.getProject().getId()))
-                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy khoảng trống nghiên cứu: " + gapId));
+                .orElseThrow(() -> new ResourceNotFoundException("Gap not found: " + gapId));
     }
 
     private List<AiGapVerification.EvidenceIn> gapEvidenceInputs(ResearchGap gap) {
@@ -409,8 +409,8 @@ public class GapVerificationService {
     }
 
     private String summary(int contradicting, int supporting) {
-        return "Khi kiểm chứng: " + contradicting + " bằng chứng phản bác, "
-                + supporting + " bằng chứng hỗ trợ.";
+        return "Validation found " + contradicting + " contradicting and "
+                + supporting + " supporting evidence item(s).";
     }
 
     private String json(Object value) {

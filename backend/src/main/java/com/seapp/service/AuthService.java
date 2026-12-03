@@ -71,7 +71,7 @@ public class AuthService {
     public AuthResponse refreshToken(RefreshTokenRequest request) {
         String requestToken = request.refreshToken().trim();
         RefreshToken storedToken = refreshTokenRepository.findByToken(requestToken)
-                .orElseThrow(() -> new InvalidTokenException("Refresh token không tồn tại", "INVALID_REFRESH_TOKEN"));
+                .orElseThrow(() -> new InvalidTokenException("Refresh token not found.", "INVALID_REFRESH_TOKEN"));
 
         User user = storedToken.getUser();
 
@@ -79,7 +79,7 @@ public class AuthService {
         if (storedToken.isRevoked()) {
             refreshTokenRepository.revokeAllByUserId(user.getId(), Instant.now());
             throw new InvalidTokenException(
-                    "Phát hiện refresh token đã bị thu hồi. Toàn bộ phiên đăng nhập đã bị vô hiệu hoá vì lý do an toàn. Vui lòng đăng nhập lại.",
+                    "This refresh token was already revoked. All sessions were signed out for your security. Please sign in again.",
                     "TOKEN_REUSE_DETECTED"
             );
         }
@@ -88,14 +88,14 @@ public class AuthService {
         if (storedToken.isExpired()) {
             storedToken.setRevokedAt(Instant.now());
             refreshTokenRepository.save(storedToken);
-            throw new InvalidTokenException("Refresh token đã hết hạn", "TOKEN_EXPIRED");
+            throw new InvalidTokenException("Refresh token has expired.", "TOKEN_EXPIRED");
         }
 
         // Kiểm tra user còn active không
         if (!user.isActive()) {
             storedToken.setRevokedAt(Instant.now());
             refreshTokenRepository.save(storedToken);
-            throw new BadCredentialsException("Tài khoản đã bị khoá hoặc vô hiệu hoá");
+            throw new BadCredentialsException("This account is locked or disabled.");
         }
 
         // Token Rotation: Thu hồi token cũ và sinh cặp token mới
@@ -124,7 +124,7 @@ public class AuthService {
     @Transactional(readOnly = true)
     public UserDto me(UUID userId) {
         return userRepository.findById(userId).map(UserDto::from)
-                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy người dùng"));
+                .orElseThrow(() -> new ResourceNotFoundException("User not found."));
     }
 
     private RefreshToken createRefreshToken(User user) {

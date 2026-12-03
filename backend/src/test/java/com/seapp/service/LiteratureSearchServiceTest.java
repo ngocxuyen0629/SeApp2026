@@ -578,7 +578,20 @@ class LiteratureSearchServiceTest {
 
         assertThatThrownBy(() -> literatureSearchService.search(owner.getId(), project.getId(), request))
                 .isInstanceOf(RuntimeException.class)
-                .hasMessageContaining("Search failed");
+                .hasMessage(LiteratureSearchService.SOURCE_UNAVAILABLE);
+    }
+
+    @Test
+    @DisplayName("search: nguồn tài liệu giới hạn lượt gọi (AI trả 503) thì báo thử lại sau ít phút")
+    void search_explainsRateLimitedSource() {
+        when(aiScholarClient.search(eq("openalex"), anyString(), anyInt(), anyInt()))
+                .thenThrow(org.springframework.web.client.HttpServerErrorException.create(
+                        org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE, "Service Unavailable", null, null, null));
+        LiteratureSearchRequest request = new LiteratureSearchRequest("transformer", null, 25, 1, "openalex");
+
+        assertThatThrownBy(() -> literatureSearchService.search(owner.getId(), project.getId(), request))
+                .isInstanceOf(com.seapp.exception.AiServiceException.class)
+                .hasMessage(LiteratureSearchService.SOURCE_BUSY);
     }
 
     @Test

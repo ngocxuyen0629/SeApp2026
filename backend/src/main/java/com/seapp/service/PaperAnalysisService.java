@@ -84,10 +84,10 @@ public class PaperAnalysisService {
         try {
             response = aiClient.analyzePaper(input.request());
         } catch (RestClientException ex) {
-            throw new AiServiceException("AI service không phân tích được bài báo: " + ex.getMessage(), ex);
+            throw new AiServiceException("The AI service could not analyse the paper: " + ex.getMessage(), ex);
         }
         if (response == null || response.fields() == null) {
-            throw new AiServiceException("AI service trả về kết quả rỗng", null);
+            throw new AiServiceException("The AI service returned an empty result.", null);
         }
 
         return tx.execute(status -> save(userId, projectId, paperId, input, response));
@@ -171,7 +171,7 @@ public class PaperAnalysisService {
 
     private Paper requirePaperInProject(UUID projectId, UUID paperId) {
         return projectPaperRepository.findByProjectIdAndPaperId(projectId, paperId)
-                .orElseThrow(() -> new ResourceNotFoundException("Bài báo không thuộc dự án: " + paperId))
+                .orElseThrow(() -> new ResourceNotFoundException("Paper is not in this project: " + paperId))
                 .getPaper();
     }
 

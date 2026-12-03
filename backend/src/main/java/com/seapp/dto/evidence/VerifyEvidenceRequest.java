@@ -5,7 +5,7 @@ import com.seapp.enums.EvidenceVerificationStatus;
 import jakarta.validation.constraints.NotNull;
 
 public record VerifyEvidenceRequest(
-        @NotNull(message = "Trạng thái thẩm định không được để trống")
+        @NotNull(message = "Review status is required.")
         EvidenceVerificationStatus status,
         BigDecimal confidenceScore
 ) {}

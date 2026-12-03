@@ -1,7 +1,7 @@
 """Formatting guidance for agent prose rendered in the workspace chat."""
 
 CHAT_MARKDOWN = (
-    "Dùng Markdown linh hoạt cho phần lời văn gửi người dùng. Tự chọn đoạn văn, tiêu đề nhỏ, "
-    "danh sách hoặc in đậm theo nội dung và độ dài. Có thể in đậm cả câu kết luận nếu giúp "
-    "người đọc nắm ý. Trả lời ngắn có thể dùng một đoạn. Tránh lạm dụng định dạng và không dùng HTML."
+    "Use Markdown flexibly for the prose sent to the user. Choose paragraphs, small headings, "
+    "lists or bold according to the content and length. You may bold a whole concluding sentence if it helps "
+    "the reader grasp the point. A short answer can be a single paragraph. Avoid overusing formatting and do not use HTML."
 )

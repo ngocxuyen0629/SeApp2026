@@ -7,6 +7,9 @@ import {
 import type { GAP_VERDICT } from '@/api/mappers'
 import type { ChatMessage, Direction, Paper, ProjectBundle } from '@/types'
 
+/** Window event (detail: project id) sent after a project is renamed outside its own page. */
+export const PROJECT_RENAMED_EVENT = 'seapp:project-renamed'
+
 type Action =
   | { type: 'loading' }
   | { type: 'load-failed' }
@@ -17,6 +20,7 @@ type Action =
   | { type: 'direction'; id: string; selection: Direction['selection'] }
   | { type: 'message'; message: ChatMessage }
   | { type: 'discard-message'; id: string }
+  | { type: 'tag-message'; id: string; clarification: boolean }
   | { type: 'thinking'; value: boolean }
   | { type: 'agent-update'; update: AgentUpdate }
 
@@ -60,6 +64,8 @@ function reducer(state: State, a: Action): State {
       return { ...state, liveReply: undefined, bundle: { ...b, messages: [...b.messages, a.message] } }
     case 'discard-message':
       return { ...state, bundle: { ...b, messages: b.messages.filter((message) => message.id !== a.id) } }
+    case 'tag-message':
+      return { ...state, bundle: { ...b, messages: b.messages.map((message) => message.id === a.id ? { ...message, clarification: a.clarification } : message) } }
   }
 }
 
@@ -85,9 +91,14 @@ interface ProjectApi {
   retryAutomaticSearch: () => Promise<void>
   benchmarkSelection?: BenchmarkSelection
   setBenchmarkSelection: (selection?: BenchmarkSelection) => void
-  /** Saved report replies stay in chat; explicit navigation replies can still open review controls. */
-  sendMessage: (text: string, verificationGapId?: string, initialIdea?: boolean, activeGapId?: string) => Promise<ResultsTab | 'chat' | undefined>
+  /**
+   * Sends a clarification answer or runs a workflow step. Resolves with the reply and the tab its results belong to;
+   * the request and reply are tagged so only clarification turns show in the chat.
+   */
+  sendMessage: (text: string, verificationGapId?: string, initialIdea?: boolean, activeGapId?: string) => Promise<SentReply | undefined>
 }
+
+export interface SentReply { message: ChatMessage; tab?: ResultsTab }
 
 const Ctx = createContext<ProjectApi | null>(null)
 
@@ -117,6 +128,12 @@ export function ProjectProvider({ projectId, children }: { projectId: string; ch
   const refresh = useCallback(async () => {
     try { dispatch({ type: 'refreshed', bundle: await getProject(projectId) }) } catch { /* keep what is on screen */ }
   }, [projectId])
+  // A rename from the sidebar menu: reload so the open page shows the new title.
+  useEffect(() => {
+    const onRenamed = (e: Event) => { if ((e as CustomEvent<string>).detail === projectId) void refresh() }
+    window.addEventListener(PROJECT_RENAMED_EVENT, onRenamed)
+    return () => window.removeEventListener(PROJECT_RENAMED_EVENT, onRenamed)
+  }, [projectId, refresh])
 
   const runAutomaticSearch = useCallback(async (bundle: ProjectBundle) => {
     if (automaticSearchInProgress.current) return
@@ -161,7 +178,7 @@ export function ProjectProvider({ projectId, children }: { projectId: string; ch
 
   const automaticSearchNotice = automaticSearchError ?? (!state.thinking && state.bundle?.automaticSearchRequested
     && !state.bundle.loadErrors?.chat && !state.bundle.messages.some(message => message.automaticPaperReport)
-    ? 'Lượt tìm bài tự động chưa hoàn tất.' : undefined)
+    ? 'The automatic paper search did not finish.' : undefined)
 
   const updatePaper = useCallback<ProjectApi['updatePaper']>((id, patch) => {
     const before = bundleRef.current?.papers.find((p) => p.id === id)
@@ -192,7 +209,7 @@ export function ProjectProvider({ projectId, children }: { projectId: string; ch
   const retryClarification = useCallback<ProjectApi['retryClarification']>(async (clientTurnId) => {
     dispatch({ type: 'thinking', value: true })
     try {
-      dispatch({ type: 'agent-update', update: { type: 'status', scope: 'clarification', text: 'Đang tiếp tục lượt làm rõ trước đó…' } })
+      dispatch({ type: 'agent-update', update: { type: 'status', scope: 'clarification', text: 'Resuming the previous clarification turn…' } })
       await retryClarificationApi(projectId, clientTurnId, undefined, (update) => dispatch({ type: 'agent-update', update }))
       await reloadClarification()
     } catch (error) {
@@ -206,7 +223,7 @@ export function ProjectProvider({ projectId, children }: { projectId: string; ch
   const cancelClarification = useCallback<ProjectApi['cancelClarification']>(async () => {
     dispatch({ type: 'thinking', value: true })
     try {
-      dispatch({ type: 'agent-update', update: { type: 'status', text: 'Đang hủy lượt làm rõ trước đó…' } })
+      dispatch({ type: 'agent-update', update: { type: 'status', text: 'Cancelling the previous clarification turn…' } })
       await cancelClarificationApi(projectId)
       await reloadClarification()
     } finally {
@@ -222,10 +239,14 @@ export function ProjectProvider({ projectId, children }: { projectId: string; ch
     dispatch({ type: 'thinking', value: true })
     try {
       const reply = await askAgent(b, text, verificationGapId, (update) => dispatch({ type: 'agent-update', update }), initialIdea, activeGapId, benchmarkSelection)
-      dispatch({ type: 'message', message: reply.message })
+      const clarification = !!reply.message.clarification
+      dispatch({ type: 'tag-message', id: user.id, clarification })
+      dispatch({ type: 'message', message: { ...reply.message, clarification } })
       if (reply.reload) await refresh()
-      return reply.message.resultTab ? 'chat' : reply.tab
+      return { message: reply.message, tab: reply.message.resultTab ?? reply.tab }
     } catch (error) {
+      // Clarification answers report failures as replies; a thrown error belongs to a workflow step.
+      if (!initialIdea) dispatch({ type: 'tag-message', id: user.id, clarification: false })
       if (initialIdea) {
         dispatch({ type: 'discard-message', id: user.id })
         const latest = await getProject(projectId).catch(() => null)

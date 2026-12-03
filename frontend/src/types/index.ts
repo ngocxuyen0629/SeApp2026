@@ -54,6 +54,12 @@ export interface ChatMessage {
   explain?: string
   timestamp?: string
   resultTab?: 'papers' | 'matrix' | 'gaps' | 'directions'
+  /**
+   * true: a turn of the clarifying conversation, shown in the Clarify chat. false: a workflow step's request or
+   * reply (search, compare, gaps, directions), whose results show in that step's own tab instead of the chat.
+   * Unset while a request is still pending.
+   */
+  clarification?: boolean
 }
 
 export type ExtractionLevel = 'full_text' | 'abstract_only' | 'metadata_only'
@@ -206,7 +212,8 @@ export interface HistoryEvent {
   actor: 'user' | 'system' | 'ai'
   title: string
   detail?: string
-  stage: StageId
+  /** The journey step the event belongs to; absent when the server did not record one. */
+  stage?: StageId
 }
 
 /** One step of the research journey as the server sees it, with what is stopping the user from finishing it. */

@@ -190,7 +190,7 @@ def test_ready_profile_reply_points_to_understand_and_preserves_review(monkeypat
         assert view["readiness"]["can_confirm"]
         assert view["lastReviewedVersion"] == view["profile"]["version"]
         assert view["profile"]["profileData"]["fields"]["topic"]["value"] == "AI tutoring"
-        assert "Understand" in view["displayText"]
+        assert "Clarify" in view["displayText"]
         assert "**Xác nhận**" in view["displayText"]
         assert "MISSING_KEYWORDS" not in view["displayText"]
         assert "LlmOutputError" not in view["displayText"]

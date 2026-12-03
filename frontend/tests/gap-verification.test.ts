@@ -74,7 +74,7 @@ it('does not run verification on another gap if the selected one was deleted', a
   const result = await askAgent(bundle, 'Verify gap retention', gap.id)
   expect(request).toHaveBeenCalledTimes(1)
   expect(request).toHaveBeenCalledWith('GET', '/projects/project/gaps')
-  expect(result.message.text).toContain('không còn khả dụng')
+  expect(result.message.text).toContain('no longer available')
 })
 
 it('runs the same verification workflow from a natural-language tool plan', async () => {

@@ -134,7 +134,7 @@ async def _call_tool(system: str, prompt: str) -> dict:
         raise HTTPException(502, f"LLM gateway error: {error}") from error
     args = tool_arguments(message, "record_analysis")
     if args is None:
-        raise HTTPException(502, "LLM không trả về kết quả có cấu trúc")
+        raise HTTPException(502, "The LLM did not return a structured result")
     return args
 
 

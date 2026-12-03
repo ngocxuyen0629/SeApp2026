@@ -5,12 +5,12 @@ import com.seapp.enums.ProjectStatus;
 import jakarta.validation.constraints.Size;
 
 public record UpdateProjectRequest(
-        @Size(max = 255, message = "Tiêu đề không được vượt quá 255 ký tự")
+        @Size(max = 255, message = "Title must be at most 255 characters.")
         String title,
 
         String originalIdea,
 
-        @Size(max = 255, message = "Lĩnh vực nghiên cứu không được vượt quá 255 ký tự")
+        @Size(max = 255, message = "Research field must be at most 255 characters.")
         String domain,
 
         JourneyStage currentStage,

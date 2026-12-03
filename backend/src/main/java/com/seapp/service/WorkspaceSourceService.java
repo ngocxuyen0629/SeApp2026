@@ -41,12 +41,12 @@ public class WorkspaceSourceService {
             body.put("limit", request.limit() == null ? 20 : request.limit());
             if ("recommend_papers".equals(request.action())) {
                 if (request.paper_id() != null || request.doi() != null || request.relation() != null) {
-                    throw new IllegalArgumentException("Gợi ý bài liên quan cần danh sách bài mẫu.");
+                    throw new IllegalArgumentException("Related-paper suggestions need a list of seed papers.");
                 }
                 List<UUID> positive = request.paper_ids() == null ? List.of() : request.paper_ids();
                 List<UUID> negative = request.exclude_paper_ids() == null ? List.of() : request.exclude_paper_ids();
                 if (positive.isEmpty() || !java.util.Collections.disjoint(positive, negative)) {
-                    throw new IllegalArgumentException("Cần bài mẫu, không được vừa giữ vừa tránh cùng một bài.");
+                    throw new IllegalArgumentException("Seed papers are required, and a paper cannot be both kept and avoided.");
                 }
                 body.put("provider", "semanticscholar");
                 body.put("positive_ids", identifiers(projectId, positive));
@@ -54,11 +54,11 @@ public class WorkspaceSourceService {
             } else {
                 if (request.paper_ids() != null || request.exclude_paper_ids() != null ||
                         (request.paper_id() == null) == (request.doi() == null)) {
-                    throw new IllegalArgumentException("Cần đúng một bài báo hoặc DOI.");
+                    throw new IllegalArgumentException("Provide exactly one paper or DOI.");
                 }
                 boolean traverse = "explore_citations".equals(request.action());
                 if (traverse != (request.relation() != null) || (traverse && request.paper_id() == null)) {
-                    throw new IllegalArgumentException("Cần bài báo trong dự án và chiều trích dẫn.");
+                    throw new IllegalArgumentException("Choose a project paper and a citation direction.");
                 }
                 if (request.paper_id() == null) {
                     body.put("provider", "openalex");
@@ -78,7 +78,7 @@ public class WorkspaceSourceService {
         try {
             metadata = client.sources(projectId, input);
         } catch (RestClientException error) {
-            throw new AiServiceException("Chưa lấy được dữ liệu từ nguồn tài liệu; nguồn có thể đang giới hạn lượt gọi. Vui lòng thử lại sau.", error);
+            throw new AiServiceException("Could not get data from the paper source; it may be limiting requests. Please try again later.", error);
         }
         if ("get_paper_details".equals(request.action())) {
             return metadata.stream().limit(1).map(m -> new SourcePaper(request.paper_id(), m)).toList();
@@ -97,11 +97,11 @@ public class WorkspaceSourceService {
 
     private Paper ownedPaper(UUID projectId, UUID id) {
         return papers.findByProjectIdAndPaperId(projectId, id)
-                .orElseThrow(() -> new ResourceNotFoundException("Bài báo không thuộc dự án: " + id)).getPaper();
+                .orElseThrow(() -> new ResourceNotFoundException("Paper is not in this project: " + id)).getPaper();
     }
 
     private List<String> identifiers(UUID projectId, List<UUID> ids) {
-        if (new HashSet<>(ids).size() != ids.size()) throw new IllegalArgumentException("Bài mẫu bị trùng.");
+        if (new HashSet<>(ids).size() != ids.size()) throw new IllegalArgumentException("Seed papers contain duplicates.");
         return ids.stream().map(id -> identifier(ownedPaper(projectId, id), "semanticscholar")).distinct().toList();
     }
 
@@ -112,6 +112,6 @@ public class WorkspaceSourceService {
         if (paper.getDoi() != null && !paper.getDoi().isBlank()) {
             return "semanticscholar".equals(provider) ? "DOI:" + paper.getDoi() : paper.getDoi();
         }
-        throw new IllegalArgumentException("Bài “" + paper.getTitle() + "” chưa có DOI hoặc ID phù hợp với nguồn. Hãy chọn bài khác.");
+        throw new IllegalArgumentException("Paper “" + paper.getTitle() + "” has no DOI or ID that the source supports. Choose another paper.");
     }
 }

@@ -84,7 +84,7 @@ class WorkspaceReportServiceTest {
         assertThat(service.messages(user, project)).containsExactly(first);
         var replay = service.reply(user, project, request, "/compare focus", "matrix", "Changed note");
         assertThat(replay).isEqualTo(first);
-        assertThat(first.text()).contains("| Bài báo |", "Không có dữ liệu", "0/0", "No papers");
+        assertThat(first.text()).contains("| Paper |", "Không có dữ liệu", "0/0", "No papers");
         verify(ai, times(1)).report(eq(project), any());
         assertThatThrownBy(() -> service.reply(user, project, request, "different", "matrix", "")).isInstanceOf(ApiException.class);
     }
@@ -131,23 +131,23 @@ class WorkspaceReportServiceTest {
                 .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isOk())
                 .andReturn().getResponse();
         String scopeText = switch (scope) {
-            case "submission_month" -> "theo tháng nộp";
-            case "all_windows" -> "qua các khoảng thời gian";
-            case "leaderboard" -> "bảng xếp hạng chính thức";
-            case "visual_pending" -> "Quan sát từ PDF cần xác minh";
-            default -> "cửa sổ gần nhất";
+            case "submission_month" -> "by leaderboard submission month";
+            case "all_windows" -> "across the searched time windows";
+            case "leaderboard" -> "official leaderboard";
+            case "visual_pending" -> "PDF observations to verify";
+            default -> "most recent window";
         };
         String report = json.readTree(response.getContentAsByteArray()).path("data").path("text").asText();
         assertThat(report)
                 .contains("Benchmark X", "Atlas", "81.5%", "2025-01-01", "2025-12-31",
                         "https://example.org/original", "https://example.org/atlas", "0/0")
-                .contains(visualPending ? "tr. 8" : leaderboardDate ? "nộp bảng xếp hạng 2025-05"
-                        : officialBoard ? "(bảng xếp hạng" : "2025-03-14")
+                .contains(visualPending ? "p. 8" : leaderboardDate ? "leaderboard submission 2025-05"
+                        : officialBoard ? "(leaderboard" : "2025-03-14")
                 .contains(scopeText)
                 .doesNotContain("GSM8K");
         if (visualPending) assertThat(report)
-                .contains("M3 chưa xác minh được kết quả dẫn đầu trong phạm vi tìm kiếm.")
-                .doesNotContain("| Hạng |", "Lượt tìm M3 chưa hoàn tất.");
+                .contains("No leading result could be verified within the search range.")
+                .doesNotContain("| Rank |", "Lượt tìm M3 chưa hoàn tất.");
         else assertThat(report).contains("https://example.org/evaluation.json");
         verify(ai).report(eq(project), argThat(body -> body.path("snapshot").asText().contains("81.5%")));
     }
@@ -219,7 +219,7 @@ class WorkspaceReportServiceTest {
             if (modern) {
                 assertThat(fallback.text()).contains("Fixture-7B", "84.10%", "https://example.org/baseline");
             } else {
-                assertThat(fallback.text()).contains("Kết quả benchmark đã lưu từ M3", "Không có dữ liệu");
+                assertThat(fallback.text()).contains("Saved benchmark results", "Không có dữ liệu");
             }
         } finally {
             org.springframework.test.util.ReflectionTestUtils.setField(service, "codeModeEnabled", false);
@@ -229,7 +229,7 @@ class WorkspaceReportServiceTest {
     @Test void savesTheRealTableWithAnExplicitWarningWhenTheWriterFails() {
         when(ai.report(eq(project), any())).thenThrow(new RestClientException("private provider detail"));
         var response = service.reply(user, project, UUID.randomUUID(), "/directions", "directions", "No directions");
-        assertThat(response.text()).contains("Chưa tạo được phần nhận xét AI", "| Hướng nghiên cứu |").doesNotContain("private provider");
+        assertThat(response.text()).contains("AI commentary could not be generated", "| Direction |").doesNotContain("private provider");
         assertThat(service.messages(user, project)).containsExactly(response);
     }
 
@@ -305,12 +305,12 @@ class WorkspaceReportServiceTest {
                 .relationshipType(com.seapp.enums.RelationType.CONTEXTUAL).build());
         var turn = service.reply(user, project, UUID.randomUUID(), "/gaps", "gaps", "Existing candidates");
         assertThat(turn.text()).contains(
-                "External study — Nhận xét AI: The study focuses on retention.",
-                "[Nguồn](https://example.org/study)",
-                "Follow-up study — Nhận xét AI: Follow-up was reported.",
-                "Trích nguyên văn từ tóm tắt: We measured retention in week six.",
-                "[Nguồn](https://doi.org/10.test/followup)")
-                .doesNotContain("Trích nguyên văn từ tóm tắt: The study focuses on retention.", context.getId().toString());
+                "External study — AI note: The study focuses on retention.",
+                "[Source](https://example.org/study)",
+                "Follow-up study — AI note: Follow-up was reported.",
+                "Verbatim quote from the abstract: We measured retention in week six.",
+                "[Source](https://doi.org/10.test/followup)")
+                .doesNotContain("Verbatim quote from the abstract: The study focuses on retention.", context.getId().toString());
 
         for (int i = 1; i <= 20; i++) {
             gapRows.save(ResearchGap.builder().project(p).title("Newer gap " + i).description("Candidate")
@@ -369,7 +369,7 @@ class WorkspaceReportServiceTest {
                 .contains("[E1]: #report-evidence-E1", "[E2]: #report-evidence-E2", "[E3]: #report-evidence-E3")
                 .contains("| 20 | Long-term retention | EVALUATION /", "NEEDS\\_REVIEW | Original verdict reasoning", "Kết quả [E1] [E2] [E3].")
                 .doesNotContain("Updated gap title", "CONTRADICTED", "Updated verdict reasoning",
-                        "Nguồn và bằng chứng đã lưu", "We measured retention in week six.", "[E4]");
+                        "Saved sources and evidence", "We measured retention in week six.", "[E4]");
         assertThat(report.path("gapReferences")).hasSize(20);
         assertThat(report.path("gapReferences").get(19).path("id").asText()).isEqualTo(gap.getId().toString());
         assertThat(report.path("gapReferences").get(19).path("title").asText()).isEqualTo("Long-term retention");
@@ -429,7 +429,7 @@ class WorkspaceReportServiceTest {
         assertThat(service.messages(user, project)).containsExactly(gapReport);
         assertThat(gapReport.gapReferences()).containsExactly(new com.seapp.dto.gap.GapReference(gap.getId(), "Long-term retention"));
         var directionReport = service.reply(user, project, UUID.randomUUID(), "/directions rationale", "directions", "Existing directions");
-        assertThat(directionReport.text()).contains("Follow-up study", "Does it last?", "Chưa đánh giá / Chưa đánh giá / Chưa đánh giá", "PROPOSED")
+        assertThat(directionReport.text()).contains("Follow-up study", "Does it last?", "Not rated / Not rated / Not rated", "PROPOSED")
                 .doesNotContain("0 / 0 / 0");
         verify(ai).report(eq(project), argThat(body -> body.path("section").asText().equals("directions")
                 && body.path("context").asText().contains("Measure a longer interval")));
@@ -453,7 +453,7 @@ class WorkspaceReportServiceTest {
         var report = service.preparePaperReport(user, project, requestId, "/papers", searchId);
         var saved = service.finishPaperReport(user, project, requestId, "/papers", "Đã thêm 1 bài.", report, deltas::add);
         assertThat(deltas).containsExactly("Tóm tắt", " tài liệu.");
-        assertThat(saved.text()).contains("Tóm tắt tài liệu.", "| Bài báo | Năm | Trích dẫn |", "Evidence \\| title",
+        assertThat(saved.text()).contains("Tóm tắt tài liệu.", "| Paper | Year | Citations |", "Evidence \\| title",
                 "| 2025 | 42 | Test journal |", "https://example.org/source");
         assertThat(service.messages(user, project)).containsExactly(saved);
         var replay = service.preparePaperReport(user, project, requestId, "/papers", searchId);
@@ -485,7 +485,7 @@ class WorkspaceReportServiceTest {
         assertThat(events.getLast().path("type").asText()).isEqualTo("done");
         assertThat(events.getLast().path("turn").path("text").asText())
                 .isEqualTo(service.messages(user, project).getFirst().text())
-                .contains("| Bài báo |", "Nhận xét trực tiếp.");
+                .contains("| Paper |", "Nhận xét trực tiếp.");
         verify(ai, never()).report(any(), any());
     }
 
@@ -499,7 +499,7 @@ class WorkspaceReportServiceTest {
         var prepared = service.preparePaperReport(user, project, searchId, "", searchId);
         var saved = service.finishAutomaticPaperReport(user, project, searchId, "sleep memory", 0, prepared, text -> {});
         assertThat(saved.userText()).isEmpty();
-        assertThat(saved.text()).contains("Tự động tìm bài sau khi xác nhận hồ sơ", "sleep memory", "Chưa có bài phù hợp");
+        assertThat(saved.text()).contains("Automatic paper search after confirming the profile", "sleep memory", "Chưa có bài phù hợp");
         em.clear();
         assertThat(service.messages(user, project)).containsExactly(saved);
         var replay = service.preparePaperReport(user, project, searchId, "", searchId);
@@ -524,7 +524,7 @@ class WorkspaceReportServiceTest {
         var prepared = service.preparePaperReport(user, project, requestId, "/papers", searchId);
         var saved = service.finishPaperReport(user, project, requestId, "/papers", "", prepared, ignored -> {});
         assertThat(saved.text()).contains("DocVQA", "Document QA", "Fixture-7B", "ANLS", "test", "95.70%",
-                "Table 3", "tr. 12", "Baseline paper", "Fixture-7B \\| 95.70",
+                "Table 3", "p. 12", "Baseline paper", "Fixture-7B \\| 95.70",
                 "https://example.org/paper", "https://example.org/protocol");
 
         em.flush();
@@ -551,13 +551,13 @@ class WorkspaceReportServiceTest {
                 new WorkspaceReportService.BenchmarkSelection(search.getId(), "DocVQA"));
         assertThat(report.text()).contains("DocVQA").doesNotContain("Earlier origin", "kết quả dẫn đầu");
         if (found) assertThat(report.text()).contains("Fixture-7B", "95.70%", "https://example.org/paper");
-        else assertThat(report.text()).contains("Chưa xác minh được kết quả baseline");
+        else assertThat(report.text()).contains("No baseline result could be verified");
     }
 
     @Test void escapesSourceTextAndRejectsUnsafeSourceLinks() {
         assertThat(WorkspaceReportService.cell("a|b\n<script>[x](javascript:evil)"))
                 .contains("a\\|b / &lt;script&gt;\\[x\\]");
-        assertThat(WorkspaceReportService.cell(null)).isEqualTo("Chưa được báo cáo");
+        assertThat(WorkspaceReportService.cell(null)).isEqualTo("Not reported");
         assertThat(WorkspaceReportService.sourceUrl("javascript:alert(1)")).isNull();
         assertThat(WorkspaceReportService.sourceUrl("/relative/source")).isNull();
         assertThat(WorkspaceReportService.sourceUrl("https://name:secret@example.org/a")).isNull();

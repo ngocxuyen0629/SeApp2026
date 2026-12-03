@@ -51,7 +51,7 @@ async def papers_search(
         client = pick_client(provider)
         if from_publication_date is not None or newest or most_cited or min_citations is not None:
             if from_publication_date is not None and from_publication_date > date.today():
-                raise HTTPException(422, "Ngày bắt đầu không được nằm trong tương lai.")
+                raise HTTPException(422, "The start date cannot be in the future.")
             return await client.search(q, per_page, page, from_publication_date=from_publication_date,
                                        newest=newest, most_cited=most_cited, min_citations=min_citations)
         return await client.search(q, per_page, page)

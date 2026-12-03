@@ -130,9 +130,9 @@ public class EvidenceService {
     public List<GapEvidenceLinkDto> getGapEvidences(UUID userId, UUID projectId, UUID gapId) {
         projectAccess.requireOwned(userId, projectId);
         ResearchGap gap = gapRepository.findById(gapId)
-                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy research gap: " + gapId));
+                .orElseThrow(() -> new ResourceNotFoundException("Gap not found: " + gapId));
         if (!gap.getProject().getId().equals(projectId)) {
-            throw new IllegalArgumentException("Gap không thuộc dự án này");
+            throw new IllegalArgumentException("This gap does not belong to this project.");
         }
         return gapEvidenceRepository.findByGapId(gapId).stream()
                 .map(mapper::toGapLinkDto)
@@ -143,9 +143,9 @@ public class EvidenceService {
     public List<DirectionEvidenceLinkDto> getDirectionEvidences(UUID userId, UUID projectId, UUID directionId) {
         projectAccess.requireOwned(userId, projectId);
         ResearchDirection direction = directionRepository.findById(directionId)
-                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy research direction: " + directionId));
+                .orElseThrow(() -> new ResourceNotFoundException("Direction not found: " + directionId));
         if (!direction.getProject().getId().equals(projectId)) {
-            throw new IllegalArgumentException("Direction không thuộc dự án này");
+            throw new IllegalArgumentException("This direction does not belong to this project.");
         }
         return directionEvidenceRepository.findByDirectionId(directionId).stream()
                 .map(mapper::toDirectionLinkDto)
@@ -154,7 +154,7 @@ public class EvidenceService {
 
     private Evidence requireEvidence(UUID projectId, UUID evidenceId) {
         return evidenceRepository.findByIdAndProjectId(evidenceId, projectId)
-                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy bằng chứng: " + evidenceId));
+                .orElseThrow(() -> new ResourceNotFoundException("Evidence not found: " + evidenceId));
     }
 
     private Specification<Evidence> buildSpecification(UUID projectId, EvidenceFilterCriteria criteria) {

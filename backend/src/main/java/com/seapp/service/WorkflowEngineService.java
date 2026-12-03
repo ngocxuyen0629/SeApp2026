@@ -137,14 +137,14 @@ public class WorkflowEngineService {
         if (req.stage() == JourneyStage.IDEA_CLARIFICATION) entityManager.lock(project, LockModeType.PESSIMISTIC_WRITE);
 
         ResearchJourneyStage currentStageEntity = journeyStageRepository.findByProjectIdAndStage(projectId, req.stage())
-                .orElseThrow(() -> new ApiException(ErrorCode.RESOURCE_NOT_FOUND, "Không tìm thấy chặng nghiên cứu: " + req.stage(), HttpStatus.NOT_FOUND));
+                .orElseThrow(() -> new ApiException(ErrorCode.RESOURCE_NOT_FOUND, "Step not found: " + req.stage().label(), HttpStatus.NOT_FOUND));
 
         if (currentStageEntity.getStatus() == JourneyStatus.COMPLETED) {
-            throw new ApiException(ErrorCode.INVALID_REQUEST, "Chặng " + req.stage().name() + " đã được hoàn thành trước đó.");
+            throw new ApiException(ErrorCode.INVALID_REQUEST, "\"" + req.stage().label() + "\" is already completed.");
         }
 
         if (currentStageEntity.getStatus() != JourneyStatus.IN_PROGRESS) {
-            throw new ApiException(ErrorCode.INVALID_REQUEST, "Chặng " + req.stage().name() + " hiện chưa được kích hoạt để có thể hoàn thành.");
+            throw new ApiException(ErrorCode.INVALID_REQUEST, "\"" + req.stage().label() + "\" has not started yet, so it cannot be completed.");
         }
 
         GuardCheckResult guard = evaluateGuard(projectId, req.stage(), req.completionNote());
@@ -216,7 +216,7 @@ public class WorkflowEngineService {
         stageEntity.setStatus(JourneyStatus.COMPLETED);
         stageEntity.setCompletedAt(Instant.now());
         if (stageEntity.getCompletionNote() == null) {
-            stageEntity.setCompletionNote("Tự động hoàn thành sau khi hoàn tất các điều kiện.");
+            stageEntity.setCompletionNote("Completed automatically once its requirements were met.");
         }
         journeyStageRepository.save(stageEntity);
 
@@ -256,28 +256,28 @@ public class WorkflowEngineService {
                 if (hasProfile || userConfirmed) {
                     yield GuardCheckResult.pass();
                 }
-                yield GuardCheckResult.fail("Chặng IDEA_CLARIFICATION yêu cầu có ít nhất 1 Problem Profile hoặc được người dùng xác nhận hoàn thành.");
+                yield GuardCheckResult.fail("To finish Clarify idea, confirm a problem profile or add a completion note.");
             }
             case LITERATURE_DISCOVERY -> {
                 boolean hasSelectedPaper = projectPaperRepository.existsByProjectIdAndRelevanceStatus(projectId, RelevanceStatus.SELECTED);
                 if (hasSelectedPaper) {
                     yield GuardCheckResult.pass();
                 }
-                yield GuardCheckResult.fail("Chặng LITERATURE_DISCOVERY yêu cầu có ít nhất 1 bài báo ở trạng thái SELECTED.");
+                yield GuardCheckResult.fail("To finish Find papers, select at least one paper.");
             }
             case PAPER_ANALYSIS -> {
                 boolean hasCompletedAnalysis = paperAnalysisRepository.existsByProjectIdAndExtractionStatus(projectId, ExtractionStatus.COMPLETED);
                 if (hasCompletedAnalysis) {
                     yield GuardCheckResult.pass();
                 }
-                yield GuardCheckResult.fail("Chặng PAPER_ANALYSIS yêu cầu có ít nhất 1 bài báo đã hoàn thành phân tích ma trận dữ liệu (extraction_status = COMPLETED).");
+                yield GuardCheckResult.fail("To finish Compare papers, analyse at least one selected paper.");
             }
             case GAP_DISCOVERY -> {
                 boolean hasGaps = researchGapRepository.existsByProjectId(projectId);
                 if (hasGaps) {
                     yield GuardCheckResult.pass();
                 }
-                yield GuardCheckResult.fail("Chặng GAP_DISCOVERY yêu cầu có ít nhất 1 khoảng trống nghiên cứu (Research Gap).");
+                yield GuardCheckResult.fail("To finish Find gaps, find at least one research gap.");
             }
             case GAP_VERIFICATION -> {
                 boolean hasGaps = researchGapRepository.existsByProjectId(projectId);
@@ -295,29 +295,29 @@ public class WorkflowEngineService {
                 if ((hasGaps && (hasReviewedGap || hasVerifiedGap)) || userEvaluated) {
                     yield GuardCheckResult.pass();
                 }
-                yield GuardCheckResult.fail("Chặng GAP_VERIFICATION yêu cầu các khoảng trống nghiên cứu phải được kiểm chứng hoặc người dùng xác nhận đánh giá.");
+                yield GuardCheckResult.fail("To finish Validate gaps, validate or review at least one gap, or add a completion note.");
             }
             case DIRECTION_SELECTION -> {
                 boolean hasSelectedDirection = researchDirectionRepository.existsByProjectIdAndSelectionStatus(projectId, DirectionStatus.SELECTED);
                 if (hasSelectedDirection) {
                     yield GuardCheckResult.pass();
                 }
-                yield GuardCheckResult.fail("Chặng DIRECTION_SELECTION yêu cầu có ít nhất 1 hướng nghiên cứu ở trạng thái SELECTED.");
+                yield GuardCheckResult.fail("To finish Choose direction, select at least one research direction.");
             }
         };
     }
 
     private String resolveActionHint(JourneyStage currentStage, boolean allCompleted) {
         if (allCompleted) {
-            return "Hành trình nghiên cứu đã hoàn tất. Bạn có thể xuất báo cáo tổng quan hoặc tiến hành các bước triển khai kế tiếp.";
+            return "Your research journey is complete. Export a summary report or plan your next steps.";
         }
         return switch (currentStage) {
-            case IDEA_CLARIFICATION -> "Hãy hoàn thiện Problem Profile hoặc bổ sung thông tin ý tưởng nghiên cứu của bạn.";
-            case LITERATURE_DISCOVERY -> "Tìm kiếm và chọn (SELECTED) ít nhất 1 bài báo liên quan để làm cơ sở phân tích.";
-            case PAPER_ANALYSIS -> "Trích xuất ma trận thông tin và phân tích chuyên sâu các bài báo đã chọn (COMPLETED).";
-            case GAP_DISCOVERY -> "Tổng hợp và ghi nhận ít nhất 1 khoảng trống nghiên cứu (Research Gap) từ phân tích dữ liệu.";
-            case GAP_VERIFICATION -> "Kiểm chứng và đối chiếu bằng chứng cho các khoảng trống nghiên cứu đã phát hiện.";
-            case DIRECTION_SELECTION -> "Lựa chọn (SELECTED) hướng nghiên cứu tiềm năng nhất để kết thúc hành trình định hướng.";
+            case IDEA_CLARIFICATION -> "Answer the clarifying questions and confirm your problem profile.";
+            case LITERATURE_DISCOVERY -> "Search for papers and select at least one relevant paper to analyse.";
+            case PAPER_ANALYSIS -> "Analyse the selected papers to compare their methods, data and findings.";
+            case GAP_DISCOVERY -> "Find at least one research gap from the compared papers.";
+            case GAP_VERIFICATION -> "Validate the proposed gaps against the evidence.";
+            case DIRECTION_SELECTION -> "Choose the most promising research direction to finish your journey.";
         };
     }
 }

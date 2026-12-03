@@ -73,7 +73,7 @@ public class ClarificationService {
     public JsonNode action(UUID userId, UUID projectId, JsonNode request) {
         owned(userId, projectId);
         if (request == null || !request.isObject()) {
-            throw new ApiException(ErrorCode.INVALID_REQUEST, "Thiếu nội dung thao tác");
+            throw new ApiException(ErrorCode.INVALID_REQUEST, "The action is missing its content.");
         }
         ObjectNode body = ((ObjectNode) request).deepCopy();
         JsonNode findPapers = body.remove("findPapers");
@@ -151,9 +151,9 @@ public class ClarificationService {
                 throw new ApiException(type, message, HttpStatus.valueOf(code.value()));
             }
             // 401/403 mean the backend itself is misconfigured (service key); the user cannot act on it
-            throw new AiServiceException("Dịch vụ làm rõ ý tưởng lỗi: " + message, ex);
+            throw new AiServiceException("The Clarify idea service returned an error: " + message, ex);
         } catch (RestClientException ex) {
-            throw new AiServiceException("Không kết nối được dịch vụ làm rõ ý tưởng: " + ex.getMessage(), ex);
+            throw new AiServiceException("Could not reach the Clarify idea service: " + ex.getMessage(), ex);
         }
     }
 

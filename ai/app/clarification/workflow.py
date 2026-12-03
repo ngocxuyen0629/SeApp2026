@@ -14,7 +14,7 @@ from pydantic import ValidationError
 
 from .context import build_context
 from .intents import (
-    AFFIRMATIONS, EXPLAIN_DECISION, REGENERATE_KEYWORDS, decision_answer, normalized_answer,
+    AFFIRMATIONS, EXPLAIN_DECISION, is_regenerate_keywords, normalized_answer, session_decision_answer,
     requested_suggestion_count, wants_question_help,
 )
 from .llm import LlmOutputError, PermanentLlmError, call_with_retry, validate_composition
@@ -90,7 +90,7 @@ class TurnEngine:
         query = public_query(lookup, message.text, self.settings, previous_texts)
         if not query:
             return "blocked", []
-        self.status("Đang tra cứu thuật ngữ công khai…")
+        self.status("Looking up public terminology…")
         try:
             sources = await self.web_search.search(query)
             status = "found" if sources else "empty"
@@ -196,12 +196,12 @@ class TurnEngine:
                         or await self._analyze_web_result(history)):
                     next_node = "tool"
             return self._analyze_route(next_node)
-        self.status("Đang đọc yêu cầu và kiểm tra hồ sơ…")
+        self.status("Reading the request and checking the profile…")
         question = self.session.pending_question
         message = self.session.recent_messages[-1]
         profile = self.session.current_profile
         decision = self.session.pending_decision
-        answer = decision_answer(message.text)
+        answer = session_decision_answer(self.session, message.text)
         normalized = normalized_answer(message.text)
         if (
             answer or (decision and normalized in AFFIRMATIONS | EXPLAIN_DECISION)
@@ -231,9 +231,13 @@ class TurnEngine:
                                 profile, issue, message, use_proposal=action == "chọn đề xuất"
                             ) or profile
                 if candidate is profile and profile.status != "CONFIRMED":
+                    english = self.session.reply_language == "en"
                     explanation = [
-                        "Hồ sơ còn nội dung cần làm rõ trước khi xác nhận."
-                        if version is None else "Hãy trả lời theo câu hỏi dành cho hồ sơ hiện tại."
+                        ("The profile still has details to clarify before it can be confirmed." if english
+                         else "Hồ sơ còn nội dung cần làm rõ trước khi xác nhận.")
+                        if version is None else
+                        ("Please answer the question for the current profile." if english
+                         else "Hãy trả lời theo câu hỏi dành cho hồ sơ hiện tại.")
                     ]
             self.session = self.store.save_candidate(
                 self.session, candidate, Analysis(acts=["ASK_EXPLANATION"], explanations=explanation),
@@ -241,7 +245,7 @@ class TurnEngine:
             )
             return {"session": self.session}
         analysis = None
-        regenerate = message.text.strip().casefold() == REGENERATE_KEYWORDS
+        regenerate = is_regenerate_keywords(message.text)
         if regenerate:
             analysis = Analysis(acts=["ASK_EXPLANATION"])
         elif question and wants_question_help(message.text):
@@ -397,7 +401,7 @@ class TurnEngine:
         analysis, candidate = pending.analysis, pending.candidate
         source_count = sum(len(sources) for _, _, _, sources in history)
         call_ids = {call_id for call_id, _, _, _ in history}
-        self.status("Đang phân tích kết quả tra cứu…")
+        self.status("Analyzing lookup results…")
 
         async def operation():
             started = time.perf_counter()
@@ -435,7 +439,7 @@ class TurnEngine:
         self.session = state["session"]
         language = self.session.reply_language
         english = language == "en"
-        self.status("Đang chuẩn bị câu trả lời…")
+        self.status("Preparing the reply…")
         pending = self.session.pending_turn
         candidate = pending.candidate
         analysis = pending.analysis
@@ -525,7 +529,7 @@ class TurnEngine:
                 },
             }
         regenerate = (
-            self.session.recent_messages[-1].text.strip().casefold() == REGENERATE_KEYWORDS
+            is_regenerate_keywords(self.session.recent_messages[-1].text)
             and evaluate_readiness(candidate).can_confirm
         )
         focus = None if regenerate else clarification_focus(analysis)
@@ -549,7 +553,7 @@ class TurnEngine:
         data = candidate.profile_data
         issue = next((i for i in data.conflicts + data.scope_issues if i.status == "OPEN"), None)
         if issue:
-            issue_text, shortened = limit_main_reply(render_issue(candidate, issue))
+            issue_text, shortened = limit_main_reply(render_issue(candidate, issue, language=language), language=language)
             return {
                 "session": self.session,
                 "prepared": {
@@ -645,7 +649,10 @@ class TurnEngine:
                     reply_data.options = composition.options
             except (ValueError, TimeoutError, ConnectionError, OSError):
                 if target is None:
-                    explanation += "\nChưa tạo được từ khóa tìm kiếm."
+                    explanation += (
+                        "\nCould not generate search keywords." if english
+                        else "\nChưa tạo được từ khóa tìm kiếm."
+                    )
                     question = ""
                 else:
                     explanation += (
@@ -656,7 +663,7 @@ class TurnEngine:
         elif explanation_only and target is None:
             just_confirmed = candidate.status == "CONFIRMED" and self.session.current_profile.status != "CONFIRMED"
             if just_confirmed:
-                reply_data = Reply(kind="NOTICE", options=["Tìm bài báo"])
+                reply_data = Reply(kind="NOTICE", options=["Find papers" if english else "Tìm bài báo"])
             else:
                 reply_data = Reply(kind="NOTICE")
                 explanation = explanation.strip() or (
@@ -664,18 +671,21 @@ class TurnEngine:
                 )
             question = ""
         else:
-            question = question_text(target, candidate, language=language) if target else render_review(candidate)
+            question = (
+                question_text(target, candidate, language=language) if target
+                else render_review(candidate, language=language)
+            )
         decision = None
         if ready and target is None:
-            question = render_review(candidate)
+            question = render_review(candidate, language=language)
             if candidate.status != "CONFIRMED":
                 decision = "CONFIRM"
         elif target:
             reply_data.kind = "REVIEW"
-        reply, shortened = limit_main_reply(question)
+        reply, shortened = limit_main_reply(question, language=language)
         if unused_sources:
             links = ", ".join(f"[{index}](<{source.url}>)" for index, source in enumerate(unused_sources, 1))
-            reply += f"\n\nNguồn tra cứu {links}"
+            reply += f"\n\n{'Lookup sources' if english else 'Nguồn tra cứu'} {links}"
         if shortened:
             decision = None
         reply_data.explanation = explanation
@@ -694,7 +704,7 @@ class TurnEngine:
         }
 
     async def commit(self, state):
-        self.status("Đang lưu câu trả lời và hồ sơ…")
+        self.status("Saving the reply and profile…")
         prepared = state["prepared"]
         self.session = normalize_question_history(state["session"], prepared["candidate"])
         result = self.store.commit_turn(

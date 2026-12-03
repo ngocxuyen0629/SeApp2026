@@ -76,15 +76,15 @@ public class ProjectPaperPdfService {
         try {
             var suggestions = aiClient.benchmarkSuggestions(pdf);
             if (suggestions == null) {
-                throw new AiServiceException("Kết quả gợi ý benchmark bị thiếu.", null);
+                throw new AiServiceException("The benchmark suggestion result is missing.", null);
             }
             return suggestions;
         } catch (RestClientResponseException exception) {
             throw switch (exception.getStatusCode().value()) {
                 case 413 -> new ApiException(ErrorCode.INVALID_REQUEST,
-                        "Tệp PDF vượt quá giới hạn dung lượng hoặc số trang.", HttpStatus.CONTENT_TOO_LARGE);
+                        "The PDF exceeds the size or page limit.", HttpStatus.CONTENT_TOO_LARGE);
                 case 422 -> new ApiException(ErrorCode.INVALID_REQUEST,
-                        "Không thể đọc PDF. Tệp có thể bị lỗi hoặc được mã hóa.", HttpStatus.UNPROCESSABLE_CONTENT);
+                        "Could not read the PDF. The file may be damaged or encrypted.", HttpStatus.UNPROCESSABLE_CONTENT);
                 case 504 -> inspectionTimeout();
                 default -> readingFailed(exception);
             };
@@ -111,7 +111,7 @@ public class ProjectPaperPdfService {
             throw readingFailed(exception);
         }
         if (analysis == null || analysis.evidence() == null || analysis.readStatus() == null) {
-            throw new AiServiceException("Kết quả đọc PDF bị thiếu.", null);
+            throw new AiServiceException("The PDF reading result is missing.", null);
         }
         String fullText = cleanText(analysis.fullText());
         if ("timeout".equals(analysis.readStatus()) && fullText == null
@@ -173,7 +173,7 @@ public class ProjectPaperPdfService {
                     .orElse(null);
             String confirmedTitle = cleanText(title);
             if (matched == null && confirmedTitle == null) {
-                throw new IllegalArgumentException("Vui lòng xác nhận tiêu đề bài báo.");
+                throw new IllegalArgumentException("Please confirm the paper title.");
             }
             var paper = matched != null ? papers.linkPaper(userId, projectId, matched).paper()
                     : papers.addPaper(userId, projectId, new AddPaperRequest(confirmedTitle, upload.getDoi(),
@@ -264,21 +264,21 @@ public class ProjectPaperPdfService {
 
     private static byte[] readPdf(MultipartFile file) {
         if (file == null || file.isEmpty()) {
-            throw new IllegalArgumentException("Vui lòng chọn một tệp PDF.");
+            throw new IllegalArgumentException("Please choose a PDF file.");
         }
         if (file.getSize() > MAX_FILE_BYTES) {
-            throw new ApiException(ErrorCode.INVALID_REQUEST, "Tệp PDF vượt quá giới hạn 20 MiB.",
+            throw new ApiException(ErrorCode.INVALID_REQUEST, "The PDF exceeds the 20 MiB limit.",
                     HttpStatus.CONTENT_TOO_LARGE);
         }
         try {
             byte[] data = file.getBytes();
             if (data.length < PDF_SIGNATURE.length
                     || !Arrays.equals(data, 0, PDF_SIGNATURE.length, PDF_SIGNATURE, 0, PDF_SIGNATURE.length)) {
-                throw new IllegalArgumentException("Tệp đã chọn không phải là PDF.");
+                throw new IllegalArgumentException("The selected file is not a PDF.");
             }
             return data;
         } catch (IOException exception) {
-            throw new IllegalArgumentException("Không thể đọc tệp PDF đã tải lên.", exception);
+            throw new IllegalArgumentException("Could not read the uploaded PDF file.", exception);
         }
     }
 
@@ -292,11 +292,11 @@ public class ProjectPaperPdfService {
 
     private static String benchmarkName(String name) {
         if (name == null || name.codePointCount(0, name.length()) > 100 || name.indexOf(0) >= 0) {
-            throw new IllegalArgumentException("Tên benchmark phải dài từ 2 đến 100 ký tự.");
+            throw new IllegalArgumentException("Benchmark name must be 2 to 100 characters.");
         }
         String stripped = name.replaceAll("(?U)\\s+", " ").strip();
         if (stripped.codePointCount(0, stripped.length()) < 2) {
-            throw new IllegalArgumentException("Tên benchmark phải dài từ 2 đến 100 ký tự.");
+            throw new IllegalArgumentException("Benchmark name must be 2 to 100 characters.");
         }
         return stripped;
     }
@@ -313,7 +313,7 @@ public class ProjectPaperPdfService {
             suggested = cleanText(filename.replaceFirst("^.*[/\\\\]", "").replaceFirst("(?i)\\.pdf$", ""));
         }
         if (suggested == null) {
-            return "Tài liệu PDF";
+            return "PDF document";
         }
         return suggested.codePoints().limit(500)
                 .collect(StringBuilder::new, StringBuilder::appendCodePoint, StringBuilder::append).toString();
@@ -350,11 +350,11 @@ public class ProjectPaperPdfService {
     }
 
     private static ResourceNotFoundException uploadNotFound() {
-        return new ResourceNotFoundException("Không tìm thấy PDF trong dự án.");
+        return new ResourceNotFoundException("PDF not found in this project.");
     }
 
     private static ApiException inspectionTimeout() {
-        return new ApiException(ErrorCode.INTERNAL_ERROR, "Đã hết thời gian đọc PDF. Vui lòng thử lại.",
+        return new ApiException(ErrorCode.INTERNAL_ERROR, "Reading the PDF timed out. Please try again.",
                 HttpStatus.GATEWAY_TIMEOUT);
     }
 
@@ -363,6 +363,6 @@ public class ProjectPaperPdfService {
                 && exception.getMostSpecificCause() instanceof SocketTimeoutException) {
             return inspectionTimeout();
         }
-        return new AiServiceException("Không thể đọc tệp PDF lúc này. Vui lòng thử lại.", exception);
+        return new AiServiceException("Could not read the PDF right now. Please try again.", exception);
     }
 }

@@ -26,6 +26,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.http.HttpStatus;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.web.client.HttpServerErrorException;
 import org.springframework.web.client.RestClientException;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.LockModeType;
@@ -208,7 +209,7 @@ public class LiteratureSearchService {
                 ? profileRepository.findFirstByProjectIdAndClarificationStatusOrderByVersionDesc(
                         projectId, ClarificationStatus.CLARIFIED).orElse(null)
                 : profileRepository.findByIdAndProjectId(req.problemProfileId(), projectId)
-                        .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy hồ sơ của dự án."));
+                        .orElseThrow(() -> new ResourceNotFoundException("No problem profile was found for this project."));
         if (query == null) {
             ProblemProfile queryProfile = profile == null
                     ? profileRepository.findByProjectIdOrderByVersionDesc(projectId).stream().findFirst().orElse(null)
@@ -381,7 +382,7 @@ public class LiteratureSearchService {
             var saved = searchRepository.findByProjectIdAndAfterClarificationTrue(projectId);
             if (saved.isPresent()) return response(saved.get());
             if (!Objects.equals(project.getAutomaticLiteratureProfileId(), plan.profile().getId())) {
-                throw new ApiException(ErrorCode.CONFLICT, "Hồ sơ đã thay đổi trong lúc tìm bài.", HttpStatus.CONFLICT);
+                throw new ApiException(ErrorCode.CONFLICT, "The problem profile changed while papers were being searched.", HttpStatus.CONFLICT);
             }
             var result = persist(new SearchPlan(project, plan.request(), plan.provider(), plan.query(), plan.profile(), true,
                     plan.benchmarkRunId()), loaded, true);
@@ -393,11 +394,11 @@ public class LiteratureSearchService {
     private SearchPlan automaticPlan(UUID userId, UUID projectId) {
         var project = projectAccess.requireOwned(userId, projectId);
         if (project.getAutomaticLiteratureProfileId() == null) {
-            throw new ApiException(ErrorCode.CONFLICT, "Cần xác nhận hồ sơ và chuyển sang bước tìm bài.", HttpStatus.CONFLICT);
+            throw new ApiException(ErrorCode.CONFLICT, "Confirm the problem profile and move to Find papers first.", HttpStatus.CONFLICT);
         }
         var profile = profileRepository.findByIdAndProjectId(project.getAutomaticLiteratureProfileId(), projectId)
                 .filter(p -> p.getClarificationStatus() == ClarificationStatus.CLARIFIED)
-                .orElseThrow(() -> new ApiException(ErrorCode.CONFLICT, "Không tìm thấy hồ sơ đã xác nhận.", HttpStatus.CONFLICT));
+                .orElseThrow(() -> new ApiException(ErrorCode.CONFLICT, "No confirmed problem profile was found.", HttpStatus.CONFLICT));
         // Clarification mirrors its initialSearchQuery verbatim in the profile's keywords field.
         Object keywords = profile.getProfileData() == null ? null : profile.getProfileData().get("keywords");
         String query = keywords instanceof String value && !value.isBlank() ? value : project.getOriginalIdea();
@@ -439,8 +440,18 @@ public class LiteratureSearchService {
                     || (staged.baselines() != null && !staged.baselines().isEmpty()))) {
                 return new Lookup(staged, List.of(), cutoff);
             }
-            throw new AiServiceException("Search failed: the literature source is unavailable, please try again later", unavailable);
+            throw new AiServiceException(sourceFailure(unavailable), unavailable);
         }
+    }
+
+    static final String SOURCE_BUSY = "The paper source is limiting requests. Please try again in a few minutes.";
+    static final String SOURCE_UNAVAILABLE = "The paper source is not responding right now. Please try again later.";
+    static final String RESULTS_NOT_SAVED = "The search results could not be saved. Please try again later.";
+
+    /** The AI search route answers 503 only when the source keeps rate-limiting it after its own retries. */
+    static String sourceFailure(Exception failure) {
+        return failure instanceof HttpServerErrorException e && e.getStatusCode().value() == 503
+                ? SOURCE_BUSY : SOURCE_UNAVAILABLE;
     }
 
     private LiteratureSearch newSearch(SearchPlan plan, boolean afterClarification) {
@@ -515,8 +526,8 @@ public class LiteratureSearchService {
         searchRepository.save(search);
 
         if (search.getStatus() == SearchStatus.FAILED) {
-            // Details stay in the stored search record; the client only learns the source is unavailable.
-            throw new AiServiceException("Search failed: the literature source is unavailable, please try again later", null);
+            // Details stay in the stored search record; the client only learns the results were not saved.
+            throw new AiServiceException(RESULTS_NOT_SAVED, null);
         }
 
         return new LiteratureSearchResponse(

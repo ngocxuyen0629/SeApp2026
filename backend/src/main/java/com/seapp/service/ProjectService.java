@@ -48,7 +48,7 @@ public class ProjectService {
      */
     public ProjectResponse createProject(UUID userId, CreateProjectRequest req) {
         User user = userRepository.findById(userId)
-                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy người dùng: " + userId));
+                .orElseThrow(() -> new ResourceNotFoundException("User not found: " + userId));
 
         ResearchProject project = ResearchProject.builder()
                 .user(user)

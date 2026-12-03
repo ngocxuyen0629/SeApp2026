@@ -14,6 +14,7 @@ import { RegisterPage } from '@/features/auth/RegisterPage'
 import { HomePage } from '@/features/workspace/HomePage'
 import { ProjectPage } from '@/features/workspace/ProjectPage'
 import { EvidencePage } from '@/features/workspace/EvidencePage'
+import { useDocumentTitle } from '@/lib/useDocumentTitle'
 
 export default function App() {
   return (
@@ -53,6 +54,7 @@ function DemoEntry() {
 }
 
 function NotFound() {
+  useDocumentTitle('Page not found — SEApp')
   const { user } = useAuth()
   return (
     <main id="main" className="mx-auto w-full max-w-xl px-4 py-16">

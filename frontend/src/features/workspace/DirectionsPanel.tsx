@@ -1,9 +1,12 @@
 import clsx from 'clsx'
-import { useEffect, useRef, useState } from 'react'
-import { Check, Compass, Gauge, Layers, Target } from 'lucide-react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { ArrowRight, Check, Compass, FileText, Gauge, Layers, Target } from 'lucide-react'
+import type { ResultsTab } from '@/api/client'
 import { useProject } from '@/store/project'
 import type { Direction } from '@/types'
 import { CARD, H3, SECTION, Stat, StatRow, stagger } from './shared'
+import { NextStep } from './GapsPanel'
+import { OutlineModal } from './OutlineModal'
 
 function Score({ label, value, i, rationale }: { label: string; value: number | null; i: number; rationale: string }) {
   return (
@@ -23,7 +26,11 @@ function Score({ label, value, i, rationale }: { label: string; value: number | 
   )
 }
 
-export function DirectionsPanel({ compact = false }: { compact?: boolean }) {
+/**
+ * The last step of the journey. Directions are not generated here: gap discovery drafts some and validating a gap
+ * proposes more, so an empty list points back to Gaps. The step ends with writing an outline for the chosen direction.
+ */
+export function DirectionsPanel({ compact = false, onNavigate }: { compact?: boolean; onNavigate?: (tab: ResultsTab) => void }) {
   const { bundle, setDirection, refresh } = useProject()
   const b = bundle!
   const list = b.directions
@@ -32,6 +39,7 @@ export function DirectionsPanel({ compact = false }: { compact?: boolean }) {
   const [picked, setPicked] = useState<string | null>(null)
   const [saving, setSaving] = useState<string | null>(null)
   const [failedChoice, setFailedChoice] = useState<string | null>(null)
+  const [outline, setOutline] = useState(false)
   const detail = useRef<HTMLElement>(null)
   useEffect(() => {
     if (!compact || !picked) return
@@ -39,6 +47,7 @@ export function DirectionsPanel({ compact = false }: { compact?: boolean }) {
     detail.current?.scrollIntoView?.({ block: 'start' })
   }, [compact, picked])
 
+  const closeOutline = useCallback(() => setOutline(false), [])
   const choose = async (direction: Direction) => {
     setSaving(direction.id)
     setFailedChoice(null)
@@ -53,8 +62,8 @@ export function DirectionsPanel({ compact = false }: { compact?: boolean }) {
   return (
     <>
       {b.loadErrors?.verification && <p role="alert" className="mb-3 rounded-xl bg-bad-bg p-3 text-sm text-bad">
-        Saved verification could not be loaded. These are basic direction details.{' '}
-        <button type="button" onClick={() => void refresh()} className="font-semibold underline">Retry loading verification</button>
+        Saved source checks could not be loaded. These are basic direction details.{' '}
+        <button type="button" onClick={() => void refresh()} className="font-semibold underline">Retry loading source checks</button>
       </p>}
       {!compact && <><header className="tab-hero mb-4">
         <p className={SECTION}>Research direction formulation</p>
@@ -68,9 +77,11 @@ export function DirectionsPanel({ compact = false }: { compact?: boolean }) {
         <Stat icon={Gauge} label="Scored" value={list.filter((d) => d.assessed !== false).length} hint={list.some((d) => d.assessed !== false) ? 'Out of 5 each' : 'Not available yet'} />
       </StatRow></>}
       {compact && <>
-        <p className="mb-3 text-sm text-ink-soft">{list.length
-          ? 'Open a direction to see its research question, assessment and selection controls.'
-          : 'No directions yet. Look for research gaps or verify an existing gap.'}</p>
+        <header className="mb-3">
+          <h2 className="font-sans text-lg font-semibold tracking-normal text-ink">Choose direction</h2>
+          <p className="mt-0.5 text-sm text-ink-soft">Directions proposed from validated gaps, scored for novelty, feasibility and impact.</p>
+        </header>
+        {list.length > 0 && <p className="mb-3 text-sm text-ink-soft">Open a direction to see its research question, assessment and selection controls.</p>}
         {list.length > 0 && <div role="region" aria-label="Research directions table" data-dock-focus tabIndex={0}
           className="mb-3 overflow-x-auto rounded-xl border border-line bg-surface focus-visible:outline-2 focus-visible:outline-brand">
           <table className="w-full min-w-[32rem] text-left text-sm">
@@ -83,7 +94,7 @@ export function DirectionsPanel({ compact = false }: { compact?: boolean }) {
                   onClick={() => setPicked(picked === d.id ? null : d.id)}
                   className="min-h-11 rounded-sm text-left focus-visible:outline-2 focus-visible:outline-brand">
                   <span className="block text-ink">{d.title}</span>
-                  <span className="mt-1 block text-xs text-ink-soft">{d.source === 'verification' ? 'From verification' : 'Gap discovery draft'}</span>
+                  <span className="mt-1 block text-xs text-ink-soft">{d.source === 'verification' ? 'Proposed after validating the gap' : 'Early draft from gap search'}</span>
                   <span className="mt-1 block text-xs text-brand underline underline-offset-2">{picked === d.id ? 'Hide details' : 'View details'}</span>
                 </button>
                 {d.selection === 'selected' && <span className="mt-1 block text-xs text-ok">Your direction</span>}
@@ -93,6 +104,15 @@ export function DirectionsPanel({ compact = false }: { compact?: boolean }) {
           </table>
         </div>}
       </>}
+      {list.length === 0 && !b.loadErrors?.verification && <div className="rounded-xl border border-dashed border-line-strong px-4 py-6 text-center text-sm text-ink-soft">
+        <p>{b.gaps.length
+          ? 'No directions yet. Validate a gap to get proposed directions: open a gap on the Gaps tab and choose “Validate this gap”.'
+          : 'No directions yet. Validate a gap to get proposed directions. This project has no gaps yet, so find gaps on the Gaps tab first.'}</p>
+        {onNavigate && <button type="button" onClick={() => onNavigate('gaps')}
+          className="btn-aurora mt-3 inline-flex min-h-10 items-center gap-2 rounded-full px-5 text-sm font-semibold">
+          Go to Gaps <ArrowRight aria-hidden size={15} />
+        </button>}
+      </div>}
       <ul className="space-y-3">
         {list.filter((d) => !compact || d.id === picked).map((d: Direction, i) => {
           const isChosen = d.selection === 'selected'
@@ -135,6 +155,9 @@ export function DirectionsPanel({ compact = false }: { compact?: boolean }) {
           )
         })}
       </ul>
+      {list.length > 0 && <NextStep label={<><FileText aria-hidden size={15} /> Write an outline</>}
+        onClick={chosen ? () => setOutline(true) : undefined} missing={chosen ? undefined : 'Choose a direction first.'} />}
+      {outline && <OutlineModal bundle={b} onClose={closeOutline} />}
     </>
   )
 }

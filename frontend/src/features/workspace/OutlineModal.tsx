@@ -11,7 +11,7 @@ const KIND_ICON = { paper: FileText, thesis: GraduationCap, grant: Landmark } as
 const card = 'rounded-xl border border-line bg-surface'
 
 /**
- * Turns what the project already holds (chosen direction, verified gaps, selected papers) into an editable outline
+ * Turns what the project already holds (chosen direction, verified gaps, included papers) into an editable outline
  * for a paper, a thesis proposal or a grant application. Nothing is invented: empty parts say what is missing.
  */
 export function OutlineModal({ bundle, onClose }: { bundle: ProjectBundle; onClose: () => void }) {
@@ -64,8 +64,8 @@ export function OutlineModal({ bundle, onClose }: { bundle: ProjectBundle; onClo
         <header className="flex shrink-0 flex-wrap items-center gap-3 border-b border-line px-5 py-4">
           <span aria-hidden className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-brand text-white"><BookOpen size={20} /></span>
           <div className="min-w-0 flex-1 basis-64">
-            <h2 id="outline-title" className="font-display text-2xl leading-tight text-ink">Outline generator</h2>
-            <p className="text-sm text-ink-soft">Built from your chosen direction, gaps and selected papers. Edit it, then copy or download.</p>
+            <h2 id="outline-title" className="font-display text-2xl leading-tight text-ink">Write an outline</h2>
+            <p className="text-sm text-ink-soft">Built from your chosen direction, gaps and included papers. Edit it, then copy or download.</p>
           </div>
           <span className={clsx('inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium',
             ready.score >= 70 ? 'border-ok/30 bg-ok-bg text-ok' : 'border-warn/30 bg-warn-bg text-warn')}>
@@ -192,9 +192,9 @@ export function OutlineModal({ bundle, onClose }: { bundle: ProjectBundle; onClo
                 <h3 className="flex items-center gap-2 font-sans text-base font-semibold tracking-normal text-ink"><Quote aria-hidden size={16} className="text-brand" /> Linked papers</h3>
                 <span className="rounded-md bg-info-bg px-2 py-0.5 font-mono text-xs text-info">{papers.length} linked</span>
               </div>
-              <p className="mt-1 text-xs text-ink-soft">{papers.some((p) => p.selection === 'selected') ? 'The papers you selected.' : 'No paper is selected yet, so the best-ranked ones are used.'}</p>
+              <p className="mt-1 text-xs text-ink-soft">{papers.some((p) => p.selection === 'selected') ? 'The papers you included.' : 'No paper is included yet, so the best-ranked ones are used.'}</p>
               <ul className="mt-3 space-y-2">
-                {papers.length === 0 && <li className="text-sm text-ink-faint">No papers yet. Find and select papers first.</li>}
+                {papers.length === 0 && <li className="text-sm text-ink-faint">No papers yet. Find papers and include them first.</li>}
                 {papers.slice(0, 6).map((p, i) => (
                   <li key={p.id} className="rounded-lg border border-line bg-canvas p-3">
                     <p className="flex items-center justify-between gap-2 font-mono text-[0.68rem] text-ink-faint">
@@ -224,7 +224,7 @@ export function OutlineModal({ bundle, onClose }: { bundle: ProjectBundle; onClo
                   </li>
                 ))}
               </ul>
-              {verified === 0 && bundle.evidence.length > 0 && <p className="mt-3 rounded-lg bg-warn-bg px-3 py-2 text-xs text-warn">No evidence quote is verified yet. Check them in the Gaps tab before you rely on this outline.</p>}
+              {verified === 0 && bundle.evidence.length > 0 && <p className="mt-3 rounded-lg bg-warn-bg px-3 py-2 text-xs text-warn">No evidence quote is verified yet. Check them in the Compare tab (pick a value) or on Evidence &amp; history before you rely on this outline.</p>}
             </section>
           </aside>
         </div>

@@ -294,9 +294,25 @@ def question_text(
     )
 
 
-def render_problem_profile(profile: Profile) -> str:
+ENGLISH_PROFILE_LABELS = {
+    "topic": "Topic",
+    "domain": "Domain",
+    "research_problem": "Research problem",
+    "research_objective": "Objective",
+    "target": "Target",
+    "context": "Context",
+    "phenomenon_or_intervention": "Phenomenon or intervention",
+    "expected_outcome": "Expected outcome",
+    "outcome_measure": "Measure",
+    "comparison": "Comparison",
+    "constraints": "Constraints",
+}
+
+
+def render_problem_profile(profile: Profile, *, language=None) -> str:
+    english = language == "en"
     fields = profile.profile_data.fields
-    labels = {
+    labels = ENGLISH_PROFILE_LABELS if english else {
         "topic": "Chủ đề",
         "domain": "Lĩnh vực",
         "research_problem": "Vấn đề nghiên cứu",
@@ -309,16 +325,27 @@ def render_problem_profile(profile: Profile) -> str:
         "comparison": "Điều kiện so sánh",
         "constraints": "Ràng buộc",
     }
-    lines = [
-        "Đã lưu Problem Profile. Bạn có thể chuyển sang bước tìm tài liệu."
-        if profile.status == "CONFIRMED"
-        else "Đủ thông tin để xem lại và xác nhận phạm vi tìm tài liệu."
-        if evaluate_readiness(profile).can_confirm
-        else "Đây là bản nháp theo thông tin hiện có.",
-        "",
-        "**Problem Profile**",
-        "",
-    ]
+    if english:
+        status_line = (
+            "Problem Profile saved. You can move on to finding papers."
+            if profile.status == "CONFIRMED"
+            else "There is enough information to review and confirm the literature search scope."
+            if evaluate_readiness(profile).can_confirm
+            else "This is a draft based on the information so far."
+        )
+        deferred_text, unconfirmed_text = "Later", "(not confirmed)"
+        measure_line = "- **Measure** — Can be chosen after reading the literature"
+    else:
+        status_line = (
+            "Đã lưu Problem Profile. Bạn có thể chuyển sang bước tìm tài liệu."
+            if profile.status == "CONFIRMED"
+            else "Đủ thông tin để xem lại và xác nhận phạm vi tìm tài liệu."
+            if evaluate_readiness(profile).can_confirm
+            else "Đây là bản nháp theo thông tin hiện có."
+        )
+        deferred_text, unconfirmed_text = "Để sau", "(chưa xác nhận)"
+        measure_line = "- **Thước đo** — Có thể chọn sau khi đọc tài liệu"
+    lines = [status_line, "", "**Problem Profile**", ""]
     for name, label in labels.items():
         field = getattr(fields, name)
         values = field if isinstance(field, list) else [field]
@@ -330,34 +357,50 @@ def render_problem_profile(profile: Profile) -> str:
         if confirmed:
             lines.append(f"- **{label}** — {', '.join(confirmed)}")
         elif any(value.deferred for value in values):
-            lines.append(f"- **{label}** — Để sau")
+            lines.append(f"- **{label}** — {deferred_text}")
         else:
             pending = [value.value for value in values if value.value and not value.not_applicable]
             if pending:
-                lines.append(f"- **{label}** — {', '.join(pending)} (chưa xác nhận)")
+                lines.append(f"- **{label}** — {', '.join(pending)} {unconfirmed_text}")
     if not fields.outcome_measure.value and not fields.outcome_measure.deferred and not fields.outcome_measure.not_applicable:
-        lines.append("- **Thước đo** — Có thể chọn sau khi đọc tài liệu")
+        lines.append(measure_line)
     return "\n".join(lines)
 
 
-def render_issue(profile: Profile, issue: Issue) -> str:
+def render_issue(profile: Profile, issue: Issue, *, language=None) -> str:
+    english = language == "en"
     existing = [v.value for v in issue_values(profile, issue) if v.value]
     proposal = issue.proposed_value
     proposed = (
         [v.value for v in proposal if v.value] if isinstance(proposal, list)
         else [proposal.value] if isinstance(proposal, FieldValue) and proposal.value else []
     )
-    lines = [render_problem_profile(profile), "", "**Phạm vi cần làm rõ**", ""]
+    heading = "**Scope to clarify**" if english else "**Phạm vi cần làm rõ**"
+    lines = [render_problem_profile(profile, language=language), "", heading, ""]
     if existing:
-        lines.append(f"- Đang lưu: {'; '.join(existing)}")
+        lines.append(f"- {'Currently saved' if english else 'Đang lưu'}: {'; '.join(existing)}")
     if proposed:
-        lines.append(f"- Đề xuất thay đổi: {'; '.join(proposed)}")
+        lines.append(f"- {'Proposed change' if english else 'Đề xuất thay đổi'}: {'; '.join(proposed)}")
     if issue.description and issue.description != "Cần làm rõ thay thế hay bổ sung giá trị đã xác nhận.":
-        lines.append(f"- Điểm cần làm rõ: {issue.description}")
+        lines.append(f"- {'Point to clarify' if english else 'Điểm cần làm rõ'}: {issue.description}")
     return "\n".join(lines)
 
 
-def decision_question(version: int, decision: Issue | str) -> str:
+def decision_question(version: int, decision: Issue | str, *, language=None) -> str:
+    if language == "en":
+        if isinstance(decision, Issue):
+            alternative = (
+                f", **Use proposal version {version}** to switch to the content above"
+                if decision.proposed_value is not None else ""
+            )
+            return (
+                f"Would you like to keep or change the scope? Reply **Keep scope version {version}**"
+                f"{alternative}, or describe the scope you want to change."
+            )
+        return (
+            "Open **Clarify** to review the Problem Profile. To move on to finding papers, "
+            "use the confirm button in the profile or reply **Confirm**. You can also describe what you want to change."
+        )
     if isinstance(decision, Issue):
         alternative = (
             f", **Chọn đề xuất bản {version}** để đổi sang nội dung trên"
@@ -368,30 +411,39 @@ def decision_question(version: int, decision: Issue | str) -> str:
             f"{alternative}, hoặc nêu phạm vi bạn muốn sửa."
         )
     return (
-        "Mở **Understand** để xem lại Problem Profile. Để chuyển sang bước tìm tài liệu, "
+        "Mở **Clarify** để xem lại Problem Profile. Để chuyển sang bước tìm tài liệu, "
         "bấm **Xác nhận hồ sơ và tìm bài** hoặc trả lời **Xác nhận**. Bạn cũng có thể nêu phần muốn sửa."
     )
 
 
-def limit_main_reply(text: str, *, limit: int = 31000) -> tuple[str, bool]:
+def limit_main_reply(text: str, *, limit: int = 31000, language=None) -> tuple[str, bool]:
     encoded = text.encode("utf-8")
     if len(encoded) <= limit:
         return text, False
     preview = encoded[:limit].decode("utf-8", errors="ignore").rsplit("\n", 1)[0]
-    return (
-        preview + "\n\nHồ sơ dài hơn phần hiển thị trong chat. "
-        "Mở Problem Profile để xem đầy đủ trước khi xác nhận.",
-        True,
+    notice = (
+        "\n\nThe profile is longer than what the chat shows. "
+        "Open the Problem Profile to see it in full before confirming."
+        if language == "en" else
+        "\n\nHồ sơ dài hơn phần hiển thị trong chat. "
+        "Mở Problem Profile để xem đầy đủ trước khi xác nhận."
     )
+    return preview + notice, True
 
 
-def render_review(profile: Profile) -> str:
+def render_review(profile: Profile, *, language=None) -> str:
     readiness = evaluate_readiness(profile)
+    if language == "en":
+        if readiness.search_ready:
+            return "The Problem Profile is confirmed. You can move on to finding papers."
+        if readiness.can_confirm:
+            return "The profile has enough information to confirm the literature search scope."
+        return "Open **Clarify** to see the Problem Profile and the points that still need clarification."
     if readiness.search_ready:
         return "Đã xác nhận Problem Profile. Bạn có thể chuyển sang bước tìm tài liệu."
     if readiness.can_confirm:
         return "Hồ sơ đã đủ thông tin để xác nhận phạm vi tìm tài liệu."
-    return "Mở **Understand** để xem Problem Profile và những điểm còn cần làm rõ."
+    return "Mở **Clarify** để xem Problem Profile và những điểm còn cần làm rõ."
 
 
 def render_export(profile: Profile) -> str:

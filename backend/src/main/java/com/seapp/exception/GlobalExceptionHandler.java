@@ -24,7 +24,7 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(MaxUploadSizeExceededException.class)
     public ResponseEntity<ApiResponse<Object>> handleOversizeUpload(MaxUploadSizeExceededException ex) {
-        return ApiResponse.error(HttpStatus.CONTENT_TOO_LARGE, "Tệp PDF vượt quá giới hạn 20 MiB.", "INVALID_REQUEST");
+        return ApiResponse.error(HttpStatus.CONTENT_TOO_LARGE, "The PDF exceeds the 20 MiB limit.", "INVALID_REQUEST");
     }
 
     // 1. Bắt lỗi không tìm thấy tài nguyên (404 Not Found)
@@ -54,14 +54,14 @@ public class GlobalExceptionHandler {
     // 1c. Đường dẫn không tồn tại (404 Not Found)
     @ExceptionHandler(NoResourceFoundException.class)
     public ResponseEntity<ApiResponse<Object>> handleNoResource(NoResourceFoundException ex) {
-        return ApiResponse.error(HttpStatus.NOT_FOUND, "Không tìm thấy đường dẫn: /" + ex.getResourcePath(), "NOT_FOUND");
+        return ApiResponse.error(HttpStatus.NOT_FOUND, "Path not found: /" + ex.getResourcePath(), "NOT_FOUND");
     }
 
     // 1d. Phương thức HTTP không được hỗ trợ trên đường dẫn này (405 Method Not Allowed)
     @ExceptionHandler(HttpRequestMethodNotSupportedException.class)
     public ResponseEntity<ApiResponse<Object>> handleMethodNotSupported(HttpRequestMethodNotSupportedException ex) {
         return ApiResponse.error(HttpStatus.METHOD_NOT_ALLOWED,
-                "Phương thức " + ex.getMethod() + " không được hỗ trợ cho đường dẫn này", "METHOD_NOT_ALLOWED");
+                "Method " + ex.getMethod() + " is not supported for this path", "METHOD_NOT_ALLOWED");
     }
 
     // 2. Bắt lỗi Validate dữ liệu đầu vào @Valid (400 Bad Request)
@@ -72,24 +72,24 @@ public class GlobalExceptionHandler {
         for (FieldError error : ex.getBindingResult().getFieldErrors()) {
             errors.put(error.getField(), error.getDefaultMessage());
         }
-        return ApiResponse.error(HttpStatus.BAD_REQUEST, "Dữ liệu không hợp lệ", errors, "VALIDATION_FAILED");
+        return ApiResponse.error(HttpStatus.BAD_REQUEST, "Some fields are invalid.", errors, "VALIDATION_FAILED");
     }
 
     // 2b. Tham số sai kiểu (vd. UUID không hợp lệ) hoặc body JSON sai định dạng (400 Bad Request)
     @ExceptionHandler(MethodArgumentTypeMismatchException.class)
     public ResponseEntity<ApiResponse<Object>> handleTypeMismatch(MethodArgumentTypeMismatchException ex) {
-        return ApiResponse.error(HttpStatus.BAD_REQUEST, "Tham số '" + ex.getName() + "' không hợp lệ", "BAD_REQUEST");
+        return ApiResponse.error(HttpStatus.BAD_REQUEST, "Invalid parameter '" + ex.getName() + "'", "BAD_REQUEST");
     }
 
     @ExceptionHandler(HttpMessageNotReadableException.class)
     public ResponseEntity<ApiResponse<Object>> handleUnreadableBody(HttpMessageNotReadableException ex) {
-        return ApiResponse.error(HttpStatus.BAD_REQUEST, "Nội dung request không hợp lệ", "BAD_REQUEST");
+        return ApiResponse.error(HttpStatus.BAD_REQUEST, "Invalid request body.", "BAD_REQUEST");
     }
 
     // 3. Bắt lỗi sai thông tin đăng nhập (401 Unauthorized)
     @ExceptionHandler(BadCredentialsException.class)
     public ResponseEntity<ApiResponse<Object>> handleBadCredentials(BadCredentialsException ex) {
-        return ApiResponse.error(HttpStatus.UNAUTHORIZED, "Tài khoản hoặc mật khẩu không chính xác", "UNAUTHORIZED");
+        return ApiResponse.error(HttpStatus.UNAUTHORIZED, "Incorrect email or password.", "UNAUTHORIZED");
     }
 
     @ExceptionHandler(InvalidTokenException.class)
@@ -100,7 +100,7 @@ public class GlobalExceptionHandler {
     // 4. Bắt lỗi không có quyền truy cập API (403 Forbidden)
     @ExceptionHandler(AccessDeniedException.class)
     public ResponseEntity<ApiResponse<Object>> handleAccessDenied(AccessDeniedException ex) {
-        return ApiResponse.error(HttpStatus.FORBIDDEN, "Bạn không có quyền thực hiện hành động này", "FORBIDDEN");
+        return ApiResponse.error(HttpStatus.FORBIDDEN, "You don't have permission to do this.", "FORBIDDEN");
     }
 
     // 5. Bắt các lỗi nghiệp vụ logic khác (400 Bad Request)
@@ -118,7 +118,7 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(Exception.class)
     public ResponseEntity<ApiResponse<Object>> handleGeneralException(Exception ex) {
         ex.printStackTrace(); // In ra console để debug
-        return ApiResponse.error(HttpStatus.INTERNAL_SERVER_ERROR, "Đã xảy ra lỗi hệ thống: " + ex.getMessage(),
+        return ApiResponse.error(HttpStatus.INTERNAL_SERVER_ERROR, "Unexpected server error: " + ex.getMessage(),
                 "INTERNAL_SERVER_ERROR");
     }
 }
