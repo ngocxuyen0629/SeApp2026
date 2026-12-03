@@ -271,7 +271,7 @@ describe('Papers PDF upload', () => {
 })
 
 describe('workspace frame', () => {
-  it('runs the benchmark explorer separately and keeps screened papers visible while a search runs', async () => {
+  it('prefills the search box without searching and keeps screened papers visible after submitting', async () => {
     const web = { plan: { name: 'WebArena', task: 'Web tasks', arxiv: '2307.13854' }, query: 'web agents', scope: 'Agents', survey: true }
     const jev = { plan: { name: 'JevBench', task: 'Decision tasks' }, query: 'System One', scope: 'Decision models', survey: true }
     client.discoverProfileBenchmarks.mockResolvedValue([web, jev])
@@ -290,10 +290,17 @@ describe('workspace frame', () => {
     expect(await explorer.findByText('Decision models')).toBeVisible()
     expect(client.startBenchmarkPaperSearch).not.toHaveBeenCalled()
     await userEvent.click(explorer.getByRole('button', { name: 'WebArena' }))
+    const search = screen.getByRole('searchbox', { name: 'Search papers' })
+    expect(search).toHaveValue('web agents')
+    expect(search).toHaveFocus()
+    expect(client.startBenchmarkPaperSearch).not.toHaveBeenCalled()
+    await userEvent.keyboard('{Enter}')
     expect(await explorer.findByText('Screened web paper')).toBeVisible()
     expect(explorer.getByText('Screened papers')).toBeVisible()
     expect(explorer.getByRole('link', { name: 'Benchmark source' })).toHaveAttribute('href', 'https://arxiv.org/abs/2307.13854')
     await userEvent.click(explorer.getByRole('button', { name: 'JevBench' }))
+    expect(search).toHaveValue('System One')
+    await userEvent.click(screen.getByRole('button', { name: 'Search', exact: true }))
     expect(await explorer.findByText('Typed decision paper')).toBeVisible()
     expect(explorer.queryByText('Screened web paper')).not.toBeInTheDocument()
     webCompleted = true
@@ -317,6 +324,7 @@ describe('workspace frame', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Find benchmarks' }))
     const explorer = within(await screen.findByRole('region', { name: 'Benchmarks from Understand' }))
     await userEvent.click(await explorer.findByRole('button', { name: 'WebArena' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Search', exact: true }))
     expect(await explorer.findByText('Benchmark choices expired')).toBeVisible()
     await userEvent.click(explorer.getByRole('button', { name: 'Refresh benchmarks' }))
     await userEvent.click(await explorer.findByRole('button', { name: 'Retry paper search' }))

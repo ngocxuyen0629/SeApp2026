@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react'
 import clsx from 'clsx'
 import { describeError, discoverProfileBenchmarks, getSearchStage, linkSearchPaper, startBenchmarkPaperSearch,
   type BenchmarkChoice } from '@/api/client'
@@ -33,9 +33,10 @@ function isRunning(run?: Run) {
   return !run.stage || run.stage.status === 'RUNNING' || run.stage.status === 'PENDING'
 }
 
-export function BenchmarkExplorer({ id, projectId, open, linkedIds, refreshPapers, onSearchStarted, openCitationGraph }: {
+export function BenchmarkExplorer({ id, projectId, open, linkedIds, refreshPapers, onSearchStarted, openCitationGraph, onChoose, ref }: {
   id: string; projectId: string; open: boolean; linkedIds: string[]; refreshPapers: () => Promise<void>;
   onSearchStarted: (id: string) => void; openCitationGraph: (paper: CitationRoot) => void;
+  onChoose: (query: string) => void; ref: Ref<{ search: (query: string) => boolean }>;
 }) {
   const [discovery, setDiscovery] = useState<{ choices?: BenchmarkChoice[]; error?: string }>({})
   const [attempt, setAttempt] = useState(0)
@@ -110,9 +111,8 @@ export function BenchmarkExplorer({ id, projectId, open, linkedIds, refreshPaper
     setAttempt((value) => value + 1)
   }
 
-  const select = async (choice: BenchmarkChoice, retry = false) => {
+  const search = async (choice: BenchmarkChoice, retry = false) => {
     const key = choiceKey(choice)
-    setSelectedKey(key)
     setAddError(undefined)
     if ((!retry && runs[key]) || starting.current.has(key)) return
     starting.current.add(key)
@@ -127,6 +127,14 @@ export function BenchmarkExplorer({ id, projectId, open, linkedIds, refreshPaper
       starting.current.delete(key)
     }
   }
+
+  useImperativeHandle(ref, () => ({
+    search(query) {
+      if (!selected || query !== selected.query.trim()) return false
+      void search(selected)
+      return true
+    },
+  }))
 
   const add = async (paperId: string) => {
     setAdding(paperId)
@@ -165,14 +173,18 @@ export function BenchmarkExplorer({ id, projectId, open, linkedIds, refreshPaper
       </div>}
       {discovery.choices?.length === 0 && <p className="mt-2 text-sm text-ink-soft">No matching benchmarks found for this profile.</p>}
       {groups.size > 0 && <>
-        <p className="mt-1 text-sm text-ink-soft">Choose a benchmark to find its papers.</p>
+        <p className="mt-1 text-sm text-ink-soft">Choose a benchmark to fill the search box, then press Search.</p>
         <div className="my-3 space-y-2">
           {[...groups].map(([scope, choices]) => <div key={scope ?? ''}>
             {scope && <h4 className="mb-1 text-xs font-semibold text-ink-soft">{scope}</h4>}
             <div className="flex flex-wrap gap-2">
               {choices.map((choice) => <button key={choiceKey(choice)} type="button"
                 className={clsx(pdfButton, 'min-h-11', selectedKey === choiceKey(choice) && 'border-brand bg-brand-soft text-brand')}
-                aria-pressed={selectedKey === choiceKey(choice)} onClick={() => void select(choice)}>{choice.plan.name}</button>)}
+                aria-pressed={selectedKey === choiceKey(choice)} onClick={() => {
+                  setSelectedKey(choiceKey(choice))
+                  setAddError(undefined)
+                  onChoose(choice.query)
+                }}>{choice.plan.name}</button>)}
             </div>
           </div>)}
         </div>
@@ -185,7 +197,7 @@ export function BenchmarkExplorer({ id, projectId, open, linkedIds, refreshPaper
         {run?.error && <p role="alert" className="my-2 text-sm text-bad">{run.error}</p>}
         {run?.stage?.status === 'FAILED' && <p role="alert" className="my-2 text-sm text-bad">Paper search interrupted.</p>}
         {!running && run && (run.error || run.stage?.status === 'FAILED') && !run.expired &&
-          <button type="button" className={pdfButton} onClick={() => void select(selected, true)}>Retry paper search</button>}
+          <button type="button" className={pdfButton} onClick={() => void search(selected, true)}>Retry paper search</button>}
         {run?.stage?.status === 'COMPLETED' && papers.length === 0 && <p className="my-2 text-sm text-ink-soft">No papers found for this benchmark.</p>}
         {papers.length > 0 && <>
           <h5 className="mt-2 text-sm font-medium text-ink">{run?.screened ? 'Screened papers' : 'Ranked papers'}</h5>

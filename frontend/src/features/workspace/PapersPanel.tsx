@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useId, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from 'react'
 import clsx from 'clsx'
-import { ArrowRight, BarChart3, Check, Download, ExternalLink, FileUp, Loader2, Plus, RotateCcw, Table2, Trash2, X } from 'lucide-react'
+import { ArrowRight, BarChart3, Check, Download, ExternalLink, FileUp, Loader2, Plus, Table2, Trash2, X } from 'lucide-react'
 import { addPaperManually, addSearchResults, describeError, getSearchBenchmarkEvidence, getSearchStage, linkSearchPaper, listSearches, removePaper, saveNote, type BenchmarkEvidence, type PaperSearchView, type PastSearch, type ResultsTab } from '@/api/client'
 import { ConfirmDialog } from '@/components/ConfirmDialog'
 import { Badge } from '@/components/ui'
@@ -255,7 +255,7 @@ const READ_OPTIONS: { id: Paper['readStatus']; label: string }[] = [
   { id: 'unread', label: 'Unread' }, { id: 'reading', label: 'Reading' }, { id: 'read', label: 'Read' },
 ]
 
-type Which = 'all' | 'included' | 'excluded' | 'undecided'
+type Which = 'all' | 'included' | 'undecided'
 type SortBy = 'rank' | 'year' | 'citations'
 
 export function PapersPanel({ onAsk, onCompare = () => onAsk('Compare methods'), onGoTo }: {
@@ -268,6 +268,9 @@ export function PapersPanel({ onAsk, onCompare = () => onAsk('Compare methods'),
   const b = bundle!
   const [which, setWhich] = useState<Which>('all')
   const [q, setQ] = useState('')
+  const [draftQuery, setDraftQuery] = useState('')
+  const searchInput = useRef<HTMLInputElement>(null)
+  const benchmarkExplorer = useRef<{ search: (query: string) => boolean }>(null)
   const [sortBy, setSortBy] = useState<SortBy>('rank')
   const [pdfOpen, setPdfOpen] = useState(false)
   const [citationRoot, setCitationRoot] = useState<CitationRoot | null>(null)
@@ -277,6 +280,16 @@ export function PapersPanel({ onAsk, onCompare = () => onAsk('Compare methods'),
   const [history, setHistory] = useState<{ projectId: string; rows: PastSearch[] } | null>(null)
   const projectId = b.project.id
   const currentExplorer = explorer?.projectId === projectId ? explorer : undefined
+  const submitSearch = (event: FormEvent) => {
+    event.preventDefault()
+    const value = draftQuery.trim()
+    if (thinking || !value) return
+    if (benchmarkExplorer.current?.search(value)) {
+      setExplorer((previous) => previous && { ...previous, open: true })
+    } else {
+      onAsk(`/papers ${value}`)
+    }
+  }
   const searches = history?.projectId === projectId ? history.rows : []
   const activeSearch = searches.some((search) => search.status === 'RUNNING' || search.status === 'PENDING')
   useEffect(() => {
@@ -300,10 +313,9 @@ export function PapersPanel({ onAsk, onCompare = () => onAsk('Compare methods'),
   const staged = searches.filter((search) => search.benchmarkSearch && search.status !== 'PENDING' && !currentExplorer?.searchIds.includes(search.id))
   const term = q.trim().toLowerCase()
   const papers = [...b.papers].sort(sortBy === 'year' ? (a, c) => c.year - a.year : sortBy === 'citations' ? (a, c) => c.citations - a.citations : byRank)
-    .filter((p) => which === 'all' || (which === 'included' ? p.selection === 'selected' : which === 'excluded' ? p.selection === 'excluded' : p.selection === 'candidate'))
+    .filter((p) => which === 'all' || (p.selection === 'selected') === (which === 'included'))
     .filter((p) => !term || `${p.title} ${p.authors.join(' ')} ${p.venue} ${p.abstract} ${p.tags.join(' ')}`.toLowerCase().includes(term))
   const included = b.papers.filter((p) => p.selection === 'selected').length
-  const excluded = b.papers.filter((p) => p.selection === 'excluded').length
   const bag = b.papers.filter((p) => p.selection === 'selected')
   // Every included paper already has a row in the matrix: the next action only opens Compare, it does not rerun it.
   // A newly chosen benchmark still needs its own comparison run, so it keeps the compare action available.
@@ -320,7 +332,7 @@ export function PapersPanel({ onAsk, onCompare = () => onAsk('Compare methods'),
     <>
       <section aria-label="Literature discovery" className="mb-3">
         <h2 className="font-sans text-lg font-semibold tracking-normal text-ink">Papers</h2>
-        <p className="mt-0.5 text-sm text-ink-soft">Found for your confirmed profile, best match first. Include the papers you want compared; excluding one keeps it on the list but leaves it out of the comparison.</p>
+        <p className="mt-0.5 text-sm text-ink-soft">Found for your confirmed profile, best match first. Include the papers you want compared.</p>
         {query && (
           <p className="mt-1 flex min-w-0 items-baseline gap-1.5 text-xs text-ink-faint">
             <span className="shrink-0">Search query from your profile:</span>
@@ -387,15 +399,17 @@ export function PapersPanel({ onAsk, onCompare = () => onAsk('Compare methods'),
               <Chips<Which> label="Show papers" value={which} onChange={setWhich} options={[
                 { id: 'all', label: 'All', count: b.papers.length },
                 { id: 'included', label: 'Included', count: included },
-                { id: 'excluded', label: 'Excluded', count: excluded },
-                { id: 'undecided', label: 'Not decided', count: b.papers.length - included - excluded },
+                { id: 'undecided', label: 'Not decided', count: b.papers.length - included },
               ]} />
-              <label className="relative">
-                <span className="sr-only">Search papers</span>
-                <Search aria-hidden size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-faint" />
-                <input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search papers"
-                  className="h-8 w-44 rounded-full border border-line-strong bg-surface pl-8 pr-3 text-xs outline-none focus:border-brand" />
-              </label>
+              <form onSubmit={submitSearch} className="flex min-w-0 items-center gap-2">
+                <label className="relative min-w-0">
+                  <span className="sr-only">Search papers</span>
+                  <Search aria-hidden size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-faint" />
+                  <input ref={searchInput} type="search" value={draftQuery} onChange={(e) => setDraftQuery(e.target.value)} placeholder="Search papers"
+                    className="h-8 w-44 max-w-full rounded-full border border-line-strong bg-surface pl-8 pr-3 text-xs outline-none focus:border-brand" />
+                </label>
+                <button type="submit" disabled={thinking || !draftQuery.trim()} className={clsx(pdfButton, 'disabled:opacity-40')}>Search</button>
+              </form>
               <label className="flex items-center gap-1.5 text-xs text-ink-soft">
                 <span>Sort by</span>
                 <select value={sortBy} onChange={(e) => setSortBy(e.target.value as SortBy)} className="h-8 rounded-lg border border-line-strong bg-surface px-2 text-xs text-ink outline-none focus:border-brand">
@@ -403,7 +417,8 @@ export function PapersPanel({ onAsk, onCompare = () => onAsk('Compare methods'),
                 </select>
               </label>
             </Toolbar>
-            {currentExplorer && <BenchmarkExplorer key={benchmarkExplorerId} id={benchmarkExplorerId} projectId={projectId} open={currentExplorer.open}
+             {currentExplorer && <BenchmarkExplorer ref={benchmarkExplorer} key={`benchmarks-${projectId}`} id={benchmarkExplorerId} projectId={projectId} open={currentExplorer.open}
+               onChoose={(value) => { setDraftQuery(value); searchInput.current?.focus() }}
               openCitationGraph={setCitationRoot}
               linkedIds={b.papers.map((paper) => paper.id)} refreshPapers={refresh}
               onSearchStarted={(id) => setExplorer((previous) => previous?.projectId === projectId
@@ -484,7 +499,7 @@ function PaperTools({ p }: { p: Paper }) {
         <ConfirmDialog title="Remove this paper from the project?" confirmLabel={removing ? 'Removing…' : 'Remove paper'} busy={removing}
           onConfirm={() => void remove()} onCancel={cancelRemove}>
           <p>“{p.title}” will be deleted from this project.</p>
-          <p className="mt-2">To keep it on the list but leave it out of the comparison, use Exclude instead.</p>
+           {p.selection === 'selected' && <p className="mt-2">To keep it in the project but leave it out of Compare, click Included to undo the selection.</p>}
         </ConfirmDialog>
       )}
       <div>
@@ -507,9 +522,8 @@ function PaperCard({ p, i, onSelect, openCitationGraph }: {
   p: Paper; i: number; onSelect: (s: Paper['selection']) => void; openCitationGraph: (paper: CitationRoot) => void
 }) {
   const included = p.selection === 'selected'
-  const excluded = p.selection === 'excluded'
   return (
-    <li style={stagger(i)} className={clsx(CARD, 'relative overflow-hidden !rounded-3xl !p-5', included && 'bg-gradient-to-r from-brand-soft/70 to-surface', excluded && 'opacity-55')}>
+    <li style={stagger(i)} className={clsx(CARD, 'relative overflow-hidden !rounded-3xl !p-5', included && 'bg-gradient-to-r from-brand-soft/70 to-surface')}>
       <span aria-hidden className={clsx('absolute inset-y-4 left-0 w-1.5 rounded-r-full transition-colors', included ? 'bg-brand' : 'bg-transparent')} />
       <div className="flex items-start gap-4">
         <div className="min-w-0 flex-1">
@@ -543,10 +557,6 @@ function PaperCard({ p, i, onSelect, openCitationGraph }: {
             className={clsx('inline-flex h-9 items-center gap-1.5 whitespace-nowrap rounded-full border px-4 text-sm font-semibold transition-[background-color,color,transform] duration-200 active:scale-95',
               included ? 'border-transparent bg-ok-bg text-ok' : 'border-transparent bg-brand text-white shadow-[0_8px_16px_-8px_rgb(66_99_216/0.8)] hover:bg-brand-hover')}>
             {included ? <Check aria-hidden size={14} strokeWidth={3} /> : <Plus aria-hidden size={14} />}{included ? 'Included' : 'Include'}
-          </button>
-          <button type="button" onClick={() => onSelect(excluded ? 'candidate' : 'excluded')} aria-label={excluded ? `Restore ${p.title}` : `Exclude ${p.title}`} title={excluded ? 'Restore to the list' : 'Exclude from the comparison'}
-            className="inline-flex h-8 items-center gap-1 rounded-full px-2.5 text-xs font-medium text-ink-soft transition-colors hover:bg-bad-bg hover:text-bad">
-            {excluded ? <RotateCcw aria-hidden size={13} /> : <X aria-hidden size={13} />}{excluded ? 'Restore' : 'Exclude'}
           </button>
         </div>
       </div>

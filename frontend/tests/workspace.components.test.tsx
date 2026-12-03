@@ -750,19 +750,25 @@ describe('filters and actions on the tabs', () => {
   })
 
   it('filters papers by decision and by a search term, and says when none match', async () => {
-    set(bundle({ papers: [pp('a', 'Tutoring study', 'selected'), pp('b', 'Sleep and memory', 'excluded'), pp('c', 'Pair programming', 'candidate')] }))
-    view('papers')
-    await userEvent.click(screen.getByRole('button', { name: /^Excluded 1/ }))
+    set(bundle({
+      papers: [pp('a', 'Tutoring study', 'selected'), pp('b', 'Sleep and memory', 'excluded'), pp('c', 'Pair programming', 'candidate')],
+      clarification: { searchQuery: null, keywords: { core: ['pair', 'zzz'], synonyms: [], optional: [] } } as never,
+    }))
+    const onAsk = view('papers')
+    expect(screen.queryByRole('button', { name: /^Exclude/ })).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: /^Not decided 2/ }))
     const list = () => within(screen.getByRole('list', { name: 'Papers' }))
     expect(list().getByText('Sleep and memory')).toBeInTheDocument()
     expect(list().queryByText('Tutoring study')).toBeNull()
     await userEvent.click(screen.getByRole('button', { name: /^All 3/ }))
-    await userEvent.type(screen.getByLabelText('Search papers'), 'pair')
+    await userEvent.click(screen.getByRole('button', { name: 'pair', exact: true }))
     expect(list().getByText('Pair programming')).toBeInTheDocument()
     expect(list().queryByText('Tutoring study')).toBeNull()
-    await userEvent.clear(screen.getByLabelText('Search papers'))
-    await userEvent.type(screen.getByLabelText('Search papers'), 'zzz')
+    await userEvent.click(screen.getByRole('button', { name: 'zzz', exact: true }))
     expect(screen.getByText('No papers match these filters.')).toBeInTheDocument()
+    expect(onAsk).not.toHaveBeenCalled()
+    await userEvent.type(screen.getByRole('searchbox', { name: 'Search papers' }), 'web agent evaluation{Enter}')
+    expect(onAsk).toHaveBeenCalledExactlyOnceWith('/papers web agent evaluation')
   })
 
   it('a keyword chip finds papers by their abstract and tags, not only the title', async () => {
