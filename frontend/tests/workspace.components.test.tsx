@@ -533,24 +533,18 @@ describe('ChatPanel', () => {
     expect(onSend).toHaveBeenCalledWith('University students')
   })
 
-  it('renames the project from the header and deletes only after confirming', async () => {
+  it('has no ⋯ menu (rename and delete are in the sidebar) and offers an outline once there is a paper to cite', () => {
     set(bundle())
-    render(<MemoryRouter><div id="project-actions" /><ProjectHeader /></MemoryRouter>)
+    const { unmount } = render(<MemoryRouter><div id="project-actions" /><ProjectHeader /></MemoryRouter>)
     expect(screen.getByRole('heading', { name: 'Tutoring' })).toBeInTheDocument()
-    await userEvent.click(screen.getByLabelText('Project actions'))
-    await userEvent.click(screen.getByRole('button', { name: 'Rename project' }))
-    const box = screen.getByLabelText('Project title')
-    await userEvent.clear(box)
-    await userEvent.type(box, 'New name{Enter}')
-    expect(client.renameProject).toHaveBeenCalledWith('p1', 'New name')
+    expect(screen.queryByLabelText('Project actions')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Write an outline' })).toBeNull()
+    unmount()
 
-    await waitFor(() => expect(screen.queryByLabelText('Project title')).toBeNull())
-    await userEvent.click(screen.getByLabelText('Project actions'))
-    await userEvent.click(screen.getByRole('button', { name: 'Delete project' }))
-    expect(client.deleteProject).not.toHaveBeenCalled()
-    await userEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Cancel' }))
-    expect(screen.queryByRole('alertdialog')).toBeNull()
-    expect(client.deleteProject).not.toHaveBeenCalled()
+    const paper: Paper = { id: 'a', title: 'Paper A', authors: [], year: 2024, venue: '', doi: null, url: '', citations: 0, relevance: 1, abstract: '', level: 'full_text', selection: 'selected', readStatus: 'unread', tags: [] }
+    set(bundle({ papers: [paper] }))
+    render(<MemoryRouter><div id="project-actions" /><ProjectHeader /></MemoryRouter>)
+    expect(screen.getByRole('button', { name: 'Write an outline' })).toBeVisible()
   })
 
   it('does not repeat the original idea under the project title', () => {
@@ -562,43 +556,6 @@ describe('ChatPanel', () => {
     expect(b.project.originalIdea).toBe('Does AI tutoring help?')
   })
 
-  it('keeps rename errors and the draft in the actions popup', async () => {
-    client.renameProject.mockRejectedValueOnce(new Error('Could not rename project'))
-    set(bundle())
-    render(<MemoryRouter><div id="project-actions" /><ProjectHeader /></MemoryRouter>)
-    await userEvent.click(screen.getByLabelText('Project actions'))
-    await userEvent.click(screen.getByRole('button', { name: 'Rename project' }))
-    await userEvent.clear(screen.getByLabelText('Project title'))
-    await userEvent.type(screen.getByLabelText('Project title'), 'Revised title')
-    await userEvent.click(screen.getByRole('button', { name: 'Save title' }))
-    expect(await screen.findByRole('alert')).toHaveTextContent('Could not rename project')
-    expect(screen.getByLabelText('Project title')).toHaveValue('Revised title')
-  })
-
-  it('closes project actions on Escape and restores focus to the trigger', async () => {
-    set(bundle())
-    render(<MemoryRouter><div id="project-actions" /><ProjectHeader /></MemoryRouter>)
-    const trigger = screen.getByLabelText('Project actions')
-    await userEvent.click(trigger)
-    await userEvent.click(screen.getByRole('button', { name: 'Rename project' }))
-    await userEvent.keyboard('{Escape}')
-    expect(trigger.closest('details')).not.toHaveAttribute('open')
-    expect(trigger).toHaveFocus()
-  })
-
-  it('still confirms deletion and displays a failed deletion', async () => {
-    client.deleteProject.mockRejectedValueOnce(new Error('Could not delete project'))
-    set(bundle())
-    render(<MemoryRouter><div id="project-actions" /><ProjectHeader /></MemoryRouter>)
-    await userEvent.click(screen.getByLabelText('Project actions'))
-    await userEvent.click(screen.getByRole('button', { name: 'Delete project' }))
-    const dialog = screen.getByRole('alertdialog')
-    expect(dialog).toHaveTextContent('papers, gaps and history')
-    expect(client.deleteProject).not.toHaveBeenCalled()
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Delete project' }))
-    expect(client.deleteProject).toHaveBeenCalledWith('p1')
-    expect(await screen.findByRole('alert')).toHaveTextContent('Could not delete project')
-  })
 })
 
 describe('GapsPanel and DirectionsPanel', () => {

@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
+import { Link, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import clsx from 'clsx'
-import { AlertTriangle, ChevronRight, FolderKanban, FolderOpen, LogOut, Menu, PanelLeftClose, PanelLeftOpen, Plus, Search, X } from 'lucide-react'
+import { AlertTriangle, ChevronRight, FolderKanban, LogOut, Menu, PanelLeftClose, PanelLeftOpen, Plus, Search, X } from 'lucide-react'
 import { Logo } from '../Logo'
 import { useAuth } from '@/store/auth'
 import { describeError, listProjects } from '@/api/client'
 import { demoEnabled, setDemo } from '@/api/demo'
 import type { ProjectSummary } from '@/types'
+import { groupProjects } from '@/lib/projectGroups'
+import { SidebarProjectItem } from './SidebarProjectItem'
 
 export interface WorkspaceContext {
   projects: ProjectSummary[] | null
@@ -21,6 +23,18 @@ export interface WorkspaceContext {
 
 const matches = (p: ProjectSummary, q: string) => !q.trim() || `${p.title} ${p.originalIdea} ${p.domain}`.toLowerCase().includes(q.trim().toLowerCase())
 
+/** Pinned project ids, kept in this browser only (most recently pinned first). */
+const PINNED_KEY = 'seapp.pinned-projects'
+function loadPinned(): string[] {
+  try {
+    const raw: unknown = JSON.parse(localStorage.getItem(PINNED_KEY) ?? '[]')
+    return Array.isArray(raw) ? raw.filter((id): id is string => typeof id === 'string') : []
+  } catch { return [] }
+}
+function savePinned(ids: string[]) {
+  try { localStorage.setItem(PINNED_KEY, JSON.stringify(ids)) } catch { /* Storage may be unavailable. */ }
+}
+
 /** Signed-in frame: sidebar (logo, project search, navigation, account), a small top bar on narrow screens, and the routed page. */
 export function Workspace() {
   const { user, signOut } = useAuth()
@@ -34,6 +48,10 @@ export function Workspace() {
   // The project page still reports its tab; the step views live in the project's own tab bar, not here.
   const [, setProjectTab] = useState<string | null>(null)
   const search = useRef<HTMLInputElement>(null)
+  const [pinned, setPinned] = useState<string[]>(loadPinned)
+  const updatePinned = useCallback((change: (ids: string[]) => string[]) => {
+    setPinned((ids) => { const next = change(ids); savePinned(next); return next })
+  }, [])
 
   const [loadError, setLoadError] = useState<string | null>(null)
 
@@ -62,6 +80,8 @@ export function Workspace() {
   const openId = pathname.match(/^\/projects\/([^/]+)/)?.[1]
   const open = projects?.find((p) => p.id === openId)
   const shown = useMemo(() => (projects ?? []).filter((p) => matches(p, query)), [projects, query])
+  // Pinned first, then by last update (Today, Previous 7 days, …).
+  const groups = useMemo(() => groupProjects(shown, pinned), [shown, pinned])
   const openTitle = (openId ? projectTitle : null) ?? open?.title
 
   return (
@@ -92,7 +112,7 @@ export function Workspace() {
 
       <div className="relative z-10 flex min-h-0 flex-1">
         <aside id="workspace-sidebar" aria-label="Workspace sidebar" data-collapsed={sidebarCollapsed} className={clsx(
-          'workspace-sidebar absolute inset-y-0 left-0 z-30 flex w-72 shrink-0 flex-col sidebar-blue lg:static lg:translate-x-0',
+          'workspace-sidebar absolute inset-y-0 left-0 z-30 flex w-72 shrink-0 flex-col sidebar-dark lg:static lg:translate-x-0',
           sidebarCollapsed && 'sidebar-compact',
           !navOpen && 'max-lg:invisible',
           navOpen ? 'translate-x-0' : '-translate-x-full')}>
@@ -131,49 +151,33 @@ export function Workspace() {
           </div>
 
           <div className="sidebar-scroll min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-2 pb-4">
-            <nav aria-label="Workspace">
-              <ul className="space-y-0.5">
-                {[
-                  { to: '/projects', label: 'Projects', icon: FolderKanban, current: pathname === '/projects', count: projects?.length as number | undefined, off: false },
-                ].map((l) => (
-                  <li key={l.label}>
-                    <Link to={l.to} title={l.off ? `${l.label} (open a project first)` : l.label} aria-label={l.label} aria-current={l.current ? 'page' : undefined}
-                      className={clsx('flex items-center gap-2.5 rounded-xl px-3 py-2 text-sm no-underline transition-colors',
-                        l.current ? 'bg-white font-semibold text-brand shadow-sm' : 'text-white/90 hover:bg-white/15 hover:text-white')}>
-                      <l.icon aria-hidden size={17} className="shrink-0" />
-                      <span className="sidebar-label flex-1 truncate">{l.label}</span>
-                      {l.count !== undefined && <span className="sidebar-label tabular rounded-full bg-white/20 px-1.5 text-xs text-white">{l.count}</span>}
-                    </Link>
-                  </li>
-                ))}
-              </ul>
-            </nav>
-
-            <nav aria-label="Your projects" className="mt-5 border-t border-white/20 pt-4">
-              <p className="sidebar-heading flex h-8 items-center justify-between px-2.5 pb-2 pt-1 font-mono text-[0.7rem] uppercase tracking-[0.1em] text-white/70">
-                <span>Your projects</span>
-                {projects && <span className="tabular rounded-full bg-white/20 px-1.5 text-white">{shown.length}</span>}
-              </p>
-              {!projects && <div className="space-y-2 px-1"><div className="h-9 animate-pulse rounded-xl bg-white/15" /><div className="h-9 animate-pulse rounded-xl bg-white/15" /></div>}
-              <ul className="stagger space-y-0.5">
-                {shown.map((p) => (
-                  <li key={p.id}>
-                    <NavLink to={`/projects/${p.id}`} title={p.title} aria-label={p.title}
-                      className={({ isActive }) => clsx(
-                        'relative flex items-center gap-2.5 rounded-xl px-3 py-2 text-sm no-underline transition-[background-color,color] duration-200',
-                        isActive ? 'bg-white font-semibold text-brand shadow-sm' : 'text-white/90 hover:bg-white/15 hover:text-white')}>
-                      {({ isActive }) => (
-                        <>
-                          {isActive && <span aria-hidden className="absolute inset-y-2 left-0 w-0.5 rounded-full bg-transparent" />}
-                          <FolderOpen aria-hidden size={16} className="shrink-0 opacity-80" />
-                          <span className="sidebar-label truncate">{p.title}</span>
-                        </>
-                      )}
-                    </NavLink>
-                  </li>
-                ))}
-              </ul>
-              {projects && shown.length === 0 && <p className="sidebar-label px-3 text-sm text-white/70">{query ? 'No project matches your search.' : loadError ? 'Projects could not be loaded.' : 'No projects yet.'}</p>}
+            <nav aria-label="Your projects">
+              {/* One row for the project list page and the section's count (was a separate "Projects" link + heading). */}
+              <Link to="/projects" title="All projects" aria-label="All projects" aria-current={pathname === '/projects' ? 'page' : undefined}
+                className={clsx('flex items-center gap-2.5 rounded-xl px-3 py-2 text-sm no-underline transition-colors',
+                  pathname === '/projects' ? 'bg-white font-semibold text-brand shadow-sm' : 'text-white/90 hover:bg-white/15 hover:text-white')}>
+                <FolderKanban aria-hidden size={17} className="shrink-0" />
+                <span className="sidebar-label flex-1 truncate">All projects</span>
+                {projects && <span className="sidebar-label tabular rounded-full bg-white/20 px-1.5 text-xs text-white"
+                  title={query ? `${shown.length} of ${projects.length} match your search` : undefined}>
+                  {query ? `${shown.length}/${projects.length}` : projects.length}
+                </span>}
+              </Link>
+              {!projects && <div className="mt-3 space-y-2 px-1"><div className="h-9 animate-pulse rounded-xl bg-white/15" /><div className="h-9 animate-pulse rounded-xl bg-white/15" /></div>}
+              {groups.map((g) => (
+                <section key={g.key} aria-labelledby={`sidebar-group-${g.key}`} className="mt-4">
+                  <h2 id={`sidebar-group-${g.key}`} className="sidebar-heading flex h-7 items-center px-3 font-mono text-[0.68rem] font-normal uppercase tracking-[0.1em] text-white/70">{g.label}</h2>
+                  <ul className="stagger space-y-0.5">
+                    {g.projects.map((p) => (
+                      <SidebarProjectItem key={p.id} project={p} active={p.id === openId} pinned={g.key === 'pinned'}
+                        onTogglePin={() => updatePinned((ids) => ids.includes(p.id) ? ids.filter((x) => x !== p.id) : [p.id, ...ids])}
+                        onDeleted={() => updatePinned((ids) => ids.filter((x) => x !== p.id))}
+                        onChanged={refresh} />
+                    ))}
+                  </ul>
+                </section>
+              ))}
+              {projects && shown.length === 0 && <p className="sidebar-label mt-3 px-3 text-sm text-white/70">{query ? 'No project matches your search.' : loadError ? 'Projects could not be loaded.' : 'No projects yet.'}</p>}
             </nav>
           </div>
 

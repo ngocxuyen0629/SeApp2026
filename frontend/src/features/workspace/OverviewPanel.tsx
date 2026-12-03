@@ -142,7 +142,7 @@ export function OverviewPanel({ onNavigate }: { onNavigate: (tab: ResultsTab) =>
               </li>
             ))}
           </ul>
-          <p className="mt-3 text-xs text-ink-faint">Write an outline from the project menu (⋯) when you are ready.</p>
+          <p className="mt-3 text-xs text-ink-faint">“Write an outline” appears at the top right once the project has a paper to cite.</p>
         </section>
       </div>
 

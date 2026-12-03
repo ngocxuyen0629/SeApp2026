@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { WorkspaceDock } from '../src/features/workspace/WorkspaceDock'
+import type { Journey, JourneyStep } from '../src/types'
 
 beforeEach(() => localStorage.clear())
 function Tool({ name }: { name: string }) {
@@ -98,4 +99,18 @@ it('falls back to Overview for an unknown or old address value', () => {
 it('keeps the progress control in the same toolbar as the views', () => {
   dock()
   expect(nav().closest('.workspace-toolbar')).toContainElement(screen.getByRole('button', { name: 'Progress' }))
+})
+
+it('marks done tabs with a check and the current tab with a progress ring that counts Gaps\' two steps', () => {
+  const step = (id: JourneyStep['id'], status: JourneyStep['status']): JourneyStep => ({ id, status, unlocked: true, canComplete: false, blockedReason: null })
+  const journey: Journey = {
+    current: 'validate', percent: 50, hint: '',
+    steps: [step('clarify', 'completed'), step('literature', 'completed'), step('understand', 'completed'),
+      step('gaps', 'completed'), step('validate', 'in_progress'), step('direction', 'not_started')],
+  }
+  render(<WorkspaceDock requested="" journey={journey} onNavigate={vi.fn()} renderTool={(tab) => <Tool name={tab} />} />)
+  expect(screen.getByRole('button', { name: 'Open Papers, done' })).toBeInTheDocument()
+  const gaps = screen.getByRole('button', { name: 'Open Gaps, current step, 1 of 2 steps done' })
+  expect(gaps.querySelectorAll('svg.dock-mark-current path')).toHaveLength(2)
+  expect(screen.getByRole('button', { name: 'Open Directions' })).toBeInTheDocument()
 })

@@ -7,6 +7,9 @@ import {
 import type { GAP_VERDICT } from '@/api/mappers'
 import type { ChatMessage, Direction, Paper, ProjectBundle } from '@/types'
 
+/** Window event (detail: project id) sent after a project is renamed outside its own page. */
+export const PROJECT_RENAMED_EVENT = 'seapp:project-renamed'
+
 type Action =
   | { type: 'loading' }
   | { type: 'load-failed' }
@@ -125,6 +128,12 @@ export function ProjectProvider({ projectId, children }: { projectId: string; ch
   const refresh = useCallback(async () => {
     try { dispatch({ type: 'refreshed', bundle: await getProject(projectId) }) } catch { /* keep what is on screen */ }
   }, [projectId])
+  // A rename from the sidebar menu: reload so the open page shows the new title.
+  useEffect(() => {
+    const onRenamed = (e: Event) => { if ((e as CustomEvent<string>).detail === projectId) void refresh() }
+    window.addEventListener(PROJECT_RENAMED_EVENT, onRenamed)
+    return () => window.removeEventListener(PROJECT_RENAMED_EVENT, onRenamed)
+  }, [projectId, refresh])
 
   const runAutomaticSearch = useCallback(async (bundle: ProjectBundle) => {
     if (automaticSearchInProgress.current) return

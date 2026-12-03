@@ -38,9 +38,8 @@
 .dock-divider { flex-shrink: 0; width: 1px; height: 1.25rem; margin-inline: 0.25rem; background: var(--color-line-strong); }
 /* Step tabs show their journey status: a check when done, a brand dot on the current step. */
 .dock-mark-done { flex-shrink: 0; margin-left: -0.2rem; color: var(--color-ok); }
-.dock-mark-current { flex-shrink: 0; width: 0.4rem; height: 0.4rem; margin-left: -0.15rem; border-radius: 9999px; background: var(--color-brand); }
+.dock-mark-current { flex-shrink: 0; margin-left: -0.15rem; color: var(--color-brand); }
 .dock-launcher[aria-pressed="true"] > .dock-mark-done, .dock-launcher[aria-pressed="true"] > .dock-mark-current { color: currentColor; }
-.dock-launcher[aria-pressed="true"] > .dock-mark-current { background: currentColor; }
 /* Activity is a history view, not a step: kept apart at the end of the toolbar and quieter than the step tabs. */
 .dock-activity { gap: 0.35rem; margin-left: 0.25rem; border: 1px solid var(--color-line); }
 .dock-activity:not([aria-pressed="true"]) { color: var(--color-ink-faint); }
@@ -148,6 +147,11 @@
   .sidebar-compact .sidebar-search { display: none; }
   .sidebar-compact .sidebar-search-icon { display: flex; }
   .sidebar-compact .sidebar-user { flex-direction: column; padding-inline: 0.5rem; }
+  /* Sidebar project rows: room on the right for the ⋮ button, which keeps its own small size. */
+  .workspace-sidebar nav .project-row-link { padding-left: 1.25rem; padding-right: 2.75rem; }
+  .workspace-sidebar nav .project-row-menu { height: 2rem; width: 2rem; padding-inline: 0; }
+  .sidebar-compact nav .project-row-link { padding-inline: 0; }
+  .sidebar-compact .project-row-menu { display: none; }
 }
 
 .chat-composer {
@@ -239,11 +243,13 @@
 /* ───────── Workspace skin: deep indigo on a cool grey-blue canvas, flat (no gradients) ─────────
    Scoped to .on-light so the landing page and sign-in keep their own palette. Fonts are untouched. */
 .on-light {
-  --color-brand: #4263d8;
+  /* A shade deeper than the landing's #4263d8 so brand text passes AA on every tint (4.7:1 on brand-soft). */
+  --color-brand: #3f5fd5;
   --color-brand-hover: #3450bd;
+  /* Keep the order canvas → sunken → brand-soft: hover fills on the canvas must read as darker. */
   --color-brand-soft: #e9edfc;
-  --color-link: #4263d8;
-  --color-focus: #4263d8;
+  --color-link: #3f5fd5;
+  --color-focus: #3f5fd5;
   --color-canvas: #f1f4fb;
   --color-surface: #ffffff;
   --color-sunken: #eceffa;
@@ -251,10 +257,12 @@
   --color-line-strong: #c5cef0;
   --color-ink: #1e2650;
   --color-ink-soft: #4b5580;
-  --color-ink-faint: #66709a;
+  --color-ink-faint: #5c6690;     /* 5.1:1 on canvas, 4.9:1 on sunken */
+  /* Borders of fields people type into (≥ 3:1 on surface and sunken); decorative lines keep line-strong. */
+  --color-field: #7a87bd;
   --color-info: #3450bd;
   --color-info-bg: #e6ebfc;
-  --color-ok: #15803d;
+  --color-ok: #166534;            /* 6.3:1 on ok-bg */
   --color-ok-bg: #e0f5ec;
   --color-warn: #b45309;
   --color-warn-bg: #fff1e6;
@@ -272,11 +280,21 @@
 @keyframes step-pulse-brand { 0% { box-shadow: 0 0 0 0 rgb(66 99 216 / 0.35); } 100% { box-shadow: 0 0 0 10px rgb(66 99 216 / 0); } }
 .on-light .step-pulse { animation-name: step-pulse-brand; }
 
-/* Floating rounded sidebar in the app's brand blue */
-.sidebar-blue { background: #4263d8; color: #fff; box-shadow: 0 14px 30px -14px rgb(66 99 216 / 0.6); }
-@media (min-width: 1024px) { .sidebar-blue { border-radius: 1.75rem; margin: 0.75rem 0 0.75rem 0.75rem; } }
-.sidebar-blue :focus-visible { outline-color: #fff; }
-.sidebar-blue .sidebar-scroll { scrollbar-color: rgb(255 255 255 / 0.35) transparent; }
+/* Floating rounded sidebar in deep night (the landing hero's colour), so brand blue is left for actions and the
+   current choice. White text on it is 16.9:1; even white/65 placeholders stay above 6:1. */
+.sidebar-dark { background: var(--color-night); color: #fff; box-shadow: 0 14px 30px -14px rgb(20 26 61 / 0.55); }
+@media (min-width: 1024px) { .sidebar-dark { border-radius: 1.75rem; margin: 0.75rem 0 0.75rem 0.75rem; } }
+.sidebar-dark :focus-visible { outline-color: #fff; }
+.sidebar-dark .sidebar-scroll { scrollbar-color: rgb(255 255 255 / 0.35) transparent; }
+.sidebar-dark .sidebar-search input { border-color: rgb(255 255 255 / 0.4); }   /* 3.8:1 against the sidebar */
+.sidebar-dark .sidebar-search input:focus { border-color: #fff; }
+/* The open project's row is white: a white focus ring would vanish on its ⋮ button. */
+.sidebar-dark .project-row-menu[data-active]:focus-visible { outline-color: var(--color-brand); outline-offset: -2px; }
+
+/* Fields people type into get a visible edge (WCAG 1.4.11); dividers and cards keep the lighter line. */
+.on-light :is(input:not([type="checkbox"], [type="radio"], [type="range"]), textarea, select).border-line-strong,
+.on-light .chat-composer { border-color: var(--color-field); }
+.on-light :is(input, textarea, select).border-line-strong:focus, .on-light .chat-composer:focus-within { border-color: var(--color-brand); }
 .sidebar-cta { background: #fff; color: var(--color-brand); box-shadow: 0 6px 16px -8px rgb(20 26 61 / 0.5); transition: transform 0.2s var(--ease-out), background-color 0.2s; }
 .sidebar-cta:hover { background: var(--color-brand-soft); transform: translateY(-1px); }
 .sidebar-cta:active { transform: scale(0.97); }
