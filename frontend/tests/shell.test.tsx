@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { StrictMode } from 'react'
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -13,10 +13,13 @@ const client = vi.hoisted(() => ({
   confirmProfile: vi.fn(), searchAfterClarification: vi.fn(), verifyEvidence: vi.fn(), saveNote: vi.fn(), removePaper: vi.fn(), renameProject: vi.fn(), deleteProject: vi.fn(),
   createProject: vi.fn(), describeError: (e: unknown) => (e instanceof Error ? e.message : 'failed'),
   listSearches: vi.fn(), getSearchStage: vi.fn(), linkSearchPaper: vi.fn(), listAgentRuns: vi.fn(), getAgentSteps: vi.fn(),
-  getBenchmarkSuggestions: vi.fn(), discoverBenchmarkSuggestions: vi.fn(), addBenchmarkSuggestion: vi.fn(),
-  listPaperPdfEvidence: vi.fn(), inspectPaperPdf: vi.fn(), suggestPaperPdfBenchmarks: vi.fn(), confirmPaperPdf: vi.fn(), getPaperPdfFile: vi.fn(), getSearchBenchmarkEvidence: vi.fn(),
+  getBenchmarkSuggestions: vi.fn(), discoverBenchmarkSuggestions: vi.fn(), searchOpenAlexPapers: vi.fn(),
+  listPaperPdfs: vi.fn(), uploadPaperPdf: vi.fn(), getPaperPdfFile: vi.fn(), getSearchBenchmarkEvidence: vi.fn(),
 }))
-vi.mock('../src/api/client', () => client)
+vi.mock('../src/api/client', async (importOriginal) => ({
+  ...client,
+  toSearchPaper: (await importOriginal<typeof import('../src/api/client')>()).toSearchPaper,
+}))
 vi.mock('../src/store/auth', () => ({ useAuth: () => ({ user: { name: 'Bob Tran', email: 'bob@x.dev' }, signOut: vi.fn() }) }))
 
 import { Workspace } from '../src/components/layout/Workspace'
@@ -78,197 +81,93 @@ beforeEach(() => {
   client.listSearches.mockResolvedValue([])
   client.getBenchmarkSuggestions.mockReset().mockResolvedValue({ searched: true, suggestions: [] })
   client.discoverBenchmarkSuggestions.mockReset()
-  client.addBenchmarkSuggestion.mockReset()
-  client.listPaperPdfEvidence.mockReset().mockResolvedValue([])
-  client.inspectPaperPdf.mockReset()
-  client.suggestPaperPdfBenchmarks.mockReset().mockResolvedValue([])
-  client.confirmPaperPdf.mockReset()
+  client.patchPaper.mockReset()
+  client.searchOpenAlexPapers.mockReset()
+  client.listPaperPdfs.mockReset().mockResolvedValue([])
+  client.uploadPaperPdf.mockReset()
   client.getSearchBenchmarkEvidence.mockResolvedValue([])
   client.listAgentRuns.mockResolvedValue([])
   client.getProject.mockImplementation(async (id: string) => bundleOf(id === 'p2' ? P2 : P1))
 })
 
-const pdfUpload = {
-  uploadId: 'upload-1', title: 'A Math Paper', readStatus: 'read', reviewReasons: [],
-  evidence: { benchmark: 'GSM8K', results: [], visual_observations: [] },
-}
-
-function submitPdfInspection() {
-  const button = screen.getByRole<HTMLButtonElement>('button', { name: 'Verify Benchmark' })
-  expect(button).toBeEnabled()
-  // JSDOM's constraint validation cannot see the FileList assigned by userEvent.upload.
-  fireEvent.submit(button.form!)
-}
-
-describe('Papers PDF upload', () => {
-  it('offers PDF benchmarks with pages and waits for explicit inspection after selection', async () => {
-    const file = new File(['%PDF-test'], 'math.pdf', { type: 'application/pdf' })
-    client.suggestPaperPdfBenchmarks.mockResolvedValueOnce([{ benchmark: 'GSM8K', page: 3 }, { benchmark: 'MATH', page: 5 }])
-    client.inspectPaperPdf.mockResolvedValueOnce({ ...pdfUpload, evidence: { ...pdfUpload.evidence, benchmark: 'MATH' } })
-    app('/projects/p1')
-    await openTool('Papers')
-    await userEvent.click(await screen.findByRole('button', { name: 'Upload PDF' }))
-    await userEvent.upload(screen.getByLabelText('PDF file'), file)
-    const suggestions = within(await screen.findByRole('region', { name: 'Suggested benchmarks' }))
-    expect(suggestions.getByRole('button', { name: 'GSM8K · Page 3' })).toBeVisible()
-    expect(client.suggestPaperPdfBenchmarks).toHaveBeenCalledExactlyOnceWith('p1', file)
-    expect(screen.getByRole('textbox', { name: 'Benchmark' })).toHaveValue('')
-    await userEvent.click(suggestions.getByRole('button', { name: 'MATH · Page 5' }))
-    expect(screen.getByRole('textbox', { name: 'Benchmark' })).toHaveValue('MATH')
-    expect(client.inspectPaperPdf).not.toHaveBeenCalled()
-    submitPdfInspection()
-    expect(client.inspectPaperPdf).toHaveBeenCalledExactlyOnceWith('p1', file, 'MATH')
+it.each([true, false])('starts with the M2 results (flagged: %s) before a new OpenAlex search', async (afterClarification) => {
+  const saved = samplePapers[0]
+  const initialOnly = samplePapers[1]
+  const project = { ...bundleOf(P1), papers: [saved, initialOnly] }
+  const initial = { id: 'initial', query: 'M2 profile query', provider: 'semanticscholar',
+    status: 'COMPLETED', resultCount: 2, createdAt: '2026-12-03T11:00:00Z', afterClarification }
+  const earlier = { id: 'later-than-m2', query: 'A later query', provider: 'openalex',
+    status: 'COMPLETED', resultCount: 0, createdAt: '2026-12-03T11:30:00Z' }
+  client.listSearches.mockResolvedValue([earlier, initial])
+  client.getProject.mockResolvedValue(project)
+  client.searchOpenAlexPapers.mockImplementationOnce(async () => {
+    client.listSearches.mockResolvedValue([{
+      id: 'typed-search', query: 'BERT', provider: 'openalex', status: 'COMPLETED', resultCount: 1,
+      createdAt: '2026-12-03T12:00:00Z',
+    }, earlier, initial])
+    return { id: 'typed-search' }
   })
-
-  it('keeps manual input usable while discarding suggestions for a replaced PDF', async () => {
-    let completeOld!: (value: { benchmark: string; page: number }[]) => void
-    client.suggestPaperPdfBenchmarks.mockImplementationOnce(() => new Promise(resolve => { completeOld = resolve }))
-      .mockResolvedValueOnce([{ benchmark: 'Current', page: 7 }])
-    app('/projects/p1')
-    await openTool('Papers')
-    await userEvent.click(await screen.findByRole('button', { name: 'Upload PDF' }))
-    const input = screen.getByLabelText('PDF file')
-    await userEvent.upload(input, new File(['%PDF-old'], 'old.pdf', { type: 'application/pdf' }))
-    expect(screen.getByText('Finding benchmarks in the PDF…')).toBeVisible()
-    await userEvent.type(screen.getByRole('textbox', { name: 'Benchmark' }), 'Manual')
-    await userEvent.upload(input, new File(['%PDF-new'], 'new.pdf', { type: 'application/pdf' }))
-    expect(await screen.findByRole('button', { name: 'Current · Page 7' })).toBeVisible()
-    await act(async () => { completeOld([{ benchmark: 'Stale', page: 2 }]) })
-    expect(screen.queryByRole('button', { name: 'Stale · Page 2' })).toBeNull()
-    expect(screen.getByRole('textbox', { name: 'Benchmark' })).toHaveValue('Manual')
-    await userEvent.click(screen.getByRole('button', { name: 'Close', exact: true }))
-    await userEvent.click(screen.getByRole('button', { name: 'Upload PDF' }))
-    expect(screen.queryByRole('region', { name: 'Suggested benchmarks' })).toBeNull()
+  const initialPaper = { id: saved.id, title: saved.title, authors: [] }
+  client.getSearchStage.mockImplementation(async (id: string) => ({ papers: id === 'initial' ? [
+    initialPaper, { id: initialOnly.id, title: initialOnly.title, authors: [] },
+  ] : [
+    { ...initialPaper, id: 'same-paper-different-source' },
+    { id: 'bert', title: 'BERT pre-training', authors: [] },
+    { id: 'bert-preprint', title: 'BERT pre-training', authors: [] },
+  ] }))
+  app('/projects/p1?tab=papers')
+  const query = await screen.findByRole('searchbox', { name: 'Search papers' })
+  const list = () => within(screen.getByRole('list', { name: 'Papers' }))
+  const results = within(await screen.findByRole('region', { name: 'Papers and search history' }))
+  expect(await results.findByRole('heading', { name: initialOnly.title })).toBeVisible()
+  await waitFor(() => expect(client.getSearchStage).toHaveBeenCalledExactlyOnceWith('initial', 'RANKED'))
+  expect(query).toHaveValue(initial.query)
+  expect(client.searchOpenAlexPapers).not.toHaveBeenCalled()
+  await userEvent.clear(query)
+  expect(query).toHaveValue('')
+  await userEvent.type(query, 'BERT')
+  expect(client.searchOpenAlexPapers).not.toHaveBeenCalled()
+  expect(list().getByText(saved.title)).toBeVisible()
+  await userEvent.keyboard('{Enter}')
+  expect(client.searchOpenAlexPapers).toHaveBeenCalledExactlyOnceWith('p1', 'BERT', undefined)
+  expect(await screen.findByText('BERT pre-training')).toBeVisible()
+  expect(list().getByText('BERT pre-training')).toBeVisible()
+  expect(list().getAllByText(saved.title)).toHaveLength(1)
+  expect(list().queryByText(initialOnly.title)).not.toBeInTheDocument()
+  client.linkSearchPaper.mockResolvedValueOnce(undefined)
+  client.patchPaper.mockImplementationOnce(async () => {
+    client.getProject.mockResolvedValue({ ...project, papers: [
+      ...project.papers, { ...saved, id: 'bert', title: 'BERT pre-training', selection: 'selected' },
+    ] })
   })
+  await userEvent.click(list().getByRole('button', { name: 'Add BERT pre-training to comparison' }))
+  const card = within(list().getByText('BERT pre-training').closest('li')!)
+  expect(await card.findByRole('button', { name: 'In comparison' })).toBeVisible()
+  expect(client.linkSearchPaper).toHaveBeenCalledWith('p1', 'bert')
+  expect(client.patchPaper).toHaveBeenCalledWith('p1', 'bert', { selection: 'selected' })
+  expect(list().getAllByText('BERT pre-training')).toHaveLength(1)
+  await userEvent.click(screen.getByText(/Earlier searches/))
+  await userEvent.click(screen.getByRole('button', { name: 'View search: M2 profile query' }))
+  expect(query).toHaveValue(initial.query)
+  expect(await screen.findByRole('heading', { name: initialOnly.title })).toBeVisible()
+  expect(list().queryByText('BERT pre-training')).not.toBeInTheDocument()
+  expect(client.searchOpenAlexPapers).toHaveBeenCalledTimes(1)
+})
 
-  it('accepts a benchmark and confirms the title for a new paper in an empty project', async () => {
-    const file = new File(['%PDF-test'], 'math.pdf', { type: 'application/pdf' })
-    client.inspectPaperPdf.mockResolvedValueOnce(pdfUpload)
-    client.confirmPaperPdf.mockResolvedValueOnce({ ...pdfUpload, title: 'A Revised Math Paper', paperId: 'paper-1' })
-    client.listPaperPdfEvidence.mockResolvedValueOnce([]).mockResolvedValueOnce([{ ...pdfUpload, title: 'A Revised Math Paper', paperId: 'paper-1' }])
-    app('/projects/p1')
-    await openTool('Papers')
-    await userEvent.click(await screen.findByRole('button', { name: 'Upload PDF' }))
-    await userEvent.upload(screen.getByLabelText('PDF file'), file)
-    await userEvent.type(screen.getByLabelText('Benchmark'), 'GSM8K')
-    submitPdfInspection()
-    expect(client.inspectPaperPdf).toHaveBeenCalledExactlyOnceWith('p1', file, 'GSM8K')
-    const input = await screen.findByRole('textbox', { name: 'Paper title' })
-    expect(input).toHaveValue('A Math Paper')
-    await userEvent.clear(input)
-    await userEvent.type(input, 'A Revised Math Paper')
-    await userEvent.click(screen.getByRole('button', { name: 'Save paper' }))
-    expect(client.confirmPaperPdf).toHaveBeenCalledExactlyOnceWith('p1', 'upload-1', 'A Revised Math Paper')
-    expect(await screen.findByText('A Revised Math Paper')).toBeVisible()
-    expect(screen.getByText('No benchmark scores')).toBeVisible()
-  })
-
-  it('uses the active benchmark and links a matched paper without asking for a title', async () => {
-    const file = new File(['%PDF-test'], 'math.pdf', { type: 'application/pdf' })
-    client.listSearches.mockResolvedValueOnce([{ id: 's1', query: 'Word problems', provider: 'semanticscholar',
-      status: 'COMPLETED', benchmarkSearch: true, benchmarks: ['GSM8K'], resultCount: 0, createdAt: '2026-11-28T00:00:00Z' }])
-    client.getSearchStage.mockResolvedValue({ papers: [] })
-    client.inspectPaperPdf.mockResolvedValueOnce({ ...pdfUpload, matchedPaperId: 'paper-1' })
-    client.confirmPaperPdf.mockResolvedValueOnce({ ...pdfUpload, paperId: 'paper-1' })
-    client.listPaperPdfEvidence.mockResolvedValueOnce([]).mockResolvedValueOnce([{ ...pdfUpload, paperId: 'paper-1' }])
-    app('/projects/p1')
-    await openTool('Papers')
-    await screen.findByRole('region', { name: 'Search results by stage' })
-    await userEvent.click(await screen.findByRole('button', { name: 'Upload PDF' }))
-    await userEvent.upload(screen.getByLabelText('PDF file'), file)
-    expect(screen.getByLabelText('Benchmark')).toHaveValue('GSM8K')
-    submitPdfInspection()
-    await waitFor(() => expect(client.confirmPaperPdf).toHaveBeenCalledExactlyOnceWith('p1', 'upload-1', undefined))
-    expect(screen.queryByRole('textbox', { name: 'Paper title' })).toBeNull()
-  })
-
-  it('checks saved results after a timeout and lets the user resume a pending upload', async () => {
-    const file = new File(['%PDF-test'], 'math.pdf', { type: 'application/pdf' })
-    client.inspectPaperPdf.mockRejectedValueOnce(Object.assign(new Error('Request timed out'), { status: 408 }))
-    client.listPaperPdfEvidence.mockResolvedValueOnce([]).mockResolvedValueOnce([pdfUpload]).mockResolvedValueOnce([pdfUpload])
-    const view = app('/projects/p1')
-    await openTool('Papers')
-    await userEvent.click(await screen.findByRole('button', { name: 'Upload PDF' }))
-    await userEvent.upload(screen.getByLabelText('PDF file'), file)
-    await userEvent.type(screen.getByLabelText('Benchmark'), 'GSM8K')
-    submitPdfInspection()
-    const pending = await screen.findByRole('button', { name: 'Resume A Math Paper' })
-    expect(client.listPaperPdfEvidence).toHaveBeenCalledTimes(2)
-    expect(client.inspectPaperPdf).toHaveBeenCalledTimes(1)
-    await userEvent.click(pending)
-    expect(screen.getByRole('textbox', { name: 'Paper title' })).toHaveValue('A Math Paper')
-    view.unmount()
-    app('/projects/p1')
-    await openTool('Papers')
-    expect(await screen.findByRole('button', { name: 'Resume A Math Paper' })).toBeVisible()
-  })
-
-  it('restores saved evidence and revokes the authenticated PDF page URL after viewing', async () => {
-    const blob = new Blob(['%PDF-test'], { type: 'application/pdf' })
-    const create = vi.fn().mockReturnValue('blob:http://localhost/generated')
-    const revoke = vi.fn()
-    vi.stubGlobal('URL', class extends URL {
-      static createObjectURL = create
-      static revokeObjectURL = revoke
-    })
-    const showModal = Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, 'showModal')
-    Object.defineProperty(HTMLDialogElement.prototype, 'showModal', { configurable: true, value(this: HTMLDialogElement) { this.open = true } })
-    try {
-      const row = { paper_title: pdfUpload.title, source_url: 'uploaded-pdf', page: 7, model: 'Model X', metric: 'Accuracy',
-        split: 'test', protocol: '8-shot', score: '81.20', unit: '%', direction: 'higher', quote: 'Result 81.20%', protocol_quote: '8-shot' }
-      client.listPaperPdfEvidence.mockResolvedValueOnce([{ ...pdfUpload, paperId: 'paper-1', reviewReasons: ['One row needs a protocol.'],
-        evidence: { ...pdfUpload.evidence, results: [row], visual_observations: [{ ...row, model: 'Needs review' }] } }])
-      client.getPaperPdfFile.mockResolvedValueOnce(blob)
-      app('/projects/p1')
-      await openTool('Papers')
-      const uploads = within(await screen.findByRole('region', { name: 'Uploaded PDFs' }))
-      expect(uploads.getByText('Verified')).toBeVisible()
-      expect(uploads.getByText('Needs verification')).toBeVisible()
-      expect(uploads.getByText('One row needs a protocol.')).toBeVisible()
-      const chart = within(uploads.getByRole('list', { name: 'Score chart' }))
-      await userEvent.click(chart.getByRole('button', { name: 'Open source for Model X, page 7' }))
-      const dialog = await screen.findByRole('dialog', { name: 'A Math Paper · Page 7' })
-      expect(await within(dialog).findByTitle('PDF contents')).toHaveAttribute('src', 'blob:http://localhost/generated#page=7')
-      expect(client.getPaperPdfFile).toHaveBeenCalledExactlyOnceWith('p1', 'upload-1')
-      expect(create).toHaveBeenCalledExactlyOnceWith(blob)
-      await userEvent.click(within(dialog).getByRole('button', { name: 'Close PDF' }))
-      expect(revoke).toHaveBeenCalledExactlyOnceWith('blob:http://localhost/generated')
-    } finally {
-      vi.unstubAllGlobals()
-      if (showModal) Object.defineProperty(HTMLDialogElement.prototype, 'showModal', showModal)
-      else Reflect.deleteProperty(HTMLDialogElement.prototype, 'showModal')
-    }
-  })
-
-  it('refreshes the upload list when a linked paper is removed', async () => {
-    const paper = { ...samplePapers[0], id: 'paper-1', title: pdfUpload.title }
-    client.getProject.mockResolvedValue({ ...bundleOf(P1), papers: [paper] })
-    client.listPaperPdfEvidence.mockResolvedValueOnce([{ ...pdfUpload, paperId: paper.id }])
-    client.removePaper.mockImplementationOnce(async () => { client.getProject.mockResolvedValue(bundleOf(P1)) })
-    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
-    try {
-      app('/projects/p1')
-      await openTool('Papers')
-      expect(await screen.findByRole('region', { name: 'Uploaded PDFs' })).toBeVisible()
-      await userEvent.click(screen.getByText('Notes and reading status'))
-      await userEvent.click(screen.getByRole('button', { name: 'Remove' }))
-      await waitFor(() => expect(screen.queryByRole('region', { name: 'Uploaded PDFs' })).not.toBeInTheDocument())
-    } finally { confirm.mockRestore() }
-  })
-
-  it('keeps punctuation in freeform benchmark names when showing the active benchmark', async () => {
-    client.listSearches.mockResolvedValueOnce([{ id: 's1', query: 'A-B', provider: 'semanticscholar',
-      status: 'COMPLETED', benchmarkSearch: true, benchmarks: ['A-B'], resultCount: 0, createdAt: '2026-11-28T00:00:00Z' }])
-    client.getSearchStage.mockResolvedValue({ papers: [] })
-    client.listPaperPdfEvidence.mockResolvedValueOnce([{ ...pdfUpload, paperId: 'paper-1',
-      evidence: { ...pdfUpload.evidence, benchmark: 'AB' } }])
-    app('/projects/p1')
-    await openTool('Papers')
-    const other = await screen.findByText('PDFs for other benchmarks')
-    expect(screen.getByText(pdfUpload.title)).not.toBeVisible()
-    await userEvent.click(other)
-    expect(screen.getByText(pdfUpload.title)).toBeVisible()
-  })
+it('stores a PDF without starting an analysis', async () => {
+  const saved = { uploadId: 'upload-1', paperId: 'paper-1', title: 'A Math Paper' }
+  client.uploadPaperPdf.mockResolvedValueOnce(saved)
+  app('/projects/p1?tab=papers')
+  const upload = await screen.findByRole('button', { name: 'Upload PDF' })
+  await userEvent.click(upload)
+  expect(client.uploadPaperPdf).not.toHaveBeenCalled()
+  const file = new File(['%PDF-test'], 'math.pdf', { type: 'application/pdf' })
+  const input = screen.getByLabelText('PDF file')
+  await userEvent.upload(input, file)
+  await userEvent.click(await screen.findByText('Saved PDFs · 1'))
+  expect(await screen.findByRole('button', { name: 'Download A Math Paper' })).toBeVisible()
+  expect(client.uploadPaperPdf).toHaveBeenCalledExactlyOnceWith('p1', file)
+  expect(client.askAgent).not.toHaveBeenCalled()
 })
 
 describe('workspace frame', () => {
@@ -305,7 +204,7 @@ describe('workspace frame', () => {
     await userEvent.click(stages.getByRole('button', { name: 'Screened' }))
     expect(await stages.findByText('Screened candidate')).toBeVisible()
     expect(stages.getByText('Full text unavailable')).toBeVisible()
-    await userEvent.click(stages.getByRole('button', { name: 'Add Screened candidate to the project' }))
+    await userEvent.click(stages.getByRole('button', { name: 'Add Screened candidate to comparison' }))
     expect(client.getSearchStage.mock.calls).toEqual([['s1', 'RANKED'], ['s1', 'VERIFIED'], ['s1', 'SCREENED']])
     expect(client.linkSearchPaper).toHaveBeenCalledWith('p1', 'screened')
   })
@@ -338,7 +237,8 @@ describe('workspace frame', () => {
     client.askAgent.mockResolvedValueOnce({ message: { id: 'city-report', role: 'agent', text: 'Cityscapes report', resultTab: 'matrix' } })
     app('/projects/p1')
     await openTool('Papers')
-    await userEvent.selectOptions(await screen.findByRole('combobox', { name: 'Choose literature search' }), 'city')
+    await userEvent.click(await screen.findByText(/Earlier searches/))
+    await userEvent.click(screen.getByRole('button', { name: 'View search: Cityscapes' }))
     await userEvent.selectOptions(await screen.findByRole('combobox', { name: 'Choose benchmark to compare' }), 'Cityscapes')
     await userEvent.click(screen.getByRole('button', { name: 'Compare benchmark' }))
 
@@ -410,20 +310,21 @@ describe('workspace frame', () => {
     expect(multilingual.getByText('Willow 7B')).toBeVisible()
     await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Choose benchmark to compare' }), 'Alternate')
     expect(await screen.findByText('No source-backed baseline measurements were saved for Alternate.')).toBeVisible()
-    const search = screen.getByRole('combobox', { name: 'Choose literature search' })
-    await userEvent.selectOptions(search, 'empty')
+    await userEvent.click(screen.getByText(/Earlier searches/))
+    await userEvent.click(screen.getByRole('button', { name: 'View search: Empty baseline search' }))
     expect(await screen.findByText('No source-backed baseline measurements were saved for this search.')).toBeVisible()
-    await userEvent.selectOptions(search, 'old')
+    await userEvent.click(screen.getByText(/Earlier searches/))
+    await userEvent.click(screen.getByRole('button', { name: 'View search: Historical search' }))
     const chart = await screen.findByRole('list', { name: 'Score chart' })
     expect(within(chart).getByText('Historical model')).toBeVisible()
     expect(screen.queryByRole('region', { name: 'Baseline comparison' })).not.toBeInTheDocument()
   })
 
-  it('opens Papers after confirmation and adds only the benchmark the user selects', async () => {
+  it('opens Papers after confirmation and prefills a benchmark without starting a search', async () => {
     const before = bundleOf({ ...P1, currentStage: 'clarify', stages: stages(0) })
     before.profileMeta = { version: 3, canConfirm: true, status: 'IN_PROGRESS', blocking: [] } as ProjectBundle['profileMeta']
     before.profile = [{ key: 'topic', label: 'Topic', value: 'Sleep and memory', status: 'confirmed' }] as ProjectBundle['profile']
-    const after = { ...before, project: P1,
+    const after = { ...before, project: P1, automaticSearchRequested: true,
       profileMeta: { ...before.profileMeta!, status: 'CLARIFIED' as const } }
     const suggestion = { id: 's1', name: 'Benchmark A', originalPaperUrl: 'https://example.org/paper', reason: 'Matches the task and metric.', added: false }
     const other = { ...suggestion, id: 's2', name: 'Benchmark B' }
@@ -431,26 +332,27 @@ describe('workspace frame', () => {
     client.getProject.mockResolvedValue(before)
     client.confirmProfile.mockImplementationOnce(async () => { client.getProject.mockResolvedValue(after) })
     client.getBenchmarkSuggestions.mockResolvedValue({ searched: false, suggestions: [] })
+    client.searchAfterClarification.mockResolvedValue({ id: 'm3-report', role: 'agent', text: 'Semantic Scholar papers.', automaticPaperReport: true })
     client.discoverBenchmarkSuggestions.mockRejectedValueOnce(new Error('Tavily unavailable'))
       .mockResolvedValueOnce({ searched: true, suggestions: [suggestion, other, unsafe] })
-    client.addBenchmarkSuggestion.mockResolvedValueOnce({ searched: true, suggestions: [{ ...suggestion, added: true }, other] })
     app('/projects/p1?tab=profile')
     await userEvent.click(await screen.findByRole('button', { name: 'Xác nhận hồ sơ' }))
-    const suggestions = within(await screen.findByRole('region', { name: 'Benchmark gợi ý' }))
-    expect(client.confirmProfile).toHaveBeenCalledExactlyOnceWith('p1', 3)
+    await userEvent.click(await screen.findByRole('button', { name: 'Benchmark suggestions' }))
+    const suggestions = within(await screen.findByRole('region', { name: 'Suggested benchmarks' }))
+    expect(client.confirmProfile).toHaveBeenCalledExactlyOnceWith('p1', 3, true)
+    expect(client.discoverBenchmarkSuggestions).not.toHaveBeenCalled()
+    await userEvent.click(await suggestions.findByRole('button', { name: 'Find benchmarks' }))
     expect(await suggestions.findByRole('alert')).toHaveTextContent('Tavily unavailable')
     expect(client.confirmProfile.mock.invocationCallOrder[0]).toBeLessThan(client.discoverBenchmarkSuggestions.mock.invocationCallOrder[0])
-    await userEvent.click(suggestions.getByRole('button', { name: 'Thử lại' }))
-    expect(await suggestions.findByRole('link', { name: 'Bài báo gốc của Benchmark A' })).toHaveAttribute('href', suggestion.originalPaperUrl)
+    await userEvent.click(suggestions.getByRole('button', { name: 'Find benchmarks' }))
+    expect(await suggestions.findByRole('link', { name: 'Source for Benchmark A' })).toHaveAttribute('href', suggestion.originalPaperUrl)
     expect(suggestions.queryByText(unsafe.name)).not.toBeInTheDocument()
     expect(client.discoverBenchmarkSuggestions).toHaveBeenCalledTimes(2)
-    expect(client.addBenchmarkSuggestion).not.toHaveBeenCalled()
-    await userEvent.click(suggestions.getByRole('button', { name: 'Thêm benchmark Benchmark A' }))
-    expect(await suggestions.findByText('Đã thêm benchmark')).toBeVisible()
-    expect(suggestions.getByRole('button', { name: 'Thêm benchmark Benchmark B' })).toBeEnabled()
-    expect(client.addBenchmarkSuggestion).toHaveBeenCalledExactlyOnceWith('p1', 's1')
+    await userEvent.click(suggestions.getByRole('button', { name: 'Use query for Benchmark A' }))
+    expect(screen.getByRole('searchbox', { name: 'Search papers' })).toHaveValue('Benchmark A')
+    expect(client.searchOpenAlexPapers).not.toHaveBeenCalled()
     expect(client.confirmProfile).toHaveBeenCalledTimes(1)
-    expect(client.searchAfterClarification).not.toHaveBeenCalled()
+    expect(client.searchAfterClarification).toHaveBeenCalledTimes(1)
     expect(client.askAgent).not.toHaveBeenCalled()
   }, 10000)
 
@@ -464,11 +366,11 @@ describe('workspace frame', () => {
     render(<StrictMode><MemoryRouter initialEntries={['/projects/p1?tab=papers']}>
       <Routes><Route path="/projects/:projectId" element={<ProjectPage />} /></Routes>
     </MemoryRouter></StrictMode>)
-    const suggestions = within(await screen.findByRole('region', { name: 'Benchmark gợi ý' }))
-    expect(await suggestions.findByText('Đã thêm benchmark')).toBeVisible()
+    await userEvent.click(await screen.findByRole('button', { name: 'Benchmark suggestions' }))
+    const suggestions = within(await screen.findByRole('region', { name: 'Suggested benchmarks' }))
+    expect(await suggestions.findByRole('button', { name: 'Use query for Saved benchmark' })).toBeEnabled()
     expect(client.getBenchmarkSuggestions).toHaveBeenCalledExactlyOnceWith('p1')
     expect(client.discoverBenchmarkSuggestions).not.toHaveBeenCalled()
-    expect(client.addBenchmarkSuggestion).not.toHaveBeenCalled()
   })
 
   it('opens Papers when the user confirms the profile in chat', async () => {
@@ -485,8 +387,11 @@ describe('workspace frame', () => {
     app('/projects/p1')
     await userEvent.type(await screen.findByRole('textbox', { name: 'Message' }), 'Xác nhận')
     await userEvent.click(screen.getByRole('button', { name: 'Send', exact: true }))
-    const suggestions = within(await screen.findByRole('region', { name: 'Benchmark gợi ý' }))
-    expect(await suggestions.findByText(/Chưa tìm thấy benchmark/)).toBeVisible()
+    await userEvent.click(await screen.findByRole('button', { name: 'Benchmark suggestions' }))
+    const suggestions = within(await screen.findByRole('region', { name: 'Suggested benchmarks' }))
+    expect(client.discoverBenchmarkSuggestions).not.toHaveBeenCalled()
+    await userEvent.click(await suggestions.findByRole('button', { name: 'Find benchmarks' }))
+    expect(await suggestions.findByText('No matching benchmarks found.')).toBeVisible()
     expect(client.discoverBenchmarkSuggestions).toHaveBeenCalledExactlyOnceWith('p1')
     expect(client.searchAfterClarification).not.toHaveBeenCalled()
 
@@ -494,18 +399,33 @@ describe('workspace frame', () => {
     client.discoverBenchmarkSuggestions.mockResolvedValue({ searched: true, suggestions: [{
       id: 'task-match', name: 'Task match', originalPaperUrl: 'https://example.org/original',
       reason: 'Khớp với bài toán.', dataVerified: true, metricVerified: false, added: false,
+      paperQuery: '"Task match"~14~"evaluate" cites:W123',
     }] })
-    await userEvent.click(suggestions.getByRole('button', { name: 'Tìm lại gợi ý' }))
-    expect(await suggestions.findByRole('link', { name: 'Bài báo gốc của Task match' })).toBeVisible()
-    expect(suggestions.getByText('Chưa đối chiếu cách chấm.')).toBeVisible()
-    expect(suggestions.getByRole('button', { name: 'Thêm benchmark Task match' })).toBeEnabled()
+    await userEvent.click(suggestions.getByRole('button', { name: 'Search again' }))
+    expect(await suggestions.findByRole('link', { name: 'Source for Task match' })).toBeVisible()
+    expect(suggestions.getByRole('button', { name: 'Use query for Task match' })).toBeEnabled()
     expect(client.discoverBenchmarkSuggestions).toHaveBeenCalledTimes(2)
-  })
+    const run = { id: 'benchmark-run', query: '"Task match"~14~"evaluate" cites:W123', provider: 'openalex',
+      status: 'COMPLETED', resultCount: 0, createdAt: '2026-12-03T12:00:00Z' }
+    client.getSearchStage.mockResolvedValue({ papers: [] })
+    client.listSearches.mockResolvedValue([run])
+    client.searchOpenAlexPapers.mockResolvedValueOnce({ id: 'benchmark-run', resultCount: 0 })
+    await userEvent.click(suggestions.getByRole('button', { name: 'Use query for Task match' }))
+    const query = screen.getByRole('searchbox', { name: 'Search papers' })
+    expect(query).toHaveValue(run.query)
+    expect(query).toHaveFocus()
+    expect(client.searchOpenAlexPapers).not.toHaveBeenCalled()
+    await userEvent.type(query, ' AND agents')
+    await userEvent.keyboard('{Enter}')
+    expect(client.searchOpenAlexPapers).toHaveBeenCalledExactlyOnceWith('p1', `${run.query} AND agents`, 'Task match')
+    expect(await screen.findByRole('heading', { name: 'Search results' })).toBeVisible()
+    expect(screen.getByRole('heading', { name: 'Search results', exact: true })).toHaveFocus()
+  }, 12000)
 
   it('restores a pending automatic search after reload without running it again', async () => {
     client.getProject.mockResolvedValue({ ...bundleOf(P1), automaticSearchRequested: true })
     app('/projects/p1')
-    expect(await screen.findByRole('button', { name: 'Thử lại tìm bài' }, { timeout: 5000 })).toBeVisible()
+    expect(await screen.findByRole('button', { name: 'Retry paper search' }, { timeout: 5000 })).toBeVisible()
     expect(client.searchAfterClarification).not.toHaveBeenCalled()
     expect(client.confirmProfile).not.toHaveBeenCalled()
   }, 10000)

@@ -12,4 +12,5 @@ public interface LiteratureSearchRepository extends JpaRepository<LiteratureSear
     List<LiteratureSearch> findByProjectIdOrderByCreatedAtDesc(UUID projectId);
     Optional<LiteratureSearch> findByProjectIdAndAfterClarificationTrue(UUID projectId);
     Optional<LiteratureSearch> findByIdAndProjectIdAndStatus(UUID id, UUID projectId, SearchStatus status);
+
 }

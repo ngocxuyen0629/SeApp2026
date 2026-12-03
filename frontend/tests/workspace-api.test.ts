@@ -5,7 +5,7 @@ vi.mock('../src/api/http', () => ({ apiRequest: vi.fn(), apiBlob: vi.fn(), apiEv
 } }))
 vi.mock('../src/api/demo', () => ({ demoEnabled: () => false, demo: {} }))
 import { ApiError, apiBlob, apiEventStream, apiRequest } from '../src/api/http'
-import { askAgent, confirmPaperPdf, getPaperPdfFile, getProject, getSearchBenchmarkEvidence, getSearchStage, inspectPaperPdf, intentOf, listPaperPdfEvidence, suggestPaperPdfBenchmarks } from '../src/api/client'
+import { askAgent, getPaperPdfFile, getProject, getSearchBenchmarkEvidence, getSearchStage, intentOf, listPaperPdfs, uploadPaperPdf } from '../src/api/client'
 import type { ProjectBundle } from '../src/types'
 
 beforeEach(() => {
@@ -13,22 +13,18 @@ beforeEach(() => {
   vi.mocked(apiEventStream).mockReset()
 })
 
-it('sends an inspected PDF as multipart and confirms the title through the project endpoint', async () => {
+it('stores a PDF using only a file and optional title', async () => {
   const file = new File(['%PDF-test'], 'math.pdf', { type: 'application/pdf' })
-  const pending = { uploadId: 'upload', title: 'A paper', readStatus: 'read', reviewReasons: [],
-    evidence: { benchmark: 'GSM8K', results: [], visual_observations: [] } }
-  const saved = { ...pending, paperId: 'paper' }
-  vi.mocked(apiRequest).mockResolvedValueOnce(pending).mockResolvedValueOnce(saved).mockResolvedValueOnce([saved])
-  expect(await inspectPaperPdf('p', file, 'GSM8K')).toEqual(pending)
+  const saved = { uploadId: 'upload', title: 'A paper', paperId: 'paper' }
+  vi.mocked(apiRequest).mockResolvedValueOnce(saved).mockResolvedValueOnce([saved])
+  expect(await uploadPaperPdf('p', file, ' A paper ')).toEqual(saved)
   const [method, path, body] = vi.mocked(apiRequest).mock.calls[0]
-  expect([method, path]).toEqual(['POST', '/projects/p/papers/pdf/inspect'])
+  expect([method, path]).toEqual(['POST', '/projects/p/papers/pdf'])
   expect(body).toBeInstanceOf(FormData)
   expect((body as FormData).get('file')).toBe(file)
-  expect((body as FormData).get('benchmark')).toBe('GSM8K')
-  expect(await confirmPaperPdf('p', 'upload', 'A paper')).toEqual(saved)
-  expect(apiRequest).toHaveBeenNthCalledWith(2, 'POST', '/projects/p/papers/pdf/upload/confirm', { title: 'A paper' })
-  expect(await listPaperPdfEvidence('p', 'MATH 500')).toEqual([saved])
-  expect(apiRequest).toHaveBeenNthCalledWith(3, 'GET', '/projects/p/papers/pdf?benchmark=MATH+500')
+  expect(Array.from((body as FormData).entries())).toEqual([['file', file], ['title', 'A paper']])
+  expect(await listPaperPdfs('p')).toEqual([saved])
+  expect(apiRequest).toHaveBeenNthCalledWith(2, 'GET', '/projects/p/papers/pdf')
 })
 
 it('loads the uploaded PDF as binary and the original search evidence as its own snapshot', async () => {
@@ -49,17 +45,7 @@ it('distinguishes an empty baseline outcome from a historical search stage', asy
   expect((await getSearchStage('historical', 'RANKED')).benchmarkBaselines).toBeUndefined()
 })
 
-it('sends the PDF alone as multipart for benchmark suggestions', async () => {
-  const file = new File(['%PDF-test'], 'math.pdf', { type: 'application/pdf' })
-  const suggestions = [{ benchmark: 'MATH', page: 5 }]
-  vi.mocked(apiRequest).mockResolvedValueOnce(suggestions)
-  expect(await suggestPaperPdfBenchmarks('p', file)).toEqual(suggestions)
-  const [method, path, body] = vi.mocked(apiRequest).mock.calls[0]
-  expect([method, path]).toEqual(['POST', '/projects/p/papers/pdf/benchmark-suggestions'])
-  expect(Array.from((body as FormData).entries())).toEqual([['file', file]])
-})
-
-it('keeps M4/M5 load failures distinct from legitimately empty data', async () => {
+it('reports a gaps load failure without requesting project rankings', async () => {
   vi.mocked(apiRequest).mockImplementation(async (_method, path) => {
     if (path.endsWith('/matrix') || path.endsWith('/gaps')) throw new Error('Server unavailable')
     if (path === '/projects/project') return { id: 'project', title: 'Test', domain: null, originalIdea: 'Idea', currentStage: 'GAP_DISCOVERY', stages: [], updatedAt: '2026-11-05' }
@@ -99,7 +85,7 @@ it('searches with the profile query and falls back to the plain idea when that f
   } as never
   const reply = await askAgent(bundle, 'Find papers')
   expect(sent).toEqual(['("a" OR "b") AND "c"', 'plain idea'])
-  expect(reply.message.text).toContain('1 bài mới được thêm')
+  expect(reply.message.text).toContain('Added 1 new papers')
 })
 
 const bundle = {
@@ -215,7 +201,7 @@ it('reports a real search in Vietnamese without an extra model request, even dur
   const pending = { ...bundle, project: { ...bundle.project, stages: [{ id: 'clarify', status: 'in_progress' }] } } as ProjectBundle
   const result = await askAgent(pending, 'Tìm bài báo')
   expect(result).toMatchObject({ tab: 'papers', reload: true })
-  expect(result.message.text).toContain('1 bài mới được thêm')
+  expect(result.message.text).toContain('Added 1 new papers')
   expect(result.message.text).toContain('Sleep and memory')
   expect(apiRequest).toHaveBeenCalledTimes(2)
   expect(apiRequest).toHaveBeenNthCalledWith(1, 'POST', '/projects/p/literature-searches', { query: 'Sleep and memory' })
@@ -224,9 +210,9 @@ it('reports a real search in Vietnamese without an extra model request, even dur
 
 it('reports empty searches and search failures in Vietnamese', async () => {
   vi.mocked(apiRequest).mockResolvedValueOnce({ results: [] })
-  expect((await askAgent(bundle, 'Tìm bài báo')).message.text).toContain('Semantic Scholar trả về 0 bài báo')
+  expect((await askAgent(bundle, 'Tìm bài báo')).message.text).toContain('Semantic Scholar found 0 papers')
   vi.mocked(apiRequest).mockRejectedValueOnce(new Error('source unavailable'))
-  expect((await askAgent(bundle, 'Tìm bài báo')).message.text).toContain('Tìm tài liệu chưa thành công')
+  expect((await askAgent(bundle, 'Tìm bài báo')).message.text).toContain('Paper search failed')
 })
 
 it('offers Vietnamese commands and keeps the clarification response unchanged', async () => {
@@ -346,9 +332,9 @@ it('sends citation controls and distinguishes retrieved papers from already-link
     mostCited: true, minCitations: 20, perPage: 5,
   })
   expect(apiRequest).toHaveBeenCalledTimes(3)
-  expect(reply.message.text).toContain('Semantic Scholar trả về 2 bài báo')
-  expect(reply.message.text).toContain('0 bài mới được thêm')
-  expect(reply.message.text).not.toContain('chưa thêm được vào dự án')
+  expect(reply.message.text).toContain('Semantic Scholar found 2 papers')
+  expect(reply.message.text).toContain('Added 0 new papers')
+  expect(reply.message.text).not.toContain('Could not add')
 })
 
 it('does not fall back to a keyword mutation when planning fails or the model names an unknown paper', async () => {
@@ -363,7 +349,7 @@ it('does not fall back to a keyword mutation when planning fails or the model na
 it('does not report failed paper links as successful additions', async () => {
   vi.mocked(apiRequest).mockResolvedValueOnce({ results: [{ paper: { id: 'new' } }] }).mockRejectedValueOnce(new Error('link failed'))
   const result = await askAgent(bundle, 'Tìm bài báo')
-  expect(result.message.text).toContain('chưa thêm được vào dự án')
+  expect(result.message.text).toContain('Could not add 1')
   expect(result.reload).toBe(false)
 })
 
@@ -513,9 +499,9 @@ it('streams the slash-paper narrative after the real search and returns the save
   const updates = vi.fn()
   const result = await askAgent(bundle, '/papers', undefined, updates)
   expect(updates.mock.calls.map(([update]) => update)).toEqual([
-    { type: 'status', text: 'Đang tìm bài báo trên Semantic Scholar…' },
-    { type: 'status', text: 'Semantic Scholar trả về 1 bài báo. Đang thêm ứng viên…' },
-    { type: 'status', text: 'Đang viết tóm tắt kết quả…' },
+    { type: 'status', text: 'Searching Semantic Scholar…' },
+    { type: 'status', text: 'Semantic Scholar found 1 papers. Adding candidates…' },
+    { type: 'status', text: 'Summarising the results…' },
     { type: 'text', delta: 'Một nghiên cứu' },
   ])
   expect(result).toMatchObject({ tab: 'papers', reload: true, message: { id: 'saved', text: expect.stringContaining('| Bài báo | Năm |') } })

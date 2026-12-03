@@ -43,4 +43,5 @@ public class BenchmarkSuggestionController {
             @Valid @RequestBody BenchmarkSuggestionDto.AddRequest request) {
         return ApiResponse.success(suggestions.add(user.getId(), projectId, request.suggestionId()));
     }
+
 }

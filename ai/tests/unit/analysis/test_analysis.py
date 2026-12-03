@@ -1,7 +1,9 @@
 import asyncio
+import base64
 from collections import Counter
 
 import httpx
+import pymupdf
 import pytest
 from fastapi import HTTPException
 from langchain_core.messages import AIMessage
@@ -34,6 +36,18 @@ def test_clean_drops_unverbatim_quotes_and_blank_fields():
 def test_request_accepts_camel_case():
     r = AnalyzeRequest.model_validate({"paperId": None, "title": "x", "abstractText": "a", "fullText": None})
     assert r.abstract_text == "a"
+
+
+def test_analysis_reads_uploaded_pdf(monkeypatch):
+    calls = []
+    monkeypatch.setattr(extraction, "_call_tool", _fake_tool(calls))
+    with pymupdf.open() as document:
+        document.new_page().insert_text((72, 72), "Sentence about SQuAD.")
+        pdf = base64.b64encode(document.tobytes()).decode("ascii")
+    request = AnalyzeRequest.model_validate({"title": "Uploaded study", "pdfBase64": pdf})
+    result = asyncio.run(workflow.analyze_paper(request))
+    assert result.scope == "FULL_TEXT"
+    assert result.fields["methodology"].evidence[0].text == "Sentence about SQuAD."
 
 
 def _fake_tool(calls):

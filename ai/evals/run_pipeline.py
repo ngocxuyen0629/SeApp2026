@@ -2,7 +2,6 @@
 
 import argparse
 from collections import Counter, defaultdict
-from contextlib import ExitStack
 from datetime import datetime, timezone
 import json
 import os
@@ -375,13 +374,12 @@ def main():
     started = datetime.now(timezone.utc)
     clock = perf_counter()
     results = []
-    with ExitStack() as fixtures, httpx.Client(base_url=args.ai_url, timeout=args.timeout) as ai, httpx.Client(
+    with httpx.Client(base_url=args.ai_url, timeout=args.timeout) as ai, httpx.Client(
         base_url=args.backend_url or args.ai_url, timeout=args.timeout
     ) as backend:
         clients = {"ai": ai}
         if args.backend_url:
             clients["backend"] = backend
-        replay = None
         for trial in range(1, args.repeat + 1):
             for suite, mode, case in selected:
                 if suite == "m2-clarification":
@@ -390,12 +388,6 @@ def main():
                         result = run_m2_case(ai, case, allow_offline=False, judge=judge)
                     finally:
                         ai.headers.pop("X-Service-Key", None)
-                elif "sota_replay" in case:
-                    from evals.m3_sota_replay import replay_case, replay_client
-                    # The gateway reuses its async HTTP client across calls.
-                    if replay is None:
-                        replay = fixtures.enter_context(replay_client())
-                    result = replay_case(case, run_case, replay)
                 else:
                     result = run_case(case, clients, internal_keys)
                 result.update(suite=suite, mode=mode, trial=trial)

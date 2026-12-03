@@ -1,6 +1,0 @@
-# Optional CPU PDF table parser for the Papers AI service.
-# Install with requirements.txt. Docling requires a newer pydantic-settings than the base image lock.
-# Set M3_DOCLING_MODELS_PATH to the local layout and TableFormer model artifacts directory.
-docling-slim[convert-core,format-pdf,models-local]==2.155.0
-# TableFormer imports cv2 even when the OCR engine is absent.
-opencv-python-headless==5.1.0.95

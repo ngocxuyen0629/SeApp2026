@@ -144,11 +144,13 @@ def test_comparison_ranks_only_compatible_uncached_pdf_tables(monkeypatch):
                 '2601.12347': make_pdf('Cedar', 'validation', '99.0')}
     read = []
 
-    async def download(client, url, *, pdf):
-        assert pdf and url.startswith("https://arxiv.org/pdf/")
-        identifier = url.rsplit("/", 1)[-1]
+    async def download(client, identifier, *, pdf, priority):
+        assert priority
+        if not pdf:
+            read.append(f'html:{identifier}')
+            return None
         read.append(identifier)
-        return url, fixtures[identifier]
+        return f"https://arxiv.org/pdf/{identifier}", fixtures[identifier]
 
     async def compare(question, documents, *, benchmark):
         code = ', '.join(
@@ -158,7 +160,7 @@ def test_comparison_ranks_only_compatible_uncached_pdf_tables(monkeypatch):
         program = f'result = rank(merge({code}))'
         return execute_program(program, documents), program
 
-    monkeypatch.setattr(comparison, "fetch_benchmark_resource", download)
+    monkeypatch.setattr(comparison.benchmark_arxiv, "download", download)
     monkeypatch.setattr(comparison, "lookup_document", lambda *args: asyncio.sleep(0))
     monkeypatch.setattr(comparison, "store_document", lambda *args, **kwargs: asyncio.sleep(0))
     monkeypatch.setattr(comparison, "compare_tables", compare)
@@ -169,7 +171,8 @@ def test_comparison_ranks_only_compatible_uncached_pdf_tables(monkeypatch):
     ])
     result = asyncio.run(comparison.compare_cached_papers(request))
 
-    assert set(read) == set(fixtures)
+    assert set(read) == set(fixtures) | {f'html:{identifier}' for identifier in fixtures}
+    assert all(read.index(f'html:{identifier}') < read.index(identifier) for identifier in fixtures)
     assert {(row['model'], row['score'], row['split'], row['rank']) for row in result['rows']} == {
         ('Atlas', 84.5, 'test', 1), ('Beacon', 80.0, 'test', 2), ('Cedar', 99.0, 'validation', 1)}
     assert result['evidence'][0]['caption'].startswith('Table I.')

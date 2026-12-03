@@ -58,10 +58,19 @@ interface PaperDetailDto {
 interface MatrixDto { rows: { paper: { id: string }; rank: PaperRank | null }[] }
 type FullTextSource = 'semantic_scholar_pdf' | 'semantic_scholar_html' | 'openalex_pdf' | 'openalex_html'
   | 'arxiv_html' | 'arxiv_pdf' | 'paperswithcode_markdown' | 'abstract_only' | 'unavailable' | 'deferred'
+
+interface LeaderboardEvidence { entry: string; paperUrl: string; sourceUrl: string; relation?: 'evaluation' | 'reference' | null }
+interface LeaderboardEntry {
+  entry: string; sourceUrl: string
+  evaluationPaperUrl?: string | null; referencePaperUrl?: string | null; paperFiltered: boolean
+}
 interface SearchDto {
   id: string
-  results: { paper: PaperDto; fullTextSource?: FullTextSource | null }[]
+  results: { paper: PaperDto; fullTextSource?: FullTextSource | null;
+    pdfEvidence?: { excerpt: string; url: string; page: number | null } | null; pdfFailure?: string | null;
+    leaderboardEvidence?: LeaderboardEvidence | null }[]
   benchmarkSota?: BenchmarkEvidence[] | null
+  leaderboardEntries?: LeaderboardEntry[] | null
   benchmarkBaselines?: BenchmarkBaseline[] | null
 }
 
@@ -101,6 +110,13 @@ function toPaper(d: PaperDetailDto, rank?: PaperRank): Paper {
     relevance: 0, abstract: p.abstractText ?? '', level,
     selection: SELECTION[d.relevanceStatus] ?? 'candidate', readStatus: READ[d.readingStatus] ?? 'unread', tags: [], note: d.userNote ?? undefined, rank,
   }
+}
+
+export function toSearchPaper(paper: PaperDetailDto['paper']): Paper {
+  return toPaper({
+    paper: { ...paper, evidenceLevel: paper.abstractText ? 'abstract_only' : 'metadata_only' },
+    relevanceStatus: 'UNREVIEWED', readingStatus: 'UNREAD', userNote: null, analysis: null,
+  })
 }
 
 const FIELD_KEYS: Record<string, MatrixFieldKey> = {
@@ -371,17 +387,17 @@ async function findPapers(bundle: ProjectBundle, options?: SearchOptions, update
     ...(options.most_cited ? { mostCited: true } : {}),
     ...(options.min_citations != null ? { minCitations: options.min_citations } : {}),
   } : {}
-  update?.({ type: 'status', text: 'Đang tìm bài báo trên Semantic Scholar…' })
+  update?.({ type: 'status', text: 'Searching Semantic Scholar…' })
   let res = await apiRequest<SearchDto>('POST', `/projects/${id}/literature-searches`, { ...(byProfile ? {} : { query }), ...filters })
   // A confirmed scope may differ from the original idea after the user edits the brief.
   if (res.results.length === 0 && !options?.query && !bundle.profileMeta?.searchReady && query !== bundle.project.originalIdea) {
-    update?.({ type: 'status', text: 'Đang thử lại trên Semantic Scholar với ý tưởng ban đầu…' })
+    update?.({ type: 'status', text: 'Retrying Semantic Scholar with the original research idea…' })
     query = bundle.project.originalIdea
     res = await apiRequest<SearchDto>('POST', `/projects/${id}/literature-searches`, { query, ...filters })
   }
   update?.({ type: 'status', text: res.results.length
-    ? `Semantic Scholar trả về ${res.results.length} bài báo. Đang thêm ứng viên…`
-    : 'Chưa có bài trong danh sách xếp hạng. Bạn có thể kiểm tra kết quả lọc sơ trong tab Papers.' })
+    ? `Semantic Scholar found ${res.results.length} papers. Adding candidates…`
+    : 'No ranked results. Check the Papers tab for preliminary results.' })
   return { ...await linkCandidates(bundle, res.results.map((r) => r.paper.id)), searchId: res.id,
     retrieved: res.results.length, query }
 }
@@ -448,19 +464,19 @@ type WorkspacePlan =
 
 async function searchReply(bundle: ProjectBundle, options?: SearchOptions, live?: LiveAgent): Promise<AgentReply> {
   const { added, failed, searchId, retrieved, query } = await findPapers(bundle, options, live?.update)
-  const scope = options?.published_after ? ` từ ngày ${options.published_after}` : ''
-  const ranking = options?.most_cited ? ', xếp theo lượt trích dẫn giảm dần' : ''
-  const note = failed ? ` Có ${failed} bài chưa thêm được vào dự án.` : ''
-  const text = `Semantic Scholar trả về ${retrieved} bài báo${scope} cho “${query}”${ranking}. ${added} bài mới được thêm vào dự án.${note}`
+  const scope = options?.published_after ? ` published since ${options.published_after}` : ''
+  const ranking = options?.most_cited ? ', sorted by citation count' : ''
+  const note = failed ? ` Could not add ${failed} to the project.` : ''
+  const text = `Semantic Scholar found ${retrieved} papers${scope} for “${query}”${ranking}. Added ${added} new papers to the project.${note}`
   if (live && searchId) {
-    live.update({ type: 'status', text: 'Đang viết tóm tắt kết quả…' })
+    live.update({ type: 'status', text: 'Summarising the results…' })
     try {
       const turn = await streamReport(bundle.project.id, 'papers', live, text, { searchId })
       return { message: { id: turn.id, role: 'agent', text: turn.text, resultTab: 'papers', timestamp: turn.createdAt },
         tab: 'papers', reload: true }
     } catch {
       return { message: { id: `a${Date.now()}`, role: 'agent',
-        text: `${text}\n\nLuồng tóm tắt bị gián đoạn. Hãy tải lại dự án để kiểm tra kết quả đã lưu.` },
+        text: `${text}\n\nThe summary was interrupted. Reload the project to check the saved results.` },
         tab: 'papers', reload: true }
     }
   }
@@ -670,7 +686,7 @@ async function executeAgent(bundle: ProjectBundle, text: string, requestedGapId?
       return await searchReply(bundle, undefined, live)
     } catch (error) {
       if (live) return reply(describeError(error), undefined, undefined, true)
-      return reply('Tìm tài liệu chưa thành công. Vui lòng thử lại sau ít phút.')
+      return reply('Paper search failed. Try again in a few minutes.')
     }
   }
   if (intent === 'compare') {
@@ -774,6 +790,8 @@ export interface BenchmarkSuggestion {
   name: string
   originalPaperUrl: string
   reason?: string
+  origin?: { title: string; url: string } | null
+  paperQuery?: string
   added: boolean
   dataVerified?: boolean
   metricVerified?: boolean
@@ -794,12 +812,16 @@ export async function discoverBenchmarkSuggestions(projectId: string): Promise<B
   return apiRequest('POST', `/projects/${projectId}/benchmark-suggestions/discover`, undefined, 110_000)
 }
 
-export async function addBenchmarkSuggestion(projectId: string, suggestionId: string): Promise<BenchmarkSuggestions> {
-  return apiRequest('POST', `/projects/${projectId}/benchmark-suggestions/add`, { suggestionId })
+export async function searchOpenAlexPapers(projectId: string, query: string, benchmarkName?: string): Promise<{ id: string }> {
+  if (demoEnabled()) throw new Error('OpenAlex search is available in your own projects.')
+  const fromPublicationDate = benchmarkName
+    ? new Date(Date.now() - 3 * 365 * 86_400_000).toISOString().slice(0, 10) : undefined
+  return apiRequest('POST', `/projects/${projectId}/literature-searches`,
+    { query, benchmarkName, provider: 'openalex', perPage: 20, fromPublicationDate })
 }
 
 export async function searchAfterClarification(bundle: ProjectBundle, update: UpdateAgent): Promise<ChatMessage> {
-  update({ type: 'status', text: 'Đang tìm bài theo hồ sơ đã xác nhận…' })
+  update({ type: 'status', text: 'Finding papers for your confirmed research profile…' })
   if (demoEnabled()) {
     const reply = await askAgent(bundle, 'Find papers', undefined, update)
     return { ...reply.message, automaticPaperReport: true }
@@ -810,7 +832,7 @@ export async function searchAfterClarification(bundle: ProjectBundle, update: Up
     if (event?.type === 'text' && typeof event.delta === 'string') update({ type: 'text', delta: event.delta })
     if (event?.type === 'done' && event.turn?.section === 'papers') turn = event.turn
   }, 450000)
-  if (!turn) throw new ApiError('Luồng tìm bài bị gián đoạn. Bạn có thể thử lại.', 502)
+  if (!turn) throw new ApiError('Paper search was interrupted. Try again.', 502)
   return { id: turn.id, role: 'agent', text: turn.text, resultTab: 'papers', timestamp: turn.createdAt, automaticPaperReport: true }
 }
 
@@ -996,46 +1018,25 @@ export interface BenchmarkBaseline {
   })[]
 }
 
-export interface PaperPdfEvidence {
+export interface StoredPaperPdf {
   uploadId: string
-  paperId?: string | null
-  matchedPaperId?: string | null
+  paperId: string
   title: string
-  readStatus: string
-  evidence: BenchmarkEvidence
-  reviewReasons: string[]
 }
 
 const paperPdfPath = (projectId: string) => `/projects/${projectId}/papers/pdf`
 
-export interface PaperPdfBenchmarkSuggestion {
-  benchmark: string
-  page: number
-}
-
-export function suggestPaperPdfBenchmarks(projectId: string, file: File): Promise<PaperPdfBenchmarkSuggestion[] | null> {
-  if (demoEnabled()) return Promise.resolve(null)
-  const body = new FormData()
-  body.set('file', file)
-  return apiRequest('POST', `${paperPdfPath(projectId)}/benchmark-suggestions`, body, 25000)
-}
-
-export function inspectPaperPdf(projectId: string, file: File, benchmark: string): Promise<PaperPdfEvidence> {
+export function uploadPaperPdf(projectId: string, file: File, title?: string): Promise<StoredPaperPdf> {
   if (demoEnabled()) throw new Error('PDF uploads are available in your own projects.')
   const body = new FormData()
   body.set('file', file)
-  body.set('benchmark', benchmark)
-  return apiRequest('POST', `${paperPdfPath(projectId)}/inspect`, body)
+  if (title?.trim()) body.set('title', title.trim())
+  return apiRequest('POST', paperPdfPath(projectId), body)
 }
 
-export function confirmPaperPdf(projectId: string, uploadId: string, title?: string): Promise<PaperPdfEvidence> {
-  return apiRequest('POST', `${paperPdfPath(projectId)}/${uploadId}/confirm`, title ? { title } : {})
-}
-
-export function listPaperPdfEvidence(projectId: string, benchmark?: string): Promise<PaperPdfEvidence[]> {
+export function listPaperPdfs(projectId: string): Promise<StoredPaperPdf[]> {
   if (demoEnabled()) return Promise.resolve([])
-  const query = benchmark ? `?${new URLSearchParams({ benchmark })}` : ''
-  return apiRequest('GET', `${paperPdfPath(projectId)}${query}`)
+  return apiRequest('GET', paperPdfPath(projectId))
 }
 
 export function getPaperPdfFile(projectId: string, uploadId: string): Promise<Blob> {
@@ -1047,7 +1048,7 @@ export async function getSearchBenchmarkEvidence(searchId: string): Promise<Benc
   return res?.benchmarkSota ?? []
 }
 
-export interface PastSearch { id: string; provider: string; query: string; status: string; resultCount: number; createdAt: string; error: string | null; benchmarkSearch?: boolean; benchmarks?: string[]; afterClarification?: boolean }
+export interface PastSearch { id: string; provider: string; query: string; status: string; resultCount: number; createdAt: string; error: string | null; benchmarkSearch?: boolean; benchmarks?: string[]; afterClarification?: boolean; pdfScreened?: boolean }
 interface PastSearchDto extends Omit<PastSearch, 'error'> { errorMessage: string | null }
 /** The literature searches run for this project, newest first. */
 export async function listSearches(projectId: string): Promise<PastSearch[]> {
@@ -1061,8 +1062,11 @@ export type PaperSearchView = 'RANKED' | 'VERIFIED' | 'SCREENED'
 export async function getSearchStage(searchId: string, view: PaperSearchView) {
   const res = await apiRequest<SearchDto>('GET', `/literature-searches/${searchId}?view=${view}`)
   return {
-    papers: res?.results.map(({ paper, fullTextSource }) => ({ ...paper, fullTextSource })) ?? [],
+    papers: res?.results.map(({ paper, fullTextSource, pdfEvidence, pdfFailure, leaderboardEvidence }) => ({
+      ...paper, fullTextSource, pdfEvidence, pdfFailure, leaderboardEvidence,
+    })) ?? [],
     benchmarkBaselines: res?.benchmarkBaselines ?? undefined,
+    leaderboardEntries: res?.leaderboardEntries ?? undefined,
   }
 }
 
