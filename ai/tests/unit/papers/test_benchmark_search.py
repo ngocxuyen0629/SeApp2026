@@ -166,7 +166,10 @@ def test_metadata_search_returns_a_completed_lane_when_another_lane_times_out(mo
 
     monkeypatch.setattr(flow.settings, 'cloudflare_account_id', 'fixture')
     monkeypatch.setattr(flow.settings, 'cloudflare_api_token', SecretStr('fixture'))
-    monkeypatch.setattr(flow, '_RUN_SECONDS', 3)
+    client_type = httpx.AsyncClient
+    transport = httpx.MockTransport(lambda request: httpx.Response(500))
+    monkeypatch.setattr(flow.httpx, 'AsyncClient', lambda **options: client_type(transport=transport, **options))
+    monkeypatch.setattr(flow, '_RUN_SECONDS', 8)
     monkeypatch.setattr(flow, 'seed_for', lambda *args: asyncio.sleep(0, seed))
     monkeypatch.setattr(flow, 'retrieve', stalled_retrieval)
     stub_benchmark_discovery(monkeypatch, flow, plan)

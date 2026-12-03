@@ -1,4 +1,4 @@
-"""Replay the M3 SOTA HTTP route against frozen discovery inputs and the live extractor."""
+"""Replay legacy paper-based SOTA extraction against frozen discovery inputs."""
 
 from datetime import date
 from time import perf_counter
@@ -19,6 +19,7 @@ def replay_client():
 
 
 def replay_case(case, run_case, client):
+    from app.api import papers
     from app.papers import benchmark_search as flow
 
     fixture = case["sota_replay"]
@@ -28,22 +29,7 @@ def replay_case(case, run_case, client):
     requests = []
     extraction_calls = []
     real_full_text = flow._read_full_text
-    real_search = flow._search_sota
     real_extract = flow.models._json
-
-    async def fixed_scope(profile):
-        return [profile]
-
-    async def propose(_profile):
-        return [plan]
-
-    async def catalog_discover(_client, plans):
-        return plans
-
-    async def confirm_origin(_client, candidates, _instruction, criteria, **_options):
-        assert "introduces" in criteria
-        return {row["id"]: ("introduces", None) for row in candidates
-                if row["id"] == origin["paperId"] and row["title"] == origin["title"]}
 
     async def index(_client, method, route, *, params, body):
         requests.append({"route": route, "params": {key: value for key, value in params.items() if key != "fields"}})
@@ -55,10 +41,7 @@ def replay_case(case, run_case, client):
                        for pid in body["ids"]]
             return httpx.Response(200, json=payload, request=request)
         assert method == "GET" and body is None
-        if route == "/graph/v1/paper/search/match":
-            assert params["query"] == origin["title"]
-            data = [origin]
-        elif route == "/graph/v1/paper/search/bulk":
+        if route == "/graph/v1/paper/search/bulk":
             start, end = params["publicationDateOrYear"].split(":")
             evidence_flag = "indexed_by_name" if params["sort"] == "publicationDate:desc" else "cites_origin"
             data = [row for row in rows if row.get(evidence_flag)
@@ -67,17 +50,26 @@ def replay_case(case, run_case, client):
             raise AssertionError(f"Unexpected index route {route}")
         return httpx.Response(200, json={"data": data}, request=request)
 
-    async def bibliography(*_args, **_kwargs):
-        # The bibliography ranking is evaluated separately from this SOTA stage.
-        return None
-
     async def full_text(row, plan, client, arxiv_lane, **options):
         if row["pdf_urls"] or row.get("arxiv_id"):
             return await real_full_text(row, plan, client, arxiv_lane, **options)
         return None
 
-    async def search(client, pdf_client, plan, seed, cutoff, state):
-        return await real_search(client, pdf_client, plan, seed, cutoff, state, today=date.fromisoformat(fixture["as_of"]))
+    async def replay_search(request):
+        # Keep the historical fixtures while running extraction only inside the replay.
+        seed = flow.row_from(origin)
+        canonical = flow._sota_plan(plan, seed)
+        snapshot = flow.sota.snapshot(canonical, seed)
+        profile = {"query": request.query, "originalIdea": request.original_idea, "fields": request.fields}
+        if flow.sota.all_windows_requested(flow.leaderboard.profile_scope(profile)):
+            snapshot.ranking_scope = "all_windows"
+        state = {"sota": snapshot, "sota_query": request.query}
+        cutoff = request.from_publication_date
+        async with httpx.AsyncClient(timeout=8) as scholar, httpx.AsyncClient(timeout=4) as pdf:
+            await flow._search_sota(scholar, pdf, canonical, seed, cutoff, state,
+                                    today=date.fromisoformat(fixture["as_of"]))
+            await flow._recover_sota(scholar, pdf, canonical, seed, cutoff, state)
+        return flow.BenchmarkSearchResult(sota=[snapshot])
 
     async def extract(prompt, data, **options):
         started = perf_counter()
@@ -96,15 +88,10 @@ def replay_case(case, run_case, client):
 
     service_key = "m3-sota-replay"
     with (
-        patch.object(flow.models, "search_profiles", fixed_scope),
-        patch.object(flow.models, "propose", propose),
-        patch.object(flow.catalog, "discover", catalog_discover),
-        patch.object(flow.models, "decide", confirm_origin),
+        patch.object(papers, "benchmark_search", replay_search),
         patch.object(flow.models, "_json", extract),
         patch.object(flow._scholar, "request", index),
-        patch.object(flow, "_group", bibliography),
         patch.object(flow, "_read_full_text", full_text),
-        patch.object(flow, "_search_sota", search),
         patch.object(flow.settings, "cloudflare_account_id", "replay"),
         patch.object(flow.settings, "cloudflare_api_token", SecretStr("replay")),
         patch.object(flow.settings, "clarification_service_key", SecretStr(service_key)),
