@@ -5,7 +5,6 @@ import java.time.Instant;
 import java.util.*;
 import java.util.function.Consumer;
 import java.util.stream.Collectors;
-import java.util.stream.Stream;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -16,7 +15,6 @@ import com.fasterxml.jackson.annotation.JsonProperty;
 import com.seapp.client.ClarificationClient;
 import com.seapp.dto.BenchmarkBaseline;
 import com.seapp.dto.BenchmarkSota;
-import com.seapp.dto.LiteratureSearchResponse;
 import com.seapp.dto.gap.GapDto;
 import com.seapp.dto.gap.GapReference;
 import com.seapp.dto.paper.AnalysisFieldDto;
@@ -31,6 +29,7 @@ import com.seapp.exception.ErrorCode;
 import com.seapp.exception.ResourceNotFoundException;
 import com.seapp.repository.ProjectPaperRepository;
 import com.seapp.repository.LiteratureSearchRepository;
+import com.seapp.repository.LiteratureSearchResultRepository;
 import com.seapp.repository.WorkspaceChatTurnRepository;
 import com.seapp.enums.RelevanceStatus;
 import com.seapp.enums.SearchStatus;
@@ -43,12 +42,12 @@ import tools.jackson.databind.ObjectMapper;
 @RequiredArgsConstructor
 public class WorkspaceReportService {
     private static final String AUTOMATIC_PAPER_SEARCH = "Tự động tìm bài sau khi xác nhận hồ sơ";
-    private static final int MAX_RANKED_COMPARE_PAPERS = 20;
-    private static final int MAX_VERIFIED_COMPARE_PAPERS = 200;
+    private static final int MAX_COMPARE_PAPERS = 20;
     private final ProjectAccessService access;
     private final PaperService papers;
     private final LiteratureSearchService literature;
     private final LiteratureSearchRepository searches;
+    private final LiteratureSearchResultRepository searchResults;
     private final ProjectPaperRepository selections;
     private final GapDiscoveryService gaps;
     private final GapVerificationService verification;
@@ -73,8 +72,7 @@ public class WorkspaceReportService {
                             List<ReportEvidenceReference> evidenceReferences, CodeModeInput codeMode) { }
     private record CodeModePaper(String id, String title, String doi,
                                  @JsonProperty("source_url") String sourceUrl) { }
-    private record CodeModeInput(String benchmark, List<CodeModePaper> papers, List<CodeModePaper> verifiedPapers,
-                                 String baselineTable) { }
+    private record CodeModeInput(String benchmark, List<CodeModePaper> papers, String baselineTable) { }
     private record CodeModeReport(String analysis, String table, List<ReportEvidenceReference> sources) { }
     private record CitedEvidence(EvidenceDto source, ReportEvidenceReference reference) { }
     public record Prepared(Turn existing, Snapshot snapshot) { }
@@ -160,13 +158,13 @@ public class WorkspaceReportService {
         try {
             var result = ai.compareCodeMode(json.valueToTree(Map.of(
                     "question", text.isBlank() ? "/compare" : text, "benchmark", input.benchmark(),
-                    "papers", input.papers(), "verified_papers", input.verifiedPapers())));
+                    "papers", input.papers())));
             if (result == null) return null;
             var report = result.path("report");
             var analysis = report.path("analysis").asText("");
             var table = report.path("table").asText("");
             if (analysis.isBlank() || table.isBlank() || !report.path("sources").isObject()) return null;
-            var papersById = Stream.concat(input.papers().stream(), input.verifiedPapers().stream())
+            var papersById = input.papers().stream()
                     .collect(Collectors.toMap(CodeModePaper::id, CodeModePaper::title));
             var sources = new ArrayList<ReportEvidenceReference>();
             for (var field : report.path("sources").properties()) {
@@ -184,13 +182,21 @@ public class WorkspaceReportService {
         }
     }
 
-    private List<CodeModePaper> codeModePapers(LiteratureSearchResponse search, Set<String> excluded, int limit) {
-        return search.results().stream().map(result -> result.paper())
-                .filter(paper -> (paper.doi() != null || paper.sourceUrl() != null)
-                        && !excluded.contains(paper.id().toString()))
-                .limit(limit)
-                .map(paper -> new CodeModePaper(paper.id().toString(), paper.title(), paper.doi(), paper.sourceUrl()))
-                .toList();
+    private Map<UUID, String> selectedDocumentUrls(UUID search, Set<UUID> selected) {
+        var result = new HashMap<UUID, String>();
+        if (selected.isEmpty()) return result;
+        for (var row : searchResults.findBySearch_IdAndPaper_IdIn(search, selected)) {
+            if (row.getRawResult() == null) continue;
+            try {
+                var metadata = json.readTree(row.getRawResult());
+                if (metadata.isTextual()) metadata = json.readTree(metadata.asText());
+                var url = sourceUrl(metadata.path("m3DocumentUrl").asText(""));
+                if (url != null) result.put(row.getPaper().getId(), url);
+            } catch (tools.jackson.core.JacksonException malformedLegacyResult) {
+                // The paper's saved source is still available as a fallback.
+            }
+        }
+        return result;
     }
 
     public PaperReport preparePaperReport(UUID userId, UUID projectId, UUID requestId, String text, UUID searchId) {
@@ -298,9 +304,9 @@ public class WorkspaceReportService {
         var context = new ArrayList<Map<String, String>>();
         switch (section) {
             case "matrix" -> {
-                var selected = new HashSet<UUID>();
-                selections.findAllByProject(projectId).stream().filter(p -> p.getRelevanceStatus() == RelevanceStatus.SELECTED)
-                        .forEach(p -> selected.add(p.getPaper().getId()));
+                var included = selections.findAllByProject(projectId).stream()
+                        .filter(p -> p.getRelevanceStatus() == RelevanceStatus.SELECTED).map(p -> p.getPaper()).toList();
+                var selected = included.stream().map(p -> p.getId()).collect(Collectors.toSet());
                 var rows = papers.matrix(userId, projectId, null).rows().stream()
                         .filter(r -> r.analyzed() && (selected.isEmpty() || selected.contains(r.paper().id()))).toList();
                 table.append("| Bài báo | Phương pháp | Dữ liệu | Kết quả | Hạn chế |\n| --- | --- | --- | --- | --- |\n");
@@ -332,13 +338,17 @@ public class WorkspaceReportService {
                     appendSelectedBenchmark(benchmarkTable, search, benchmarkSelection.benchmark());
                     table.append(benchmarkTable);
                     if (codeModeEnabled) {
-                        var ranked = codeModePapers(literature.getById(userId, search.getId()), Set.of(), MAX_RANKED_COMPARE_PAPERS);
-                        var rankedIds = ranked.stream().map(CodeModePaper::id).collect(Collectors.toSet());
-                        var verified = codeModePapers(literature.getById(userId, search.getId(), LiteratureSearchService.View.VERIFIED),
-                                rankedIds, MAX_VERIFIED_COMPARE_PAPERS);
-                        if (ranked.size() + verified.size() >= 2) {
+                        var documentUrls = selectedDocumentUrls(search.getId(), selected);
+                        var comparePapers = included.stream()
+                                .filter(p -> p.getDoi() != null || p.getSourceUrl() != null || documentUrls.containsKey(p.getId()))
+                                .sorted(Comparator.comparing(p -> p.getId()))
+                                .limit(MAX_COMPARE_PAPERS)
+                                .map(p -> new CodeModePaper(p.getId().toString(), p.getTitle(), p.getDoi(),
+                                        documentUrls.getOrDefault(p.getId(), p.getSourceUrl())))
+                                .toList();
+                        if (comparePapers.size() >= 2) {
                             var baselineTable = search.getBenchmarkBaselines() == null ? "" : benchmarkTable.toString();
-                            codeMode = new CodeModeInput(benchmarkSelection.benchmark(), ranked, verified, baselineTable);
+                            codeMode = new CodeModeInput(benchmarkSelection.benchmark(), comparePapers, baselineTable);
                         }
                     }
                 }

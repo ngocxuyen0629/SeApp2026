@@ -17,12 +17,6 @@ def test_graph_retries_incomplete_sota_paper_without_repeat_search(monkeypatch):
     reads = []
     requests = []
 
-    async def propose(_profile):
-        return [plan]
-
-    async def confirm(*_args):
-        return seed
-
     async def scholar(_client, route, *, params, body=None):
         requests.append(route)
         if route == "/paper/batch":
@@ -41,24 +35,20 @@ def test_graph_retries_incomplete_sota_paper_without_repeat_search(monkeypatch):
     async def extract(*_args, **_kwargs):
         return {"results": []}
 
-    async def bibliography(*_args, **_kwargs):
-        return None
-
-    monkeypatch.setattr(flow.settings, "cloudflare_account_id", "fixture")
-    monkeypatch.setattr(flow.settings, "cloudflare_api_token", SecretStr("fixture"))
-    monkeypatch.setattr(flow.models, "propose", propose)
-    monkeypatch.setattr(flow, "seed_for", confirm)
     monkeypatch.setattr(flow, "scholar", scholar)
     monkeypatch.setattr(flow, "_sota_sources", sources)
     monkeypatch.setattr(flow.models, "_json", extract)
-    monkeypatch.setattr(flow, "_group", bibliography)
+    state = {}
 
-    monkeypatch.setattr(flow.catalog, 'discover', lambda _, plans: asyncio.sleep(0, plans))
-    output = asyncio.run(flow.benchmark_search(flow.BenchmarkSearchRequest(query="Find the latest WER on Benchmark X.")))
+    async def run():
+        await flow._search_sota(None, None, plan, seed, None, state)
+        await flow._recover_sota(None, None, plan, seed, None, state)
+
+    asyncio.run(run())
 
     assert sorted(reads) == ["readable", "recovered", "recovered", "stalled", "stalled"]
     assert requests.count("/paper/search/bulk") == 2
-    benchmark, = output.sota
+    benchmark = state['sota']
     assert benchmark.status == "found" and benchmark.partial
     assert [(row.model, row.score, row.rank) for row in benchmark.results] == [
         ("recovered", "5.4", 1), ("readable", "8.7", 2),
@@ -401,17 +391,8 @@ def test_sota_reuses_recent_verified_bibliography_when_dedicated_lookup_is_empty
     seed = flow.row_from({"paperId": "origin", "title": "Original paper", "publicationDate": "2016-06-01"})
     paper = flow.row_from({"paperId": "atlas", "title": "Atlas segmentation", "publicationDate": date.today().isoformat()})
 
-    async def propose(_profile):
-        return [plan]
-
-    async def confirm(*_args):
-        return seed
-
     async def scholar(*_args, **_options):
         return {"data": []}
-
-    async def bibliography(_client, _plan, _seed, _profile, _cutoff, state, **_options):
-        state.update(verified=[paper], edges={"atlas": ["origin"]})
 
     async def read(row, *_args, **_kwargs):
         assert row["id"] == "atlas"
@@ -423,19 +404,18 @@ def test_sota_reuses_recent_verified_bibliography_when_dedicated_lookup_is_empty
     async def extract(*_args, **_options):
         return {"results": []}
 
-    monkeypatch.setattr(flow.settings, "cloudflare_account_id", "fixture")
-    monkeypatch.setattr(flow.settings, "cloudflare_api_token", SecretStr("fixture"))
-    monkeypatch.setattr(flow.catalog, "discover", lambda _, plans: asyncio.sleep(0, plans))
-    monkeypatch.setattr(flow.models, "propose", propose)
-    monkeypatch.setattr(flow, "seed_for", confirm)
     monkeypatch.setattr(flow, "scholar", scholar)
-    monkeypatch.setattr(flow, "_group", bibliography)
     monkeypatch.setattr(flow, "_read_full_text", read)
     monkeypatch.setattr(flow.models, "_json", extract)
 
-    result = asyncio.run(flow.benchmark_search(flow.BenchmarkSearchRequest(query="Evaluate image segmentation")))
+    state = {'verified': [paper], 'edges': {'atlas': ['origin']}}
 
-    snapshot, = result.sota
+    async def run():
+        await flow._search_sota(None, None, plan, seed, None, state)
+        await flow._recover_sota(None, None, plan, seed, None, state)
+
+    asyncio.run(run())
+    snapshot = state['sota']
     winner, = snapshot.results
     assert (snapshot.status, winner.model, winner.score, winner.cites_origin) == ("found", "Atlas", "81.5", True)
 
@@ -555,12 +535,6 @@ def test_full_range_query_ranks_the_best_wer_across_all_windows(monkeypatch, slo
     lookups = []
     lookup_counts_at_read = []
 
-    async def propose(_profile):
-        return [plan]
-
-    async def confirm(*_args):
-        return seed
-
     async def scholar(_client, route, *, params, body=None):
         if route == '/paper/batch':
             return []
@@ -580,17 +554,9 @@ def test_full_range_query_ranks_the_best_wer_across_all_windows(monkeypatch, slo
     async def extract(*_args, **_kwargs):
         return {'results': []}
 
-    async def bibliography(*_args, **_kwargs):
-        return None
-
-    monkeypatch.setattr(flow.settings, 'cloudflare_account_id', 'fixture')
-    monkeypatch.setattr(flow.settings, 'cloudflare_api_token', SecretStr('fixture'))
-    monkeypatch.setattr(flow.models, 'propose', propose)
-    monkeypatch.setattr(flow, 'seed_for', confirm)
     monkeypatch.setattr(flow, 'scholar', scholar)
     monkeypatch.setattr(flow, '_sota_sources', sources)
     monkeypatch.setattr(flow.models, '_json', extract)
-    monkeypatch.setattr(flow, '_group', bibliography)
 
     if slow_current_window:
         measure = flow._sota_windows
@@ -601,10 +567,15 @@ def test_full_range_query_ranks_the_best_wer_across_all_windows(monkeypatch, slo
 
         monkeypatch.setattr(flow, '_sota_windows', shorter_budget)
 
-    monkeypatch.setattr(flow.catalog, 'discover', lambda _, plans: asyncio.sleep(0, plans))
-    result = asyncio.run(flow.benchmark_search(flow.BenchmarkSearchRequest(
-        query='Find the best WER across the last three years on HarborSpeech test under the official protocol.')))
-    snapshot, = result.sota
+    snapshot = flow.sota.snapshot(plan, seed)
+    snapshot.ranking_scope = 'all_windows'
+    state = {'sota': snapshot}
+
+    async def run():
+        await flow._search_sota(None, None, plan, seed, None, state)
+        await flow._recover_sota(None, None, plan, seed, None, state)
+
+    asyncio.run(run())
     expected = [('Established', '5.4', 1), ('Latest', '8.7', 2)]
     assert [(row.model, row.score, row.rank) for row in snapshot.results] == expected
     assert not snapshot.partial
@@ -699,6 +670,7 @@ def test_official_robustbench_ranks_both_columns_without_a_scholar_seed(monkeypa
     monkeypatch.setattr(flow.settings, 'cloudflare_api_token', SecretStr('fixture'))
     monkeypatch.setattr(flow.models, 'propose', propose)
     monkeypatch.setattr(flow, 'seed_for', no_seed)
+    monkeypatch.setattr(flow, 'retrieve', lambda *_: asyncio.sleep(0, ([], {})))
     monkeypatch.setattr(board, 'fetch_benchmark_resource', fetch)
     monkeypatch.setattr(board.web, 'official_results', discover)
 

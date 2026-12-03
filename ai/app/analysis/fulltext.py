@@ -9,6 +9,7 @@ import httpx
 import pymupdf
 
 from ..core.config import settings
+from ..core.paper_identity import arxiv_id
 
 log = logging.getLogger(__name__)
 
@@ -31,6 +32,8 @@ def _is_public_http_url(url: str) -> bool:
 async def resolve_pdf_url(client: httpx.AsyncClient, doi: str | None, source_url: str | None) -> str | None:
     if source_url and urlparse(source_url).path.lower().endswith(".pdf"):
         return source_url
+    if identifier := arxiv_id(source_url) or arxiv_id(doi):
+        return f"https://arxiv.org/pdf/{identifier}"
     if doi:
         bare = re.sub(r"^https?://(dx\.)?doi\.org/", "", doi.strip(), flags=re.I)
         r = await client.get(f"{settings.openalex_base_url}/works/doi:{quote(bare, safe='/')}")

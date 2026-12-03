@@ -515,7 +515,7 @@ public class LiteratureSearchService {
         var ranked = new ArrayList<SearchResultItem>();
         for (String id : staged.ranked() == null ? List.<String>of() : staged.ranked()) {
             var row = bySource.get(id);
-            if (row == null || row.getVerifiedPosition() == null || row.getRankPosition() != null) continue;
+            if (row == null || row.getRankPosition() != null) continue;
             row.setRankPosition(ranked.size() + 1);
             ranked.add(item(row, View.RANKED));
         }

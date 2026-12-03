@@ -323,7 +323,7 @@ describe('workspace frame', () => {
     await openTool('Papers')
     const stages = within(await screen.findByRole('region', { name: 'Search results by stage' }))
     expect(await stages.findByText('Cedar paper')).toBeVisible()
-    expect(stages.getByText('Checking papers for source-backed scores…')).toBeVisible()
+    expect(stages.getByText('Looking for published benchmark scores…')).toBeVisible()
     expect(await stages.findByText('Cedar 7B', {}, { timeout: 4500 })).toBeVisible()
     expect(stages.getByText('Checking for more scores…')).toBeVisible()
   }, 8000)

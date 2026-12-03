@@ -78,9 +78,6 @@ _TASK_QUALIFIERS = re.compile(
     r'tool[- ]assisted|tool[- ]integrated|\d+(?:\.\d+)?\s*[bm](?:[- ]parameter)?)\s+)+', re.I,
 )
 _RECENT = re.compile(r'\b(?:recent|latest|gần đây|mới đây|mới nhất)\b', re.I)
-_RANKING_REQUEST = re.compile(
-    r'\b(?:sota|state[- ]of[- ]the[- ]art|leaderboard|top[- ]ranked|bảng xếp hạng|đứng đầu)\b', re.I,
-)
 _SCOPED_START_YEAR = re.compile(
     r'\b(?:since|from|in or after|từ|kể từ|(?P<exclusive>after|sau))\s+(?:the year\s+|năm\s+)?'
     r'(?P<year>[1-9]\d{3})\b(?!\s*(?:[./–—-]\s*\d|(?:to|through|until|đến|tới)\s+(?:năm\s+)?\d{4}))', re.I,
@@ -222,10 +219,11 @@ async def seed_for(client, plan, profile):
 
 
 def eligible(row, seed, cutoff):
-    if row['id'] == seed['id'] or title_key(row['title']) == title_key(seed['title']):
-        return False
-    if seed['doi'] and (row['doi'] or '').casefold() == seed['doi'].casefold():
-        return False
+    if seed:
+        if row['id'] == seed['id'] or title_key(row['title']) == title_key(seed['title']):
+            return False
+        if seed['doi'] and (row['doi'] or '').casefold() == seed['doi'].casefold():
+            return False
     if cutoff:
         return (row['publication_date'] or row.get('publication_floor') or f"{row['year'] or 0:04d}-01-01") >= cutoff.isoformat()
     return True
@@ -264,7 +262,8 @@ async def retrieve(client, plan, seed, cutoff):
     routes = (
         ('name', '/paper/search/bulk', {'query': names, 'sort': 'publicationDate:desc', **date_filter}, 35),
         ('relevance', '/paper/search', {'query': f'{plan.name} {task}', 'limit': 45, **date_filter}, 35),
-        ('citing', f"/paper/{quote(seed['external_id'], safe='')}/citations", {'limit': 1000}, 25),
+        ('citing', None if not seed or seed.get('documentation')
+         else f"/paper/{quote(seed['external_id'], safe='')}/citations", {'limit': 1000}, 25),
         ('task', '/paper/search/bulk', {'query': phrase(task), **by_citations, **date_filter}, 26),
         ('middle', '/paper/search/bulk', {'query': names, 'year': f'{year-5}-{year-2}', **by_citations}, 18),
         ('recent', '/paper/search/bulk', {'query': names, 'year': f'{year-1}-{year}', **by_citations}, 18),
@@ -301,7 +300,7 @@ async def retrieve(client, plan, seed, cutoff):
                         if eligible(row, seed, cutoff)]
         publish('catalog', catalog_rows)
     for lane, route, params, size in routes:
-        if lane == 'citing' and seed.get('documentation'):
+        if route is None:
             continue
         result = await scholar(client, route, params=params)
         raw = (result or {}).get('data') or []
@@ -1523,7 +1522,7 @@ def _result(groups, limit):
         verified_here = distinct([*state.get('verified', []), *state.get('baseline_visual_verified', [])])
         candidates.extend(state.get('candidates', []))
         verified.extend(verified_here)
-        rankings.setdefault(scope, []).append(verified_here)
+        rankings.setdefault(scope, []).append(state.get('suggestions', verified_here))
         within = {r['id'] for r in verified_here}
         cutoff = state.get('baseline_cutoff')
         observations = [baseline.BaselineMeasurement.model_validate(item) for item in state.get('baseline_visual_rows', ())]
@@ -1568,13 +1567,21 @@ def _result(groups, limit):
         if row.get('catalog_direct') or row['id'].startswith('ARXIV:'):
             paper.source_provider = 'arxiv'
         source = row.get('full_text_source') or ('abstract_only' if row['abstract'].strip() else 'unavailable')
-        paper.metadata_json = json.dumps({**row['raw'], 'm3Benchmarks': annotations.get(key, []),
-                                          'm3FullTextSource': source}, ensure_ascii=False)
+        document_url = None
+        if source == 'deferred':
+            document_url = next(iter(row['pdf_urls']), None)
+            if not document_url and row.get('arxiv_id'):
+                document_url = f"https://arxiv.org/pdf/{row['arxiv_id']}"
+            paper.source_url = document_url or paper.source_url
+        raw = {**row['raw'], 'm3Benchmarks': annotations.get(key, []), 'm3FullTextSource': source}
+        if document_url:
+            raw['m3DocumentUrl'] = document_url
+        paper.metadata_json = json.dumps(raw, ensure_ascii=False)
         metadata.append(paper)
     verified_ids = list(dict.fromkeys(r['id'] for r in verified))
     ranked_ids = [r['id'] for r in raw_ranked[:limit]]
     results = [state['sota'] for _, state in groups if 'sota' in state
-               and (not state.get('survey') or state['sota'].origin_url)]
+               and (not state.get('survey') or state['sota'].origin_url or state.get('suggestions'))]
     return BenchmarkSearchResult(candidates=metadata, verified=verified_ids, ranked=ranked_ids,
                                  sota=results, baselines=baseline_groups)
 
@@ -1611,78 +1618,59 @@ def _workflow(saver, client, pdf, groups):
                      ('documentation' if seed.get('documentation') else 'paper') if seed else '-')
         plan = _sota_plan(proposed, seed) if seed else proposed
         progress.update(plan=plan, sota=sota.snapshot(plan, seed))
-        scope = leaderboard.profile_scope(profile)
-        progress['baseline_cutoff'] = baseline.date_cutoff(cutoff, scope)
-        progress['baseline_official'] = requests_official_test(scope)
-        progress.setdefault('baseline_observations', [])
-        progress.setdefault('baseline_visual_rows', [])
-        progress['sota_query'] = profile['query']
-        if sota.all_windows_requested(leaderboard.profile_scope(profile)):
-            progress['sota'].ranking_scope = 'all_windows'
-        if not seed and not robust_metrics and not board_only:
-            return {'plan': plan.model_dump(mode='json'), 'sota': progress['sota'].model_dump(mode='json')}
         official_requested = leaderboard.requested(plan, profile)
         submission_dates = official_requested and leaderboard.requests_submission_dates(profile)
-        ranking_requested = _RANKING_REQUEST.search(scope)
-        search_leaders = (
-            (not profile.get('survey') and not progress['baseline_official'])
-            or official_requested or bool(robust_metrics or ranking_requested)
-        )
-        if seed and seed.get('documentation'):
-            search_leaders = False
 
         @task
-        async def leaders():
-            state = {'sota': progress['sota'], 'sota_query': profile['query'],
-                     'baseline_observations': progress['baseline_observations'],
-                     'baseline_cutoff': progress['baseline_cutoff'], 'baseline_official': progress['baseline_official']}
-            if robust_metrics:
-                board = await leaderboard.search_robustbench(pdf, plan, seed, robust_metrics)
-                return {'sota': board.model_dump(mode='json'), 'sota_examined': [], 'sota_citations': []}
-            if official_requested:
+        async def suggest():
+            patterns = [benchmark_pattern(name) for name in (plan.name, *plan.aliases) if title_key(name)]
+            partial = []
+
+            def publish(rows):
+                ranked = distinct(row for row in rows if title_key(row['title']) != title_key(plan.seed_title))
+                ranked.sort(key=lambda row: sum(any(pattern.search(row[field]) for pattern in patterns)
+                                                for field in ('title', 'abstract')), reverse=True)
+                suggestions = [{**row, 'full_text_source': 'deferred'} for row in ranked]
+                progress.update(candidates=suggestions, suggestions=suggestions)
+                return suggestions
+
+            def lane_ready(_, rows):
+                partial.extend(rows)
+                publish(partial)
+
+            token = _RETRIEVAL_PROGRESS.set(lane_ready)
+            try:
+                initial, index = await retrieve(client, plan, seed, cutoff)
+            finally:
+                _RETRIEVAL_PROGRESS.reset(token)
+            return publish(index[key] for key in initial)
+
+        @task
+        async def published_scores():
+            if robust_metrics or board_only or (seed and not seed.get('documentation') and official_requested):
                 try:
                     async with asyncio.timeout(20):
-                        if official := await leaderboard.search(pdf, plan, seed, cutoff, date.today(),
-                                                               submission_dates=submission_dates):
-                            return {'sota': official.model_dump(mode='json'), 'sota_examined': [], 'sota_citations': []}
+                        if robust_metrics:
+                            board = await leaderboard.search_robustbench(pdf, plan, seed, robust_metrics)
+                        else:
+                            board = await leaderboard.search(pdf, plan, seed, cutoff, date.today(),
+                                                             submission_dates=submission_dates)
+                        if board:
+                            return board.model_dump(mode='json')
                 except TimeoutError:
                     log.info('M3 official leaderboard reached its time budget')
-                if submission_dates or board_only:
-                    return {'sota': state['sota'].model_dump(mode='json'), 'sota_examined': [], 'sota_citations': []}
-            await _search_sota(client, pdf, plan, seed, cutoff, state)
-            return {**state, 'sota': state['sota'].model_dump(mode='json'),
-                    'sota_visual_examined': sorted(state.get('sota_visual_examined', ())),
-                    'sota_examined': sorted(state.get('sota_examined', ())), 'sota_citations': sorted(state.get('sota_citations', ()))}
-
-        async def publish_leaders():
-            state = await leaders()
-            progress.update(sota=BenchmarkSota.model_validate(state['sota']),
-                            baseline_observations=state.get('baseline_observations', progress['baseline_observations']),
-                            sota_visual_pages=state.get('sota_visual_pages', 0),
-                            sota_visual_candidates=state.get('sota_visual_candidates', []),
-                            sota_visual_examined=set(state.get('sota_visual_examined', ())),
-                            sota_examined=set(state['sota_examined']), sota_citations=set(state['sota_citations']),
-                            sota_pending=state.get('sota_pending', {}))
-
-        async with asyncio.TaskGroup() as work:
-            if search_leaders:
-                work.create_task(publish_leaders())
-            if seed:
-                work.create_task(_group(client, plan, seed, profile, cutoff, progress, pdf_client=pdf))
-
-        if seed and pdf is not None and _SURVEY_PDF_SLOT.get() is not None and _SEARCH_DEADLINE.get() is None:
-            await _retry_survey_document(plan, pdf, progress)
-
-        @task
-        async def recover():
-            if search_leaders and not submission_dates and not robust_metrics and not board_only:
-                await _recover_sota(client, pdf, plan, seed, cutoff, progress)
             return progress['sota'].model_dump(mode='json')
 
-        internal = {'plan', 'sota', 'sota_examined', 'sota_citations', 'sota_query', 'sota_visual_pages', 'sota_pending',
-                    'sota_visual_candidates', 'sota_visual_examined'}
-        result = {key: value for key, value in progress.items() if key not in internal}
-        return {**result, 'plan': plan.model_dump(mode='json'), 'sota': await recover()}
+        async def publish_scores():
+            board = await published_scores()
+            progress['sota'] = BenchmarkSota.model_validate(board)
+            return board
+
+        if board_only or robust_metrics:
+            rows, board = [], await publish_scores()
+        else:
+            rows, board = await asyncio.gather(suggest(), publish_scores())
+        return {'plan': plan.model_dump(mode='json'), 'sota': board, 'candidates': rows, 'suggestions': rows}
 
     @entrypoint(checkpointer=saver)
     async def m3_benchmark_search(payload):
@@ -1729,20 +1717,13 @@ def _workflow(saver, client, pdf, groups):
             trace.record('-', 'scope.planned index=%d relation=%s survey=%s benchmarks=%s', index,
                          scoped_profile.get('scope_relation'), scoped_profile.get('survey'),
                          [plan['name'] for plan in plans])
-            scope = leaderboard.profile_scope(scoped_profile)
-            slot = (asyncio.Semaphore(1) if scoped_profile.get('survey')
-                    and not requests_official_test(scope) and not _RANKING_REQUEST.search(scope) else None)
-            token = _SURVEY_PDF_SLOT.set(slot)
-            try:
-                async with asyncio.TaskGroup() as benchmarks:
-                    for value in plans:
-                        plan = models.BenchmarkPlan.model_validate(value)
-                        progress = {'plan': plan, 'sota': sota.snapshot(plan, None), 'scope_order': index,
-                                    'search_scope': scoped_profile.get('search_scope'), 'survey': scoped_profile.get('survey')}
-                        groups.append(progress)
-                        benchmarks.create_task(publish_benchmark(progress))
-            finally:
-                _SURVEY_PDF_SLOT.reset(token)
+            async with asyncio.TaskGroup() as benchmarks:
+                for value in plans:
+                    plan = models.BenchmarkPlan.model_validate(value)
+                    progress = {'plan': plan, 'sota': sota.snapshot(plan, None), 'scope_order': index,
+                                'search_scope': scoped_profile.get('search_scope'), 'survey': scoped_profile.get('survey')}
+                    groups.append(progress)
+                    benchmarks.create_task(publish_benchmark(progress))
 
         async with asyncio.TaskGroup() as work:
             for index, scoped_profile in enumerate(profiles):
@@ -1794,7 +1775,7 @@ async def _run_search(request, *, progressive, on_snapshot):
         return BenchmarkSearchResult()
     groups = []
     payload = request.model_dump(mode='json', by_alias=True)
-    version = b'progressive-papers-v5\n' if progressive else b'verified-order-shared-full-text-v33\n'
+    version = b'progressive-metadata-v1\n' if progressive else b'benchmark-metadata-v1\n'
     fingerprint = sha256(version + json.dumps(payload, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
     directory = settings.m3_checkpoint_dir if request.run_id else None
     config = {'configurable': {'thread_id': fingerprint}}

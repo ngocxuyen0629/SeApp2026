@@ -148,7 +148,7 @@ class LiteratureSearchServiceTest {
         var paper = new PaperMetadata("arxiv", "2601.00001", "Progressive fixture paper", List.of("A"),
                 2026, null, null, "https://arxiv.org/abs/2601.00001", "", 0, "{}");
         var ids = List.of("2601.00001");
-        var partial = new AiScholarClient.BenchmarkResults(List.of(paper), ids, ids, List.of(), List.of());
+        var partial = new AiScholarClient.BenchmarkResults(List.of(paper), List.of(), ids, List.of(), List.of());
         var baseline = new BenchmarkBaseline("CedarQA", "Question answering", List.of(
                 new BenchmarkBaseline.Measurement(paper.title(), "Cedar", "Accuracy", "test", "Standard",
                         "81.5", "%", "https://arxiv.org/pdf/2601.00001#page=2", 2, "Table 1", "Cedar 81.5", List.of())));
@@ -167,6 +167,8 @@ class LiteratureSearchServiceTest {
             var first = literatureSearchService.firstAutomaticResults(ownerId, projectId);
             assertThat(first.status()).isEqualTo(SearchStatus.RUNNING);
             assertThat(first.results()).hasSize(1);
+            assertThat(literatureSearchService.getById(ownerId, first.id(), LiteratureSearchService.View.VERIFIED)
+                    .results()).isEmpty();
             assertThat(first.benchmarkBaselines()).isEmpty();
             assertThat(literatureSearchService.firstAutomaticResults(ownerId, projectId).id()).isEqualTo(first.id());
             release.countDown();

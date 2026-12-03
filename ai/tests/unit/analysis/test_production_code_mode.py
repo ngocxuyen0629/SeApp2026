@@ -66,12 +66,18 @@ def test_code_mode_reads_verified_cache_only_when_ranked_has_too_few_eligible_pa
     available = {"Atlas": doc("Atlas", "Cityscapes"), "Beacon": doc("Beacon", "Cityscapes"),
                  "Other": doc("Other", "BDD100K")}
     lookups = []
+    opened = []
     plan_calls = []
 
     async def lookup(_doi, source_url):
         name = source_url.rsplit("/", 1)[-1]
         lookups.append(name)
-        return available.get(name)
+        return available.get(name) if name != "Other" else None
+
+    async def open_selected(paper, benchmark):
+        assert benchmark == "Cityscapes"
+        opened.append(paper.id)
+        return available[paper.id]
 
     async def compare(_question, documents, **kwargs):
         plan_calls.append(set(documents))
@@ -109,6 +115,61 @@ def test_code_mode_reads_verified_cache_only_when_ranked_has_too_few_eligible_pa
     monkeypatch.setattr(settings, "clarification_service_key", SecretStr("eval-test-key"))
     monkeypatch.setattr(settings, "m4_code_mode_enabled", True)
     monkeypatch.setattr(comparison, "lookup_document", lookup)
+    monkeypatch.setattr(comparison, "read_comparison_document", open_selected, raising=False)
     monkeypatch.setattr(comparison, "compare_tables", compare)
     monkeypatch.setattr(comparison, "write_commentary", write)
     asyncio.run(run())
+    assert opened == ["Other"]
+
+
+def test_comparison_ranks_only_compatible_uncached_pdf_tables(monkeypatch):
+    import pymupdf
+
+    from app.analysis import comparison
+    from app.analysis.code_mode import execute_program
+    from app.analysis.schemas import CompareRequest
+
+    def make_pdf(model, split, score):
+        with pymupdf.open() as pdf:
+            page = pdf.new_page()
+            for x, y, value in ((50, 60, f"We introduce {model}."),
+                                (50, 90, f"Table I. GSM8K {split} using the official evaluation protocol."),
+                                (50, 120, "Method"), (200, 120, "Accuracy (%)"),
+                                (50, 135, f"{model} (Ours)"), (200, 135, score)):
+                page.insert_text((x, y), value, fontsize=9)
+            return pdf.tobytes()
+
+    fixtures = {'2601.12345': make_pdf('Atlas', 'test', '84.5'),
+                '2601.12346': make_pdf('Beacon', 'test', '80.0'),
+                '2601.12347': make_pdf('Cedar', 'validation', '99.0')}
+    read = []
+
+    async def download(client, url, *, pdf):
+        assert pdf and url.startswith("https://arxiv.org/pdf/")
+        identifier = url.rsplit("/", 1)[-1]
+        read.append(identifier)
+        return url, fixtures[identifier]
+
+    async def compare(question, documents, *, benchmark):
+        code = ', '.join(
+            f'read("{key}", 1, "Accuracy (%)", "{benchmark}", "using the official evaluation protocol")'
+            for key in documents
+        )
+        program = f'result = rank(merge({code}))'
+        return execute_program(program, documents), program
+
+    monkeypatch.setattr(comparison, "fetch_benchmark_resource", download)
+    monkeypatch.setattr(comparison, "lookup_document", lambda *args: asyncio.sleep(0))
+    monkeypatch.setattr(comparison, "store_document", lambda *args, **kwargs: asyncio.sleep(0))
+    monkeypatch.setattr(comparison, "compare_tables", compare)
+    monkeypatch.setattr(comparison, "write_commentary", lambda *args: asyncio.sleep(0, {}))
+    request = CompareRequest(benchmark='GSM8K', question='Compare GSM8K by reported split', papers=[
+        {'id': name.lower(), 'title': name, 'doi': f'10.48550/arXiv.{identifier}'}
+        for name, identifier in zip(('Atlas', 'Beacon', 'Cedar'), fixtures, strict=True)
+    ])
+    result = asyncio.run(comparison.compare_cached_papers(request))
+
+    assert set(read) == set(fixtures)
+    assert {(row['model'], row['score'], row['split'], row['rank']) for row in result['rows']} == {
+        ('Atlas', 84.5, 'test', 1), ('Beacon', 80.0, 'test', 2), ('Cedar', 99.0, 'validation', 1)}
+    assert result['evidence'][0]['caption'].startswith('Table I.')

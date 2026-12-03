@@ -21,6 +21,56 @@ def keep_scope_resolution_offline(monkeypatch):
     monkeypatch.setattr(benchmark_models, 'search_profiles', lambda profile: asyncio.sleep(0, [profile]))
 
 
+def stub_benchmark_discovery(monkeypatch, flow, plan):
+    monkeypatch.setattr(flow.models, 'propose', lambda profile: asyncio.sleep(0, [plan]))
+    monkeypatch.setattr(flow.catalog, 'expand_proposals', lambda client, plans, profile: asyncio.sleep(0, plans))
+
+
+@pytest.mark.parametrize('query', ['Recent papers on GSM8K', 'Find SOTA on the official test split of GSM8K'])
+def test_benchmark_suggestions_rank_metadata_without_reading_papers(monkeypatch, query):
+    from app.papers import benchmark_search as flow
+
+    plan = benchmark_models.BenchmarkPlan(name='GSM8K', seed_title='Original benchmark', task='Word problems',
+                                         terms=['word problems'], metrics=['accuracy'])
+    seed = flow.row_from({'paperId': 'seed', 'title': plan.seed_title})
+    recent = {'paperId': 'recent', 'title': 'Reasoning on GSM8K', 'publicationDate': '2026-11-11',
+              'externalIds': {'DOI': '10.5555/gsm'}, 'openAccessPdf': {'url': 'https://example.test/gsm.pdf'}}
+    citing = {'paperId': 'citing', 'title': 'Improving word problems', 'publicationDate': '2026-11-10'}
+    older = {'paperId': 'older', 'title': 'An older GSM8K paper', 'publicationDate': '2026-09-04'}
+    routes = []
+
+    async def forbid_full_text(*args, **kwargs):
+        pytest.fail('A suggestion search must not read full text')
+
+    async def scholar(client, route, *, params):
+        routes.append(route)
+        if route == '/paper/seed/citations':
+            return {'data': [{'citingPaper': row} for row in (recent, citing, older)]}
+        if route == '/paper/search/bulk' and params.get('sort') == 'publicationDate:desc':
+            assert params['publicationDateOrYear'] == '2026-09-05:'
+            return {'data': [recent]}
+        return {'data': []}
+
+    stub_benchmark_discovery(monkeypatch, flow, plan)
+    monkeypatch.setattr(flow, 'seed_for', lambda *args: asyncio.sleep(0, seed))
+    monkeypatch.setattr(flow.catalog, 'paper_ids', lambda *args: asyncio.sleep(0, []))
+    monkeypatch.setattr(flow, 'scholar', scholar)
+    monkeypatch.setattr(flow, '_group', forbid_full_text)
+    monkeypatch.setattr(flow, '_search_sota', forbid_full_text)
+    monkeypatch.setattr(flow, '_recover_sota', forbid_full_text)
+
+    result = asyncio.run(flow._workflow(None, None, None, []).ainvoke({
+        'query': query, 'fromPublicationDate': '2026-09-05',
+    }))
+
+    assert result['verified'] == []
+    assert result['ranked'] == ['recent', 'citing']
+    assert '/paper/seed/citations' in routes
+    assert result['candidates'][0]['source_url'] == 'https://example.test/gsm.pdf'
+    assert all(json.loads(paper['metadata_json'])['m3FullTextSource'] == 'deferred'
+               for paper in result['candidates'])
+
+
 def test_benchmark_seed_uses_clef_flash_with_cloudflare_only(monkeypatch):
     from app.papers import benchmark_search as flow
     from app.papers.benchmark_models import BenchmarkPlan
@@ -38,8 +88,9 @@ def test_benchmark_seed_uses_clef_flash_with_cloudflare_only(monkeypatch):
     async def scholar(client, route, *, params):
         return {'data': [{'paperId': 'seed', 'title': plan.seed_title, 'citationCount': 42}]}
 
-    async def search_group(client, plan, seed, profile, cutoff, state, *, pdf_client):
+    async def retrieve(client, plan, seed, cutoff):
         calls.append(seed['id'])
+        return [], {}
 
     def respond(request):
         if request.url.host == 'paperswithcode.co':
@@ -57,197 +108,74 @@ def test_benchmark_seed_uses_clef_flash_with_cloudflare_only(monkeypatch):
     monkeypatch.setattr(flow.httpx, 'AsyncClient', lambda **options: client(transport=httpx.MockTransport(respond), **options))
     monkeypatch.setattr(flow.models, 'propose', propose)
     monkeypatch.setattr(flow, 'scholar', scholar)
-    monkeypatch.setattr(flow, '_group', search_group)
+    monkeypatch.setattr(flow, 'retrieve', retrieve)
 
     asyncio.run(flow.benchmark_search(flow.BenchmarkSearchRequest(query='word problems', originalIdea='Private idea')))
 
     assert calls == ['seed']
 
 
-@pytest.mark.parametrize('failure_stage', ['verify', 'references'])
-def test_graph_resume_keeps_completed_provider_calls(tmp_path, monkeypatch, failure_stage):
+def test_graph_retries_metadata_retrieval_without_repeating_seed_lookup(tmp_path, monkeypatch):
     from app.papers import benchmark_search as flow
-    from app.papers.benchmark_models import BenchmarkPlan
 
-    plan = BenchmarkPlan(name='Cityscapes Semantic Segmentation Benchmark',
-                         seed_title='The Cityscapes Dataset for Semantic Urban Scene Understanding',
-                         task='Semantic segmentation', terms=['segmentation'], metrics=['mIoU'])
-    seed = flow.row_from({'paperId': 'source', 'title': plan.seed_title})
-    candidate = flow.row_from({'paperId': 'candidate', 'title': 'A distinct Cityscapes paper'})
-    visual_title = 'A visual Cityscapes paper'
-    visual_url = 'https://arxiv.org/pdf/2501.12345#page=3'
-    visual_result = flow.baseline.BaselineMeasurement(
-        paper_title=visual_title, model='MetroNet', metric='mIoU', split='test', protocol='single scale',
-        score='81.2', unit='%', source_url=visual_url, page=3, table='Table 2', quote='MetroNet | 81.2',
-    )
+    plan = flow.models.BenchmarkPlan(name='Cityscapes', seed_title='Introducing Cityscapes',
+                                     task='Segmentation', terms=['segmentation'], metrics=['mIoU'])
+    row = flow.row_from({'paperId': 'candidate', 'title': 'Segmentation on Cityscapes'})
     calls = []
 
-    async def propose(profile):
-        calls.append('propose')
-        return [plan]
+    async def seed(*args):
+        calls.append('seed')
+        return flow.row_from({'paperId': 'origin', 'title': plan.seed_title})
 
-    async def confirm(client, proposed, profile):
-        calls.append('confirm')
-        return seed
-
-    async def retrieve(client, canonical, seed, cutoff):
-        assert canonical.name == 'Cityscapes'
+    async def retrieve(*args):
         calls.append('retrieve')
-        if failure_stage == 'references':
-            return ['candidate'], {'candidate': candidate}
-        return [], {}
+        if calls.count('retrieve') == 1:
+            raise RuntimeError('temporary retrieval failure')
+        return [row['id']], {row['id']: row}
 
-    async def nominate(canonical, seed, profile, model):
-        assert canonical.name == 'Cityscapes'
-        calls.append(model)
-        return []
-
-    async def verify(client, canonical, rows, progress, **options):
-        if rows or failure_stage == 'verify':
-            calls.append('verify')
-        if failure_stage == 'verify' and calls.count('verify') == 1:
-            raise RuntimeError('temporary verifier failure')
-        progress(rows, rows, {}, {})
-
-    async def references(client, rows):
-        calls.append('references')
-        if calls.count('references') == 1:
-            raise RuntimeError('temporary references failure')
-        return {}
-
-    async def leaders(client, pdf, canonical, seed, cutoff, state):
-        assert canonical.name == 'Cityscapes'
-        calls.append('sota')
-
-    async def arxiv_leads(*args):
-        return [('2501.12345', visual_title, date.today().isoformat(), '')] if failure_stage == 'references' else []
-
-    async def read_baselines(*args):
-        calls.append('visual baseline')
-        return [visual_result]
-
-    settings = flow.settings
-    monkeypatch.setattr(settings, 'cloudflare_account_id', 'test-account')
-    monkeypatch.setattr(settings, 'cloudflare_api_token', SecretStr('fixture'))
-    monkeypatch.setattr(settings, 'm3_checkpoint_dir', tmp_path)
-    monkeypatch.setattr(flow.catalog, 'discover', lambda _, plans: asyncio.sleep(0, plans))
-    monkeypatch.setattr(flow.catalog, 'arxiv_abstract_leads', arxiv_leads)
-    monkeypatch.setattr(flow.arxiv, 'download', lambda *args, **kwargs: asyncio.sleep(0, (visual_url, b'fixture')))
-    monkeypatch.setattr(flow.baseline_vision, 'matches_pdf_title', lambda pdf, title: title == visual_title)
-    monkeypatch.setattr(flow.baseline_vision, 'read_baselines', read_baselines)
-    monkeypatch.setattr(flow.models, 'propose', propose)
-    monkeypatch.setattr(flow.models, 'nominate', nominate)
-    monkeypatch.setattr(flow, 'seed_for', confirm)
+    monkeypatch.setattr(flow.settings, 'cloudflare_account_id', 'fixture')
+    monkeypatch.setattr(flow.settings, 'cloudflare_api_token', SecretStr('fixture'))
+    monkeypatch.setattr(flow.settings, 'm3_checkpoint_dir', tmp_path)
+    monkeypatch.setattr(flow, 'seed_for', seed)
     monkeypatch.setattr(flow, 'retrieve', retrieve)
-    monkeypatch.setattr(flow, 'verify', verify)
-    monkeypatch.setattr(flow, 'references', references)
-    monkeypatch.setattr(flow, '_search_sota', leaders)
-    monkeypatch.setattr(flow, '_recover_sota', lambda *args: asyncio.sleep(0))
-    monkeypatch.setattr(flow, '_read_full_text', lambda *args: asyncio.sleep(0))
-    request = flow.BenchmarkSearchRequest(query='Street scene segmentation', runId=uuid4())
+    stub_benchmark_discovery(monkeypatch, flow, plan)
+    request = flow.BenchmarkSearchRequest(query='Cityscapes papers', runId=uuid4())
 
     with pytest.raises(ExceptionGroup) as failure:
         asyncio.run(flow.benchmark_search(request))
-    assert failure.group_contains(RuntimeError, match='temporary .* failure')
-    async def resume_twice():
-        return await asyncio.gather(flow.benchmark_search(request), flow.benchmark_search(request))
+    assert failure.group_contains(RuntimeError, match='temporary retrieval failure')
 
-    result, duplicate = asyncio.run(resume_twice())
-    assert result == duplicate
-
-    assert result.sota[0].benchmark == 'Cityscapes'
-    assert calls.count('verify') == (2 if failure_stage == 'verify' else 1)
-    assert all(calls.count(step) == 1 for step in ('propose', 'confirm', 'retrieve', 'sota', *flow.models.MODELS))
-    if failure_stage == 'references':
-        assert calls.count('visual baseline') == 1
-        assert [item.results for item in result.baselines] == [[visual_result]]
-        assert 'ARXIV:2501.12345' in result.verified
-        assert 'ARXIV:2501.12345' in result.ranked
+    result = asyncio.run(flow.benchmark_search(request))
+    replay = asyncio.run(flow.benchmark_search(request))
+    assert result == replay
+    assert result.ranked == ['candidate'] and result.verified == []
+    assert calls == ['seed', 'retrieve', 'retrieve']
 
 
-def test_graph_returns_completed_screening_on_search_timeout(monkeypatch):
+def test_metadata_search_returns_a_completed_lane_when_another_lane_times_out(monkeypatch):
     from app.papers import benchmark_search as flow
-    from app.papers.benchmark_models import BenchmarkPlan
 
-    plan = BenchmarkPlan(name='GSM8K', seed_title='Original', task='word problems', terms=['reasoning'], metrics=['accuracy'])
+    plan = flow.models.BenchmarkPlan(name='GSM8K', seed_title='Original', task='word problems',
+                                     terms=['reasoning'], metrics=['accuracy'])
     seed = flow.row_from({'paperId': 'seed', 'title': plan.seed_title})
-    row = flow.row_from({'paperId': 'paper', 'title': 'Word problems'})
+    row = flow.row_from({'paperId': 'paper', 'title': 'GSM8K word problems'})
 
-    async def slow_verify(client, plan, rows, progress, **kwargs):
-        progress([row], [row], {}, {})
+    async def stalled_retrieval(*args):
+        flow._RETRIEVAL_PROGRESS.get()(1, [row])
         await asyncio.Event().wait()
 
     monkeypatch.setattr(flow.settings, 'cloudflare_account_id', 'fixture')
     monkeypatch.setattr(flow.settings, 'cloudflare_api_token', SecretStr('fixture'))
-    monkeypatch.setattr(flow, '_RUN_SECONDS', 0.6)
-    http_client = httpx.AsyncClient
-    transport = httpx.MockTransport(lambda request: httpx.Response(500))
-    monkeypatch.setattr(flow.httpx, 'AsyncClient', lambda **kwargs: http_client(transport=transport, **kwargs))
-    monkeypatch.setattr(flow.models, 'propose', lambda *args: asyncio.sleep(0, [plan]))
-    monkeypatch.setattr(flow.models, 'nominate', lambda *args: asyncio.sleep(0, []))
+    monkeypatch.setattr(flow, '_RUN_SECONDS', 3)
     monkeypatch.setattr(flow, 'seed_for', lambda *args: asyncio.sleep(0, seed))
-    monkeypatch.setattr(flow, 'retrieve', lambda *args: asyncio.sleep(0, (['paper'], {'paper': row})))
-    monkeypatch.setattr(flow, '_read_full_text', lambda *args: asyncio.sleep(0))
-    monkeypatch.setattr(flow, '_search_sota', lambda *args: asyncio.sleep(0))
-    monkeypatch.setattr(flow, 'verify', slow_verify)
-
+    monkeypatch.setattr(flow, 'retrieve', stalled_retrieval)
+    stub_benchmark_discovery(monkeypatch, flow, plan)
     result = asyncio.run(flow.benchmark_search(flow.BenchmarkSearchRequest(query='word problems')))
-    assert result.verified == result.ranked == ['paper']
+    assert result.verified == []
+    assert result.ranked == ['paper']
     assert result.sota[0].origin_title == 'Original'
 
 
-def test_graph_verifies_first_retrieval_lane_while_later_search_and_nomination_stall(monkeypatch):
-    from app.papers import benchmark_search as flow
-
-    plan = flow.models.BenchmarkPlan(name='GSM8K', seed_title='Original benchmark', task='word problems',
-                                     terms=['word problems'], metrics=['accuracy'])
-    seed = flow.row_from({'paperId': 'seed', 'title': plan.seed_title})
-    first_raw = {'paperId': 'early', 'title': 'An early paper'}
-    second = flow.row_from({'paperId': 'nominated', 'title': 'A nominated paper'})
-    early_verified = asyncio.Event()
-    stalled_retrieval = asyncio.Event()
-    stalled_nomination = asyncio.Event()
-    seen = []
-
-    async def scholar(client, route, *, params=None, body=None):
-        if route == '/paper/search/bulk' and params.get('sort') == 'publicationDate:desc':
-            return {'data': [first_raw]}
-        stalled_retrieval.set()
-        await asyncio.Event().wait()
-
-    async def nominate(plan, seed, profile, model):
-        if model == flow.models.MODELS[0]:
-            await early_verified.wait()
-            return [flow.models.BibliographyEntry(title=row['title']) for row in (first_raw, second)]
-        stalled_nomination.set()
-        await asyncio.Event().wait()
-
-    async def resolve(client, index, submissions):
-        return [flow.row_from(first_raw), second], {}
-
-    async def verify(client, plan, rows, progress, **kwargs):
-        seen.extend(row['id'] for row in rows)
-        if any(row['id'] == 'early' for row in rows):
-            early_verified.set()
-        progress(rows, rows, {}, {})
-
-    monkeypatch.setattr(flow.settings, 'cloudflare_account_id', 'fixture')
-    monkeypatch.setattr(flow.settings, 'cloudflare_api_token', SecretStr('fixture'))
-    monkeypatch.setattr(flow, '_RUN_SECONDS', 2)
-    monkeypatch.setattr(flow.catalog, 'discover', lambda _, plans: asyncio.sleep(0, plans))
-    monkeypatch.setattr(flow.catalog, 'paper_ids', lambda *_: asyncio.sleep(0, []))
-    monkeypatch.setattr(flow.models, 'propose', lambda *_: asyncio.sleep(0, [plan]))
-    monkeypatch.setattr(flow.models, 'nominate', nominate)
-    monkeypatch.setattr(flow, 'seed_for', lambda *_: asyncio.sleep(0, seed))
-    monkeypatch.setattr(flow, 'scholar', scholar)
-    monkeypatch.setattr(flow, 'resolve', resolve)
-    monkeypatch.setattr(flow, 'verify', verify)
-    monkeypatch.setattr(flow, '_search_sota', lambda *_: asyncio.sleep(0))
-
-    result = asyncio.run(flow.benchmark_search(flow.BenchmarkSearchRequest(query='word problems')))
-    assert stalled_retrieval.is_set() and stalled_nomination.is_set()
-    assert seen == ['early', 'nominated']
-    assert result.verified == result.ranked == seen
 
 
 def test_completed_full_text_is_screened_before_a_stalled_read_is_cancelled(monkeypatch):
@@ -1251,54 +1179,3 @@ def test_m3_uses_known_arxiv_id_without_querying_arxiv_metadata(monkeypatch):
     assert not any('export.arxiv.org' in request for request in requests)
     assert proof[row['id']][0]
     assert row['full_text_source'] == 'arxiv_pdf'
-
-def test_official_test_nomination_can_read_while_search_lanes_are_busy(monkeypatch):
-    from app.papers import benchmark_search as flow
-
-    plan = flow.models.BenchmarkPlan(name='DocVQA', seed_title='Benchmark introduction', arxiv='2007.00398',
-                                     task='Document question answering', terms=['question answering'], metrics=['ANLS'])
-    seed = flow.row_from({'paperId': 'seed', 'title': plan.seed_title})
-    nominated = flow.row_from({'paperId': 'reference', 'title': 'An eligible nominated paper'})
-    active_search_batches = 0
-    search_batches_full = asyncio.Event()
-
-    async def retrieve(*args):
-        for lane in range(4):
-            rows = [flow.row_from({'paperId': f'{lane}-{index}', 'title': f'Search paper {lane}-{index}'})
-                    for index in range(8)]
-            flow._RETRIEVAL_PROGRESS.get()(lane, rows)
-        await asyncio.Event().wait()
-
-    async def nominate(plan, seed, profile, model):
-        if model != flow.models.MODELS[0]:
-            await asyncio.Event().wait()
-        await search_batches_full.wait()
-        return [flow.models.BibliographyEntry(title=nominated['title'])]
-
-    async def verify(client, plan, rows, progress, *, pdf_limit, **options):
-        nonlocal active_search_batches
-        if rows[0]['id'] == 'reference':
-            assert pdf_limit > 0
-            progress(rows, rows, {}, {})
-            return
-        active_search_batches += 1
-        if active_search_batches == 2:
-            search_batches_full.set()
-        await asyncio.Event().wait()
-
-    monkeypatch.setattr(flow.settings, 'cloudflare_account_id', 'fixture')
-    monkeypatch.setattr(flow.settings, 'cloudflare_api_token', SecretStr('fixture'))
-    monkeypatch.setattr(flow, '_RUN_SECONDS', 3)
-    monkeypatch.setattr(flow.catalog, 'discover', lambda _, plans: asyncio.sleep(0, plans))
-    monkeypatch.setattr(flow.models, 'propose', lambda *_: asyncio.sleep(0, [plan]))
-    monkeypatch.setattr(flow.models, 'nominate', nominate)
-    monkeypatch.setattr(flow, 'seed_for', lambda *_: asyncio.sleep(0, seed))
-    monkeypatch.setattr(flow, 'retrieve', retrieve)
-    monkeypatch.setattr(flow, 'resolve', lambda *_: asyncio.sleep(0, ([nominated], {})))
-    monkeypatch.setattr(flow, 'verify', verify)
-    monkeypatch.setattr(flow, '_search_sota', lambda *_: pytest.fail('Baseline-only requests do not open a SOTA lane'))
-    monkeypatch.setattr(flow, '_recover_sota', lambda *_: pytest.fail('Baseline-only requests do not retry SOTA'))
-
-    result = asyncio.run(flow.benchmark_search(flow.BenchmarkSearchRequest(query='Evaluate on the official test split')))
-    assert search_batches_full.is_set()
-    assert result.verified == ['reference']

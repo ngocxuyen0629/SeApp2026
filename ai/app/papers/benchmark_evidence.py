@@ -17,7 +17,7 @@ HEADINGS = re.compile(
     re.IGNORECASE | re.MULTILINE,
 )
 SKIP = re.compile(r"related work|introduction|references|bibliography|discussion|conclusion", re.I)
-TABLE_CAPTION = re.compile(r"\b(?:Table|Tab\.)\s+\d+\b", re.I)
+TABLE_CAPTION = re.compile(r"\b(?:Table|Tab\.)\s+(?:\d+|[IVXLCDM]+)\b", re.I)
 TABLE_RESULTS = re.compile(r"\b(?:results?|performance|scores?|comparison|evaluation|ablation)\b", re.I)
 _RESULT_TABLE = re.compile(r'\b(?:performance|comparisons?|results?|outperforms?)\b', re.I)
 _REASONING_TRACK = re.compile(

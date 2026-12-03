@@ -1,4 +1,4 @@
-"""Best-effort SQLite cache of public documents already read during M3."""
+"""Best-effort SQLite cache of parsed public papers."""
 
 import asyncio
 from collections import defaultdict
@@ -95,7 +95,10 @@ def _store(path, ttl, source_url, requested_url, source_kind, doi, scholar_id, t
     if text_bytes + len(serialized.encode()) > _MAX_DOCUMENT_BYTES:
         return
     base, revision = _arxiv_parts(arxiv_id(source_url))
-    if not (doi or base or scholar_id):
+    explicit_pdf = source_kind == "comparison_pdf" and any(
+        urlsplit(url or "").path.lower().endswith(".pdf") for url in (source_url, requested_url)
+    )
+    if not (doi or base or scholar_id or explicit_pdf):
         return
     path.parent.mkdir(parents=True, exist_ok=True)
     with closing(_connect(path)) as db, db:
@@ -106,7 +109,7 @@ def _store(path, ttl, source_url, requested_url, source_kind, doi, scholar_id, t
                 text TEXT NOT NULL, tables TEXT NOT NULL
             )"""
         )
-        # M3 can read the same source for several benchmarks and find different tables.
+        # Separate benchmark comparisons can find different tables in the same source.
         db.execute("BEGIN IMMEDIATE")
         previous = db.execute(
             "SELECT tables FROM documents WHERE source_url = ? AND text = ?", (source_url, text),

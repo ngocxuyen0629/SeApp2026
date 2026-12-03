@@ -57,7 +57,7 @@ interface PaperDetailDto {
 }
 interface MatrixDto { rows: { paper: { id: string }; rank: PaperRank | null }[] }
 type FullTextSource = 'semantic_scholar_pdf' | 'semantic_scholar_html' | 'openalex_pdf' | 'openalex_html'
-  | 'arxiv_html' | 'arxiv_pdf' | 'paperswithcode_markdown' | 'abstract_only' | 'unavailable'
+  | 'arxiv_html' | 'arxiv_pdf' | 'paperswithcode_markdown' | 'abstract_only' | 'unavailable' | 'deferred'
 interface SearchDto {
   id: string
   results: { paper: PaperDto; fullTextSource?: FullTextSource | null }[]

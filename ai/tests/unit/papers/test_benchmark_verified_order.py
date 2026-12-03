@@ -1,9 +1,7 @@
 import asyncio
 import json
 
-import httpx
 import pytest
-from pydantic import SecretStr
 
 from app.papers import benchmark_search as flow
 from app.papers.benchmark_models import BenchmarkPlan
@@ -111,7 +109,7 @@ def test_clef_cannot_confirm_generation_score_as_classification(monkeypatch):
 
 
 @pytest.mark.parametrize("timeout", [False, True])
-def test_langgraph_publishes_stable_union_and_keeps_citations_and_sota(monkeypatch, timeout):
+def test_evidence_helper_publishes_stable_union_and_keeps_citations(monkeypatch, timeout):
     rows = examples()
     seed = paper("seed", PLAN.seed_title)
     candidate_order = [flow.title_key(row["title"]) for row in rows]
@@ -133,10 +131,6 @@ def test_langgraph_publishes_stable_union_and_keeps_citations_and_sota(monkeypat
     async def references(*args):
         return {"feature-matching": ["classifier"]}
 
-    async def leader_search(client, pdf, plan, seed, cutoff, state):
-        tasks.append("sota")
-        state["sota"].status = "not_found"
-
     async def recommend(client, plan, seed, order, pool, cutoff):
         tasks.append("recommend")
         assert [r["id"] for r in order] == ["feature-matching", "classifier"]
@@ -144,15 +138,6 @@ def test_langgraph_publishes_stable_union_and_keeps_citations_and_sota(monkeypat
             await asyncio.Event().wait()
         return []
 
-    client_type = httpx.AsyncClient
-    transport = httpx.MockTransport(lambda _: httpx.Response(500))
-    monkeypatch.setattr(flow.httpx, "AsyncClient", lambda **kwargs: client_type(transport=transport, **kwargs))
-    monkeypatch.setattr(flow.settings, "cloudflare_account_id", "fixture")
-    monkeypatch.setattr(flow.settings, "cloudflare_api_token", SecretStr("fixture"))
-    if timeout:
-        monkeypatch.setattr(flow, "_RUN_SECONDS", 1.0)
-    monkeypatch.setattr(flow.models, "propose", lambda *_: asyncio.sleep(0, [PLAN]))
-    monkeypatch.setattr(flow, "seed_for", lambda *_: asyncio.sleep(0, seed))
     monkeypatch.setattr(flow, "retrieve", lambda *_: asyncio.sleep(0, (candidate_order, pool)))
     monkeypatch.setattr(flow.models, "nominate", lambda *_: asyncio.sleep(0, []))
     monkeypatch.setattr(flow.models, "rank_papers", no_rerank)
@@ -160,14 +145,22 @@ def test_langgraph_publishes_stable_union_and_keeps_citations_and_sota(monkeypat
     monkeypatch.setattr(flow.models, "decide", judge)
     monkeypatch.setattr(flow, "get_recommendations", recommend)
     monkeypatch.setattr(flow, "references", references)
-    monkeypatch.setattr(flow, "_search_sota", leader_search)
     monkeypatch.setattr(flow, "_read_full_text", lambda *_: asyncio.sleep(0))
 
-    result = asyncio.run(flow.benchmark_search(flow.BenchmarkSearchRequest(query="Image classification")))
+    @flow.entrypoint()
+    async def build(_):
+        state = {}
+        try:
+            async with asyncio.timeout(1 if timeout else None):
+                await flow._group(None, PLAN, seed, {"query": "Image classification"}, None, state, pdf_client=None)
+        except TimeoutError:
+            assert timeout
+        return flow._result([(PLAN, state)], 20)
+
+    result = asyncio.run(build.ainvoke({}))
 
     assert result.verified == result.ranked == ["feature-matching", "classifier"]
     assert [r.external_id for r in result.candidates] == [r["id"] for r in rows]
-    assert result.sota[0].status == "not_found"
-    assert "clef" in tasks and "sota" in tasks and "recommend" in tasks and "rerank" not in tasks
+    assert "clef" in tasks and "recommend" in tasks and "rerank" not in tasks
     entry = next(r for r in result.candidates if r.external_id == "feature-matching")
     assert json.loads(entry.metadata_json)["m3Benchmarks"][0]["references"] == ["classifier"]

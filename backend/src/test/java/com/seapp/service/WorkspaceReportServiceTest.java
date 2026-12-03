@@ -61,6 +61,7 @@ class WorkspaceReportServiceTest {
     @Autowired com.seapp.repository.GapVerificationSnapshotRepository verificationSnapshots;
     @Autowired com.seapp.repository.WorkspaceChatTurnRepository turns;
     @Autowired LiteratureSearchRepository searches;
+    @Autowired com.seapp.repository.LiteratureSearchResultRepository searchResults;
     @Autowired ResearchGapRepository gapRows;
     @Autowired ResearchDirectionRepository directionRows;
     @Autowired org.springframework.web.context.WebApplicationContext web;
@@ -171,21 +172,17 @@ class WorkspaceReportServiceTest {
         var search = searches.saveAndFlush(LiteratureSearch.builder().project(projects.getReferenceById(project))
                 .queryText("Cityscapes").status(SearchStatus.COMPLETED).benchmarkSearch(true)
                 .benchmarkSota(java.util.List.of(benchmark)).benchmarkBaselines(modern ? baselines : null).build());
-        var paperId = UUID.randomUUID();
-        var paper = new com.seapp.dto.paper.PaperDto(paperId, "Atlas", "10.5555/atlas", null, null, null,
-                "https://example.org/atlas", null, null, null, "metadata_only", java.util.List.of());
-        var other = new com.seapp.dto.paper.PaperDto(UUID.randomUUID(), "Beacon", "10.5555/beacon", null, null, null,
-                "https://example.org/beacon", null, null, null, "metadata_only", java.util.List.of());
-        var verified = new com.seapp.dto.paper.PaperDto(UUID.randomUUID(), "Cedar", "10.5555/cedar", null, null, null,
-                "https://example.org/cedar", null, null, null, "metadata_only", java.util.List.of());
-        when(literature.getById(user, search.getId())).thenReturn(new com.seapp.dto.LiteratureSearchResponse(
-                search.getId(), project, "Cityscapes", SearchStatus.COMPLETED, 2,
-                java.util.List.of(new com.seapp.dto.SearchResultItem(paper, null, 1),
-                        new com.seapp.dto.SearchResultItem(other, null, 2)), null, null));
-        when(literature.getById(user, search.getId(), LiteratureSearchService.View.VERIFIED))
-                .thenReturn(new com.seapp.dto.LiteratureSearchResponse(search.getId(), project, "Cityscapes",
-                        SearchStatus.COMPLETED, 2, java.util.List.of(new com.seapp.dto.SearchResultItem(other, null, 1),
-                        new com.seapp.dto.SearchResultItem(verified, null, 2)), null, null));
+        var atlas = paperRows.save(Paper.builder().title("Atlas").authors("[]").doi("10.5555/atlas").build());
+        var cedar = paperRows.save(Paper.builder().title("Cedar").authors("[]").doi("10.5555/cedar").build());
+        var beacon = paperRows.save(Paper.builder().title("Beacon").authors("[]").doi("10.5555/beacon").build());
+        for (var paper : java.util.List.of(atlas, cedar, beacon)) {
+            links.save(ProjectPaper.builder().project(projects.getReferenceById(project)).paper(paper)
+                    .relevanceStatus(paper == beacon ? RelevanceStatus.UNREVIEWED : RelevanceStatus.SELECTED).build());
+        }
+        searchResults.saveAndFlush(com.seapp.entity.LiteratureSearchResult.builder().search(search).paper(atlas)
+                .id(new com.seapp.entity.LiteratureSearchResult.LiteratureSearchResultId(search.getId(), atlas.getId()))
+                .rawResult("{\"m3DocumentUrl\":\"https://example.org/atlas.pdf\"}").build());
+        em.clear();
         var selection = new WorkspaceReportService.BenchmarkSelection(search.getId(), "Cityscapes");
         var request = UUID.randomUUID();
         org.springframework.test.util.ReflectionTestUtils.setField(service, "codeModeEnabled", true);
@@ -193,7 +190,7 @@ class WorkspaceReportServiceTest {
             when(ai.compareCodeMode(any())).thenReturn(json.readTree("""
                     {"report":{"analysis":"Cedar đạt 83.7%% [E1].","table":"| Code Mode |",
                     "sources":{"E1":{"paper":"%s","quote":"Cedar (Ours) | 83.7","source_url":"https://example.org/cedar"}}}}
-                    """.formatted(verified.id())));
+                    """.formatted(cedar.getId())));
             var turn = service.reply(user, project, request, "/compare Cityscapes", "matrix", "", null, null, selection);
             assertThat(turn.text()).contains("Code Mode", "83.7%", "#report-evidence-E1");
             if (modern) {
@@ -209,9 +206,12 @@ class WorkspaceReportServiceTest {
             assertThat(service.reply(user, project, request, "/compare Cityscapes", "matrix", "", null, null, selection))
                     .isEqualTo(turn);
             verify(ai).compareCodeMode(argThat(body -> body.path("benchmark").asText().equals("Cityscapes")
-                    && body.path("papers").get(0).path("id").asText().equals(paperId.toString())
-                    && body.path("verified_papers").size() == 1
-                    && body.path("verified_papers").get(0).path("id").asText().equals(verified.id().toString())));
+                    && body.path("papers").size() == 2
+                    && body.path("papers").toString().contains(atlas.getId().toString())
+                    && body.path("papers").toString().contains("https://example.org/atlas.pdf")
+                    && body.path("papers").toString().contains(cedar.getId().toString())
+                    && !body.path("papers").toString().contains(beacon.getId().toString())
+                    && !body.has("verified_papers")));
             verify(ai, never()).report(any(), any());
             when(ai.compareCodeMode(any())).thenThrow(new RestClientException("Cache unavailable"));
             var fallback = service.reply(user, project, UUID.randomUUID(), "/compare Cityscapes", "matrix", "",

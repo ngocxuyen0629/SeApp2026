@@ -106,7 +106,8 @@ function SearchStages({ searches, term }: { searches: PastSearch[]; term: string
   const [view, setView] = useState<PaperSearchView>('RANKED')
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
-  const search = searches.find((item) => item.id === selection) ?? searches[0]
+  const search = searches.find((item) => item.id === (benchmarkSelection?.searchId ?? selection))
+    ?? searches.find((item) => item.id === selection) ?? searches[0]
   const running = search.status === 'RUNNING' || search.status === 'PENDING'
   const key = search.id
   const [data, setData] = useState<({ key: string; view: PaperSearchView; error?: string } & Awaited<ReturnType<typeof getSearchStage>>) | null>(null)
@@ -122,10 +123,11 @@ function SearchStages({ searches, term }: { searches: PastSearch[]; term: string
   const linked = new Set(bundle!.papers.map((paper) => paper.id))
 
   useEffect(() => {
+    if (benchmarkSelection && !searches.some((item) => item.id === benchmarkSelection.searchId)) return
     if (benchmarkSelection?.searchId !== (benchmark ? key : undefined) || benchmarkSelection?.benchmark !== benchmark) {
       setBenchmarkSelection(benchmark ? { searchId: key, benchmark } : undefined)
     }
-  }, [benchmarkSelection, benchmark, key, setBenchmarkSelection])
+  }, [benchmarkSelection, benchmark, key, searches, setBenchmarkSelection])
 
   useEffect(() => {
     let active = true
@@ -186,7 +188,10 @@ function SearchStages({ searches, term }: { searches: PastSearch[]; term: string
           ))}
         </div>
         {searches.length > 1 && (
-          <select aria-label="Choose literature search" value={key} onChange={(event) => setSelection(event.target.value)}
+          <select aria-label="Choose literature search" value={key} onChange={(event) => {
+            setSelection(event.target.value)
+            setBenchmarkSelection(undefined)
+          }}
             className="my-1 ml-auto min-h-11 max-w-full rounded-md border border-line bg-surface px-2 text-xs text-ink focus-visible:outline-2 focus-visible:outline-brand sm:max-w-56">
             {searches.map((search) => <option key={search.id} value={search.id}>{formatDateTime(search.createdAt)} · {search.query}</option>)}
           </select>

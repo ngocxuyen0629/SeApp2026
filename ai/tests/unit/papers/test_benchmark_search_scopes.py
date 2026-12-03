@@ -201,21 +201,21 @@ def test_each_scope_gets_discovery_and_can_finish_while_a_peer_fails(monkeypatch
     async def seed(client, plan, profile):
         return flow.row_from({'paperId': f'origin-{plan.name}', 'title': plan.seed_title})
 
-    async def search(client, plan, seed, profile, cutoff, state, *, pdf_client):
-        assert cutoff == (date(2025, 1, 1) if profile['search_scope'] == 'Agents' else None)
-        searched.append((profile['search_scope'], plan.name))
+    async def search(client, plan, seed, cutoff):
+        assert cutoff == (date(2025, 1, 1) if plan.name.startswith('Agents') else None)
+        searched.append(plan.name)
         if plan.name == 'Agents A':
             first_started.set()
             await second_discovered.wait()
             raise RuntimeError('one provider failed')
         row = flow.row_from({'paperId': plan.name, 'title': f'Result using {plan.name}'})
-        state.update(candidates=[row], verified=[row])
+        return [row['id']], {row['id']: row}
 
     monkeypatch.setattr(models, 'search_profiles', scopes)
     monkeypatch.setattr(models, 'propose', discover)
     monkeypatch.setattr(flow.catalog, 'expand_proposals', lambda client, plans, profile: asyncio.sleep(0, plans))
     monkeypatch.setattr(flow, 'seed_for', seed)
-    monkeypatch.setattr(flow, '_group', search)
+    monkeypatch.setattr(flow, 'retrieve', search)
     monkeypatch.setattr(flow, '_search_sota', lambda *_: asyncio.sleep(0))
     workflow = flow._workflow(None, None, None, [])
 
@@ -226,7 +226,7 @@ def test_each_scope_gets_discovery_and_can_finish_while_a_peer_fails(monkeypatch
 
     response = flow.BenchmarkSearchResult.model_validate(asyncio.run(run()))
     assert set(attempted) == {'Agents', 'Planning'}
-    assert set(searched) == {('Agents', 'Agents A'), ('Agents', 'Agents B'), ('Planning', 'Planning A')}
+    assert set(searched) == {'Agents A', 'Agents B', 'Planning A'}
     assert response.ranked == ['Agents B', 'Planning A']
 
 
@@ -240,9 +240,9 @@ def test_retry_resumes_a_failed_scope_without_repeating_the_completed_scope(tmp_
             raise RuntimeError('temporary discovery error')
         return [_plan(name)]
 
-    async def search(client, plan, seed, profile, cutoff, state, *, pdf_client):
+    async def search(client, plan, seed, cutoff):
         row = flow.row_from({'paperId': plan.name, 'title': f'Result using {plan.name}'})
-        state.update(candidates=[row], verified=[row])
+        return [row['id']], {row['id']: row}
 
     def scopes(profile):
         return [{**profile, 'search_scope': name} for name in ('Agents', 'Planning')]
@@ -256,7 +256,7 @@ def test_retry_resumes_a_failed_scope_without_repeating_the_completed_scope(tmp_
     monkeypatch.setattr(flow, 'seed_for', lambda client, plan, profile: asyncio.sleep(0, flow.row_from({
         'paperId': f'origin-{plan.name}', 'title': plan.seed_title,
     })))
-    monkeypatch.setattr(flow, '_group', search)
+    monkeypatch.setattr(flow, 'retrieve', search)
     monkeypatch.setattr(flow, '_search_sota', lambda *_: asyncio.sleep(0))
     request = flow.BenchmarkSearchRequest(query='explore both fields', runId=uuid4())
 
@@ -264,35 +264,25 @@ def test_retry_resumes_a_failed_scope_without_repeating_the_completed_scope(tmp_
     assert asyncio.run(flow.benchmark_search(request)).ranked == ['Agents', 'Planning']
     assert attempts.count('Agents') == 1 and attempts.count('Planning') == 2
 
-@pytest.mark.parametrize(('query', 'expect_leaders'), [
-    ('Survey benchmark evidence for Agents', False),
-    ('Survey benchmarks for Agents and find SOTA', True),
-])
-def test_survey_only_runs_rankings_when_requested(monkeypatch, query, expect_leaders):
-    ranked = []
+def test_survey_without_a_seed_still_returns_useful_search_metadata(monkeypatch):
     plan = _plan('Agents')
 
-    async def leaders(client, pdf_client, plan, *args):
-        ranked.append(plan.name)
-
-    async def search(client, plan, seed, profile, cutoff, state, *, pdf_client):
+    async def retrieve(client, plan, seed, cutoff):
+        assert seed is None
         row = flow.row_from({'paperId': 'evidence', 'title': 'Study on Agents'})
-        state.update(candidates=[row], verified=[row])
+        return [row['id']], {row['id']: row}
 
-    monkeypatch.setattr(models, 'search_profiles',
-                        lambda profile: asyncio.sleep(0, [{**profile, 'survey': True}]))
+    monkeypatch.setattr(flow, 'seed_for', lambda *args: asyncio.sleep(0))
+    monkeypatch.setattr(flow, 'retrieve', retrieve)
+    monkeypatch.setattr(models, 'search_profiles', lambda profile: asyncio.sleep(0, [{**profile, 'survey': True}]))
     monkeypatch.setattr(models, 'propose', lambda profile: asyncio.sleep(0, [plan]))
     monkeypatch.setattr(flow.catalog, 'expand_proposals', lambda client, plans, profile: asyncio.sleep(0, plans))
-    monkeypatch.setattr(flow, 'seed_for', lambda *args: asyncio.sleep(0, flow.row_from({
-        'paperId': 'origin', 'title': plan.seed_title,
-    })))
-    monkeypatch.setattr(flow, '_group', search)
-    monkeypatch.setattr(flow, '_search_sota', leaders)
-    monkeypatch.setattr(flow, '_recover_sota', lambda *args: asyncio.sleep(0))
-
-    result = asyncio.run(flow._workflow(None, None, None, []).ainvoke({'query': query}))
+    result = asyncio.run(flow._workflow(None, None, None, []).ainvoke({
+        'query': 'Survey benchmark evidence for Agents',
+    }))
     assert result['ranked'] == ['evidence']
-    assert ranked == (['Agents'] if expect_leaders else [])
+    assert result['verified'] == []
+    assert result['sota'][0]['benchmark'] == 'Agents'
 
 def test_progressive_runner_yields_papers_before_completion(monkeypatch):
     async def run():
