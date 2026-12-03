@@ -13,6 +13,7 @@ import type { Paper } from '@/types'
 import { BenchmarkBaselinePanel } from './BenchmarkBaselinePanel'
 import { BenchmarkEvidencePanel } from './BenchmarkEvidencePanel'
 import { PaperPdfUpload } from './pdf/PaperPdfUpload'
+import { CitationGraphButton, PaperCitationGraph, type CitationRoot } from './PaperCitationGraph'
 import { CARD, Chips, H3, SUMMARY, Toolbar, stagger } from './shared'
 
 /** Add a paper the search missed, by typing what is known about it. */
@@ -122,9 +123,10 @@ const PDF_FAILURE_LABELS: Record<string, string> = {
 const isLeaderboardSearch = (search: PastSearch) =>
   search.provider === 'benchmark_leaderboard' || search.provider === 'webarena_leaderboard'
 
-function SearchStages({ search, searches, term, preferredSearchId, projectPapers, includeNew, sortBy }: {
+function SearchStages({ search, searches, term, preferredSearchId, projectPapers, includeNew, sortBy, openCitationGraph }: {
   search: PastSearch; searches: PastSearch[]; term: string; preferredSearchId?: string
   projectPapers: Paper[]; includeNew: boolean; sortBy: SortBy
+  openCitationGraph: (paper: CitationRoot) => void
 }) {
   const { bundle, refresh, updatePaper, benchmarkSelection, setBenchmarkSelection, retryAutomaticSearch, thinking } = useProject()
   const [chosenBenchmark, setChosenBenchmark] = useState(benchmarkSelection)
@@ -297,7 +299,11 @@ function SearchStages({ search, searches, term, preferredSearchId, projectPapers
                      : paper.pdfEvidence.page ? `PDF · Page ${paper.pdfEvidence.page}` : 'Open PDF'}
                 </a>}
               </details>}
-              {paper.sourceUrl && /^https?:\/\//i.test(paper.sourceUrl) && <a href={paper.sourceUrl} target="_blank" rel="noreferrer" className="mt-1 inline-flex items-center gap-1 text-xs text-brand">Open source <ExternalLink aria-hidden size={11} /></a>}
+               <div className="mt-1 flex flex-wrap items-center gap-x-3">
+                 {paper.sourceUrl && /^https?:\/\//i.test(paper.sourceUrl) && <a href={paper.sourceUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-xs text-brand">Open source <ExternalLink aria-hidden size={11} /></a>}
+                 <CitationGraphButton paper={{ id: paper.id, title: paper.title, year: paper.publicationYear,
+                   citationCount: paper.citationCount }} onOpen={openCitationGraph} />
+               </div>
             </div>
             <button type="button" aria-label={`${selected.has(paper.id) ? 'Remove' : 'Add'} ${paper.title} ${selected.has(paper.id) ? 'from' : 'to'} comparison`}
               aria-pressed={selected.has(paper.id)} disabled={busy !== null}
@@ -347,7 +353,7 @@ function SearchStages({ search, searches, term, preferredSearchId, projectPapers
         {benchmarkEvidence.map((snapshot, index) => <BenchmarkEvidencePanel key={index} evidence={snapshot} />)}
       </section>}
     </section>
-    {metadataSearch && current && <PaperList papers={resultPapers} search={{ linked, busy, select }} />}
+     {metadataSearch && current && <PaperList papers={resultPapers} search={{ linked, busy, select }} openCitationGraph={openCitationGraph} />}
     </>
   )
 }
@@ -382,6 +388,7 @@ export function PapersPanel({ onAsk, onCompare = () => onAsk('Compare methods') 
   const [history, setHistory] = useState<{ projectId: string; rows: PastSearch[] } | null>(null)
   const [preferredSearchId, setPreferredSearchId] = useState<string>()
   const [findOpen, setFindOpen] = useState(false)
+  const [citationRoot, setCitationRoot] = useState<CitationRoot | null>(null)
   const findId = useId()
   const resultsHeading = useRef<HTMLHeadingElement>(null)
   useEffect(() => () => { paperSearchRequest.current = null }, [])
@@ -576,11 +583,13 @@ export function PapersPanel({ onAsk, onCompare = () => onAsk('Compare methods') 
                busy={paperSearchBusy} onChoose={chooseEarlierSearch} />
            </div>
           {activeRun && <SearchStages key={`search-${preferredSearchId ?? projectId}`} search={activeRun} searches={staged} term={term}
-            preferredSearchId={preferredSearchId} projectPapers={papers} includeNew={which !== 'included'} sortBy={sortBy} />}
+             preferredSearchId={preferredSearchId} projectPapers={papers} includeNew={which !== 'included'} sortBy={sortBy}
+             openCitationGraph={setCitationRoot} />}
         </section>}
-        {staged.length === 0 && <PaperList papers={papers} />}
-          </div>
-        </div>
+         {staged.length === 0 && <PaperList papers={papers} openCitationGraph={setCitationRoot} />}
+         </div>
+         <PaperCitationGraph key={projectId} projectId={projectId} paper={citationRoot} onClose={() => setCitationRoot(null)} />
+       </div>
       </div>
   )
 }
@@ -632,15 +641,16 @@ function PaperTools({ p }: { p: Paper }) {
   )
 }
 
-function PaperList({ papers, search }: {
+function PaperList({ papers, search, openCitationGraph }: {
   papers: Paper[]
   search?: { linked: Set<string>; busy: string | null; select: (id: string) => Promise<void> }
+  openCitationGraph: (paper: CitationRoot) => void
 }) {
   const { updatePaper } = useProject()
   return <>
     {papers.length === 0 && <p className="rounded-xl border border-dashed border-line-strong bg-surface px-4 py-6 text-center text-sm text-ink-soft">No paper matches.</p>}
     <ul aria-label="Papers" className="space-y-2.5">
-      {papers.map((paper, i) => <PaperCard key={paper.id} i={i} p={paper}
+      {papers.map((paper, i) => <PaperCard key={paper.id} i={i} p={paper} openCitationGraph={openCitationGraph}
         searchCandidate={search && !search.linked.has(paper.id)
           ? { select: () => void search.select(paper.id), busy: search.busy !== null, selecting: search.busy === paper.id }
           : undefined}
@@ -649,9 +659,10 @@ function PaperList({ papers, search }: {
   </>
 }
 
-function PaperCard({ p, i, onSelect, searchCandidate }: {
+function PaperCard({ p, i, onSelect, searchCandidate, openCitationGraph }: {
   p: Paper; i: number; onSelect: (s: Paper['selection']) => void
   searchCandidate?: { select: () => void; busy: boolean; selecting: boolean }
+  openCitationGraph: (paper: CitationRoot) => void
 }) {
   const included = p.selection === 'selected'
   const abstractId = useId()
@@ -725,14 +736,15 @@ function PaperCard({ p, i, onSelect, searchCandidate }: {
           {abstractOpen ? 'Show less' : 'Show full abstract'}
           <ChevronDown aria-hidden size={12} className={abstractOpen ? 'rotate-180' : undefined} />
         </button>}
-      {(source || p.doi) &&
         <div className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1">
           {source && <a href={source} target="_blank" rel="noreferrer"
             className="inline-flex min-h-8 items-center gap-1 text-xs font-medium text-brand hover:underline">
             Open source <ExternalLink aria-hidden size={12} />
           </a>}
+          <CitationGraphButton paper={{ id: p.id, title: p.title, year: p.year || null,
+            citationCount: p.citationsKnown === false ? null : p.citations }} onOpen={openCitationGraph} />
           {p.doi && <span className="break-all font-mono text-xs text-ink-soft">DOI: {p.doi}</span>}
-        </div>}
+        </div>
       {!searchCandidate && <details className="mt-2 text-sm">
         <summary className={SUMMARY}>Notes and reading status</summary>
         <PaperTools p={p} />

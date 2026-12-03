@@ -22,6 +22,7 @@ import org.springframework.web.multipart.MultipartFile;
 
 import com.seapp.dto.ApiResponse;
 import com.seapp.dto.paper.AddPaperRequest;
+import com.seapp.dto.paper.CitationNeighborhood;
 import com.seapp.dto.paper.EvidenceDto;
 import com.seapp.dto.paper.PaperAnalysisDto;
 import com.seapp.dto.paper.PaperDetailDto;
@@ -31,6 +32,7 @@ import com.seapp.dto.paper.ResearchMatrixDto;
 import com.seapp.dto.paper.UpdateProjectPaperRequest;
 import com.seapp.security.CustomUserDetails;
 import com.seapp.service.PaperAnalysisService;
+import com.seapp.service.PaperCitationService;
 import com.seapp.service.PaperService;
 import com.seapp.pdf.ProjectPaperPdfStorage;
 
@@ -46,6 +48,7 @@ public class PaperController {
     private final PaperService paperService;
     private final PaperAnalysisService analysisService;
     private final ProjectPaperPdfStorage pdfStorage;
+    private final PaperCitationService citations;
 
     @PostMapping(path = PROJECT_PDFS, consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public ResponseEntity<ApiResponse<PaperPdfDto>> uploadPdf(@AuthenticationPrincipal CustomUserDetails user,
@@ -84,6 +87,13 @@ public class PaperController {
     public ResponseEntity<ApiResponse<PaperDetailDto>> detail(@AuthenticationPrincipal CustomUserDetails user,
             @PathVariable UUID projectId, @PathVariable UUID paperId) {
         return ApiResponse.success(paperService.detail(user.getId(), projectId, paperId));
+    }
+
+    @GetMapping("/projects/{projectId}/papers/{paperId}/citation-graph")
+    public ResponseEntity<ApiResponse<CitationNeighborhood>> citationGraph(
+            @AuthenticationPrincipal CustomUserDetails user, @PathVariable UUID projectId,
+            @PathVariable UUID paperId, @RequestParam(required = false) String expand) {
+        return ApiResponse.success(citations.get(user.getId(), projectId, paperId, expand));
     }
 
     /** Links a paper that already exists (e.g. a literature-search result) into the project. */
