@@ -13,7 +13,7 @@ from ..core.config import settings
 from ..core.paper_identity import arxiv_id, is_arxiv
 from .benchmark_arxiv import read_html
 from .benchmark_rank import title_key
-from .benchmark_text import fetch_benchmark_resource, pause_document_budget
+from .benchmark_text import document_read_budget, fetch_benchmark_resource, pause_document_budget
 
 _DOI = re.compile(r'10\.\d{4,9}/[^\s]{1,220}')
 _ARCHIVE_PDF = re.compile(r'https://content\.openalex\.org/works/(W\d+)\.pdf')
@@ -89,6 +89,10 @@ def _open_locations(work, doi, *, include_archive=False):
 def _openalex_headers():
     key = settings.openalex_api_key
     return {'Authorization': f'Bearer {key.get_secret_value()}'} if key else None
+
+
+def is_archive_pdf(url):
+    return bool(_ARCHIVE_PDF.fullmatch(url))
 
 
 def archive_quota_limited():
@@ -204,49 +208,57 @@ def read_journal_html(body, row):
     return parsed, page.meta.get('citation_pdf_url')
 
 
-async def read_document(client, urls, row, parse_pdf, parse_html, attempted, *, indexed=False):
+async def read_document(client, urls, row, parse_pdf, parse_html, attempted, *,
+                        indexed=False, prefer_pdf=False, read_seconds=None):
     """Return parsed text and the source URL for an indexed or DOI-matched copy."""
     pending = deque((url, True) for url in urls)
     budget = 4 if indexed else 6
-    while pending and budget:
-        requested, may_follow = pending.popleft()
-        if not _document_url(requested) or requested in attempted:
-            continue
-        trusted = indexed or requested in row['pdf_urls']
-
-        async def permit(url):
-            if is_arxiv(url) and trusted and not row['arxiv_id']:
-                row['arxiv_id'] = arxiv_id(url)
-            return _document_url(url)
-
-        attempted.add(requested)
-        budget -= 1
-        archive = bool(_ARCHIVE_PDF.fullmatch(requested))
-        if archive:
-            if not settings.openalex_api_key or archive_quota_limited():
-                continue
-            result = await fetch_benchmark_resource(
-                client, requested, pdf=True, allow_request=permit,
-                request_headers=_openalex_headers(), on_http_error=_note_archive_limit,
-            )
-            if result:
-                result = (requested, result[1])
-        else:
-            result = await fetch_benchmark_resource(client, requested, allow_request=permit)
-        if not result:
-            continue
-        final_url, body = result
-        if body.startswith(b'%PDF-'):
-            document = await parse_pdf(result)
-            if document and (trusted or _matches_paper(document[1], row)):
-                return document, 'pdf', requested
-        elif b'<' in body[:64]:
-            parsed, linked_pdf = await parse_html(body, row)
-            if parsed:
-                return (final_url, *parsed), 'html', requested
-            if linked_pdf and may_follow:
-                try:
-                    pending.appendleft((urljoin(final_url, linked_pdf), False))
-                except ValueError:
+    html = None
+    try:
+        async with document_read_budget(read_seconds):
+            while pending and budget:
+                requested, may_follow = pending.popleft()
+                if not _document_url(requested) or requested in attempted:
                     continue
-    return None
+                trusted = indexed or requested in row['pdf_urls']
+
+                async def permit(url):
+                    if is_arxiv(url) and trusted and not row['arxiv_id']:
+                        row['arxiv_id'] = arxiv_id(url)
+                    return _document_url(url)
+
+                attempted.add(requested)
+                budget -= 1
+                archive = is_archive_pdf(requested)
+                if archive:
+                    if not settings.openalex_api_key or archive_quota_limited():
+                        continue
+                    result = await fetch_benchmark_resource(
+                        client, requested, pdf=True, allow_request=permit,
+                        request_headers=_openalex_headers(), on_http_error=_note_archive_limit,
+                    )
+                    if result:
+                        result = (requested, result[1])
+                else:
+                    result = await fetch_benchmark_resource(client, requested, allow_request=permit)
+                if not result:
+                    continue
+                final_url, body = result
+                if body.startswith(b'%PDF-'):
+                    document = await parse_pdf(result)
+                    if document and ((trusted and not prefer_pdf) or _matches_paper(document[1], row)):
+                        return document, 'pdf', requested
+                elif b'<' in body[:64]:
+                    parsed, linked_pdf = await parse_html(body, row)
+                    if parsed:
+                        html = html or ((final_url, *parsed), 'html', requested)
+                        if not prefer_pdf:
+                            return html
+                    if linked_pdf and may_follow:
+                        try:
+                            pending.appendleft((urljoin(final_url, linked_pdf), False))
+                        except ValueError:
+                            continue
+    except TimeoutError:
+        pass
+    return html

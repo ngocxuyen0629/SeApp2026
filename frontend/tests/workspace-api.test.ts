@@ -5,7 +5,7 @@ vi.mock('../src/api/http', () => ({ apiRequest: vi.fn(), apiBlob: vi.fn(), apiEv
 } }))
 vi.mock('../src/api/demo', () => ({ demoEnabled: () => false, demo: {} }))
 import { ApiError, apiBlob, apiEventStream, apiRequest } from '../src/api/http'
-import { askAgent, confirmPaperPdf, getPaperPdfFile, getProject, getSearchBenchmarkEvidence, inspectPaperPdf, intentOf, listPaperPdfEvidence, suggestPaperPdfBenchmarks } from '../src/api/client'
+import { askAgent, confirmPaperPdf, discoverProfileBenchmarks, getPaperPdfFile, getProject, getSearchBenchmarkEvidence, getSearchStage, inspectPaperPdf, intentOf, listPaperPdfEvidence, startBenchmarkPaperSearch, suggestPaperPdfBenchmarks } from '../src/api/client'
 import type { ProjectBundle } from '../src/types'
 
 beforeEach(() => {
@@ -40,6 +40,28 @@ it('loads the uploaded PDF as binary and the original search evidence as its own
   expect(apiBlob).toHaveBeenCalledExactlyOnceWith('/projects/p/papers/pdf/upload/file')
   expect(await getSearchBenchmarkEvidence('older')).toEqual([evidence])
   expect(apiRequest).toHaveBeenCalledExactlyOnceWith('GET', '/literature-searches/older')
+})
+
+it('distinguishes an empty baseline outcome from a historical search stage', async () => {
+  vi.mocked(apiRequest).mockResolvedValueOnce({ results: [], benchmarkBaselines: [] })
+    .mockResolvedValueOnce({ results: [], benchmarkBaselines: null })
+  expect(await getSearchStage('current', 'RANKED')).toMatchObject({ papers: [], benchmarkBaselines: [] })
+  expect((await getSearchStage('historical', 'RANKED')).benchmarkBaselines).toBeUndefined()
+})
+
+it('uses the scoped benchmark route and preserves the selected scope when starting a paper search', async () => {
+  const choice = { plan: { name: 'JevBench', task: 'Decision tasks' }, query: 'System One', scope: 'Decision models',
+    survey: true, fields: { setting: { value: 'Typing' } } }
+  vi.mocked(apiRequest).mockResolvedValueOnce([choice]).mockResolvedValueOnce({ id: 'run', status: 'RUNNING' })
+    .mockResolvedValueOnce({ id: 'run', status: 'RUNNING', results: [], benchmarkBaselines: [] })
+  expect(await discoverProfileBenchmarks('project')).toEqual([choice])
+  expect(await startBenchmarkPaperSearch('project', choice)).toEqual({ id: 'run', status: 'RUNNING' })
+  expect(await getSearchStage('run', 'RANKED')).toMatchObject({ status: 'RUNNING' })
+  expect(vi.mocked(apiRequest).mock.calls.map(call => call.slice(0, 3))).toEqual([
+    ['POST', '/projects/project/literature-searches/benchmarks', {}],
+    ['POST', '/projects/project/literature-searches/benchmark-runs', choice],
+    ['GET', '/literature-searches/run?view=RANKED'],
+  ])
 })
 
 it('sends the PDF alone as multipart for benchmark suggestions', async () => {

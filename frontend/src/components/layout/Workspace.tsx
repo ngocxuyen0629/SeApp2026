@@ -19,6 +19,8 @@ export interface WorkspaceContext {
   setProjectTitle: (title: string | null) => void
   /** The tab the open project page is showing, so the sidebar can highlight it even when the address names none. */
   setProjectTab?: (tab: string | null) => void
+  /** Keep the sidebar list and breadcrumb in sync when a project title changes. */
+  syncProjectTitle: (id: string, title: string) => void
 }
 
 const matches = (p: ProjectSummary, q: string) => !q.trim() || `${p.title} ${p.originalIdea} ${p.domain}`.toLowerCase().includes(q.trim().toLowerCase())
@@ -78,6 +80,20 @@ export function Workspace() {
   }, [openSearch])
 
   const openId = pathname.match(/^\/projects\/([^/]+)/)?.[1]
+  const syncProjectTitle = useCallback((id: string, title: string) => {
+    setProjects((prev) => {
+      if (!prev) return prev
+      let changed = false
+      const next = prev.map((p) => {
+        if (p.id !== id || p.title === title) return p
+        changed = true
+        return { ...p, title }
+      })
+      return changed ? next : prev
+    })
+    if (id === openId) setProjectTitle(title)
+  }, [openId])
+
   const open = projects?.find((p) => p.id === openId)
   const shown = useMemo(() => (projects ?? []).filter((p) => matches(p, query)), [projects, query])
   // Pinned first, then by last update (Today, Previous 7 days, …).
@@ -215,7 +231,7 @@ export function Workspace() {
                 className="rounded-md border border-red-300 bg-white px-3 py-1 font-medium text-red-800 transition-colors hover:bg-red-100">Retry</button>
             </div>
           )}
-          <Outlet context={{ projects, refresh, query, setProjectTitle, setProjectTab } satisfies WorkspaceContext} />
+          <Outlet context={{ projects, refresh, query, setProjectTitle, setProjectTab, syncProjectTitle } satisfies WorkspaceContext} />
         </main>
       </div>
     </div>

@@ -5,6 +5,7 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Gap, ProjectBundle, ProjectSummary, StageState } from '../src/types'
 import { papers as samplePapers } from '../src/api/mock-data'
+import { ApiError } from '../src/api/http'
 
 const client = vi.hoisted(() => ({
   listProjects: vi.fn(), getProject: vi.fn(), askAgent: vi.fn(), patchPaper: vi.fn(),
@@ -12,6 +13,7 @@ const client = vi.hoisted(() => ({
   confirmProfile: vi.fn(), searchAfterClarification: vi.fn(), verifyEvidence: vi.fn(), saveNote: vi.fn(), removePaper: vi.fn(), renameProject: vi.fn(), deleteProject: vi.fn(),
   createProject: vi.fn(), describeError: (e: unknown) => (e instanceof Error ? e.message : 'failed'),
   listSearches: vi.fn(), getSearchStage: vi.fn(), linkSearchPaper: vi.fn(), listAgentRuns: vi.fn(), getAgentSteps: vi.fn(),
+  discoverProfileBenchmarks: vi.fn(), startBenchmarkPaperSearch: vi.fn(),
   listPaperPdfEvidence: vi.fn(), inspectPaperPdf: vi.fn(), suggestPaperPdfBenchmarks: vi.fn(), confirmPaperPdf: vi.fn(), getPaperPdfFile: vi.fn(), getSearchBenchmarkEvidence: vi.fn(),
   loadMissingEvidence: vi.fn(),
 }))
@@ -165,7 +167,7 @@ describe('Papers PDF upload', () => {
     const file = new File(['%PDF-test'], 'math.pdf', { type: 'application/pdf' })
     client.listSearches.mockResolvedValueOnce([{ id: 's1', query: 'Word problems', provider: 'semanticscholar',
       status: 'COMPLETED', benchmarkSearch: true, benchmarks: ['GSM8K'], resultCount: 0, createdAt: '2026-11-28T00:00:00Z' }])
-    client.getSearchStage.mockResolvedValue([])
+    client.getSearchStage.mockResolvedValue({ papers: [] })
     client.inspectPaperPdf.mockResolvedValueOnce({ ...pdfUpload, matchedPaperId: 'paper-1' })
     client.confirmPaperPdf.mockResolvedValueOnce({ ...pdfUpload, paperId: 'paper-1' })
     client.listPaperPdfEvidence.mockResolvedValueOnce([]).mockResolvedValueOnce([{ ...pdfUpload, paperId: 'paper-1' }])
@@ -256,7 +258,7 @@ describe('Papers PDF upload', () => {
   it('keeps punctuation in freeform benchmark names when showing the active benchmark', async () => {
     client.listSearches.mockResolvedValueOnce([{ id: 's1', query: 'A-B', provider: 'semanticscholar',
       status: 'COMPLETED', benchmarkSearch: true, benchmarks: ['A-B'], resultCount: 0, createdAt: '2026-11-28T00:00:00Z' }])
-    client.getSearchStage.mockResolvedValue([])
+    client.getSearchStage.mockResolvedValue({ papers: [] })
     client.listPaperPdfEvidence.mockResolvedValueOnce([{ ...pdfUpload, paperId: 'paper-1',
       evidence: { ...pdfUpload.evidence, benchmark: 'AB' } }])
     app('/projects/p1')
@@ -269,6 +271,62 @@ describe('Papers PDF upload', () => {
 })
 
 describe('workspace frame', () => {
+  it('runs the benchmark explorer separately and keeps screened papers visible while a search runs', async () => {
+    const web = { plan: { name: 'WebArena', task: 'Web tasks', arxiv: '2307.13854' }, query: 'web agents', scope: 'Agents', survey: true }
+    const jev = { plan: { name: 'JevBench', task: 'Decision tasks' }, query: 'System One', scope: 'Decision models', survey: true }
+    client.discoverProfileBenchmarks.mockResolvedValue([web, jev])
+    client.startBenchmarkPaperSearch.mockImplementation(async (_project: string, choice: typeof web) => ({ id: choice.plan.name }))
+    let webCompleted = false
+    client.getSearchStage.mockImplementation(async (id: string, view: string) => {
+      if (id === 'JevBench') return { status: 'COMPLETED', papers: [{ id: 'jev-paper', title: 'Typed decision paper', authors: [] }] }
+      if (webCompleted) return { status: 'COMPLETED', papers: [{ id: 'web-paper', title: 'Ranked web paper', authors: [] }] }
+      return { status: 'RUNNING', papers: view === 'SCREENED' ? [{ id: 'web-paper', title: 'Screened web paper', authors: [] }] : [] }
+    })
+    app('/projects/p1')
+    await openTool('Papers')
+    expect(screen.getByRole('button', { name: 'Find more papers' })).toBeVisible()
+    await userEvent.click(screen.getByRole('button', { name: 'Find benchmarks' }))
+    const explorer = within(await screen.findByRole('region', { name: 'Benchmarks from Understand' }))
+    expect(await explorer.findByText('Decision models')).toBeVisible()
+    expect(client.startBenchmarkPaperSearch).not.toHaveBeenCalled()
+    await userEvent.click(explorer.getByRole('button', { name: 'WebArena' }))
+    expect(await explorer.findByText('Screened web paper')).toBeVisible()
+    expect(explorer.getByText('Screened papers')).toBeVisible()
+    expect(explorer.getByRole('link', { name: 'Benchmark source' })).toHaveAttribute('href', 'https://arxiv.org/abs/2307.13854')
+    await userEvent.click(explorer.getByRole('button', { name: 'JevBench' }))
+    expect(await explorer.findByText('Typed decision paper')).toBeVisible()
+    expect(explorer.queryByText('Screened web paper')).not.toBeInTheDocument()
+    webCompleted = true
+    await userEvent.click(explorer.getByRole('button', { name: 'WebArena' }))
+    expect(await explorer.findByText('Ranked web paper')).toBeVisible()
+    expect(explorer.getByText('Ranked papers')).toBeVisible()
+    expect(client.startBenchmarkPaperSearch.mock.calls).toEqual([['p1', web], ['p1', jev]])
+  })
+
+  it('refreshes expired benchmark choices and retries a failed search on demand', async () => {
+    const web = { plan: { name: 'WebArena', task: 'Web tasks' }, query: 'web agents', scope: null, survey: true }
+    client.discoverProfileBenchmarks.mockResolvedValue([web])
+    client.startBenchmarkPaperSearch.mockRejectedValueOnce(new ApiError('Benchmark choices expired', 409))
+      .mockResolvedValueOnce({ id: 'failed' }).mockResolvedValueOnce({ id: 'retried' })
+    client.getSearchStage.mockImplementation(async (id: string) => ({
+      status: id === 'failed' ? 'FAILED' : 'COMPLETED',
+      papers: [{ id: 'paper', title: id === 'failed' ? 'Saved partial paper' : 'Completed paper' }],
+    }))
+    app('/projects/p1')
+    await openTool('Papers')
+    await userEvent.click(screen.getByRole('button', { name: 'Find benchmarks' }))
+    const explorer = within(await screen.findByRole('region', { name: 'Benchmarks from Understand' }))
+    await userEvent.click(await explorer.findByRole('button', { name: 'WebArena' }))
+    expect(await explorer.findByText('Benchmark choices expired')).toBeVisible()
+    await userEvent.click(explorer.getByRole('button', { name: 'Refresh benchmarks' }))
+    await userEvent.click(await explorer.findByRole('button', { name: 'Retry paper search' }))
+    expect(await explorer.findByText('Saved partial paper')).toBeVisible()
+    await userEvent.click(explorer.getByRole('button', { name: 'Retry paper search' }))
+    expect(await explorer.findByText('Completed paper')).toBeVisible()
+    expect(client.discoverProfileBenchmarks).toHaveBeenCalledTimes(2)
+    expect(client.startBenchmarkPaperSearch).toHaveBeenCalledTimes(3)
+  })
+
   it('shows a retryable banner when projects fail to load instead of pretending the list is empty', async () => {
     client.listProjects.mockRejectedValueOnce(new Error('network down'))
     app('/projects')
@@ -290,7 +348,7 @@ describe('workspace frame', () => {
     }
     client.listSearches.mockResolvedValue([{ id: 's1', query: 'word problems', provider: 'semanticscholar',
       status: 'COMPLETED', benchmarkSearch: true, resultCount: 1, createdAt: '2026-11-28T00:00:00Z' }])
-    client.getSearchStage.mockImplementation(async (_id: string, view: keyof typeof rows) => rows[view])
+    client.getSearchStage.mockImplementation(async (_id: string, view: keyof typeof rows) => ({ papers: rows[view] }))
     client.linkSearchPaper.mockResolvedValue(undefined)
     app('/projects/p1')
     await openTool('Papers')
@@ -309,13 +367,31 @@ describe('workspace frame', () => {
     expect(client.linkSearchPaper).toHaveBeenCalledWith('p1', 'screened')
   })
 
+  it('keeps Papers visible while scores arrive in a running search', async () => {
+    client.listSearches.mockResolvedValue([{ id: 'live', query: 'Cedar QA', provider: 'semanticscholar',
+      status: 'RUNNING', benchmarkSearch: true, resultCount: 1, createdAt: '2026-12-02T00:00:00Z' }])
+    const papers = [{ id: 'cedar', title: 'Cedar paper', authors: [] }]
+    client.getSearchStage.mockResolvedValueOnce({ papers, benchmarkBaselines: [] })
+      .mockResolvedValue({ papers, benchmarkBaselines: [{
+        benchmark: 'CedarQA', task: 'QA', results: [{ paper_title: 'Cedar paper', model: 'Cedar 7B',
+          score: '81.5', unit: '%', metric: 'Accuracy', split: 'test', protocol: 'Standard' }],
+      }] })
+    app('/projects/p1')
+    await openTool('Papers')
+    const stages = within(await screen.findByRole('region', { name: 'Search results by stage' }))
+    expect(await stages.findByText('Cedar paper')).toBeVisible()
+    expect(stages.getByText('Checking papers for source-backed scores…')).toBeVisible()
+    expect(await stages.findByText('Cedar 7B', {}, { timeout: 4500 })).toBeVisible()
+    expect(stages.getByText('Checking for more scores…')).toBeVisible()
+  }, 8000)
+
   it('compares the older selected search and selected benchmark rather than the newest search', async () => {
     const shared = { provider: 'semanticscholar', status: 'COMPLETED', benchmarkSearch: true, resultCount: 0 }
     client.listSearches.mockResolvedValue([
       { ...shared, id: 'gsm', query: 'GSM8K', benchmarks: ['GSM8K'], createdAt: '2026-11-29T00:00:00Z' },
       { ...shared, id: 'city', query: 'Cityscapes', benchmarks: ['BDD100K', 'Cityscapes'], createdAt: '2026-11-28T00:00:00Z' },
     ])
-    client.getSearchStage.mockResolvedValue([])
+    client.getSearchStage.mockResolvedValue({ papers: [] })
     client.askAgent.mockResolvedValueOnce({ message: { id: 'city-report', role: 'agent', text: 'Cityscapes report', resultTab: 'matrix' } })
     app('/projects/p1')
     await openTool('Papers')
@@ -327,6 +403,78 @@ describe('workspace frame', () => {
       undefined, expect.any(Function), undefined, undefined, { searchId: 'city', benchmark: 'Cityscapes' })
     expect(await screen.findByRole('region', { name: 'Compare tools' })).toBeVisible()
     expect(screen.queryByText('Cityscapes report')).toBeNull()
+  })
+
+  it('compares source-backed baselines by setup and preserves the historical score chart', async () => {
+    const shared = { provider: 'semanticscholar', status: 'COMPLETED', benchmarkSearch: true, resultCount: 0 }
+    client.listSearches.mockResolvedValue([
+      { ...shared, id: 'new', query: 'Baseline search', createdAt: '2026-11-30T00:00:00Z' },
+      { ...shared, id: 'empty', query: 'Empty baseline search', createdAt: '2026-11-29T00:00:00Z' },
+      { ...shared, id: 'old', query: 'Historical search', benchmarks: ['GSM8K'], createdAt: '2026-11-28T00:00:00Z' },
+    ])
+    const result = { paper_title: 'Table source paper', model: 'Atlas 7B', metric: 'accuracy', split: 'test',
+      protocol: 'zero-shot CoT', unit: '%', score: '88.2', source_url: 'https://example.org/atlas.pdf',
+      page: 7, table: 'Table 2', quote: 'Atlas 7B produces 88.2 accuracy.',
+      protocol_source_urls: ['https://example.org/atlas.pdf#page=3'] }
+    client.getSearchBenchmarkEvidence.mockImplementation(async (id: string) => id === 'old' ? [{
+      benchmark: 'GSM8K', results: [{ ...result, model: 'Historical model', direction: 'higher' }],
+    }] : [])
+    client.getSearchStage.mockImplementation(async (id: string, view: string) => ({
+      papers: view === 'VERIFIED' ? [{ id: 'p-atlas', title: 'Verified Atlas paper', authors: [] }] : [],
+      benchmarkBaselines: id === 'old' ? undefined : id === 'empty' ? [] : [
+        { benchmark: 'GSM8K', task: 'Math reasoning', results: [result,
+          { ...result, model: 'Cedar 7B', score: '86.0', quote: 'Cedar 7B produces 86.0 accuracy.', source_url: 'https://example.org/cedar#table-2' },
+          { ...result, model: 'Validation model', split: 'validation' },
+          { ...result, model: 'Tool model', protocol: 'tool reasoning' },
+          { ...result, model: 'Count model', unit: 'number', source_url: 'javascript:alert(1)' },
+        ] },
+        { benchmark: 'GSM8K', task: 'Multilingual reasoning', results: [
+          { ...result, model: 'Willow 7B', score: '82.4' },
+        ] },
+        { benchmark: 'Alternate', task: 'Math reasoning', results: [] },
+      ],
+    }))
+    app('/projects/p1')
+    await openTool('Papers')
+
+    const baseline = within(await screen.findByRole('region', { name: 'Baseline comparison' }))
+    const math = within(baseline.getByRole('region', { name: 'Math reasoning' }))
+    const multilingual = within(baseline.getByRole('region', { name: 'Multilingual reasoning' }))
+    const setup = math.getByRole('table', { name: 'accuracy · test · % · zero-shot CoT' })
+    expect(setup).toHaveTextContent('Atlas 7B')
+    expect(setup).toHaveTextContent('86.0%')
+    expect(setup).not.toHaveTextContent('Validation model')
+    expect(setup).not.toHaveTextContent('Tool model')
+    expect(setup).not.toHaveTextContent('Count model')
+    expect(setup).not.toHaveTextContent('Willow 7B')
+    expect(math.getAllByRole('table')).toHaveLength(4)
+    expect(multilingual.getByRole('table', { name: 'accuracy · test · % · zero-shot CoT' })).toHaveTextContent('Willow 7B')
+    expect(within(setup).getByRole('link', { name: /Open result source for Atlas 7B/ }))
+      .toHaveAttribute('href', 'https://example.org/atlas.pdf#page=7')
+    expect(within(setup).getByRole('link', { name: /Open result source for Cedar 7B/ }))
+      .toHaveAttribute('href', 'https://example.org/cedar#table-2')
+    expect(baseline.queryByRole('link', { name: /Open result source for Count model/ })).not.toBeInTheDocument()
+    const disclosure = within(setup).getByText('Evidence for Atlas 7B')
+    const details = disclosure.closest('details')!
+    await userEvent.click(disclosure)
+    expect(details).toHaveAttribute('open')
+    expect(within(details).getByText('Atlas 7B produces 88.2 accuracy.')).toBeVisible()
+    expect(within(details).getByRole('link', { name: 'Protocol source 1' }))
+      .toHaveAttribute('href', 'https://example.org/atlas.pdf#page=3')
+
+    await userEvent.click(screen.getByRole('button', { name: 'Checked' }))
+    expect(await screen.findByText('Verified Atlas paper')).toBeVisible()
+    expect(within(details).getByText('Atlas 7B produces 88.2 accuracy.')).toBeVisible()
+    expect(multilingual.getByText('Willow 7B')).toBeVisible()
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Choose benchmark to compare' }), 'Alternate')
+    expect(await screen.findByText('No source-backed baseline measurements were saved for Alternate.')).toBeVisible()
+    const search = screen.getByRole('combobox', { name: 'Choose literature search' })
+    await userEvent.selectOptions(search, 'empty')
+    expect(await screen.findByText('No source-backed baseline measurements were saved for this search.')).toBeVisible()
+    await userEvent.selectOptions(search, 'old')
+    const chart = await screen.findByRole('list', { name: 'Score chart' })
+    expect(within(chart).getByText('Historical model')).toBeVisible()
+    expect(screen.queryByRole('region', { name: 'Baseline comparison' })).not.toBeInTheDocument()
   })
 
   it('confirms the profile before starting an automatic paper report and can retry the search alone', async () => {
@@ -821,5 +969,21 @@ describe('project page in the frame', () => {
     // Rename and delete are in the sidebar's ⋮ menu, not repeated in the project toolbar.
     expect(screen.queryByLabelText('Project actions')).toBeNull()
     expect(screen.getByRole('button', { name: `More actions for ${P2.title}` })).toBeInTheDocument()
+  })
+
+  it('syncs an auto-generated project title into the sidebar after a chat refresh', async () => {
+    client.askAgent.mockImplementationOnce(async () => {
+      client.getProject.mockResolvedValue({
+        ...bundleOf({ ...P2, title: 'Auto-named AI tutoring' }),
+      })
+      return { message: { id: 'a1', role: 'agent', text: 'Clarifying…' }, reload: true }
+    })
+    client.getProject.mockResolvedValueOnce(bundleOf({ ...P2, currentStage: 'clarify', stages: stages(0) }))
+    app('/projects/p2?tab=profile')
+    const yourProjects = await screen.findByRole('navigation', { name: 'Your projects' })
+    expect(within(yourProjects).getByRole('link', { name: 'AI tutoring' })).toBeInTheDocument()
+    await userEvent.type(await screen.findByRole('textbox', { name: 'Message' }), 'AI tutoring for Python')
+    await userEvent.click(screen.getByRole('button', { name: 'Send', exact: true }))
+    expect(await within(yourProjects).findByRole('link', { name: 'Auto-named AI tutoring' })).toBeInTheDocument()
   })
 })

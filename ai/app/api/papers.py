@@ -1,14 +1,19 @@
 """HTTP endpoints for scholarly-paper discovery."""
 import os
+import json
 from datetime import date
 from hmac import compare_digest
 
 import httpx
 from fastapi import APIRouter, Header, HTTPException, Query, Request
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
 from ..papers.models import PaperMetadata
-from ..papers.benchmark_search import BenchmarkSearchRequest, BenchmarkSearchResult, benchmark_search
+from ..papers.benchmark_search import (
+    BenchmarkChoice, BenchmarkSearchRequest, BenchmarkSearchResult, benchmark_options, benchmark_search,
+    stream_benchmark_search,
+)
 from ..papers.benchmark_suggestions import BenchmarkSuggestion, suggest_benchmarks
 from ..papers.benchmark_upload import BenchmarkUploadAnalysis, MAX_UPLOAD_BYTES, analyze_benchmark_upload
 from ..core.config import settings
@@ -62,6 +67,23 @@ async def papers_search(
 async def papers_benchmark_search(request: BenchmarkSearchRequest, x_service_key: str = Header(default='')):
     _require_benchmark_key(x_service_key)
     return await benchmark_search(request)
+
+
+@router.post("/api/v1/papers/benchmark-options", response_model=list[BenchmarkChoice])
+async def papers_benchmark_options(request: BenchmarkSearchRequest, x_service_key: str = Header(default='')):
+    _require_benchmark_key(x_service_key)
+    return await benchmark_options(request)
+
+
+@router.post("/api/v1/papers/benchmark-search/stream", include_in_schema=False)
+async def papers_benchmark_stream(request: BenchmarkSearchRequest, x_service_key: str = Header(default='')):
+    _require_benchmark_key(x_service_key)
+
+    async def snapshots():
+        async for status, result in stream_benchmark_search(request):
+            yield json.dumps({'status': status, 'result': result.model_dump(mode='json', by_alias=True) if result else None}) + '\n'
+
+    return StreamingResponse(snapshots(), media_type='application/x-ndjson')
 
 
 def _require_benchmark_key(x_service_key: str):

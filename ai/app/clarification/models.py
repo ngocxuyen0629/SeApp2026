@@ -253,6 +253,7 @@ class WebSource(Model):
 
 class Analysis(Model):
     reply_language: Literal["en", "vi"] | None = None
+    suggested_title: str | None = Field(default=None, max_length=120)
     acts: list[Act] = Field(default_factory=list, max_length=6)
     patches: list[Patch] = Field(default_factory=list, max_length=100)
     conflicts: list[Issue] = Field(default_factory=list, max_length=100)
@@ -262,6 +263,14 @@ class Analysis(Model):
     web_lookup: WebLookupRequest | None = None
     web_call_id: str | None = Field(default=None, min_length=1, max_length=128)
     web_refinement: WebRefinement | None = None
+
+    @field_validator("suggested_title", mode="before")
+    @classmethod
+    def normalize_suggested_title(cls, value):
+        if value is None or not isinstance(value, str):
+            return value
+        cleaned = " ".join(value.split()).strip(" \"'“”‘’`").rstrip(".").strip()
+        return cleaned[:120] if cleaned else None
 
     @model_validator(mode="after")
     def payload_limit(self):
@@ -318,6 +327,7 @@ class Session(Model):
     revision: Counter = 0
     original_idea: str = Field(default="", max_length=8000)
     reply_language: Literal["en", "vi"] | None = None
+    suggested_title: str | None = Field(default=None, max_length=120)
     pending_turn: PendingTurn | None = None
     pending_question: QuestionTarget | None = None
     asked_questions: list[QuestionTarget] = Field(default_factory=list)

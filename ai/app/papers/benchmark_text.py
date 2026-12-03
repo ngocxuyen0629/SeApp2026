@@ -31,12 +31,14 @@ EVALUATION = re.compile(r"\b(?:test|evaluat\w*|PCC|MSE|correlation|metrics?|perf
 TEST_PROTOCOL = re.compile(r"\b(?:test(?:ing)? (?:set|split)|in-domain test(?:ing)?|evaluat\w* on)\b", re.I)
 SCORE = re.compile(r"(?<![\w.])\d+(?:\.\d+)?\s*%|(?<![\w.])\d+\.\d+(?![\w.])")
 SCORE_TERMS = re.compile(r"\b(?:AutoAttack|mIoU|WER|CER|accuracy|recall|precision|F1|AUC|RMSE|MAE|PCC|SROCC)\b", re.I)
+TABLE_NUMBER = r'(?:\d+[a-z]?|[ivxlcdm]+)'
 
 
 @asynccontextmanager
-async def document_read_budget(seconds):
+async def document_read_budget(seconds, *, allow_arxiv_queue_pause=False):
     async with asyncio.timeout(seconds) as timer:
-        token = _DOCUMENT_TIMERS.set((*_DOCUMENT_TIMERS.get(), (asyncio.current_task(), timer)))
+        token = _DOCUMENT_TIMERS.set((*_DOCUMENT_TIMERS.get(),
+                                      (asyncio.current_task(), timer, allow_arxiv_queue_pause)))
         try:
             yield
         finally:
@@ -44,12 +46,13 @@ async def document_read_budget(seconds):
 
 
 @contextmanager
-def pause_document_budget():
+def pause_document_budget(*, arxiv_queue=False):
     task = asyncio.current_task()
     clock = asyncio.get_running_loop().time
     saved = []
-    for owner, timer in _DOCUMENT_TIMERS.get():
-        if owner is task and (deadline := timer.when()) is not None and not timer.expired():
+    for owner, timer, allow_arxiv_queue_pause in _DOCUMENT_TIMERS.get():
+        if ((owner is task or (arxiv_queue and allow_arxiv_queue_pause))
+                and (deadline := timer.when()) is not None and not timer.expired()):
             saved.append((timer, max(0, deadline - clock())))
             timer.reschedule(None)
     try:
@@ -61,9 +64,9 @@ def pause_document_budget():
 
 
 @asynccontextmanager
-async def document_slot(slot):
+async def document_slot(slot, *, arxiv_queue=False):
     async with AsyncExitStack() as stack:
-        with pause_document_budget():
+        with pause_document_budget(arxiv_queue=arxiv_queue):
             await stack.enter_async_context(slot)
         yield
 
@@ -186,7 +189,7 @@ async def fetch_benchmark_resource(client, url, *, pdf=False, allow_request=None
                     current = str(response.next_request.url)
                     continue
                 if not response.is_success:
-                    if on_http_error is not None and hop == 0:
+                    if on_http_error is not None and urlsplit(current)[:2] == urlsplit(url)[:2]:
                         on_http_error(response)
                     return None
                 body = bytearray()

@@ -12,5 +12,11 @@ public record CreateProjectRequest(
         String originalIdea,
 
         @Size(max = 255, message = "Research field must be at most 255 characters.")
-        String domain) {
+        String domain,
+
+        Boolean customTitle) {
+
+    public CreateProjectRequest(String title, String originalIdea, String domain) {
+        this(title, originalIdea, domain, null);
+    }
 }

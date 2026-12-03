@@ -1,4 +1,4 @@
-version: 3
+version: 4
 suite: m3-search
 # Known-item probes use verified publisher DOIs. A missing DOI may also reflect
 # a preprint/work merge; inspect the returned title before interpreting rank.
@@ -397,3 +397,143 @@ cases:
       - Record provider interruptions and compare returned scores, exact splits and evaluation setup against the linked primary sources.
       - Scope the claimed leader to the searched pool. No fixed overall leaderboard winner is assumed.
     references: [https://openaccess.thecvf.com/content_cvpr_2016/papers/Cordts_The_Cityscapes_Dataset_CVPR_2016_paper.pdf]
+
+  - id: M3-014
+    title: Stream the automatic Papers report after confirming the M2 profile
+    mode: live
+    variables:
+      idea: &stream_idea "Tôi muốn tổng quan kết quả mô hình khoảng 7B giải toán có lời văn tiếng Anh trên tập test gốc GSM8K. So sánh mô hình dùng chain-of-thought không có công cụ với mô hình có công cụ, cùng chế độ zero-shot, mỗi bài một đáp số, theo tỷ lệ đáp số đúng. Chỉ tính các kết quả do chính tác giả đo từ 2023 đến nay."
+    steps:
+      - &stream_register
+        name: register an isolated eval user
+        service: backend
+        method: POST
+        path: /api/auth/register
+        status: 201
+        body: {email: "m3-stream-${run_id}@example.test", password: "EvalAa1!${run_id}", displayName: M3 Streaming Eval}
+        capture: {access_token: data.accessToken}
+      - &stream_project
+        name: create an isolated project
+        service: backend
+        method: POST
+        path: /api/projects
+        status: 201
+        body: {title: "M3 streaming ${run_id}", originalIdea: "${idea}", domain: Mathematical reasoning}
+        capture: {project: data.id}
+      - name: open the clarification session
+        service: backend
+        method: POST
+        path: "/api/projects/${project}/clarification/session"
+        capture: {revision: data.revision}
+      - name: fill the profile from the research idea
+        service: backend
+        method: POST
+        path: "/api/projects/${project}/clarification/turns"
+        body: {clientTurnId: "${step_id}", expectedRevision: "${revision}", text: "${idea}"}
+        checks:
+          - {path: data.readiness.can_confirm, op: eq, value: true}
+        capture: {revision: data.revision, profile_version: data.profile.version}
+      - name: review the profile to be confirmed
+        service: backend
+        method: POST
+        path: "/api/projects/${project}/clarification/actions"
+        body: {action: review, commandId: "${step_id}", expectedRevision: "${revision}", profileVersion: "${profile_version}"}
+        checks:
+          - {path: data.lastReviewedVersion, op: eq, value: "${profile_version}"}
+        capture: {revision: data.revision}
+      - name: confirm the profile and request automatic paper search
+        service: backend
+        method: POST
+        path: "/api/projects/${project}/clarification/actions"
+        body: {action: confirm, commandId: "${step_id}", expectedRevision: "${revision}", profileVersion: "${profile_version}", findPapers: true}
+        checks:
+          - {path: data.profile.workflowStatus, op: eq, value: CONFIRMED}
+          - {path: data.readiness.search_ready, op: eq, value: true}
+      - &stream_request
+        name: receive summary text and one terminal Papers turn
+        service: backend
+        method: POST
+        path: "/api/projects/${project}/chat/clarification-search/stream"
+        body: {}
+        format: sse
+        checks:
+          - {path: connected_ms, op: present}
+          - {path: first_text_ms, op: present}
+          - {path: types, op: contains, value: text}
+          - {path: text, op: present}
+          - {path: done, op: eq, value: true}
+          - {path: final.turn.section, op: eq, value: papers}
+          - {path: final.turn.userText, op: eq, value: ""}
+          - {path: final.turn.id, op: present}
+        capture: {turn: final.turn, streamed_text: text}
+      - &stream_searches
+        name: read the single search used by Papers
+        service: backend
+        path: "/api/projects/${project}/literature-searches"
+        checks:
+          - {path: data, op: length_gte, value: 1}
+          - {path: data, op: length_lte, value: 1}
+          - {path: data.0.status, op: eq, value: COMPLETED}
+          - {path: data.0.provider, op: eq, value: semanticscholar}
+          - {path: data.0.resultCount, op: gte, value: 1}
+        capture: {search: data.0.id}
+      - name: load the ranked rows and benchmark evidence using the Papers API
+        service: backend
+        path: "/api/literature-searches/${search}"
+        query: {view: RANKED}
+        checks:
+          - {path: data.id, op: eq, value: "${search}"}
+          - {path: data.results.0.paper.title, op: present}
+          - {path: data.benchmarkSota, op: exists, value: true}
+        capture: {first_paper: data.results.0.paper.title}
+      - name: reload chat and verify the streamed summary and ranked paper are in the saved report
+        service: backend
+        path: "/api/projects/${project}/chat/messages"
+        checks:
+          - {path: data, op: eq, value: ["${turn}"]}
+          - {path: data.0.text, op: contains, value: "${streamed_text}"}
+          - {path: data.0.text, op: contains, value: "${first_paper}"}
+      - <<: *stream_request
+        name: repeat the request and receive only the same saved turn
+        checks:
+          - {path: done, op: eq, value: true}
+          - {path: types, op: eq, value: [done]}
+          - {path: first_text_ms, op: eq, value: null}
+          - {path: final.turn, op: eq, value: "${turn}"}
+        capture: {}
+      - <<: *stream_searches
+        name: confirm the repeated request did not write a duplicate search
+        checks:
+          - {path: data.0.id, op: eq, value: "${search}"}
+          - {path: data, op: length_lte, value: 1}
+        capture: {}
+      - name: confirm the repeated request did not write a duplicate chat turn
+        service: backend
+        path: "/api/projects/${project}/chat/messages"
+        checks:
+          - {path: data, op: eq, value: ["${turn}"]}
+
+  - id: M3-015
+    title: Reject automatic Papers streaming before confirmation without creating a search or report
+    mode: contract
+    variables:
+      idea: *stream_idea
+    steps:
+      - *stream_register
+      - *stream_project
+      - <<: *stream_request
+        name: refuse an automatic search before confirmation
+        status: 409
+        checks:
+          - {path: errorCode, op: eq, value: CONFLICT}
+        capture: {}
+      - <<: *stream_searches
+        name: confirm the project has no search
+        checks:
+          - {path: data, op: eq, value: []}
+        capture: {}
+      - name: confirm the project has no Papers report
+        service: backend
+        path: "/api/projects/${project}/chat/messages"
+        checks:
+          - {path: data, op: eq, value: []}

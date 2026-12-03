@@ -144,8 +144,18 @@ def build_context(
         language_instruction = f"Write all user-facing prose in {language}."
         if phase == "analyze":
             language_instruction += " The session language is set. Return reply_language=null."
+    title_instruction = ""
+    if phase == "analyze":
+        if session.suggested_title is None:
+            title_instruction = (
+                " Also return suggested_title: a concise 3-8 word title capturing the user's "
+                "research topic in the same language as the user (no quotes, no prefix like "
+                "'Topic:' or 'Đề tài:', no trailing period), or null if no clear topic is stated yet."
+            )
+        else:
+            title_instruction = " The project title is already set. Return suggested_title=null."
     prompt = (
-        f"{PROMPTS[phase]}\n{language_instruction}"
+        f"{PROMPTS[phase]}\n{language_instruction}{title_instruction}"
         " Preserve exact source quotes, user-provided values, and schema keys."
     )
     budget = MAX_CONTEXT_CHARS - len(prompt) - len(target_suffix(phase, target))

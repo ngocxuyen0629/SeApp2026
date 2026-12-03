@@ -7,7 +7,7 @@ import pytest
 
 from app.core.config import settings
 from app.main import app
-from app.papers import benchmark_models, benchmark_vision
+from app.papers import benchmark_baseline_vision, benchmark_docling, benchmark_models, benchmark_vision
 from app.papers import benchmark_search as search
 
 
@@ -24,10 +24,14 @@ def client(monkeypatch):
     async def no_images(*args, **kwargs):
         return []
 
+    async def select_tables(_client, candidates, *_args):
+        return {page['id']: ('table', None) for page in candidates}
+
     monkeypatch.setattr(search, "scholar", forbidden)
     monkeypatch.setattr(search.arxiv, "download", forbidden)
     monkeypatch.setattr(search.open_copies, "read_document", forbidden)
     monkeypatch.setattr(benchmark_models, "_json", no_model)
+    monkeypatch.setattr(benchmark_models, "decide", select_tables)
     monkeypatch.setattr(benchmark_vision, "read_images", no_images)
     return TestClient(app)
 
@@ -35,6 +39,23 @@ def client(monkeypatch):
 def post_pdf(client, pdf, benchmark="gsm-8k", key="upload-test"):
     return client.post("/api/v1/papers/benchmark-upload", params={"benchmark": benchmark}, content=pdf,
                        headers={"Content-Type": "application/pdf", "X-Service-Key": key})
+
+
+@pytest.mark.parametrize('available', [True, False])
+def test_startup_loads_configured_docling_before_accepting_requests(monkeypatch, tmp_path, caplog, available):
+    called = []
+
+    def initialize(models_path):
+        called.append(models_path)
+        if not available:
+            raise RuntimeError('missing weights')
+
+    monkeypatch.setattr(settings, 'm3_docling_models_path', tmp_path)
+    monkeypatch.setattr(benchmark_docling, '_initialize', initialize, raising=False)
+    with TestClient(app) as client:
+        assert called == [tmp_path]
+        assert client.get('/health').status_code == 200
+    assert ('docling.preload status=unavailable' in caplog.text) is not available
 
 
 @pytest.fixture
@@ -94,6 +115,33 @@ def test_distinguishes_unreadable_and_no_score_pdfs(client):
     assert readable["evidence"]["status"] == "not_found"
 
 
+def test_upload_reuses_local_page_selection_and_docling_with_upload_provenance(client, monkeypatch):
+    with pymupdf.open() as pdf:
+        for _ in range(4):
+            page = pdf.new_page()
+            page.insert_text((70, 90), 'Table 1. WebArena task success rate results.')
+        data = pdf.tobytes()
+
+    async def clef(*args, **kwargs):
+        pytest.fail('Upload must reuse local page selection')
+
+    async def docling(pdf, selected):
+        assert pdf == data and selected == [1]
+        return [{'caption': 'Table 1: Task success rate on WebArena test set', 'page': 1, 'anchor': 'page=1',
+                 'rows': [['Method', 'SR (%)'], ['StudyNet (ours)', '32.8']]}]
+
+    async def no_vision(*args, **kwargs):
+        pytest.fail('verified Docling result should bypass Luna')
+
+    monkeypatch.setattr(benchmark_models, 'decide', clef)
+    monkeypatch.setattr(benchmark_baseline_vision, 'read_docling_tables', docling)
+    monkeypatch.setattr(benchmark_vision, 'read_images', no_vision)
+    evidence = post_pdf(client, data, benchmark='WebArena').json()['evidence']
+    assert [(row['score'], row['page'], row['source_url']) for row in evidence['results']] == [
+        ('32.8', 1, 'uploaded-pdf'),
+    ]
+
+
 def test_image_only_page_enters_visual_review(client, monkeypatch):
     with pymupdf.open() as pdf:
         page = pdf.new_page()
@@ -101,7 +149,8 @@ def test_image_only_page_enters_visual_review(client, monkeypatch):
         image_pdf = pdf.tobytes()
     called_pages = []
 
-    async def images(plan, query, pages):
+    async def images(plan, query, pages, *, model_name=None):
+        assert model_name is None
         called_pages.extend(page["page"] for page in pages)
         return [{"paper_id": pages[0]["paper_id"], "dataset": "GSM8K", "model": "ImageNet example",
                  "metric": "Accuracy", "score": "88.2", "unit": "%", "owned": True}]
@@ -185,7 +234,7 @@ def test_upload_reviews_figure_when_other_pages_already_have_verified_tables(cli
         figure.insert_text((70, 135), "StudyNet with tools: 91.4%")
         data = mixed.tobytes()
 
-    async def read_figure(plan, query, pages):
+    async def read_figure(plan, query, pages, **kwargs):
         return [{"paper_id": page["paper_id"], "dataset": "GSM8K", "model": "StudyNet with tools",
                  "metric": "Accuracy", "score": "91.4", "unit": "%", "owned": True}
                 for page in pages if page["page"] == 3]
@@ -239,7 +288,7 @@ def test_upload_reads_only_the_requested_dataset_from_a_shared_metric_table(clie
 def test_table_and_figure_readings_share_provisional_score_without_merging_protocols(
     client, results_pdf, monkeypatch, protocols, expected,
 ):
-    async def reread_table(plan, query, pages):
+    async def reread_table(plan, query, pages, **kwargs):
         return [{"paper_id": page["paper_id"], "dataset": "GSM8K", "model": "StudyNet (Ours)",
                  "metric": "Accuracy", "score": "88.2", "unit": "%", "owned": True, "protocol": protocol}
                 for page in pages if page["page"] == 3 for protocol in protocols]

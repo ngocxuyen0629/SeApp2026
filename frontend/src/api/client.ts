@@ -57,11 +57,13 @@ interface PaperDetailDto {
 }
 interface MatrixDto { rows: { paper: { id: string }; rank: PaperRank | null }[] }
 type FullTextSource = 'semantic_scholar_pdf' | 'semantic_scholar_html' | 'openalex_pdf' | 'openalex_html'
-  | 'arxiv_html' | 'arxiv_pdf' | 'abstract_only' | 'unavailable'
+  | 'arxiv_html' | 'arxiv_pdf' | 'paperswithcode_markdown' | 'abstract_only' | 'unavailable'
 interface SearchDto {
   id: string
+  status?: string
   results: { paper: PaperDto; fullTextSource?: FullTextSource | null }[]
   benchmarkSota?: BenchmarkEvidence[] | null
+  benchmarkBaselines?: BenchmarkBaseline[] | null
 }
 
 // ---- mapping --------------------------------------------------------------------------------
@@ -241,8 +243,8 @@ export async function createProject(
   const text = (typeof input === 'string' ? input : input.originalIdea).trim()
   if (demoEnabled()) return demo.createProject(text)
   const body = typeof input === 'string'
-    ? { title: text.length > 60 ? `${text.slice(0, 57)}…` : text, originalIdea: text }
-    : { ...input, originalIdea: text }
+    ? { title: text.length > 60 ? `${text.slice(0, 57)}…` : text, originalIdea: text, customTitle: false }
+    : { ...input, originalIdea: text, customTitle: true }
   const created = await apiRequest<ProjectDto>('POST', '/projects', body)
   // The project exists either way; if the clarification service is down the user can still continue without it.
   if (!deferClarification) {
@@ -958,6 +960,17 @@ export interface BenchmarkEvidence {
   visual_observations?: BenchmarkObservation[]
 }
 
+export interface BenchmarkBaseline {
+  benchmark: string
+  task: string
+  results: (BenchmarkObservation & {
+    split: string | null
+    table?: string | null
+    quote: string
+    protocol_source_urls?: string[] | null
+  })[]
+}
+
 export interface PaperPdfEvidence {
   uploadId: string
   paperId?: string | null
@@ -1009,7 +1022,25 @@ export async function getSearchBenchmarkEvidence(searchId: string): Promise<Benc
   return res?.benchmarkSota ?? []
 }
 
-export interface PastSearch { id: string; provider: string; query: string; status: string; resultCount: number; createdAt: string; error: string | null; benchmarkSearch?: boolean; benchmarks?: string[] }
+export interface PastSearch { id: string; provider: string; query: string; status: string; resultCount: number; createdAt: string; error: string | null; benchmarkSearch?: boolean; benchmarks?: string[]; afterClarification?: boolean }
+export interface BenchmarkChoice {
+  plan: { name: string; task: string; arxiv?: string | null; doi?: string | null; documentation?: string | null }
+  query: string
+  scope: string | null
+  survey: boolean
+  fields?: Record<string, unknown>
+}
+
+export async function discoverProfileBenchmarks(projectId: string): Promise<BenchmarkChoice[]> {
+  if (demoEnabled()) throw new Error('Benchmark discovery is available in your own projects.')
+  return apiRequest('POST', `/projects/${projectId}/literature-searches/benchmarks`, {})
+}
+
+export function startBenchmarkPaperSearch(projectId: string, choice: BenchmarkChoice): Promise<{ id: string; status: string }> {
+  if (demoEnabled()) throw new Error('Benchmark paper searches are available in your own projects.')
+  return apiRequest('POST', `/projects/${projectId}/literature-searches/benchmark-runs`, choice)
+}
+
 interface PastSearchDto extends Omit<PastSearch, 'error'> { errorMessage: string | null }
 /** The literature searches run for this project, newest first. */
 export async function listSearches(projectId: string): Promise<PastSearch[]> {
@@ -1020,9 +1051,13 @@ export async function listSearches(projectId: string): Promise<PastSearch[]> {
 }
 
 export type PaperSearchView = 'RANKED' | 'VERIFIED' | 'SCREENED'
-export async function getSearchStage(searchId: string, view: PaperSearchView): Promise<(PaperDto & { fullTextSource?: FullTextSource | null })[]> {
+export async function getSearchStage(searchId: string, view: PaperSearchView) {
   const res = await apiRequest<SearchDto>('GET', `/literature-searches/${searchId}?view=${view}`)
-  return res?.results.map(({ paper, fullTextSource }) => ({ ...paper, fullTextSource })) ?? []
+  return {
+    papers: res?.results.map(({ paper, fullTextSource }) => ({ ...paper, fullTextSource })) ?? [],
+    status: res?.status,
+    benchmarkBaselines: res?.benchmarkBaselines ?? undefined,
+  }
 }
 
 export async function linkSearchPaper(projectId: string, paperId: string): Promise<void> {

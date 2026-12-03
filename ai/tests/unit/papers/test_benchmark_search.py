@@ -11,8 +11,14 @@ from pydantic import SecretStr
 
 from app import main
 from app.api import papers
+from app.papers import benchmark_models
 from app.papers.benchmark_search import BenchmarkSearchResult
 from app.papers.models import PaperMetadata
+
+
+@pytest.fixture(autouse=True)
+def keep_scope_resolution_offline(monkeypatch):
+    monkeypatch.setattr(benchmark_models, 'search_profiles', lambda profile: asyncio.sleep(0, [profile]))
 
 
 def test_benchmark_seed_uses_clef_flash_with_cloudflare_only(monkeypatch):
@@ -36,6 +42,8 @@ def test_benchmark_seed_uses_clef_flash_with_cloudflare_only(monkeypatch):
         calls.append(seed['id'])
 
     def respond(request):
+        if request.url.host == 'paperswithcode.co':
+            return httpx.Response(404)
         assert request.url.host == 'api.cloudflare.com'
         assert request.url.path.endswith('/@cf/cloudflare/clef-flash')
         body = json.loads(request.content)
@@ -56,7 +64,8 @@ def test_benchmark_seed_uses_clef_flash_with_cloudflare_only(monkeypatch):
     assert calls == ['seed']
 
 
-def test_graph_resume_keeps_completed_provider_calls(tmp_path, monkeypatch):
+@pytest.mark.parametrize('failure_stage', ['verify', 'references'])
+def test_graph_resume_keeps_completed_provider_calls(tmp_path, monkeypatch, failure_stage):
     from app.papers import benchmark_search as flow
     from app.papers.benchmark_models import BenchmarkPlan
 
@@ -64,6 +73,13 @@ def test_graph_resume_keeps_completed_provider_calls(tmp_path, monkeypatch):
                          seed_title='The Cityscapes Dataset for Semantic Urban Scene Understanding',
                          task='Semantic segmentation', terms=['segmentation'], metrics=['mIoU'])
     seed = flow.row_from({'paperId': 'source', 'title': plan.seed_title})
+    candidate = flow.row_from({'paperId': 'candidate', 'title': 'A distinct Cityscapes paper'})
+    visual_title = 'A visual Cityscapes paper'
+    visual_url = 'https://arxiv.org/pdf/2501.12345#page=3'
+    visual_result = flow.baseline.BaselineMeasurement(
+        paper_title=visual_title, model='MetroNet', metric='mIoU', split='test', protocol='single scale',
+        score='81.2', unit='%', source_url=visual_url, page=3, table='Table 2', quote='MetroNet | 81.2',
+    )
     calls = []
 
     async def propose(profile):
@@ -77,6 +93,8 @@ def test_graph_resume_keeps_completed_provider_calls(tmp_path, monkeypatch):
     async def retrieve(client, canonical, seed, cutoff):
         assert canonical.name == 'Cityscapes'
         calls.append('retrieve')
+        if failure_stage == 'references':
+            return ['candidate'], {'candidate': candidate}
         return [], {}
 
     async def nominate(canonical, seed, profile, model):
@@ -85,31 +103,52 @@ def test_graph_resume_keeps_completed_provider_calls(tmp_path, monkeypatch):
         return []
 
     async def verify(client, canonical, rows, progress, **options):
-        calls.append('verify')
-        if calls.count('verify') == 1:
+        if rows or failure_stage == 'verify':
+            calls.append('verify')
+        if failure_stage == 'verify' and calls.count('verify') == 1:
             raise RuntimeError('temporary verifier failure')
-        progress([], [], {}, {})
+        progress(rows, rows, {}, {})
+
+    async def references(client, rows):
+        calls.append('references')
+        if calls.count('references') == 1:
+            raise RuntimeError('temporary references failure')
+        return {}
 
     async def leaders(client, pdf, canonical, seed, cutoff, state):
         assert canonical.name == 'Cityscapes'
         calls.append('sota')
 
+    async def arxiv_leads(*args):
+        return [('2501.12345', visual_title, date.today().isoformat(), '')] if failure_stage == 'references' else []
+
+    async def read_baselines(*args):
+        calls.append('visual baseline')
+        return [visual_result]
+
     settings = flow.settings
     monkeypatch.setattr(settings, 'cloudflare_account_id', 'test-account')
     monkeypatch.setattr(settings, 'cloudflare_api_token', SecretStr('fixture'))
     monkeypatch.setattr(settings, 'm3_checkpoint_dir', tmp_path)
+    monkeypatch.setattr(flow.catalog, 'discover', lambda _, plans: asyncio.sleep(0, plans))
+    monkeypatch.setattr(flow.catalog, 'arxiv_abstract_leads', arxiv_leads)
+    monkeypatch.setattr(flow.arxiv, 'download', lambda *args, **kwargs: asyncio.sleep(0, (visual_url, b'fixture')))
+    monkeypatch.setattr(flow.baseline_vision, 'matches_pdf_title', lambda pdf, title: title == visual_title)
+    monkeypatch.setattr(flow.baseline_vision, 'read_baselines', read_baselines)
     monkeypatch.setattr(flow.models, 'propose', propose)
     monkeypatch.setattr(flow.models, 'nominate', nominate)
     monkeypatch.setattr(flow, 'seed_for', confirm)
     monkeypatch.setattr(flow, 'retrieve', retrieve)
     monkeypatch.setattr(flow, 'verify', verify)
+    monkeypatch.setattr(flow, 'references', references)
     monkeypatch.setattr(flow, '_search_sota', leaders)
+    monkeypatch.setattr(flow, '_recover_sota', lambda *args: asyncio.sleep(0))
     monkeypatch.setattr(flow, '_read_full_text', lambda *args: asyncio.sleep(0))
     request = flow.BenchmarkSearchRequest(query='Street scene segmentation', runId=uuid4())
 
     with pytest.raises(ExceptionGroup) as failure:
         asyncio.run(flow.benchmark_search(request))
-    assert failure.group_contains(RuntimeError, match='temporary verifier failure')
+    assert failure.group_contains(RuntimeError, match='temporary .* failure')
     async def resume_twice():
         return await asyncio.gather(flow.benchmark_search(request), flow.benchmark_search(request))
 
@@ -117,8 +156,13 @@ def test_graph_resume_keeps_completed_provider_calls(tmp_path, monkeypatch):
     assert result == duplicate
 
     assert result.sota[0].benchmark == 'Cityscapes'
-    assert calls.count('verify') == 2
+    assert calls.count('verify') == (2 if failure_stage == 'verify' else 1)
     assert all(calls.count(step) == 1 for step in ('propose', 'confirm', 'retrieve', 'sota', *flow.models.MODELS))
+    if failure_stage == 'references':
+        assert calls.count('visual baseline') == 1
+        assert [item.results for item in result.baselines] == [[visual_result]]
+        assert 'ARXIV:2501.12345' in result.verified
+        assert 'ARXIV:2501.12345' in result.ranked
 
 
 def test_graph_returns_completed_screening_on_search_timeout(monkeypatch):
@@ -152,6 +196,133 @@ def test_graph_returns_completed_screening_on_search_timeout(monkeypatch):
     assert result.sota[0].origin_title == 'Original'
 
 
+def test_graph_verifies_first_retrieval_lane_while_later_search_and_nomination_stall(monkeypatch):
+    from app.papers import benchmark_search as flow
+
+    plan = flow.models.BenchmarkPlan(name='GSM8K', seed_title='Original benchmark', task='word problems',
+                                     terms=['word problems'], metrics=['accuracy'])
+    seed = flow.row_from({'paperId': 'seed', 'title': plan.seed_title})
+    first_raw = {'paperId': 'early', 'title': 'An early paper'}
+    second = flow.row_from({'paperId': 'nominated', 'title': 'A nominated paper'})
+    early_verified = asyncio.Event()
+    stalled_retrieval = asyncio.Event()
+    stalled_nomination = asyncio.Event()
+    seen = []
+
+    async def scholar(client, route, *, params=None, body=None):
+        if route == '/paper/search/bulk' and params.get('sort') == 'publicationDate:desc':
+            return {'data': [first_raw]}
+        stalled_retrieval.set()
+        await asyncio.Event().wait()
+
+    async def nominate(plan, seed, profile, model):
+        if model == flow.models.MODELS[0]:
+            await early_verified.wait()
+            return [flow.models.BibliographyEntry(title=row['title']) for row in (first_raw, second)]
+        stalled_nomination.set()
+        await asyncio.Event().wait()
+
+    async def resolve(client, index, submissions):
+        return [flow.row_from(first_raw), second], {}
+
+    async def verify(client, plan, rows, progress, **kwargs):
+        seen.extend(row['id'] for row in rows)
+        if any(row['id'] == 'early' for row in rows):
+            early_verified.set()
+        progress(rows, rows, {}, {})
+
+    monkeypatch.setattr(flow.settings, 'cloudflare_account_id', 'fixture')
+    monkeypatch.setattr(flow.settings, 'cloudflare_api_token', SecretStr('fixture'))
+    monkeypatch.setattr(flow, '_RUN_SECONDS', 2)
+    monkeypatch.setattr(flow.catalog, 'discover', lambda _, plans: asyncio.sleep(0, plans))
+    monkeypatch.setattr(flow.catalog, 'paper_ids', lambda *_: asyncio.sleep(0, []))
+    monkeypatch.setattr(flow.models, 'propose', lambda *_: asyncio.sleep(0, [plan]))
+    monkeypatch.setattr(flow.models, 'nominate', nominate)
+    monkeypatch.setattr(flow, 'seed_for', lambda *_: asyncio.sleep(0, seed))
+    monkeypatch.setattr(flow, 'scholar', scholar)
+    monkeypatch.setattr(flow, 'resolve', resolve)
+    monkeypatch.setattr(flow, 'verify', verify)
+    monkeypatch.setattr(flow, '_search_sota', lambda *_: asyncio.sleep(0))
+
+    result = asyncio.run(flow.benchmark_search(flow.BenchmarkSearchRequest(query='word problems')))
+    assert stalled_retrieval.is_set() and stalled_nomination.is_set()
+    assert seen == ['early', 'nominated']
+    assert result.verified == result.ranked == seen
+
+
+def test_completed_full_text_is_screened_before_a_stalled_read_is_cancelled(monkeypatch):
+    from app.papers import benchmark_search as flow
+
+    plan = flow.models.BenchmarkPlan(name='GSM8K', seed_title='Original benchmark', task='word problems',
+                                     terms=['word problems'], metrics=['accuracy'])
+    rows = [flow.row_from({'paperId': name, 'title': name, 'openAccessPdf': {'url': 'https://example.org/test.pdf'}})
+            for name in ('complete', 'stalled')]
+    cancelled = asyncio.Event()
+    snapshots = []
+
+    async def read(row, *args):
+        if row['id'] == 'complete':
+            return ('https://example.org/test.pdf', 'evidence', [])
+        try:
+            await asyncio.Event().wait()
+        finally:
+            cancelled.set()
+
+    def evidence(row, plan, document):
+        if document:
+            return {'field': 'pdf', 'text': 'We evaluate our word problems method on the GSM8K test set and achieve 81.5% accuracy.'}, None
+        return None, None
+
+    def publish(candidates, verified, proof, excerpts):
+        if verified:
+            assert not cancelled.is_set()
+            snapshots.append(([r['id'] for r in verified], proof['complete']['field']))
+
+    monkeypatch.setattr(flow, '_read_full_text', read)
+    monkeypatch.setattr(flow, '_paper_evidence', evidence)
+    with pytest.raises(TimeoutError):
+        asyncio.run(asyncio.wait_for(flow.verify(None, plan, rows, publish), .2))
+
+    assert snapshots == [(['complete'], 'pdf')]
+    assert cancelled.is_set()
+
+
+def test_inconclusive_full_text_reaches_clef_while_another_source_is_stalled(monkeypatch):
+    from app.papers import benchmark_search as flow
+
+    plan = flow.models.BenchmarkPlan(name='GSM8K', seed_title='Original benchmark', task='word problems',
+                                     terms=['word problems'], metrics=['accuracy'])
+    rows = [flow.row_from({'paperId': name, 'title': name, 'openAccessPdf': {'url': 'https://example.org/test.pdf'}})
+            for name in ('complete', 'stalled')]
+    cancelled = asyncio.Event()
+    verified = []
+
+    async def read(row, *args):
+        if row['id'] == 'complete':
+            return ('https://example.org/test.pdf', 'evidence', [])
+        try:
+            await asyncio.Event().wait()
+        finally:
+            cancelled.set()
+
+    def evidence(row, plan, document):
+        return None, ({'text': 'Our experiments use the GSM8K evaluation suite.'} if document else None)
+
+    async def judge(client, batch, instruction, criteria):
+        assert not cancelled.is_set()
+        assert [row['id'] for row in batch] == ['complete']
+        return {'complete': ('reports_results', None)}
+
+    monkeypatch.setattr(flow, '_read_full_text', read)
+    monkeypatch.setattr(flow, '_paper_evidence', evidence)
+    monkeypatch.setattr(flow.models, 'decide', judge)
+    with pytest.raises(TimeoutError):
+        asyncio.run(asyncio.wait_for(flow.verify(None, plan, rows, lambda _, rows, *rest: verified.extend(rows)), .2))
+
+    assert [row['id'] for row in verified] == ['complete']
+    assert cancelled.is_set()
+
+
 def test_gateway_call_does_not_depend_on_external_tracing(monkeypatch):
     from langsmith import tracing_context
     from langsmith.utils import tracing_is_enabled
@@ -169,6 +340,166 @@ def test_gateway_call_does_not_depend_on_external_tracing(monkeypatch):
         result = asyncio.run(benchmark_models._json('Select a benchmark', {}))
         assert tracing_is_enabled()
     assert result == {'benchmarks': []}
+
+
+def test_sol_timeout_identifies_nomination_stage_and_run(monkeypatch, caplog):
+    from app.papers import benchmark_models as models, benchmark_trace as trace
+
+    async def timeout(_messages):
+        raise TimeoutError
+
+    monkeypatch.setattr(models, 'create_chat_model', lambda **_: SimpleNamespace(ainvoke=timeout))
+    token = trace.run_id.set('run-test')
+    try:
+        plan = SimpleNamespace(name='WebArena', task='Evaluate web agents')
+        assert asyncio.run(models.nominate(plan, {'title': 'WebArena'}, {}, models.MODELS[1])) == []
+    finally:
+        trace.run_id.reset(token)
+    assert 'run=run-test stage=nominate_papers benchmark=WebArena model=cx/gpt-6.2-sol' in caplog.text
+    assert 'budget_seconds=70' in caplog.text and 'error=TimeoutError' in caplog.text
+
+
+def test_official_test_verification_uses_author_table_scope_and_never_accepts_clef_only(monkeypatch):
+    from app.papers import benchmark_search as flow
+
+    plan = flow.models.BenchmarkPlan(name='DocVQA', seed_title='DocVQA: A Dataset for VQA on Document Images',
+                                     task='Single-document visual question answering',
+                                     terms=['document understanding'], metrics=['ANLS'])
+    # arXiv 2611.20856 §4.1, 2502.13923 Table 5, 2504.10479 Table 3.
+    synapse = ('For DocVQA, we use 534 questions from the official validation split, '
+               'divided into 107 repair tests, 53 validation tests, and 374 held-out test questions. '
+               'Synapse converts each answer to pass or fail with an ANLS threshold of 0.999.')
+    papers = [
+        ('synapse', 'Synapse: Optimizing Natural-Language Agent Skills through Program Repair',
+         synapse + ' We report ANLS 90.64 on DocVQA test set for document understanding.',
+         ['Model Name', 'DocVQA (test)'], ['Synapse-8B', '90.64']),
+        ('qwen', 'Qwen2.5-VL Technical Report', 'We evaluated our models across public benchmarks.',
+         ['Datasets', 'Qwen2.5-VL 72B', 'Qwen2.5-VL 7B', 'GPT 4o'], ['DocVQA test', '96.4', '95.7', '91.1']),
+        ('intern', 'InternVL3: Exploring Advanced Training and Test-Time Recipes for Open-Source Multimodal Models',
+         'We report our multimodal results.', ['Model Name', 'DocVQA (test)', 'InfoVQA (test)'],
+         ['InternVL3-8B', '92.7', '76.8']),
+        ('copy', 'A comparison of models', 'We compare DocVQA scores.',
+         ['Model Name', 'DocVQA (test)'], ['InternVL3-8B [19]', '92.7']),
+        ('metric', 'MethodABC: evaluating document understanding', 'We report DocVQA results.',
+         ['Model Name', 'DocVQA (test) exact match'], ['MethodABC-8B', '92.7']),
+        ('local', 'MethodABC: evaluating document understanding', 'We report DocVQA results.',
+         ['Model Name', 'DocVQA (held-out test)'], ['MethodABC-8B', '92.7']),
+        ('partition', 'MethodABC: evaluating document understanding',
+         'We split the DocVQA validation set into training and test sets.',
+         ['Model Name', 'DocVQA (test)'], ['MethodABC-8B', '92.7']),
+        ('size', 'MethodABC: evaluating document understanding', 'We report DocVQA results.',
+         ['Model Name', 'DocVQA (test)'], ['MethodABC-72B', '92.7']),
+    ]
+    rows = [flow.row_from({'paperId': key, 'title': title, 'abstract': 'An evaluation using DocVQA.'})
+            for key, title, *_ in papers]
+    docs = {key: (f'https://example.org/{key}', text,
+                  [{'caption': 'Table 5: Performance on document understanding benchmarks.', 'page': None,
+                    'rows': [header, row]}]) for key, _, text, header, row in papers}
+    published = []
+
+    async def read(row, *_args, **_kwargs):
+        return docs[row['id']]
+
+    async def judge(client, batch, *_args):
+        return {row['id']: ('reports_results', None) for row in batch}
+
+    monkeypatch.setattr(flow, '_read_full_text', read)
+    monkeypatch.setattr(flow.models, 'decide', judge)
+
+    async def run():
+        def collect(candidates, verified, proof, _):
+            published.append(([row['id'] for row in candidates], [row['id'] for row in verified], proof))
+        await flow.verify(None, plan, rows, collect, pdf_client=True, official_origin='2007.00398',
+                          model_sizes=flow.requested_model_size_range('roughly 7B to 9B vision-language models'))
+
+    asyncio.run(run())
+    assert published[0][1] == []
+    assert published[-1][0] == ['synapse', 'qwen', 'intern', 'copy', 'metric', 'local', 'partition', 'size']
+    assert published[-1][1] == ['qwen', 'intern']
+    for key, expected in [('qwen', '95.7'), ('intern', '92.7')]:
+        proof = published[-1][2][key]
+        assert proof['metric_values'] == {'ANLS': expected}
+        assert proof['url'] == f'https://example.org/{key}'
+        assert proof['protocol_source_urls'] == ['https://arxiv.org/html/2007.00398#S5.SS1']
+
+    _, verified, evidence = published[-1]
+    response = flow._result([(plan, {'candidates': rows, 'verified': [row for row in rows if row['id'] in verified],
+                                     'proof': evidence})], 10)
+    annotation = json.loads(response.candidates[1].metadata_json)['m3Benchmarks'][0]
+    assert annotation['sourceUrl'] == 'https://example.org/qwen'
+    assert annotation['metricValues'] == {'ANLS': '95.7'}
+    assert annotation['protocolSourceUrls'] == ['https://arxiv.org/html/2007.00398#S5.SS1']
+    assert response.sota == []
+    assert [(item.model, item.split, item.metric, item.score, item.protocol)
+            for item in response.baselines[0].results] == [
+                ('Qwen2.5-VL 7B', 'test', 'ANLS', '95.7', 'Official test'),
+                ('InternVL3-8B', 'test', 'ANLS', '92.7', 'Official test'),
+            ]
+    assert response.baselines[0].results[0].source_url == 'https://example.org/qwen'
+
+
+def test_generic_baselines_keep_documented_protocols_and_filter_precise_dates():
+    from app.papers import benchmark_search as flow
+
+    plan = flow.models.BenchmarkPlan(name='CedarSet', seed_title='Cedar benchmark', task='Semantic segmentation',
+                                     terms=['semantic segmentation'], metrics=['mIoU'])
+    matching = 'Semantic segmentation results on CedarSet using the official evaluation protocol.'
+    separate = 'Semantic segmentation on CedarSet without using extra training data.'
+    structured = [
+        {'caption': f'Table {index}. {caption}', 'page': index,
+         'rows': [['Model', 'Test mIoU'], ['CedarNet (Ours)', '83.5%'], ['OtherNet', '84.0%']]}
+        for index, caption in enumerate((matching, separate), start=1)
+    ]
+    url = 'https://example.org/cedar'
+    rows = [flow.row_from({'paperId': key, 'title': f'CedarNet {key}', 'publicationDate': published})
+            for key, published in [('recent', '2025-02-01'), ('undated', None), ('older', '2024-04-15')]]
+    proofs = {row['id']: flow._paper_evidence(row, plan, (url, matching, structured))[0] for row in rows}
+    response = flow._result([(plan, {'candidates': rows, 'verified': rows[1:], 'proof': proofs,
+                                     'baseline_cutoff': '2025-01-01'})], 10)
+    assert response.verified == ['undated', 'older']
+    results = response.baselines[0].results
+    assert [(item.model, item.score, item.unit, item.table, item.page) for item in results] == [
+        ('CedarNet', '83.5', '%', 'Table 1', 1), ('CedarNet', '83.5', '%', 'Table 2', 2),
+    ]
+    assert len({item.protocol for item in results}) == 2
+    assert all(item.paper_title == 'CedarNet recent' and item.source_url == f'{url}#page={item.page}' for item in results)
+
+
+def test_baseline_scope_has_documented_recent_default_and_respects_all_history(monkeypatch):
+    from app.papers import benchmark_baseline as flow
+
+    class Day(date):
+        @classmethod
+        def today(cls):
+            return cls(2026, 12, 2)
+
+    monkeypatch.setattr(flow, 'date', Day)
+    assert flow.date_cutoff(date(2025, 1, 1), 'any year') == '2025-01-01'
+    assert flow.date_cutoff(None, 'find baselines across all years') is None
+    assert flow.date_cutoff(None, 'find recent baselines') == '2023-12-02'
+    assert flow.date_supported('2025-01-01', None) is False
+
+
+def test_baselines_keep_source_verified_sota_observations_even_without_a_rank():
+    from app.papers import benchmark_search as flow
+
+    plan = flow.models.BenchmarkPlan(name='CedarSet', seed_title='Cedar benchmark', task='Semantic segmentation',
+                                     terms=['semantic segmentation'], metrics=['mIoU'])
+    verified = flow.sota.RankedResult(
+        paper_title='CedarNet', source_url='https://example.org/paper.pdf', page=5,
+        publication_date=date(2025, 2, 1), cites_origin=True, model='CedarNet', metric='mIoU', split='test',
+        protocol='using the official evaluation protocol', score='83.5', unit='%', direction='higher',
+        quote='Table 4. CedarNet scored 83.5% test mIoU on CedarSet.', protocol_quote='official evaluation protocol',
+    )
+    abstract_only = verified.model_copy(update={'source_url': 'https://www.semanticscholar.org/paper/unlinked',
+                                               'paper_title': 'Abstract-only evaluation'})
+    state = {'baseline_cutoff': '2025-01-01', 'sota': flow.sota.snapshot(plan, None),
+             'baseline_observations': []}
+    flow.baseline.publish_observations(state['baseline_observations'], [verified, abstract_only], state['baseline_cutoff'])
+    flow.baseline.publish_observations(state['baseline_observations'], [verified], state['baseline_cutoff'])
+    result = flow._result([(plan, state)], 10)
+    assert not result.sota[0].results
+    assert [(row.paper_title, row.table, row.page) for row in result.baselines[0].results] == [('CedarNet', 'Table 4', 5)]
 
 
 def test_profile_search_returns_ordered_normalized_metadata(monkeypatch):
@@ -192,6 +523,43 @@ def test_profile_search_returns_ordered_normalized_metadata(monkeypatch):
     assert [row['externalId'] for row in response.json()['candidates']] == ['2', '7', '8']
     assert response.json()['verified'] == ['2', '7']
     assert response.json()['ranked'] == ['7', '2']
+
+
+def test_benchmark_options_can_round_trip_to_the_search_stream(monkeypatch):
+    from app.papers.benchmark_search import BenchmarkChoice
+
+    choice = BenchmarkChoice(
+        plan=benchmark_models.BenchmarkPlan(name='GSM8K', seed_title='Original benchmark',
+                                            task='Solve word problems', terms=['arithmetic'], metrics=['accuracy']),
+        query='recent math reasoning papers', scope='math reasoning', survey=True,
+        fields={'goal': 'evaluate reasoning'},
+    )
+
+    async def options(request):
+        assert request.query == 'math reasoning and software agents'
+        return [choice]
+
+    async def stream(request):
+        assert request.selection == choice
+        yield 'complete', BenchmarkSearchResult()
+
+    monkeypatch.setattr(papers, 'benchmark_options', options)
+    monkeypatch.setattr(papers, 'stream_benchmark_search', stream)
+    monkeypatch.setattr(papers.settings, 'clarification_service_key', SecretStr('internal-test'))
+    client = TestClient(main.app)
+    payload = {'query': 'math reasoning and software agents'}
+    headers = {'X-Service-Key': 'internal-test'}
+
+    assert client.post('/api/v1/papers/benchmark-options', json=payload).status_code == 401
+    response = client.post('/api/v1/papers/benchmark-options', json=payload, headers=headers)
+    assert response.status_code == 200
+    selection, = response.json()
+    assert selection['plan']['name'] == 'GSM8K'
+
+    streamed = client.post('/api/v1/papers/benchmark-search/stream', json={**payload, 'selection': selection},
+                           headers=headers)
+    assert streamed.status_code == 200
+    assert json.loads(streamed.text)['status'] == 'complete'
 
 
 def test_rerank_protects_measured_papers_and_promotes_strong_verified_evidence():
@@ -317,9 +685,10 @@ def test_paper_nomination_allows_the_gateway_to_finish_long_responses(monkeypatc
     plan = models.BenchmarkPlan(name='Cityscapes', seed_title='Benchmark source', task='Semantic segmentation',
                                 terms=['semantic segmentation'], metrics=['mIoU'])
 
-    async def complete(prompt, data, model, *, tokens, timeout):
+    async def complete(prompt, data, model, *, tokens, timeout, stage):
         assert timeout == 70
         assert tokens == 3900
+        assert stage == 'nominate_papers'
         return {'papers': [{'title': 'A proposed paper'}]}
 
     monkeypatch.setattr(models, '_json', complete)
@@ -405,18 +774,19 @@ def test_arxiv_title_miss_skips_full_text_queue(monkeypatch):
             pass
 
     monkeypatch.setattr(flow.arxiv, 'find_copy', find_copy)
+    monkeypatch.setattr(flow, '_read_openalex', lambda *_, **__: asyncio.sleep(0))
     assert asyncio.run(flow._read_full_text(row, plan, object(), DownloadQueue())) is None
     assert looked_up == [row['title']]
     assert row['abstract'] == 'Saved abstract'
 
 
-def test_full_text_uses_index_pdf_then_arxiv_html_then_pdf(monkeypatch):
+def test_full_text_preserves_index_pdf_and_arxiv_fallbacks(monkeypatch):
     from app.papers import benchmark_search as flow, benchmark_text
     from app.papers.benchmark_models import BenchmarkPlan
 
     plan = BenchmarkPlan(name='Cityscapes', seed_title='Dataset paper', task='semantic segmentation',
                          terms=['semantic segmentation'], metrics=['mIoU'])
-    pdf_text = 'Experiments\nWe evaluate on the Cityscapes test set for semantic segmentation.'
+    pdf_text = 'First\nExperiments\nWe evaluate on the Cityscapes test set for semantic segmentation.'
     html = '''<html><article><h1>Method</h1><section><h2>1. Experiments</h2>
         <p>We evaluate semantic segmentation on the Cityscapes test set.</p>
         <figure><figcaption>Table 1: Cityscapes semantic segmentation results</figcaption>
@@ -466,9 +836,12 @@ def test_full_text_uses_index_pdf_then_arxiv_html_then_pdf(monkeypatch):
         assert rows[-1]['abstract'].startswith('We evaluate')
 
     asyncio.run(run())
-    assert requests == [('publisher.example', '/first.pdf'), ('arxiv.org', '/html/2501.00002'),
-                        ('export.arxiv.org', '/api/query'), ('arxiv.org', '/html/2501.00003v2'),
-                        ('arxiv.org', '/pdf/2501.00003v2')]
+    assert ('publisher.example', '/first.pdf') in requests
+    assert [request for request in requests if '2501.00001' not in request[1]
+            and request[0] in {'arxiv.org', 'export.arxiv.org'}] == [
+        ('arxiv.org', '/pdf/2501.00002'), ('arxiv.org', '/html/2501.00002'),
+        ('export.arxiv.org', '/api/query'), ('arxiv.org', '/pdf/2501.00003v2'),
+    ]
 
 
 def test_benchmark_result_tags_abstract_and_unavailable_without_removing_paper():
@@ -506,7 +879,53 @@ def test_arxiv_html_and_pdf_share_one_crawl_interval(monkeypatch):
     assert waits == [15, 3]
 
 
-def test_m3_reads_openalex_copy_before_index_or_arxiv(monkeypatch):
+@pytest.mark.parametrize(
+    "retry_after,delay,redirect",
+    [("120", 120, False), ("", 60, False), ("1", 15, False),
+     ("Thu, 01 Jan 1970 00:18:40 GMT", 120, True)],
+)
+def test_arxiv_fulltext_429_excludes_fallback_until_retry_after(monkeypatch, retry_after, delay, redirect):
+    from app.papers import benchmark_arxiv as arxiv, benchmark_text
+
+    starts = []
+    now = 100
+
+    async def advance(seconds):
+        nonlocal now
+        now += seconds
+
+    def respond(request):
+        starts.append(now)
+        if redirect and request.url.path == "/pdf/2501.00001":
+            return httpx.Response(302, headers={"Location": "/pdf/2501.00001v1"})
+        if request.url.path.startswith("/pdf/"):
+            return httpx.Response(429, headers={"Retry-After": retry_after})
+        return httpx.Response(200, content=b"<article>Test</article>")
+
+    async def run():
+        nonlocal now
+        async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
+            assert await arxiv.download(client, "2501.00001", pdf=True) is None
+            assert await arxiv._pace("https://export.arxiv.org/api/query")
+            limited_at = 115 if redirect else 100
+            assert now == limited_at
+            assert await arxiv.download(client, "2501.00001", pdf=False) is None
+            assert now == limited_at
+            now += 1 if retry_after == "1" else delay
+            assert await arxiv.download(client, "2501.00001", pdf=False)
+
+    monkeypatch.setattr(arxiv, "_next_request", {})
+    monkeypatch.setattr(arxiv, "_retry_until", {})
+    monkeypatch.setattr(arxiv, "monotonic", lambda: now)
+    monkeypatch.setattr(arxiv, "time", lambda: 1000)
+    monkeypatch.setattr(arxiv, "asyncio", SimpleNamespace(sleep=advance))
+    monkeypatch.setattr(benchmark_text, "_is_public_http_url", lambda _: True)
+    asyncio.run(run())
+
+    assert starts == ([100, 115, 115 + delay] if redirect else [100, 100 + delay])
+
+
+def test_m3_uses_openalex_when_the_indexed_copy_is_missing(monkeypatch):
     from app.papers import benchmark_search as flow, benchmark_text
     from app.papers.benchmark_models import BenchmarkPlan
 
@@ -544,7 +963,8 @@ def test_m3_reads_openalex_copy_before_index_or_arxiv(monkeypatch):
             return await flow._read_full_text(row, plan, client, asyncio.Lock())
 
     doc = asyncio.run(run())
-    assert observed == ['api.openalex.org', 'repository.example']
+    assert observed.index('indexed.example') < observed.index('api.openalex.org') < observed.index('repository.example')
+    assert 'arxiv.org' in observed
     assert doc[0] == 'https://repository.example/open.pdf'
     assert row['full_text_source'] == 'openalex_pdf'
 
@@ -604,6 +1024,8 @@ def test_sota_openalex_archive_keeps_key_off_redirects_and_source_links(monkeypa
     def respond(request):
         host = request.url.host
         hosts.append(host)
+        if host == 'arxiv.org':
+            return httpx.Response(404)
         if host == 'api.openalex.org':
             assert 'content_urls' in request.url.params['select']
             assert request.headers['Authorization'] == 'Bearer example-key'
@@ -619,6 +1041,10 @@ def test_sota_openalex_archive_keeps_key_off_redirects_and_source_links(monkeypa
         assert 'Authorization' not in request.headers
         return httpx.Response(200, content=b'%PDF-fixture')
 
+    async def allow_request(_url):
+        return True
+
+    monkeypatch.setattr(flow.arxiv, '_pace', allow_request)
     monkeypatch.setattr(benchmark_text, '_is_public_http_url', lambda _: True)
     monkeypatch.setattr(flow.settings, 'openalex_api_key', SecretStr('example-key'))
     monkeypatch.setattr(flow.settings, 'openalex_base_url', 'https://api.openalex.org')
@@ -636,7 +1062,8 @@ def test_sota_openalex_archive_keeps_key_off_redirects_and_source_links(monkeypa
 
     sources, timed_out = asyncio.run(run())
     assert not timed_out
-    assert hosts == ['api.openalex.org', 'content.openalex.org', 'storage.example']
+    assert hosts == ['arxiv.org', 'arxiv.org', 'api.openalex.org',
+                     'content.openalex.org', 'storage.example']
     assert {source['url'] for source in sources if 'url' in source} == {archive}
 
 
@@ -666,7 +1093,7 @@ def test_dns_validation_does_not_spend_pdf_read_budget(monkeypatch):
 
 
 @pytest.mark.parametrize('html_available', [True, False])
-def test_sota_uses_known_arxiv_copy_when_openalex_archive_quota_is_exhausted(monkeypatch, html_available):
+def test_sota_tries_free_arxiv_copy_before_openalex_archive(monkeypatch, html_available):
     from app.papers import benchmark_search as flow, benchmark_text
     from app.papers.benchmark_models import BenchmarkPlan
 
@@ -677,8 +1104,10 @@ def test_sota_uses_known_arxiv_copy_when_openalex_archive_quota_is_exhausted(mon
     pdf_url = f'https://arxiv.org/pdf/{identifier}'
     evidence = title + '\nExperiments\nThe method obtains 83.5% mIoU on the Cityscapes test set.'
     calls = []
+    pdf_requests = 0
 
     def respond(request):
+        nonlocal pdf_requests
         calls.append((request.url.host, request.url.path))
         if request.url.host == 'api.openalex.org':
             return httpx.Response(200, json={
@@ -694,6 +1123,9 @@ def test_sota_uses_known_arxiv_copy_when_openalex_archive_quota_is_exhausted(mon
                 return httpx.Response(200, content=f'<article>{evidence} {evidence}</article>'.encode())
             return httpx.Response(404)
         assert request.url.path == f'/pdf/{identifier}'
+        pdf_requests += 1
+        if html_available and pdf_requests == 1:
+            return httpx.Response(404)
         return httpx.Response(200, content=b'%PDF-fixture')
 
     async def allow_request(_url):
@@ -710,7 +1142,7 @@ def test_sota_uses_known_arxiv_copy_when_openalex_archive_quota_is_exhausted(mon
     monkeypatch.setattr(flow.open_copies, '_archive_retry_at', 0.0, raising=False)
     monkeypatch.setattr(flow.arxiv, '_pace', allow_request)
     monkeypatch.setattr(flow, 'read_pdf_structure', lambda *_: (evidence, []))
-    monkeypatch.setattr(flow.vision, 'choose_page', lambda *_: {'page': 1, 'text': evidence, 'png': b'image'})
+    monkeypatch.setattr(flow.vision, 'choose_pages', lambda *_: [{'page': 1, 'text': evidence, 'png': b'image'}])
     monkeypatch.setattr(flow, '_read_sota_images', vision_read)
     row = flow.row_from({'paperId': 'new-paper', 'title': title, 'externalIds': {'ArXiv': identifier}})
     plan = BenchmarkPlan(name='Cityscapes', seed_title='Dataset paper', task='semantic segmentation',
@@ -725,15 +1157,15 @@ def test_sota_uses_known_arxiv_copy_when_openalex_archive_quota_is_exhausted(mon
             if html_available:
                 measured = [SimpleNamespace(paper_title=title, split='test')]
                 assert await flow._image_evidence([row], [loaded], measured, plan, state, set(), client) == []
-                assert ('arxiv.org', f'/pdf/{identifier}') not in calls
+                assert pdf_requests == 1
             await flow._image_evidence([row], [loaded], [], plan, state, set(), client)
             assert state['sota_visual_pages'] == 1
             await flow._read_sota_sources(row, plan, client, asyncio.Lock(), False)
 
     asyncio.run(run())
-    assert [host for host, _path in calls] == [
-        'api.openalex.org', 'content.openalex.org', 'arxiv.org', 'arxiv.org', 'api.openalex.org',
-    ]
+    hosts = [host for host, _path in calls]
+    assert calls[0] == ('arxiv.org', f'/pdf/{identifier}')
+    assert 'content.openalex.org' not in hosts
 
 
 def test_shared_index_redirect_preserves_known_arxiv_fallback(monkeypatch):
@@ -752,6 +1184,8 @@ def test_shared_index_redirect_preserves_known_arxiv_fallback(monkeypatch):
             return httpx.Response(302, headers={'Location': 'https://arxiv.org/pdf/2501.00005'})
         if request.url.path == '/html/2501.00005':
             return httpx.Response(200, text='<article><h2>Experiments</h2><p>' + 'Cityscapes testing. ' * 20 + '</p></article>')
+        if request.url.path == '/pdf/2501.00005':
+            return httpx.Response(404)
         pytest.fail(f'Unexpected source URL: {request.url}')
 
     async def allow(*_):
@@ -773,8 +1207,9 @@ def test_shared_index_redirect_preserves_known_arxiv_fallback(monkeypatch):
 
     assert asyncio.run(run())[0] == 'https://arxiv.org/html/2501.00005'
     assert row['full_text_source'] == 'arxiv_html'
-    assert calls == [('api.openalex.org', '/works/https://doi.org/10.1234/example'),
-                     ('publisher.example', '/original.pdf'), ('arxiv.org', '/html/2501.00005')]
+    assert calls == [('publisher.example', '/original.pdf'), ('arxiv.org', '/pdf/2501.00005'),
+                     ('arxiv.org', '/html/2501.00005'),
+                     ('api.openalex.org', '/works/https://doi.org/10.1234/example')]
 
 
 def test_public_url_timeout_prevents_http_send(monkeypatch):
@@ -822,12 +1257,37 @@ def test_document_transport_can_pause_local_http_deadline_for_shared_broker(monk
     assert asyncio.run(run()) == ('https://example.org/test.pdf', b'%PDF-data')
 
 
-def test_m3_openalex_budget_leaves_time_for_indexed_copy(monkeypatch):
+def test_paced_fulltext_admission_keeps_direct_copies_and_marks_overflow(monkeypatch):
+    from app.papers import benchmark_search as flow
+
+    monkeypatch.setattr(flow.arxiv, 'fulltext_starts_before', lambda seconds: 1)
+    arxiv = [flow.row_from({'paperId': key, 'title': key, 'externalIds': {'ArXiv': f'2501.0000{i}'},
+                            'openAccessPdf': {'url': f'https://arxiv.org/pdf/2501.0000{i}'}})
+             for i, key in enumerate(['first', 'overflow'], 1)]
+    direct = flow.row_from({'paperId': 'direct', 'title': 'Direct copy',
+                            'openAccessPdf': {'url': 'https://publisher.example/paper.pdf'}})
+    admitted, deferred = flow._admit_fulltext([*arxiv, direct], 3, 15)
+    assert [row['id'] for row in admitted] == ['first', 'direct']
+    assert [row['id'] for row in deferred] == ['overflow']
+
+
+def test_arxiv_pacing_does_not_wait_for_a_start_after_the_batch_reserve(monkeypatch):
+    from app.papers import benchmark_search as flow
+
+    monkeypatch.setattr(flow.arxiv, 'monotonic', lambda: 100)
+    monkeypatch.setattr(flow.arxiv, '_next_request', {'fulltext': 112})
+    assert flow.arxiv.fulltext_starts_before(15) == 0
+    with flow.arxiv.fulltext_batch_budget(15):
+        assert not asyncio.run(flow.arxiv._pace('https://arxiv.org/pdf/2501.00001'))
+    assert flow.arxiv._next_request['fulltext'] == 112
+
+
+def test_m3_successful_indexed_copy_does_not_wait_for_openalex(monkeypatch):
     from app.papers import benchmark_search as flow
     from app.papers.benchmark_models import BenchmarkPlan
 
     async def stalled_openalex(*_):
-        await asyncio.Event().wait()
+        pytest.fail('OpenAlex should not be contacted after a direct copy')
 
     async def indexed(*_):
         return ('https://publisher.example/paper.pdf', 'Text', []), 'pdf', 'https://publisher.example/paper.pdf'
@@ -863,3 +1323,91 @@ def test_openalex_checks_content_identity_and_article_headings():
     full_page = (meta + '<article><h2>Methods</h2><p>' + text + '</p><h2>Results</h2><p>' + text + '</p></article>').encode()
     assert copies.read_journal_html(abstract, row) == (None, None)
     assert copies.read_journal_html(full_page, row)[0]
+
+def test_m3_uses_known_arxiv_id_without_querying_arxiv_metadata(monkeypatch):
+    from app.papers import benchmark_search as flow, benchmark_text
+    from app.papers.benchmark_models import BenchmarkPlan
+
+    plan = BenchmarkPlan(name='Cityscapes', seed_title='Dataset paper', task='semantic segmentation',
+                         terms=['semantic segmentation'], metrics=['mIoU'])
+    row = flow.row_from({'paperId': 'candidate', 'title': 'Urban scenes',
+                         'externalIds': {'ArXiv': '2501.00001v2', 'DOI': '10.1234/example'}})
+    url = 'https://arxiv.org/pdf/2501.00001v2'
+    requests = []
+
+    def respond(request):
+        requests.append(str(request.url))
+        if str(request.url) == url:
+            return httpx.Response(200, content=b'%PDF-test')
+        return httpx.Response(404)
+
+    async def allow(_):
+        return True
+
+    monkeypatch.setattr(benchmark_text, '_is_public_http_url', lambda _: True)
+    monkeypatch.setattr(flow.settings, 'openalex_base_url', 'https://api.openalex.org')
+    monkeypatch.setattr(flow.settings, 'fulltext_cache_path', None)
+    monkeypatch.setattr(flow.arxiv, '_pace', allow)
+    monkeypatch.setattr(flow, 'read_pdf_structure',
+                        lambda *_: ('Experiments\nWe evaluate on the Cityscapes test set for semantic segmentation.', []))
+
+    async def run():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
+            return await flow._collect_pdf_evidence([row], plan, client, 1)
+
+    proof = asyncio.run(run())
+    assert url in requests
+    assert not any('export.arxiv.org' in request for request in requests)
+    assert proof[row['id']][0]
+    assert row['full_text_source'] == 'arxiv_pdf'
+
+def test_official_test_nomination_can_read_while_search_lanes_are_busy(monkeypatch):
+    from app.papers import benchmark_search as flow
+
+    plan = flow.models.BenchmarkPlan(name='DocVQA', seed_title='Benchmark introduction', arxiv='2007.00398',
+                                     task='Document question answering', terms=['question answering'], metrics=['ANLS'])
+    seed = flow.row_from({'paperId': 'seed', 'title': plan.seed_title})
+    nominated = flow.row_from({'paperId': 'reference', 'title': 'An eligible nominated paper'})
+    active_search_batches = 0
+    search_batches_full = asyncio.Event()
+
+    async def retrieve(*args):
+        for lane in range(4):
+            rows = [flow.row_from({'paperId': f'{lane}-{index}', 'title': f'Search paper {lane}-{index}'})
+                    for index in range(8)]
+            flow._RETRIEVAL_PROGRESS.get()(lane, rows)
+        await asyncio.Event().wait()
+
+    async def nominate(plan, seed, profile, model):
+        if model != flow.models.MODELS[0]:
+            await asyncio.Event().wait()
+        await search_batches_full.wait()
+        return [flow.models.BibliographyEntry(title=nominated['title'])]
+
+    async def verify(client, plan, rows, progress, *, pdf_limit, **options):
+        nonlocal active_search_batches
+        if rows[0]['id'] == 'reference':
+            assert pdf_limit > 0
+            progress(rows, rows, {}, {})
+            return
+        active_search_batches += 1
+        if active_search_batches == 2:
+            search_batches_full.set()
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(flow.settings, 'cloudflare_account_id', 'fixture')
+    monkeypatch.setattr(flow.settings, 'cloudflare_api_token', SecretStr('fixture'))
+    monkeypatch.setattr(flow, '_RUN_SECONDS', 3)
+    monkeypatch.setattr(flow.catalog, 'discover', lambda _, plans: asyncio.sleep(0, plans))
+    monkeypatch.setattr(flow.models, 'propose', lambda *_: asyncio.sleep(0, [plan]))
+    monkeypatch.setattr(flow.models, 'nominate', nominate)
+    monkeypatch.setattr(flow, 'seed_for', lambda *_: asyncio.sleep(0, seed))
+    monkeypatch.setattr(flow, 'retrieve', retrieve)
+    monkeypatch.setattr(flow, 'resolve', lambda *_: asyncio.sleep(0, ([nominated], {})))
+    monkeypatch.setattr(flow, 'verify', verify)
+    monkeypatch.setattr(flow, '_search_sota', lambda *_: pytest.fail('Baseline-only requests do not open a SOTA lane'))
+    monkeypatch.setattr(flow, '_recover_sota', lambda *_: pytest.fail('Baseline-only requests do not retry SOTA'))
+
+    result = asyncio.run(flow.benchmark_search(flow.BenchmarkSearchRequest(query='Evaluate on the official test split')))
+    assert search_batches_full.is_set()
+    assert result.verified == ['reference']

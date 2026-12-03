@@ -1,0 +1,2 @@
+ALTER TABLE research_projects
+    ADD COLUMN IF NOT EXISTS title_locked BOOLEAN NOT NULL DEFAULT FALSE;

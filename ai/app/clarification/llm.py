@@ -111,7 +111,7 @@ def preview_text(source: str, phase: str) -> str:
 def validate_analysis(raw: object, context: LlmContext) -> Analysis:
     from .rules import apply_analysis
 
-    optional = ANALYSIS_INTERNAL_FIELDS | {"clarification_focus"}
+    optional = ANALYSIS_INTERNAL_FIELDS | {"clarification_focus", "suggested_title"}
     if (not isinstance(raw, dict) or not (set(Analysis.model_fields) - optional).issubset(raw)
             or any(raw.get(name) is not None for name in ANALYSIS_INTERNAL_FIELDS)):
         raise LlmOutputError("SCHEMA", "Analysis must contain every schema field")
