@@ -68,7 +68,7 @@ public class ClarificationService {
     public JsonNode turn(UUID userId, UUID projectId, String text, UUID clientTurnId, Integer expectedRevision) {
         owned(userId, projectId);
         var body = turnBody(projectId, text, clientTurnId, expectedRevision);
-        return mirror(projectId, call(() -> client.post(projectId, projectId, "turns", body)));
+        return mirror(projectId, call(() -> client.post(projectId, projectId, "turns", body)), true);
     }
 
     /** Profile action (set/skip/review/confirm/resolve/cancel); the body is validated by the AI service. */
@@ -93,7 +93,7 @@ public class ClarificationService {
     public JsonNode retry(UUID userId, UUID projectId, UUID clientTurnId, Integer expectedRevision) {
         owned(userId, projectId);
         var body = turnBody(projectId, null, clientTurnId, expectedRevision);
-        return mirror(projectId, call(() -> client.post(projectId, projectId, "retry", body)));
+        return mirror(projectId, call(() -> client.post(projectId, projectId, "retry", body)), true);
     }
 
     public void streamTurn(UUID userId, UUID projectId, String text, UUID clientTurnId, Integer expectedRevision,
@@ -102,7 +102,7 @@ public class ClarificationService {
         var body = turnBody(projectId, text, clientTurnId, expectedRevision);
         var event = call(() -> client.streamTurn(projectId, text == null ? "retry" : "turns", body, objectMapper, emit));
         if ("done".equals(event.path("type").asText())) {
-            mirror(projectId, event.path("view"));
+            mirror(projectId, event.path("view"), true);
         }
         emit.accept(event);
     }

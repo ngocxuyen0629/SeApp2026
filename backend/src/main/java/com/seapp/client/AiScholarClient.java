@@ -1,30 +1,18 @@
 package com.seapp.client;
 
 import com.seapp.dto.PaperMetadata;
-import com.seapp.dto.BenchmarkBaseline;
-import com.seapp.dto.BenchmarkSota;
 import com.seapp.dto.paper.BenchmarkSuggestionDto.Candidate;
-import com.seapp.dto.paper.PaperPdfDto.BenchmarkSuggestion;
-import com.fasterxml.jackson.annotation.JsonProperty;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.ParameterizedTypeReference;
-import org.springframework.http.MediaType;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
-import org.springframework.web.client.RestClientException;
-import tools.jackson.databind.ObjectMapper;
 
-import java.io.BufferedReader;
-import java.io.InputStreamReader;
-import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.List;
 import java.time.LocalDate;
 import java.util.LinkedHashMap;
 import java.util.Map;
-import java.util.UUID;
-import java.util.function.Consumer;
 
 /**
  * Calls the Python AI service for scholarly source integration
@@ -36,9 +24,6 @@ public class AiScholarClient {
 
     private final RestClient restClient;
     private final RestClient benchmarkClient;
-    private final RestClient benchmarkStreamClient;
-    private final RestClient uploadClient;
-    private final RestClient suggestionsClient;
     private final RestClient profileSuggestionsClient;
 
     public AiScholarClient(@Value("${seapp.ai.base-url:http://localhost:8000}") String baseUrl,
@@ -50,9 +35,6 @@ public class AiScholarClient {
                 .build();
         this.benchmarkClient = restClient.mutate().requestFactory(requestFactory(260))
                 .defaultHeader("X-Service-Key", serviceKey).build();
-        this.benchmarkStreamClient = benchmarkClient.mutate().requestFactory(requestFactory(30)).build();
-        this.uploadClient = benchmarkClient.mutate().requestFactory(requestFactory(100)).build();
-        this.suggestionsClient = benchmarkClient.mutate().requestFactory(requestFactory(15)).build();
         this.profileSuggestionsClient = benchmarkClient.mutate().requestFactory(requestFactory(95)).build();
     }
 
@@ -63,31 +45,6 @@ public class AiScholarClient {
         return factory;
     }
 
-    public record BenchmarkUpload(
-            Metadata metadata,
-            @JsonProperty("read_status") String readStatus,
-            @JsonProperty("full_text") String fullText,
-            BenchmarkSota evidence,
-            @JsonProperty("review_reasons") List<String> reviewReasons) {
-        public record Metadata(String title, String doi, @JsonProperty("arxiv_id") String arxivId) {}
-    }
-
-    public BenchmarkUpload benchmarkUpload(String benchmark, byte[] pdf) {
-        return uploadClient.post()
-                .uri("/api/v1/papers/benchmark-upload?benchmark={benchmark}", benchmark)
-                .contentType(MediaType.APPLICATION_PDF)
-                .body(pdf)
-                .retrieve().body(BenchmarkUpload.class);
-    }
-
-    public List<BenchmarkSuggestion> benchmarkSuggestions(byte[] pdf) {
-        return suggestionsClient.post()
-                .uri("/api/v1/papers/benchmark-suggestions")
-                .contentType(MediaType.APPLICATION_PDF)
-                .body(pdf)
-                .retrieve().body(new ParameterizedTypeReference<List<BenchmarkSuggestion>>() {});
-    }
-
     public List<Candidate> profileBenchmarkSuggestions(Map<?, ?> fields) {
         return profileSuggestionsClient.post()
                 .uri("/api/v1/papers/profile-benchmark-suggestions")
@@ -95,66 +52,12 @@ public class AiScholarClient {
                 .retrieve().body(new ParameterizedTypeReference<List<Candidate>>() {});
     }
 
-    public record BenchmarkResults(List<PaperMetadata> candidates, List<String> verified,
-                                   List<String> ranked, List<BenchmarkSota> sota, List<BenchmarkBaseline> baselines) {
-        public BenchmarkResults(List<PaperMetadata> candidates, List<String> verified, List<String> ranked,
-                                List<BenchmarkSota> sota) {
-            this(candidates, verified, ranked, sota, null);
-        }
-
-        public BenchmarkResults(List<PaperMetadata> candidates, List<String> verified, List<String> ranked) {
-            this(candidates, verified, ranked, List.of());
-        }
-    }
-
-    public BenchmarkResults benchmarkSearch(String query, String originalIdea, Map<?, ?> fields,
-                                            LocalDate fromPublicationDate, int limit, UUID runId) {
-        return benchmarkSearch(query, originalIdea, fields, fromPublicationDate, null, limit, runId);
-    }
-
-    public BenchmarkResults benchmarkSearch(String query, String originalIdea, Map<?, ?> fields,
-                                            LocalDate fromPublicationDate, LocalDate profileFromPublicationDate,
-                                            int limit, UUID runId) {
-        return benchmarkClient.post().uri("/api/v1/papers/benchmark-search")
-                .body(benchmarkRequest(query, originalIdea, fields, fromPublicationDate, profileFromPublicationDate, limit, runId))
-                .retrieve().body(BenchmarkResults.class);
-    }
-
-    public record BenchmarkSnapshot(String status, BenchmarkResults result) { }
-
-    public BenchmarkResults streamBenchmarkSearch(String query, String originalIdea, Map<?, ?> fields,
-                                                   LocalDate cutoff, LocalDate profileCutoff, int limit, UUID runId,
-                                                   ObjectMapper json, Consumer<BenchmarkResults> onProgress) {
-        return benchmarkStreamClient.post().uri("/api/v1/papers/benchmark-search/stream")
-                .body(benchmarkRequest(query, originalIdea, fields, cutoff, profileCutoff, limit, runId))
-                .exchange((request, response) -> {
-                    if (!response.getStatusCode().is2xxSuccessful()) {
-                        throw new RestClientException("Benchmark stream returned " + response.getStatusCode());
-                    }
-                    try (var reader = new BufferedReader(new InputStreamReader(response.getBody(), StandardCharsets.UTF_8))) {
-                        String line;
-                        while ((line = reader.readLine()) != null) {
-                            var snapshot = json.readValue(line, BenchmarkSnapshot.class);
-                            if ("completed".equals(snapshot.status()) && snapshot.result() != null) return snapshot.result();
-                            if ("running".equals(snapshot.status()) && snapshot.result() != null) onProgress.accept(snapshot.result());
-                        }
-                    }
-                    throw new RestClientException("Benchmark stream ended before completion");
-                });
-    }
-
-    private Map<String, Object> benchmarkRequest(String query, String originalIdea, Map<?, ?> fields,
-                                                  LocalDate fromPublicationDate, LocalDate profileFromPublicationDate,
-                                                  int limit, UUID runId) {
-        Map<String, Object> body = new LinkedHashMap<>();
-        body.put("query", query);
-        body.put("originalIdea", originalIdea == null ? "" : originalIdea);
-        body.put("fields", fields);
-        body.put("limit", limit);
-        body.put("runId", runId);
-        if (fromPublicationDate != null) body.put("fromPublicationDate", fromPublicationDate.toString());
-        if (profileFromPublicationDate != null) body.put("profileFromPublicationDate", profileFromPublicationDate.toString());
-        return body;
+    public List<PaperMetadata> searchProfile(String query, String idea, Map<?, ?> fields, LocalDate cutoff, int limit) {
+        var body = new LinkedHashMap<String, Object>(Map.of("query", query, "original_idea", idea,
+                "fields", fields, "limit", limit));
+        if (cutoff != null) body.put("cutoff", cutoff.toString());
+        return benchmarkClient.post().uri("/api/v1/papers/profile-search").body(body)
+                .retrieve().body(new ParameterizedTypeReference<List<PaperMetadata>>() {});
     }
 
     public List<PaperMetadata> search(String provider, String query, int perPage, int page) {

@@ -251,7 +251,7 @@ public class PaperService {
 
     private boolean matchesLatestPdf(UUID projectId, UUID paperId, PaperAnalysis analysis) {
         String currentSha = uploadedPdfs
-                .findFirstByProjectIdAndPaperIdAndConfirmedAtIsNotNullAndFullTextIsNotNullOrderByConfirmedAtDescIdDesc(
+                .findFirstByProjectIdAndPaperIdAndConfirmedAtIsNotNullOrderByConfirmedAtDescIdDesc(
                         projectId, paperId, ProjectPaperPdfRepository.Revision.class)
                 .map(ProjectPaperPdfRepository.Revision::getSha256)
                 .orElse(null);

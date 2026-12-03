@@ -87,6 +87,16 @@ public class BenchmarkSuggestionService {
             state.setProfileId(currentProfile.id());
             state.setProfileUpdatedAt(currentProfile.updatedAt());
             state.setSuggestions(verified);
+            var origins = verified.stream().filter(item -> item.candidate().origin() != null)
+                    .collect(java.util.stream.Collectors.toMap(BenchmarkSuggestionService::benchmarkKey,
+                            item -> item.candidate().origin()));
+            state.setAddedBenchmarks(state.getAddedBenchmarks().stream().map(saved -> {
+                var candidate = saved.candidate();
+                var origin = origins.get(benchmarkKey(saved));
+                return origin == null ? saved : new Verified(saved.id(), new Candidate(candidate.name(),
+                        candidate.originalPaperUrl(), candidate.reason(), candidate.evidence(), origin,
+                        BenchmarkSuggestionDto.paperQuery(candidate.name(), origin)));
+            }).toList());
             return response(state, currentProfile);
         });
     }
@@ -168,8 +178,11 @@ public class BenchmarkSuggestionService {
                     var checked = new BenchmarkSuggestionDto.Evidence(evidence.task(),
                             hasQuote(evidence.data()) ? evidence.data() : null,
                             hasQuote(evidence.metric()) ? evidence.metric() : null);
-                    return new Verified(UUID.randomUUID(), new Candidate(candidate.name(),
-                            candidate.originalPaperUrl(), candidate.reason(), checked));
+                     var origin = candidate.origin();
+                     if (origin != null && (!hasText(origin.title()) || !isHttpUrl(origin.url()))) origin = null;
+                     return new Verified(UUID.randomUUID(), new Candidate(candidate.name(),
+                             candidate.originalPaperUrl(), candidate.reason(), checked, origin,
+                             BenchmarkSuggestionDto.paperQuery(candidate.name(), origin)));
                 })
                 .filter(item -> keys.add(benchmarkKey(item))).toList();
     }

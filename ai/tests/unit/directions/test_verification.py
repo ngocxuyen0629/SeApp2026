@@ -4,7 +4,7 @@ import asyncio
 
 from app.directions import service as svc
 from app.directions.schemas import GapInput, GapEvidenceInput, VerifyGapRequest, VerifyGapResponse
-from app.papers.models import PaperMetadata
+from app.papers.schemas import PaperMetadata
 
 GAP_TITLE = "No LLM used for literature review"
 

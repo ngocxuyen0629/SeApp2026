@@ -146,16 +146,21 @@ export function ProjectProvider({ projectId, children }: { projectId: string; ch
     confirmationInProgress.current = true
     dispatch({ type: 'thinking', value: true })
     try {
-      await confirmProfile(projectId, version)
+      await confirmProfile(projectId, version, true)
       const latest = await getProject(projectId)
       if (!latest) return
       dispatch({ type: 'refreshed', bundle: latest })
-      if (latest.profileMeta?.status === 'CLARIFIED') onConfirmed()
+      if (latest.profileMeta?.status === 'CLARIFIED') {
+        onConfirmed()
+        if (latest.automaticSearchRequested && !latest.messages.some((message) => message.automaticPaperReport)) {
+          await runAutomaticSearch(latest)
+        }
+      }
     } finally {
       confirmationInProgress.current = false
       dispatch({ type: 'thinking', value: false })
     }
-  }, [projectId])
+  }, [projectId, runAutomaticSearch])
 
   const retryAutomaticSearch = useCallback(async () => {
     if (bundleRef.current) await runAutomaticSearch(bundleRef.current)
@@ -163,7 +168,7 @@ export function ProjectProvider({ projectId, children }: { projectId: string; ch
 
   const automaticSearchNotice = automaticSearchError ?? (!state.thinking && state.bundle?.automaticSearchRequested
     && !state.bundle.loadErrors?.chat && !state.bundle.messages.some(message => message.automaticPaperReport)
-    ? 'Lượt tìm bài tự động chưa hoàn tất.' : undefined)
+    ? 'Automatic paper search did not finish.' : undefined)
 
   const updatePaper = useCallback<ProjectApi['updatePaper']>((id, patch) => {
     const before = bundleRef.current?.papers.find((p) => p.id === id)
@@ -227,7 +232,12 @@ export function ProjectProvider({ projectId, children }: { projectId: string; ch
       dispatch({ type: 'message', message: reply.message })
       if (reply.reload) {
         const latest = await refresh()
-        if (b.profileMeta?.status !== 'CLARIFIED' && latest?.profileMeta?.status === 'CLARIFIED') return 'papers'
+        if (b.profileMeta?.status !== 'CLARIFIED' && latest?.profileMeta?.status === 'CLARIFIED') {
+          if (latest.automaticSearchRequested && !latest.messages.some((message) => message.automaticPaperReport)) {
+            await runAutomaticSearch(latest)
+          }
+          return 'papers'
+        }
       }
       return reply.message.resultTab ? 'chat' : reply.tab
     } catch (error) {
@@ -240,7 +250,7 @@ export function ProjectProvider({ projectId, children }: { projectId: string; ch
     } finally {
       dispatch({ type: 'thinking', value: false })
     }
-  }, [projectId, refresh, benchmarkSelection])
+  }, [projectId, refresh, benchmarkSelection, runAutomaticSearch])
 
   const api = useMemo<ProjectApi>(
     () => ({ status, loadError, reload, bundle: state.bundle, thinking: state.thinking, liveReply: state.liveReply, refresh: refreshProject, updatePaper, setDirection, reviewGap, retryClarification, cancelClarification, sendMessage, confirmProfileForPapers, automaticSearchError: automaticSearchNotice, retryAutomaticSearch, benchmarkSelection, setBenchmarkSelection }),

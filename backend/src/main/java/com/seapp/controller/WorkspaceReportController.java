@@ -64,7 +64,7 @@ public class WorkspaceReportController {
     @PostMapping(value = "/clarification-search/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public void searchAfterClarification(@AuthenticationPrincipal CustomUserDetails user, @PathVariable UUID projectId,
                                          HttpServletResponse response) throws IOException {
-        var search = literature.firstAutomaticResults(user.getId(), projectId);
+        var search = literature.searchAfterClarification(user.getId(), projectId);
         var report = reports.preparePaperReport(user.getId(), projectId, search.id(), "", search.id());
         stream(response, onText -> reports.finishAutomaticPaperReport(user.getId(), projectId, search.id(),
                 search.query(), search.resultCount(), report, onText));

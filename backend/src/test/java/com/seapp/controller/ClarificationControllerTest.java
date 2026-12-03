@@ -149,7 +149,7 @@ class ClarificationControllerTest {
         assertThat(stage("IDEA_CLARIFICATION")).isEqualTo("COMPLETED");
         assertThat(stage("LITERATURE_DISCOVERY")).isEqualTo("IN_PROGRESS");
         mvc.perform(get("/api/projects/{p}", projectId).header("Authorization", "Bearer " + token))
-                .andExpect(jsonPath("$.data.automaticSearchRequested").value(false));
+                 .andExpect(jsonPath("$.data.automaticSearchRequested").value(true));
     }
 
     @Test

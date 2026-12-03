@@ -1,24 +1,22 @@
 """HTTP endpoints for scholarly-paper discovery."""
 import os
-import json
+import logging
 from datetime import date
 from hmac import compare_digest
 
 import httpx
-from fastapi import APIRouter, Header, HTTPException, Query, Request
-from fastapi.responses import StreamingResponse
+from fastapi import APIRouter, Header, HTTPException, Query
 from pydantic import BaseModel
 
-from ..papers.models import PaperMetadata
-from ..papers.benchmark_search import BenchmarkSearchRequest, BenchmarkSearchResult, benchmark_search, stream_benchmark_search
-from ..papers.benchmark_suggestions import BenchmarkSuggestion, suggest_benchmarks
-from ..papers.benchmark_upload import BenchmarkUploadAnalysis, MAX_UPLOAD_BYTES, analyze_benchmark_upload
 from ..core.config import settings
-from ..papers.openalex import OpenAlexClient
-from ..papers import profile_benchmark_suggestions
-from ..papers.semanticscholar import SemanticScholarBusy, SemanticScholarClient
+from ..papers.openalex_client import OpenAlexClient
+from ..papers.schemas import PaperMetadata, ProfileBenchmarkRequest, ProfileBenchmarkSuggestion, ProfileSearchRequest
+from ..papers.semantic_scholar_client import SemanticScholarBusy, SemanticScholarClient
+from ..papers.services import UpstreamFailure
+from ..papers.workflow import benchmarks_configured, search_profile, suggest_benchmarks
 
 router = APIRouter(tags=["papers"])
+log = logging.getLogger(__name__)
 
 OPENALEX_BASE_URL = os.getenv("OPENALEX_BASE_URL", "https://api.openalex.org")
 
@@ -61,21 +59,17 @@ async def papers_search(
         raise HTTPException(status_code=502, detail=f"scholarly search failed: {exc}") from exc
 
 
-@router.post("/api/v1/papers/benchmark-search", response_model=BenchmarkSearchResult)
-async def papers_benchmark_search(request: BenchmarkSearchRequest, x_service_key: str = Header(default='')):
+@router.post("/api/v1/papers/profile-search", response_model=list[PaperMetadata])
+async def papers_profile_search(request: ProfileSearchRequest,
+                                x_service_key: str = Header(default='')):
     _require_benchmark_key(x_service_key)
-    return await benchmark_search(request)
-
-
-@router.post("/api/v1/papers/benchmark-search/stream", include_in_schema=False)
-async def papers_benchmark_stream(request: BenchmarkSearchRequest, x_service_key: str = Header(default='')):
-    _require_benchmark_key(x_service_key)
-
-    async def snapshots():
-        async for status, result in stream_benchmark_search(request):
-            yield json.dumps({'status': status, 'result': result.model_dump(mode='json', by_alias=True) if result else None}) + '\n'
-
-    return StreamingResponse(snapshots(), media_type='application/x-ndjson')
+    try:
+        return await search_profile(request)
+    except SemanticScholarBusy as exc:
+        raise HTTPException(503, 'Semantic Scholar is rate limited') from exc
+    except httpx.HTTPError as exc:
+        log.warning('Semantic Scholar profile search failed: %s', type(exc).__name__)
+        raise HTTPException(502, 'Semantic Scholar search unavailable') from exc
 
 
 def _require_benchmark_key(x_service_key: str):
@@ -86,62 +80,24 @@ def _require_benchmark_key(x_service_key: str):
         raise HTTPException(401, 'Invalid service key')
 
 
-@router.post("/api/v1/papers/benchmark-upload", response_model=BenchmarkUploadAnalysis)
-async def papers_benchmark_upload(
-    request: Request,
-    benchmark: str = Query(min_length=2, max_length=100),
-    x_service_key: str = Header(default=''),
-):
-    _require_benchmark_key(x_service_key)
-    if len(benchmark.strip()) < 2:
-        raise HTTPException(422, 'Benchmark is required')
-    return await analyze_benchmark_upload(await _read_uploaded_pdf(request), benchmark)
-
-
-@router.post("/api/v1/papers/benchmark-suggestions", response_model=list[BenchmarkSuggestion])
-async def papers_benchmark_suggestions(request: Request, x_service_key: str = Header(default='')):
-    _require_benchmark_key(x_service_key)
-    pdf = await _read_uploaded_pdf(request)
-    try:
-        return await suggest_benchmarks(pdf)
-    except TimeoutError as exc:
-        raise HTTPException(504, 'PDF benchmark suggestion timed out') from exc
-    except OverflowError as exc:
-        raise HTTPException(413, 'PDF exceeds the page limit') from exc
-    except (ValueError, RuntimeError) as exc:
-        raise HTTPException(422, 'PDF is encrypted or cannot be read') from exc
-
-
 @router.post('/api/v1/papers/profile-benchmark-suggestions',
-             response_model=list[profile_benchmark_suggestions.ProfileBenchmarkSuggestion])
+             response_model=list[ProfileBenchmarkSuggestion])
 async def papers_profile_benchmark_suggestions(
-    request: profile_benchmark_suggestions.ProfileBenchmarkRequest,
+    request: ProfileBenchmarkRequest,
     x_service_key: str = Header(default=''),
 ):
     _require_benchmark_key(x_service_key)
     if (profile := request.confirmed_profile()) is None:
         raise HTTPException(422, 'A confirmed research task is required')
-    if not profile_benchmark_suggestions.configured():
+    if not benchmarks_configured():
         raise HTTPException(503, 'Profile benchmark suggestions are not configured')
     try:
-        return await profile_benchmark_suggestions.suggest(profile)
+        return await suggest_benchmarks(profile)
     except TimeoutError as exc:
         raise HTTPException(504, 'Profile benchmark suggestion timed out') from exc
-    except profile_benchmark_suggestions.UpstreamFailure as exc:
+    except UpstreamFailure as exc:
+        log.warning('Profile benchmark suggestions failed: %s', exc)
         raise HTTPException(502, str(exc)) from exc
-
-
-async def _read_uploaded_pdf(request: Request) -> bytes:
-    if request.headers.get('content-type', '').split(';', 1)[0].strip().lower() != 'application/pdf':
-        raise HTTPException(415, 'Expected application/pdf')
-    body = bytearray()
-    async for chunk in request.stream():
-        if len(body) + len(chunk) > MAX_UPLOAD_BYTES:
-            raise HTTPException(413, 'PDF exceeds the size limit')
-        body.extend(chunk)
-    if not body.startswith(b'%PDF-'):
-        raise HTTPException(422, 'Invalid PDF signature')
-    return bytes(body)
 
 
 @router.get("/api/v1/papers/{provider}/{external_id}", response_model=PaperMetadata)

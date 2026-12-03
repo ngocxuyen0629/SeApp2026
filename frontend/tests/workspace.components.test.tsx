@@ -9,12 +9,12 @@ const client = vi.hoisted(() => ({
   advanceStage: vi.fn(), setProfileField: vi.fn(), reviewProfile: vi.fn(), confirmProfile: vi.fn(),
   verifyEvidence: vi.fn(), saveNote: vi.fn(), removePaper: vi.fn(), renameProject: vi.fn(), deleteProject: vi.fn(),
   listAgentRuns: vi.fn(), listSearches: vi.fn(), addSearchResults: vi.fn(), addPaperManually: vi.fn(), getAgentSteps: vi.fn(),
-  listPaperPdfEvidence: vi.fn(), getSearchBenchmarkEvidence: vi.fn(),
+  getSearchBenchmarkEvidence: vi.fn(), getSearchStage: vi.fn(), listPaperPdfs: async () => [],
   describeError: (e: unknown) => (e instanceof Error ? e.message : 'failed'),
 }))
 vi.mock('../src/api/client', () => client)
 
-const store = vi.hoisted(() => ({ bundle: null as unknown, refresh: vi.fn(), updatePaper: vi.fn(), reviewGap: vi.fn(), setDirection: vi.fn() }))
+const store = vi.hoisted(() => ({ bundle: null as unknown, refresh: vi.fn(), updatePaper: vi.fn(), reviewGap: vi.fn(), setDirection: vi.fn(), setBenchmarkSelection: vi.fn() }))
 vi.mock('../src/store/project', () => ({
   useProject: () => ({ status: 'ready', bundle: store.bundle, thinking: false, ...store }),
 }))
@@ -46,8 +46,8 @@ beforeEach(() => {
   store.refresh.mockResolvedValue(undefined)
   client.listAgentRuns.mockResolvedValue([])
   client.listSearches.mockResolvedValue([])
-  client.listPaperPdfEvidence.mockResolvedValue([])
   client.getSearchBenchmarkEvidence.mockResolvedValue([])
+  client.getSearchStage.mockResolvedValue({ papers: [] })
   client.getAgentSteps.mockResolvedValue([])
 })
 
@@ -475,7 +475,7 @@ describe('ResultsPanel', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Save note' }))
     expect(client.saveNote).toHaveBeenCalledWith('p1', 'pa1', 'my note more')
 
-    await userEvent.click(screen.getByRole('button', { name: /Remove/ }))
+    await userEvent.click(screen.getByRole('button', { name: 'Remove', exact: true }))
     expect(client.removePaper).toHaveBeenCalledWith('p1', 'pa1')
   })
 
@@ -484,7 +484,7 @@ describe('ResultsPanel', () => {
     vi.spyOn(window, 'confirm').mockReturnValue(false)
     renderTab('papers')
     await userEvent.click(screen.getByText('Notes and reading status'))
-    await userEvent.click(screen.getByRole('button', { name: /Remove/ }))
+    await userEvent.click(screen.getByRole('button', { name: 'Remove', exact: true }))
     expect(client.removePaper).not.toHaveBeenCalled()
   })
 
@@ -804,20 +804,16 @@ describe('filters and actions on the tabs', () => {
     expect(order()[0]).toContain('Apple')
   })
 
-  it('filters papers by decision and by a search term, and says when none match', async () => {
+  it('filters project papers by decision', async () => {
     set(bundle({ papers: [pp('a', 'Tutoring study', 'selected'), pp('b', 'Sleep and memory', 'excluded'), pp('c', 'Pair programming', 'candidate')] }))
     view('papers')
-    await userEvent.click(screen.getByRole('button', { name: /^Excluded 1/ }))
+    await userEvent.click(screen.getByRole('button', { name: 'Not selected' }))
     const list = () => within(screen.getByRole('list', { name: 'Papers' }))
     expect(list().getByText('Sleep and memory')).toBeInTheDocument()
     expect(list().queryByText('Tutoring study')).toBeNull()
     await userEvent.click(screen.getByRole('button', { name: /^All 3/ }))
-    await userEvent.type(screen.getByLabelText('Search papers'), 'pair')
     expect(list().getByText('Pair programming')).toBeInTheDocument()
-    expect(list().queryByText('Tutoring study')).toBeNull()
-    await userEvent.clear(screen.getByLabelText('Search papers'))
-    await userEvent.type(screen.getByLabelText('Search papers'), 'zzz')
-    expect(screen.getByText('No paper matches.')).toBeInTheDocument()
+    expect(list().getByText('Tutoring study')).toBeInTheDocument()
   })
 
   it('a keyword chip finds papers by their abstract and tags, not only the title', async () => {
@@ -825,6 +821,7 @@ describe('filters and actions on the tabs', () => {
     set(bundle({ papers: [withText, pp('b', 'Sleep and memory', 'candidate')], clarification: { searchQuery: null, keywords: { core: ['hallucination'], synonyms: [], optional: [] }, pending: null, pendingTurn: null } as never }))
     view('papers')
     await userEvent.click(screen.getByRole('button', { name: /hallucination/ }))
+    await userEvent.click(screen.getByText('Profile search context'))
     const list = within(screen.getByRole('list', { name: 'Papers' }))
     expect(list.getByText('Tutoring study')).toBeInTheDocument()
     expect(list.queryByText('Sleep and memory')).toBeNull()
@@ -853,22 +850,14 @@ describe('filters and actions on the tabs', () => {
     expect(client.addPaperManually).not.toHaveBeenCalled()
   })
 
-  it('lists earlier searches and brings in the papers that are new', async () => {
-    client.listSearches.mockResolvedValue([{ id: 's1', provider: 'OPENALEX', query: 'ehr rag', status: 'COMPLETED', resultCount: 5, createdAt: '2026-11-04T10:00:00Z', error: null }])
-    client.addSearchResults.mockResolvedValue(3)
+  it('fills Search papers from history without running a new search', async () => {
+    client.listSearches.mockResolvedValue([{ id: 's1', provider: 'openalex', query: 'ehr rag', status: 'COMPLETED', resultCount: 5, createdAt: '2026-11-04T10:00:00Z', error: null }])
     set(bundle({ papers: [pp('a', 'Tutoring study', 'selected')] }))
     view('papers')
     await userEvent.click(await screen.findByText(/Earlier searches/))
-    await userEvent.click(screen.getByRole('button', { name: 'Add its papers' }))
-    expect(client.addSearchResults).toHaveBeenCalledWith(expect.anything(), 's1', ['a'])
-    expect(await screen.findByText('Added 3 papers.')).toBeInTheDocument()
-  })
-
-  it('has one main action per tab that asks the assistant', async () => {
-    set(bundle({ papers: [pp('a', 'Tutoring study', 'selected')], gaps: [g('g1', 'Open one', 'candidate')], analyses: [{ paperId: 'a', extractedAt: 't', cells: {} as never }] }))
-    const onAsk = view('papers')
-    await userEvent.click(screen.getByRole('button', { name: 'Find more papers' }))
-    expect(onAsk).toHaveBeenCalledWith('Find papers')
+    await userEvent.click(screen.getByRole('button', { name: 'View search: ehr rag' }))
+    expect(screen.getByRole('searchbox', { name: 'Search papers' })).toHaveValue('ehr rag')
+    expect(client.addSearchResults).not.toHaveBeenCalled()
   })
 
   it('asks for gaps again from the gaps tab', async () => {

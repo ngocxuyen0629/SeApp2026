@@ -464,6 +464,12 @@ public class WorkspaceReportService {
 
     private static void appendSelectedBenchmark(StringBuilder table, LiteratureSearch search, String name) {
         var baselines = search.getBenchmarkBaselines();
+        if (name.equals(search.getBenchmarkName())
+                || (search.isBenchmarkSearch() && search.getSearchPurpose() == com.seapp.enums.SearchPurpose.EVIDENCE_SEARCH
+                && name.equals(search.getQueryText()))) {
+            table.append("\n\nBenchmark đang so sánh: ").append(cell(name)).append(".\n");
+            return;
+        }
         var sota = search.getBenchmarkSota();
         var legacy = sota == null ? List.<BenchmarkSota>of() : sota.stream()
                 .filter(item -> name.equals(item.benchmark())).toList();

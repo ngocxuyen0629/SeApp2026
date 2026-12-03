@@ -65,18 +65,18 @@ public class PaperAnalysisService {
             projectAccess.requireOwned(userId, projectId);
             Paper paper = requirePaperInProject(projectId, paperId);
             var upload = uploadedPdfs
-                    .findFirstByProjectIdAndPaperIdAndConfirmedAtIsNotNullAndFullTextIsNotNullOrderByConfirmedAtDescIdDesc(
+                    .findFirstByProjectIdAndPaperIdAndConfirmedAtIsNotNullOrderByConfirmedAtDescIdDesc(
                             projectId, paperId, ProjectPaperPdfRepository.Reading.class);
-            String fullText = upload.map(ProjectPaperPdfRepository.Reading::getFullText).orElse(null);
-            boolean allowFullText = upload.isEmpty()
-                    && !uploadedPdfs.existsByProjectIdAndPaperIdAndConfirmedAtIsNotNull(projectId, paperId);
+            String fullText = upload.map(ProjectPaperPdfRepository.Reading::getFullText)
+                    .filter(text -> !text.isBlank()).orElse(null);
+            byte[] pdf = fullText == null ? upload.map(ProjectPaperPdfRepository.Reading::getPdf).orElse(null) : null;
             boolean hasAbstract = paper.getAbstractText() != null && !paper.getAbstractText().isBlank();
             AnalysisScope scope = fullText != null ? AnalysisScope.FULL_TEXT
                     : hasAbstract ? AnalysisScope.ABSTRACT : AnalysisScope.METADATA;
             var request = new AiPaperAnalysis.Request(paper.getId(), paper.getTitle(), paper.getAbstractText(),
                     mapper.readStringList(paper.getAuthors()), paper.getPublicationYear(),
-                    paper.getPublicationVenue(), paper.getDoi(), fullText, paper.getSourceUrl(), allowFullText,
-                    scope.name());
+                    paper.getPublicationVenue(), paper.getDoi(), fullText, paper.getSourceUrl(), upload.isEmpty(),
+                    scope.name(), pdf);
             return new AnalysisInput(request, upload.map(ProjectPaperPdfRepository.Reading::getSha256).orElse(null));
         });
 

@@ -63,7 +63,7 @@ class AiClientHttpVersionTest {
     void aiServiceClientUsesHttp1() {
         AiServiceClient client = new AiServiceClient(url(), 5, 5, 5);
         AiPaperAnalysis.Response r = client.analyzePaper(new AiPaperAnalysis.Request(UUID.randomUUID(), "t", null,
-                java.util.List.of(), 2024, null, null, null, null, true, "ABSTRACT"));
+                java.util.List.of(), 2024, null, null, null, null, true, "ABSTRACT", null));
         assertThat(r.scope()).isEqualTo("ABSTRACT");
         assertPlainHttp1();
     }

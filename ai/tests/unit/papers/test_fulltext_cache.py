@@ -1,86 +1,17 @@
 import asyncio
 
-import httpx
-import pymupdf
 import pytest
 
 from app.analysis import extraction, workflow
 from app.analysis.schemas import AnalyzeRequest
 from app.core import fulltext_cache
 from app.core.config import settings
-from app.papers import benchmark_search as m3, benchmark_text
-from app.papers.benchmark_models import BenchmarkPlan
 
 
 @pytest.fixture(autouse=True)
 def cache_path(tmp_path, monkeypatch):
     monkeypatch.setattr(settings, "fulltext_cache_path", tmp_path / "fulltext.sqlite")
     monkeypatch.setattr(settings, "fulltext_cache_ttl_seconds", 60)
-
-
-def _cityscapes_pdf():
-    with pymupdf.open() as document:
-        page = document.new_page()
-        page.insert_text((40, 55), "Experiments on the Cityscapes semantic segmentation benchmark.")
-        page.insert_text((40, 90), "Table 1. Cityscapes results")
-        for y, row in [
-            (110, ["Method", "mIoU (val)", "mIoU (test)"]),
-            (128, ["AFA-DLA (Ours)", "85.14", "83.58"]),
-        ]:
-            for x, cell in zip((40, 175, 265), row):
-                page.insert_text((x, y), cell)
-        return document.tobytes()
-
-
-def test_m3_pdf_is_downloaded_once_and_m4_reuses_the_split_columns(monkeypatch):
-    url = "https://publisher.example/afa.pdf"
-    final_url = "https://archive.example/final.pdf"
-    doi = "10.1109/WACV56688.2023.00018"
-    paper = m3.row_from({
-        "paperId": "a" * 40, "title": "Dense Prediction With Attentive Feature Aggregation",
-        "externalIds": {"DOI": doi}, "openAccessPdf": {"url": url},
-    })
-    plan = BenchmarkPlan(name="Cityscapes", seed_title="Dataset paper", task="semantic segmentation",
-                         terms=["semantic segmentation"], metrics=["mIoU"])
-    requests = []
-
-    def respond(request):
-        requests.append(str(request.url))
-        if request.url.host == 'api.openalex.org':
-            return httpx.Response(404)
-        if str(request.url) == url:
-            return httpx.Response(302, headers={"Location": final_url})
-        assert str(request.url) == final_url
-        return httpx.Response(200, content=_cityscapes_pdf())
-
-    async def blocked(*args):
-        pytest.fail("M4 tried to download a document already cached by M3")
-
-    async def extract(system, prompt):
-        assert "Method | mIoU (val) | mIoU (test)" in prompt
-        assert "AFA-DLA (Ours) | 85.14 | 83.58" in prompt
-        return {"fields": {"main_findings": {
-            "value": "85.14 mIoU on validation and 83.58 mIoU on test.",
-            "evidence": [{"text": "AFA-DLA (Ours) | 85.14 | 83.58"}],
-        }}, "confidence": 0.9}
-
-    monkeypatch.setattr(benchmark_text, "_is_public_http_url", lambda _: True)
-    monkeypatch.setattr(workflow, "fetch_full_text", blocked)
-    monkeypatch.setattr(extraction, "_call_tool", extract)
-
-    async def run():
-        async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
-            await m3._collect_pdf_evidence([paper], plan, client, 3)
-        request = AnalyzeRequest(title=paper["title"], doi=f"https://doi.org/{doi}",
-                                 source_url=url, allow_full_text=True)
-        response = await workflow.analyze_paper(request)
-        assert response.scope == "FULL_TEXT"
-        assert response.fields["main_findings"].value == "85.14 mIoU on validation and 83.58 mIoU on test."
-        assert [q.text for q in response.fields["main_findings"].evidence] == ["AFA-DLA (Ours) | 85.14 | 83.58"]
-
-    asyncio.run(run())
-    assert requests[0].startswith('https://api.openalex.org/works/https://doi.org/')
-    assert requests[1:] == [url, final_url]
 
 
 def test_cache_respects_expiry_and_arxiv_revision(monkeypatch):

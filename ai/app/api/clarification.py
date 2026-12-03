@@ -36,9 +36,9 @@ from ..workspace import WorkspaceRequest, WorkspacePlan, plan_action
 from ..workspace_report import (
     PaperSummaryRequest, ReportRequest, ReportResponse, stream_paper_summary, stream_research_report, write_report,
 )
-from ..papers.discovery import SourceRequest, discover
-from ..papers.models import PaperMetadata
-from ..papers.semanticscholar import SemanticScholarBusy
+from ..papers.schemas import PaperMetadata, SourceRequest
+from ..papers.semantic_scholar_client import SemanticScholarBusy
+from ..papers.workflow import discover
 
 
 def clarification_stream(operation):

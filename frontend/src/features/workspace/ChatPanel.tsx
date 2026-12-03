@@ -137,7 +137,7 @@ export function ChatPanel({ onSend, onOpenTool, onStartIdea, retryStart, childre
         {automaticSearchError && <div role="alert" className="rounded-lg border border-line bg-surface p-3 text-sm">
           <p>{automaticSearchError}</p>
           <button type="button" disabled={thinking} onClick={() => void retryAutomaticSearch()}
-            className="mt-2 min-h-10 rounded-lg border border-line px-3 text-brand">Thử lại tìm bài</button>
+            className="mt-2 min-h-10 rounded-lg border border-line px-3 text-brand">Retry paper search</button>
         </div>}
         {thinking && liveReply && (
           <div className="flex items-start">

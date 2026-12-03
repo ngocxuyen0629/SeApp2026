@@ -5,9 +5,10 @@ import httpx
 import pytest
 from pydantic import ValidationError
 
-from app.papers.discovery import SourceRequest, discover
-from app.papers.openalex import OpenAlexClient
-from app.papers.semanticscholar import SemanticScholarClient
+from app.papers.openalex_client import OpenAlexClient
+from app.papers.schemas import SourceRequest
+from app.papers.semantic_scholar_client import SemanticScholarClient
+from app.papers.workflow import discover
 
 
 def transport(monkeypatch, handler):

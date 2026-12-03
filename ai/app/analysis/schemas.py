@@ -33,6 +33,7 @@ class AnalyzeRequest(_Model):
     venue: str | None = None
     doi: str | None = None
     full_text: str | None = None
+    pdf_base64: str | None = Field(default=None, max_length=4 * ((20 * 1024 * 1024 + 2) // 3))
     source_url: str | None = None
     # When true and no full_text is supplied, try to fetch an open-access PDF by DOI / source_url.
     allow_full_text: bool = False

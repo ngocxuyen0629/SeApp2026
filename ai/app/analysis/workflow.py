@@ -1,17 +1,19 @@
 """LangGraph orchestration for analyzing one paper."""
 
 import asyncio
+import base64
 import logging
 from typing import TypedDict
 
 from fastapi import HTTPException
 from langgraph.graph import END, START, StateGraph
 from langsmith import tracing_context
+from pdf_reader import extract_text
 
 from ..core.config import settings
 from ..core.fulltext_cache import lookup_document
+from ..core.open_access import fetch_full_text
 from . import extraction
-from .fulltext import fetch_full_text
 from .schemas import FIELDS, AnalyzeRequest, AnalyzeResponse, FieldResult
 
 log = logging.getLogger(__name__)
@@ -65,6 +67,13 @@ async def _merge_full_text_chunks(state: _FullTextState) -> dict:
 async def _resolve_source(state: _AnalysisState) -> dict:
     req = state["request"]
     full = (req.full_text or "").strip()
+    if not full and req.pdf_base64 is not None:
+        try:
+            full = extract_text(base64.b64decode(req.pdf_base64, validate=True))
+        except (RuntimeError, ValueError) as error:
+            raise HTTPException(422, "Không đọc được tệp PDF đã tải lên.") from error
+        if not full:
+            raise HTTPException(422, "PDF đã tải lên không có văn bản có thể đọc được.")
     if not full and req.allow_full_text:
         cached = await lookup_document(req.doi, req.source_url)
         full = (cached.analysis_text() if cached else "") or await _fetch_full_text_bounded(req)

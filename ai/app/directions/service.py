@@ -20,8 +20,8 @@ from langgraph.graph import END, START, StateGraph
 from ..core.config import settings
 from ..core.llm.factory import create_chat_model
 from ..core.llm.structured import tool_arguments
-from ..papers.models import PaperMetadata
-from ..papers.openalex import OpenAlexClient
+from ..papers.openalex_client import OpenAlexClient
+from ..papers.schemas import PaperMetadata
 from .prompts import (
     GAP_VERIFY_SYSTEM,
     classification_prompt,
