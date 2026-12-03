@@ -3,20 +3,18 @@
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 from html.parser import HTMLParser
+import asyncio
 import json
 import re
-from urllib.parse import quote, urlsplit
+from urllib.parse import urlsplit
 
-from . import benchmark_arxiv as arxiv
 from . import benchmark_sota as sota
+from . import benchmark_web as web
+from .profile_benchmark_sources import public_web_url
 from .benchmark_rank import title_key
 from .benchmark_text import benchmark_pattern, fetch_benchmark_resource
 
 
-BOARD = 'https://www.cityscapes-dataset.com/benchmark-table/?challengeID=pixellevel'
-DETAILS = 'https://www.cityscapes-dataset.com/method-details/?submissionID='
-ROBUSTBENCH = 'https://robustbench.github.io/cifar10/Linf.html'
-ROBUST_ORIGIN = 'RobustBench: a standardized adversarial robustness benchmark'
 ROBUST_METRICS = ('AutoAttack robust accuracy', 'Best known robust accuracy')
 ROBUST_PROTOCOL = 'RobustBench CIFAR-10 test, untargeted Linf at epsilon 8/255'
 
@@ -28,8 +26,12 @@ def profile_scope(profile):
 
 def requests_submission_dates(profile):
     scope = profile_scope(profile)
-    return bool(re.search(r'\b(?:leaderboard|bảng xếp hạng)\b', scope, re.I)
+    return bool(requests_leaderboard(profile)
                 and re.search(r'\b(?:submission (?:date|month|year)s?|(?:ngày|tháng|năm) nộp)\b', scope, re.I))
+
+
+def requests_leaderboard(profile):
+    return bool(re.search(r'\b(?:leaderboard|bảng xếp hạng)\b', profile_scope(profile), re.I))
 
 
 def requested(plan, profile):
@@ -99,18 +101,18 @@ class _RobustBenchRows(HTMLParser):
 async def search_robustbench(client, plan, seed, metrics):
     snapshot = sota.snapshot(plan, seed)
     snapshot.ranking_scope = 'leaderboard'
-    if not seed:
-        snapshot.origin_title = ROBUST_ORIGIN
-        snapshot.origin_url = 'https://arxiv.org/abs/2010.09670'
-    if not (source := await fetch_benchmark_resource(client, ROBUSTBENCH)):
-        return snapshot
-    parser = _RobustBenchRows()
-    parser.feed(source[1].decode('utf-8', errors='replace'))
-    if not parser.rows:
+    rows = await web.official_results(f'{plan.name} {ROBUST_PROTOCOL} official leaderboard AutoAttack',
+                                      f'Official ranking table for {ROBUST_PROTOCOL}')
+    for row in rows:
+        if not public_web_url(row['url']) or not (source := await fetch_benchmark_resource(client, row['url'])):
+            continue
+        parser = _RobustBenchRows()
+        parser.feed(source[1].decode('utf-8', errors='replace'))
+        if parser.rows and {'Method', 'Architecture', *metrics} <= set(parser.rows[0][0]):
+            break
+    else:
         return snapshot
     header = parser.rows[0][0]
-    if not {'Method', 'Architecture', *metrics} <= set(header):
-        return snapshot
     found = []
     for cells, title in parser.rows[1:]:
         if len(cells) != len(header) or not title or not cells[0].isdigit():
@@ -184,27 +186,38 @@ def _listed_rows(payload):
     return [item for track in ('no', 'yes') for item in [item for item in ranked if item[1].get('coarse') == track][:6]]
 
 
-async def _doi_date(client, row):
-    try:
-        link = urlsplit(row['publink'])
-    except ValueError:
-        return None
-    if link.scheme != 'https' or link.hostname != 'doi.org' or not re.fullmatch(r'/10\.\d{4,9}/[^\s]{1,190}', link.path):
-        return None
-    doc = await fetch_benchmark_resource(client, 'https://api.crossref.org/works' + quote(link.path, safe='/'))
-    if not doc:
-        return None
-    try:
-        record = json.loads(doc[1])['message']
-        if title_key(record['title'][0]) != title_key(row['pubtitle']):
-            return None
-        for field in ('published-online', 'published', 'published-print'):
-            parts = (record.get(field) or {}).get('date-parts', [[]])[0]
-            if len(parts) == 3:
-                return date(*parts)
-    except (ValueError, AttributeError, KeyError, IndexError, TypeError):
-        return None
+async def _publication_date(client, row):
+    sources = await web.official_results(f'"{row["pubtitle"]}" original paper publication date',
+                                         f'Publication record for the exact paper {row["pubtitle"]}')
+    for result in sources:
+        if not public_web_url(result['url']) or not (content := await fetch_benchmark_resource(client, result['url'])):
+            continue
+        markup = content[1].decode('utf-8', errors='replace')
+        meta = _PublicationMeta()
+        meta.feed(markup)
+        if title_key(meta.title) == title_key(row['pubtitle']) and meta.day:
+            return meta.day
     return None
+
+
+class _PublicationMeta(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.title = ''
+        self.day = None
+
+    def handle_starttag(self, tag, attrs):
+        if tag != 'meta':
+            return
+        fields = dict(attrs)
+        key, value = fields.get('name'), fields.get('content', '')
+        if key == 'citation_title':
+            self.title = value
+        if key in ('citation_publication_date', 'citation_date', 'citation_online_date'):
+            try:
+                self.day = date.fromisoformat(value[:10].replace('/', '-'))
+            except ValueError:
+                pass
 
 
 def _measurement(row, listed, day, details, url, submission_month):
@@ -229,59 +242,85 @@ def _measurement(row, listed, day, details, url, submission_month):
                              protocol_quote=f'used Cityscapes data | {annotations}; used external data | {external}')
 
 
-async def _arxiv_publication_dates(client, rows):
-    ids = {identifier for _, row in rows if (identifier := arxiv.arxiv_id(row['publink']))}
-    entries = await arxiv.metadata_feed(client, {'id_list': ','.join(sorted(ids)), 'max_results': len(ids)}) if ids else []
-    dates = {}
-    for entry in entries:
-        identifier = arxiv.arxiv_id(entry.findtext('atom:id', '', arxiv._ATOM))
-        published = entry.findtext('atom:published', '', arxiv._ATOM)[:10]
-        if identifier and re.fullmatch(r'\d{4}-\d{2}-\d{2}', published):
-            try:
-                dates[arxiv._versionless(identifier)] = date.fromisoformat(published)
-            except ValueError:
+async def _detail(client, plan, board_host, row):
+    query = f'{plan.name} official leaderboard "{row["name"]}" "{row["pubtitle"]}" submission details'
+    sources = await web.official_results(query, f'Official submission details for {row["name"]} on {plan.name}')
+    for result in sources:
+        url = public_web_url(result['url'])
+        if not url or url.host.removeprefix('www.') != board_host:
+            continue
+        if source := await fetch_benchmark_resource(client, str(url)):
+            if urlsplit(source[0]).hostname.removeprefix('www.') != board_host:
                 continue
-    return dates
+            parser = _DetailRows()
+            parser.feed(source[1].decode('utf-8', errors='replace'))
+            if parser.rows.get('name') == row['name'].strip():
+                return source[0], parser.rows
+    return None
+
+
+async def _listing(client, plan):
+    question = f'Official structured ranking table for {plan.name} {plan.task}'
+    query = f'{plan.name} {plan.task} official leaderboard test benchmark results'
+    tried = set()
+    for _ in range(2):
+        results = await web.official_results(query, question)
+        host = None
+        for result in results:
+            url = public_web_url(result['url'])
+            if not url or url in tried:
+                continue
+            tried.add(url)
+            if not (doc := await fetch_benchmark_resource(client, str(url))):
+                continue
+            host = host or urlsplit(doc[0]).hostname
+            try:
+                rows = _listed_rows(json.loads(doc[1]))
+            except (ValueError, AttributeError, TypeError):
+                continue
+            if rows:
+                return urlsplit(doc[0]).hostname.removeprefix('www.'), rows
+        if not host:
+            break
+        query = f'site:{host} {plan.name} {plan.task} benchmark table JSON results submissions'
+    return None
 
 
 async def search(client, plan, seed, cutoff, today, *, submission_dates=False):
-    doc = await fetch_benchmark_resource(client, BOARD)
-    if not doc:
+    if not (listing := await _listing(client, plan)):
         return None
-    try:
-        rows = _listed_rows(json.loads(doc[1]))
-    except (ValueError, AttributeError, TypeError):
-        return None
+    host, rows = listing
     need_publication = not submission_dates or cutoff is not None
-    dates = await _arxiv_publication_dates(client, rows) if need_publication else {}
     earliest = None if submission_dates else max(filter(None, (cutoff, sota.published(seed))), default=None)
     windows = list(sota.windows(today, earliest))
     found = []
     partial = False
-    for listed, row in rows:
-        day = None
+    async def documents(row):
+        detail = _detail(client, plan, host, row)
         if need_publication:
-            identifier = arxiv.arxiv_id(row['publink'])
-            day = dates.get(arxiv._versionless(identifier)) if identifier else await _doi_date(client, row)
+            return await asyncio.gather(_publication_date(client, row), detail)
+        return None, await detail
+
+    found_documents = await asyncio.gather(*(documents(row) for _, row in rows))
+    for (listed, row), (day, source) in zip(rows, found_documents):
+        if need_publication:
             if not day or (cutoff and day < cutoff) or day > today:
                 continue
         if not submission_dates and not any(window.start <= day <= window.end for window in windows):
             continue
-        source = await fetch_benchmark_resource(client, DETAILS + str(row['submissionID']))
         if not source:
             partial = True
             continue
-        parser = _DetailRows()
-        parser.feed(source[1].decode('utf-8', errors='replace'))
+        url, details = source
         month = None
         if submission_dates:
             try:
-                month = datetime.strptime(parser.rows.get('submission date', ''), '%B, %Y').date()
+                month = datetime.strptime(details.get('submission date', ''), '%B, %Y').date()
             except ValueError:
                 continue
             if not any(window.start.replace(day=1) <= month <= window.end.replace(day=1) for window in windows):
                 continue
-        if result := _measurement(row, listed, day, parser.rows, source[0], month.isoformat()[:7] if month else None):
+        if result := _measurement(row, listed, day, details, url, month.isoformat()[:7] if month else None):
             found.append(result)
     if not found:
         return None

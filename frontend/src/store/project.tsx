@@ -80,7 +80,7 @@ interface ProjectApi {
   reviewGap: (id: string, verdict: keyof typeof GAP_VERDICT) => Promise<void>
   retryClarification: (clientTurnId: string) => Promise<void>
   cancelClarification: () => Promise<void>
-  confirmProfileAndSearch: (version: number, onSearchStart: () => void) => Promise<void>
+  confirmProfileForPapers: (version: number, onConfirmed: () => void) => Promise<void>
   automaticSearchError?: string
   retryAutomaticSearch: () => Promise<void>
   benchmarkSelection?: BenchmarkSelection
@@ -115,8 +115,13 @@ export function ProjectProvider({ projectId, children }: { projectId: string; ch
   const { status } = state
 
   const refresh = useCallback(async () => {
-    try { dispatch({ type: 'refreshed', bundle: await getProject(projectId) }) } catch { /* keep what is on screen */ }
+    try {
+      const bundle = await getProject(projectId)
+      dispatch({ type: 'refreshed', bundle })
+      return bundle
+    } catch { /* keep what is on screen */ }
   }, [projectId])
+  const refreshProject = useCallback(async () => { await refresh() }, [refresh])
 
   const runAutomaticSearch = useCallback(async (bundle: ProjectBundle) => {
     if (automaticSearchInProgress.current) return
@@ -135,25 +140,22 @@ export function ProjectProvider({ projectId, children }: { projectId: string; ch
     }
   }, [refresh])
 
-  const confirmProfileAndSearch = useCallback<ProjectApi['confirmProfileAndSearch']>(async (version, onSearchStart) => {
+  const confirmProfileForPapers = useCallback<ProjectApi['confirmProfileForPapers']>(async (version, onConfirmed) => {
     const before = bundleRef.current
     if (!before || confirmationInProgress.current) return
     confirmationInProgress.current = true
     dispatch({ type: 'thinking', value: true })
     try {
-      await confirmProfile(projectId, version, true)
+      await confirmProfile(projectId, version)
       const latest = await getProject(projectId)
       if (!latest) return
       dispatch({ type: 'refreshed', bundle: latest })
-      if (latest.automaticSearchRequested && !latest.messages.some(message => message.automaticPaperReport)) {
-        onSearchStart()
-        await runAutomaticSearch(latest)
-      }
+      if (latest.profileMeta?.status === 'CLARIFIED') onConfirmed()
     } finally {
       confirmationInProgress.current = false
       dispatch({ type: 'thinking', value: false })
     }
-  }, [projectId, runAutomaticSearch])
+  }, [projectId])
 
   const retryAutomaticSearch = useCallback(async () => {
     if (bundleRef.current) await runAutomaticSearch(bundleRef.current)
@@ -223,7 +225,10 @@ export function ProjectProvider({ projectId, children }: { projectId: string; ch
     try {
       const reply = await askAgent(b, text, verificationGapId, (update) => dispatch({ type: 'agent-update', update }), initialIdea, activeGapId, benchmarkSelection)
       dispatch({ type: 'message', message: reply.message })
-      if (reply.reload) await refresh()
+      if (reply.reload) {
+        const latest = await refresh()
+        if (b.profileMeta?.status !== 'CLARIFIED' && latest?.profileMeta?.status === 'CLARIFIED') return 'papers'
+      }
       return reply.message.resultTab ? 'chat' : reply.tab
     } catch (error) {
       if (initialIdea) {
@@ -238,8 +243,8 @@ export function ProjectProvider({ projectId, children }: { projectId: string; ch
   }, [projectId, refresh, benchmarkSelection])
 
   const api = useMemo<ProjectApi>(
-    () => ({ status, loadError, reload, bundle: state.bundle, thinking: state.thinking, liveReply: state.liveReply, refresh, updatePaper, setDirection, reviewGap, retryClarification, cancelClarification, sendMessage, confirmProfileAndSearch, automaticSearchError: automaticSearchNotice, retryAutomaticSearch, benchmarkSelection, setBenchmarkSelection }),
-    [status, loadError, reload, state.bundle, state.thinking, state.liveReply, refresh, updatePaper, setDirection, reviewGap, retryClarification, cancelClarification, sendMessage, confirmProfileAndSearch, automaticSearchNotice, retryAutomaticSearch, benchmarkSelection],
+    () => ({ status, loadError, reload, bundle: state.bundle, thinking: state.thinking, liveReply: state.liveReply, refresh: refreshProject, updatePaper, setDirection, reviewGap, retryClarification, cancelClarification, sendMessage, confirmProfileForPapers, automaticSearchError: automaticSearchNotice, retryAutomaticSearch, benchmarkSelection, setBenchmarkSelection }),
+    [status, loadError, reload, state.bundle, state.thinking, state.liveReply, refreshProject, updatePaper, setDirection, reviewGap, retryClarification, cancelClarification, sendMessage, confirmProfileForPapers, automaticSearchNotice, retryAutomaticSearch, benchmarkSelection],
   )
   return <Ctx.Provider value={api}>{children}</Ctx.Provider>
 }

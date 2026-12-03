@@ -17,10 +17,10 @@ const LIST_FIELDS = new Set(['constraints'])
  * The problem profile: what is known about the idea, who said it, and how sure the system is. Nothing here is
  * "confirmed" unless the user did it; confirming records intent, it does not check the science.
  */
-export function ProfilePanel({ onAsk, onAutomaticSearch, compact = false }: {
-  onAsk?: (text: string) => void; onAutomaticSearch?: () => void; compact?: boolean
+export function ProfilePanel({ onAsk, onConfirmed, compact = false }: {
+  onAsk?: (text: string) => void; onConfirmed?: () => void; compact?: boolean
 }) {
-  const { bundle, refresh, thinking, confirmProfileAndSearch } = useProject()
+  const { bundle, refresh, thinking, confirmProfileForPapers } = useProject()
   const [editing, setEditing] = useState<string | null>(null)
   const [draft, setDraft] = useState('')
   const [busy, setBusy] = useState<string | null>(null)
@@ -56,7 +56,6 @@ export function ProfilePanel({ onAsk, onAutomaticSearch, compact = false }: {
   }
 
   const confirmed = meta?.status === 'CLARIFIED'
-  const searchOnConfirm = onAutomaticSearch && (bundle.journey?.current ?? bundle.project.currentStage) === 'clarify'
   const kw = clarification?.keywords
   const hasTerms = !!kw && (kw.core.length > 0 || kw.synonyms.length > 0 || kw.optional.length > 0)
   const brief = profile.filter((field) => field.value && field.status === 'confirmed' && !field.deferred && !field.notApplicable)
@@ -128,12 +127,12 @@ export function ProfilePanel({ onAsk, onAutomaticSearch, compact = false }: {
           {!confirmed && (
             <div className="mt-3 flex flex-wrap items-center gap-2">
               <button type="button" disabled={!meta.canConfirm || busy !== null || thinking || !!clarification?.pendingTurn}
-                onClick={() => searchOnConfirm
-                  ? run('confirm', () => confirmProfileAndSearch(meta.version, onAutomaticSearch), false)
+                onClick={() => onConfirmed
+                  ? run('confirm', () => confirmProfileForPapers(meta.version, onConfirmed), false)
                   : run('confirm', () => confirmProfile(projectId, meta.version))}
                 className="btn-aurora inline-flex h-9 items-center gap-1.5 rounded-full px-4 text-sm font-semibold text-night disabled:opacity-40">
                 {busy === 'confirm' && <Loader2 aria-hidden size={14} className="animate-spin" />}
-                {searchOnConfirm ? 'Xác nhận hồ sơ và tìm bài' : 'Confirm profile'}
+                {onConfirmed ? 'Xác nhận hồ sơ' : 'Confirm profile'}
               </button>
               <p className="text-xs text-ink-faint">Confirming records what you intend to study. It does not check the science.</p>
             </div>

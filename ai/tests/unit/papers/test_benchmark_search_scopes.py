@@ -66,7 +66,7 @@ def test_named_jevbench_survives_survey_proposal_omission(monkeypatch):
     profile = {'query': 'Survey typed decision model benchmarks including JevBench.', 'survey': True}
     plans = asyncio.run(models.propose(profile))
     assert [plan.name for plan in plans] == ['JevBench']
-    assert plans[0].documentation == 'https://github.com/fstandhartinger/jevbench'
+    assert plans[0].documentation is None
 
     profile['query'] = 'Survey typed decision models and exclude JevBench.'
     assert asyncio.run(models.propose(profile)) == []

@@ -8,6 +8,7 @@ import { authorsShort, formatDateTime } from '@/lib/labels'
 import { downloadText, toBibTeX } from '@/lib/evidence'
 import { Search } from 'lucide-react'
 import { useProject } from '@/store/project'
+import { BenchmarkSuggestionsPanel } from './BenchmarkSuggestionsPanel'
 import type { Paper } from '@/types'
 import { BenchmarkBaselinePanel } from './BenchmarkBaselinePanel'
 import { BenchmarkEvidencePanel } from './BenchmarkEvidencePanel'
@@ -289,6 +290,9 @@ export function PapersPanel({ onAsk, onCompare = () => onAsk('Compare methods') 
   const query = b.clarification?.searchQuery
   return (
     <>
+      {b.profileMeta?.status === 'CLARIFIED' && (
+        <BenchmarkSuggestionsPanel key={`${projectId}:${b.profileMeta.version}`} projectId={projectId} />
+      )}
       <section aria-label="Literature discovery" className="mb-3 rounded-xl border border-line bg-surface p-4">
         <h2 className="font-sans text-lg font-semibold tracking-normal text-ink">Literature discovery</h2>
         <p className="mt-0.5 text-sm text-ink-soft">Papers found for your confirmed profile, best match first. Add the ones you want compared.</p>

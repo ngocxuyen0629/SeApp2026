@@ -63,7 +63,6 @@ class BenchmarkPlan(BaseModel):
 
 _JEVBENCH = BenchmarkPlan(
     name='JevBench', seed_title='JevBench by Benchmark Heaven',
-    documentation='https://github.com/fstandhartinger/jevbench',
     task='Evaluate typed decisions from fixed choices, scores and nullable outputs',
     terms=['typed decision models', 'System One models', 'decision calibration'],
     metrics=['accuracy', 'calibration', 'latency', 'cost'],

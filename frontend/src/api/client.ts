@@ -769,6 +769,35 @@ export async function confirmProfile(projectId: string, profileVersion: number, 
     ...(findPapers ? { findPapers: true } : {}) })
 }
 
+export interface BenchmarkSuggestion {
+  id: string
+  name: string
+  originalPaperUrl: string
+  reason?: string
+  added: boolean
+  dataVerified?: boolean
+  metricVerified?: boolean
+}
+
+export interface BenchmarkSuggestions {
+  suggestions: BenchmarkSuggestion[]
+  searched: boolean
+}
+
+export async function getBenchmarkSuggestions(projectId: string): Promise<BenchmarkSuggestions> {
+  if (demoEnabled()) return { suggestions: [], searched: true }
+  return apiRequest('GET', `/projects/${projectId}/benchmark-suggestions`)
+}
+
+export async function discoverBenchmarkSuggestions(projectId: string): Promise<BenchmarkSuggestions> {
+  if (demoEnabled()) return { suggestions: [], searched: true }
+  return apiRequest('POST', `/projects/${projectId}/benchmark-suggestions/discover`, undefined, 110_000)
+}
+
+export async function addBenchmarkSuggestion(projectId: string, suggestionId: string): Promise<BenchmarkSuggestions> {
+  return apiRequest('POST', `/projects/${projectId}/benchmark-suggestions/add`, { suggestionId })
+}
+
 export async function searchAfterClarification(bundle: ProjectBundle, update: UpdateAgent): Promise<ChatMessage> {
   update({ type: 'status', text: 'Đang tìm bài theo hồ sơ đã xác nhận…' })
   if (demoEnabled()) {

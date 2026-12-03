@@ -97,7 +97,7 @@ function Frame() {
       {bundle.loadErrors?.chat && <p role="alert" className="mx-5 mb-2 rounded-lg bg-warn-bg px-3 py-2 text-sm text-warn">Chưa tải được lịch sử phân tích. Các tin nhắn đã lưu không bị xóa. <button type="button" onClick={() => window.location.reload()} className="font-semibold underline">Tải lại trang</button></p>}
       <WorkspaceDock ref={dock} requested={asked} onNavigate={navigate} onActiveTool={setActiveTool} toolbar={<JourneyBar onNavigate={navigate} />} renderTool={(tab) => (
         tab === 'profile' ? <aside id="research-profile" aria-label="Research profile">
-          <ProfilePanel compact onAsk={send} onAutomaticSearch={() => { dock.current?.showChat(); navigate('chat') }} />
+          <ProfilePanel compact onAsk={send} onConfirmed={() => navigate('papers', true)} />
         </aside>
           : tab === 'papers' ? <section aria-label="Papers"><PapersPanel onAsk={send} onCompare={() => {
             navigate('chat')

@@ -3,6 +3,7 @@ package com.seapp.client;
 import com.seapp.dto.PaperMetadata;
 import com.seapp.dto.BenchmarkBaseline;
 import com.seapp.dto.BenchmarkSota;
+import com.seapp.dto.paper.BenchmarkSuggestionDto.Candidate;
 import com.seapp.dto.paper.PaperPdfDto.BenchmarkSuggestion;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import org.springframework.beans.factory.annotation.Value;
@@ -38,6 +39,7 @@ public class AiScholarClient {
     private final RestClient benchmarkStreamClient;
     private final RestClient uploadClient;
     private final RestClient suggestionsClient;
+    private final RestClient profileSuggestionsClient;
 
     public AiScholarClient(@Value("${seapp.ai.base-url:http://localhost:8000}") String baseUrl,
                            @Value("${seapp.ai.timeout-seconds:120}") int timeoutSeconds,
@@ -51,6 +53,7 @@ public class AiScholarClient {
         this.benchmarkStreamClient = benchmarkClient.mutate().requestFactory(requestFactory(30)).build();
         this.uploadClient = benchmarkClient.mutate().requestFactory(requestFactory(100)).build();
         this.suggestionsClient = benchmarkClient.mutate().requestFactory(requestFactory(15)).build();
+        this.profileSuggestionsClient = benchmarkClient.mutate().requestFactory(requestFactory(95)).build();
     }
 
     private static SimpleClientHttpRequestFactory requestFactory(int readTimeoutSeconds) {
@@ -83,6 +86,13 @@ public class AiScholarClient {
                 .contentType(MediaType.APPLICATION_PDF)
                 .body(pdf)
                 .retrieve().body(new ParameterizedTypeReference<List<BenchmarkSuggestion>>() {});
+    }
+
+    public List<Candidate> profileBenchmarkSuggestions(Map<?, ?> fields) {
+        return profileSuggestionsClient.post()
+                .uri("/api/v1/papers/profile-benchmark-suggestions")
+                .body(Map.of("fields", fields))
+                .retrieve().body(new ParameterizedTypeReference<List<Candidate>>() {});
     }
 
     public record BenchmarkResults(List<PaperMetadata> candidates, List<String> verified,

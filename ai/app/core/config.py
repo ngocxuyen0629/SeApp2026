@@ -23,6 +23,7 @@ class Settings(BaseSettings):
     m5_max_concurrent_runs: int = 2
     openalex_base_url: str = "https://api.openalex.org"
     openalex_api_key: SecretStr | None = None
+    tavily_api_key: SecretStr | None = None
     cloudflare_account_id: str = ""
     cloudflare_api_token: SecretStr | None = None
     clarification_service_key: SecretStr | None = None

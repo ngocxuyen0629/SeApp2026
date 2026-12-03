@@ -29,6 +29,8 @@ from . import benchmark_baseline as baseline
 from . import benchmark_baseline_vision as baseline_vision
 from . import benchmark_catalog as catalog
 from . import benchmark_leaderboard as leaderboard
+from . import benchmark_web as web
+from . import profile_benchmark_sources as web_sources
 from . import benchmark_markdown as markdown
 from . import benchmark_models as models
 from . import benchmark_open_copies as open_copies
@@ -43,7 +45,7 @@ from .benchmark_evidence import abstract_excerpt as _abstract_excerpt
 from .benchmark_evidence import abstract_metric_pattern as _abstract_metric
 from .benchmark_rank import evaluation_passages, title_key
 from .benchmark_sota import BenchmarkSota
-from .benchmark_text import benchmark_pattern, document_read_budget, document_slot, experiment_excerpt, fetch_benchmark_resource, score_passages
+from .benchmark_text import benchmark_pattern, document_read_budget, document_slot, experiment_excerpt, score_passages
 from .benchmark_checkpoint import checkpoint
 from . import benchmark_trace as trace
 from .models import PaperMetadata
@@ -166,16 +168,21 @@ def _origin_title_matches(title, plan):
 
 
 async def seed_for(client, plan, profile):
-    if plan.name == models._JEVBENCH.name and plan.documentation == models._JEVBENCH.documentation:
-        readme = 'https://raw.githubusercontent.com/fstandhartinger/jevbench/main/README.md'
+    if title_key(plan.name) == title_key(models._JEVBENCH.name):
         try:
-            async with document_read_budget(5):
-                source = await fetch_benchmark_resource(client, readme, max_bytes=300_000)
+            async with document_read_budget(18):
+                hits = await web.official_results(
+                    f'{plan.name} {plan.seed_title} official benchmark documentation',
+                    f'Original documentation for {plan.name} specifying {plan.task}',
+                )
+                for hit in hits:
+                    if (doc := await web_sources.read(client, hit['url'])) and (
+                            plan.name.casefold() in doc.text.casefold()
+                            and 'benchmark heaven' in doc.text.casefold()):
+                        return {**row_from({'paperId': doc.url, 'title': plan.seed_title}),
+                                'documentation': doc.url}
         except TimeoutError:
-            source = None
-        if source and b'JevBench' in source[1] and b'Benchmark Heaven' in source[1]:
-            return {**row_from({'paperId': 'GITHUB:fstandhartinger/jevbench', 'title': models._JEVBENCH.seed_title}),
-                    'documentation': plan.documentation}
+            pass
         return None
     seed = None
     if identifier := models.lookup_id(plan.seed):
@@ -1580,11 +1587,15 @@ def _workflow(saver, client, pdf, groups):
     @task
     async def discover(profile, cutoff):
         if not cutoff and (metrics := leaderboard.robustbench_metrics(profile)):
-            plan = models.BenchmarkPlan(name='CIFAR-10', seed_title=leaderboard.ROBUST_ORIGIN, arxiv='2010.09670',
+            plan = models.BenchmarkPlan(name='CIFAR-10', seed_title='RobustBench',
                                         task='Adversarially robust image classification',
                                         terms=['adversarial robustness'], metrics=list(metrics), aliases=['RobustBench'])
             return [plan.model_dump(mode='json')]
         plans = await models.propose(profile)
+        if isinstance(plans, list) and leaderboard.requests_leaderboard(profile):
+            official = [plan for plan in plans if leaderboard.requested(plan, profile)]
+            if official:
+                return [plan.model_dump(mode='json') for plan in official]
         return [plan.model_dump(mode='json') for plan in await catalog.expand_proposals(client, plans, profile)]
 
     @task
@@ -1593,7 +1604,9 @@ def _workflow(saver, client, pdf, groups):
         async def confirm():
             return await seed_for(client, proposed, profile)
 
-        seed = await confirm()
+        board_only = leaderboard.requests_leaderboard(profile) and leaderboard.requested(proposed, profile)
+        robust_metrics = leaderboard.robustbench_metrics(profile) if cutoff is None else ()
+        seed = None if board_only or robust_metrics else await confirm()
         trace.record(proposed.name, 'origin.checked status=%s source=%s', 'confirmed' if seed else 'unavailable',
                      ('documentation' if seed.get('documentation') else 'paper') if seed else '-')
         plan = _sota_plan(proposed, seed) if seed else proposed
@@ -1606,8 +1619,7 @@ def _workflow(saver, client, pdf, groups):
         progress['sota_query'] = profile['query']
         if sota.all_windows_requested(leaderboard.profile_scope(profile)):
             progress['sota'].ranking_scope = 'all_windows'
-        robust_metrics = leaderboard.robustbench_metrics(profile) if cutoff is None else ()
-        if not seed and not robust_metrics:
+        if not seed and not robust_metrics and not board_only:
             return {'plan': plan.model_dump(mode='json'), 'sota': progress['sota'].model_dump(mode='json')}
         official_requested = leaderboard.requested(plan, profile)
         submission_dates = official_requested and leaderboard.requests_submission_dates(profile)
@@ -1635,7 +1647,7 @@ def _workflow(saver, client, pdf, groups):
                             return {'sota': official.model_dump(mode='json'), 'sota_examined': [], 'sota_citations': []}
                 except TimeoutError:
                     log.info('M3 official leaderboard reached its time budget')
-                if submission_dates:
+                if submission_dates or board_only:
                     return {'sota': state['sota'].model_dump(mode='json'), 'sota_examined': [], 'sota_citations': []}
             await _search_sota(client, pdf, plan, seed, cutoff, state)
             return {**state, 'sota': state['sota'].model_dump(mode='json'),
@@ -1663,7 +1675,7 @@ def _workflow(saver, client, pdf, groups):
 
         @task
         async def recover():
-            if search_leaders and not submission_dates and not robust_metrics:
+            if search_leaders and not submission_dates and not robust_metrics and not board_only:
                 await _recover_sota(client, pdf, plan, seed, cutoff, progress)
             return progress['sota'].model_dump(mode='json')
 

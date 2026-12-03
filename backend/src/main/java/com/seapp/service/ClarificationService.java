@@ -26,6 +26,8 @@ import com.seapp.exception.ApiException;
 import com.seapp.exception.ErrorCode;
 import com.seapp.repository.ProblemProfileRepository;
 
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.LockModeType;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 
@@ -45,6 +47,7 @@ public class ClarificationService {
     private final WorkflowEngineService workflow;
     private final ObjectMapper objectMapper;
     private final TransactionTemplate tx;
+    private final EntityManager entityManager;
 
     /** Opens (or re-opens) the project's session and returns its current state. */
     public JsonNode open(UUID userId, UUID projectId) {
@@ -182,13 +185,16 @@ public class ClarificationService {
         }
         try {
             tx.executeWithoutResult(s -> {
+                ResearchProject project = projectAccess.requireOwnedProject(projectId);
+                // Serialize profile changes with benchmark discovery commits and selections.
+                entityManager.lock(project, LockModeType.PESSIMISTIC_WRITE);
                 int version = profile.get("version").asInt();
                 ClarificationStatus status = status(profile.path("clarificationStatus").asText(null));
                 Map<String, Object> data = objectMapper.convertValue(profile.path("profileData"),
                         objectMapper.getTypeFactory().constructMapType(HashMap.class, String.class, Object.class));
                 ProblemProfile row = profileRepository.findByProjectIdAndVersion(projectId, version)
                         .orElseGet(() -> ProblemProfile.builder()
-                                .project(projectAccess.requireOwnedProject(projectId))
+                                .project(project)
                                 .version(version)
                                 .createdBy(profile.path("createdBy").asText("USER"))
                                 .build());
@@ -199,7 +205,7 @@ public class ClarificationService {
                 if (status == ClarificationStatus.CLARIFIED) {
                     boolean advanced = workflow.autoAdvanceIfEligible(projectId, JourneyStage.IDEA_CLARIFICATION);
                     if (advanced && searchOnAdvance) {
-                        projectAccess.requireOwnedProject(projectId).setAutomaticLiteratureProfileId(row.getId());
+                        project.setAutomaticLiteratureProfileId(row.getId());
                     }
                 }
             });

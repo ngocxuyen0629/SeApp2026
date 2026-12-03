@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { StrictMode } from 'react'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
@@ -12,6 +13,7 @@ const client = vi.hoisted(() => ({
   confirmProfile: vi.fn(), searchAfterClarification: vi.fn(), verifyEvidence: vi.fn(), saveNote: vi.fn(), removePaper: vi.fn(), renameProject: vi.fn(), deleteProject: vi.fn(),
   createProject: vi.fn(), describeError: (e: unknown) => (e instanceof Error ? e.message : 'failed'),
   listSearches: vi.fn(), getSearchStage: vi.fn(), linkSearchPaper: vi.fn(), listAgentRuns: vi.fn(), getAgentSteps: vi.fn(),
+  getBenchmarkSuggestions: vi.fn(), discoverBenchmarkSuggestions: vi.fn(), addBenchmarkSuggestion: vi.fn(),
   listPaperPdfEvidence: vi.fn(), inspectPaperPdf: vi.fn(), suggestPaperPdfBenchmarks: vi.fn(), confirmPaperPdf: vi.fn(), getPaperPdfFile: vi.fn(), getSearchBenchmarkEvidence: vi.fn(),
 }))
 vi.mock('../src/api/client', () => client)
@@ -74,6 +76,9 @@ beforeEach(() => {
   Element.prototype.scrollIntoView = () => undefined
   client.listProjects.mockResolvedValue([P1, P2])
   client.listSearches.mockResolvedValue([])
+  client.getBenchmarkSuggestions.mockReset().mockResolvedValue({ searched: true, suggestions: [] })
+  client.discoverBenchmarkSuggestions.mockReset()
+  client.addBenchmarkSuggestion.mockReset()
   client.listPaperPdfEvidence.mockReset().mockResolvedValue([])
   client.inspectPaperPdf.mockReset()
   client.suggestPaperPdfBenchmarks.mockReset().mockResolvedValue([])
@@ -414,29 +419,88 @@ describe('workspace frame', () => {
     expect(screen.queryByRole('region', { name: 'Baseline comparison' })).not.toBeInTheDocument()
   })
 
-  it('confirms the profile before starting an automatic paper report and can retry the search alone', async () => {
+  it('opens Papers after confirmation and adds only the benchmark the user selects', async () => {
     const before = bundleOf({ ...P1, currentStage: 'clarify', stages: stages(0) })
     before.profileMeta = { version: 3, canConfirm: true, status: 'IN_PROGRESS', blocking: [] } as ProjectBundle['profileMeta']
     before.profile = [{ key: 'topic', label: 'Topic', value: 'Sleep and memory', status: 'confirmed' }] as ProjectBundle['profile']
-    const after = { ...before, project: P1, automaticSearchRequested: true,
+    const after = { ...before, project: P1,
       profileMeta: { ...before.profileMeta!, status: 'CLARIFIED' as const } }
+    const suggestion = { id: 's1', name: 'Benchmark A', originalPaperUrl: 'https://example.org/paper', reason: 'Matches the task and metric.', added: false }
+    const other = { ...suggestion, id: 's2', name: 'Benchmark B' }
+    const unsafe = { ...suggestion, id: 's3', name: 'Unsafe row', originalPaperUrl: 'javascript:alert(1)' }
     client.getProject.mockResolvedValue(before)
     client.confirmProfile.mockImplementationOnce(async () => { client.getProject.mockResolvedValue(after) })
-    client.searchAfterClarification.mockRejectedValueOnce(new Error('OpenAlex unavailable')).mockResolvedValueOnce({
-      id: 'report', role: 'agent', text: 'Tự động tìm bài sau khi xác nhận hồ sơ', resultTab: 'papers', automaticPaperReport: true,
-    })
+    client.getBenchmarkSuggestions.mockResolvedValue({ searched: false, suggestions: [] })
+    client.discoverBenchmarkSuggestions.mockRejectedValueOnce(new Error('Tavily unavailable'))
+      .mockResolvedValueOnce({ searched: true, suggestions: [suggestion, other, unsafe] })
+    client.addBenchmarkSuggestion.mockResolvedValueOnce({ searched: true, suggestions: [{ ...suggestion, added: true }, other] })
     app('/projects/p1?tab=profile')
-    await userEvent.click(await screen.findByRole('button', { name: 'Xác nhận hồ sơ và tìm bài' }))
-    await waitFor(() => expect(client.confirmProfile).toHaveBeenCalledExactlyOnceWith('p1', 3, true))
-    await waitFor(() => expect(client.searchAfterClarification).toHaveBeenCalledTimes(1))
-    expect(await screen.findByText('OpenAlex unavailable', undefined, { timeout: 5000 })).toBeVisible()
-    expect(client.confirmProfile.mock.invocationCallOrder[0]).toBeLessThan(client.searchAfterClarification.mock.invocationCallOrder[0])
-    await userEvent.click(screen.getByRole('button', { name: 'Thử lại tìm bài' }))
-    expect(await screen.findByText('Tự động tìm bài sau khi xác nhận hồ sơ')).toBeVisible()
-    expect(client.searchAfterClarification).toHaveBeenCalledTimes(2)
+    await userEvent.click(await screen.findByRole('button', { name: 'Xác nhận hồ sơ' }))
+    const suggestions = within(await screen.findByRole('region', { name: 'Benchmark gợi ý' }))
+    expect(client.confirmProfile).toHaveBeenCalledExactlyOnceWith('p1', 3)
+    expect(await suggestions.findByRole('alert')).toHaveTextContent('Tavily unavailable')
+    expect(client.confirmProfile.mock.invocationCallOrder[0]).toBeLessThan(client.discoverBenchmarkSuggestions.mock.invocationCallOrder[0])
+    await userEvent.click(suggestions.getByRole('button', { name: 'Thử lại' }))
+    expect(await suggestions.findByRole('link', { name: 'Bài báo gốc của Benchmark A' })).toHaveAttribute('href', suggestion.originalPaperUrl)
+    expect(suggestions.queryByText(unsafe.name)).not.toBeInTheDocument()
+    expect(client.discoverBenchmarkSuggestions).toHaveBeenCalledTimes(2)
+    expect(client.addBenchmarkSuggestion).not.toHaveBeenCalled()
+    await userEvent.click(suggestions.getByRole('button', { name: 'Thêm benchmark Benchmark A' }))
+    expect(await suggestions.findByText('Đã thêm benchmark')).toBeVisible()
+    expect(suggestions.getByRole('button', { name: 'Thêm benchmark Benchmark B' })).toBeEnabled()
+    expect(client.addBenchmarkSuggestion).toHaveBeenCalledExactlyOnceWith('p1', 's1')
     expect(client.confirmProfile).toHaveBeenCalledTimes(1)
+    expect(client.searchAfterClarification).not.toHaveBeenCalled()
     expect(client.askAgent).not.toHaveBeenCalled()
   }, 10000)
+
+  it('reads saved benchmark suggestions on reload and never rediscovers them in Strict Mode', async () => {
+    client.getProject.mockResolvedValue({ ...bundleOf(P1), profileMeta: {
+      version: 3, canConfirm: false, status: 'CLARIFIED', blocking: [],
+    } as ProjectBundle['profileMeta'] })
+    client.getBenchmarkSuggestions.mockResolvedValue({ searched: true, suggestions: [
+      { id: 'saved', name: 'Saved benchmark', originalPaperUrl: 'https://example.org/saved', added: true },
+    ] })
+    render(<StrictMode><MemoryRouter initialEntries={['/projects/p1?tab=papers']}>
+      <Routes><Route path="/projects/:projectId" element={<ProjectPage />} /></Routes>
+    </MemoryRouter></StrictMode>)
+    const suggestions = within(await screen.findByRole('region', { name: 'Benchmark gợi ý' }))
+    expect(await suggestions.findByText('Đã thêm benchmark')).toBeVisible()
+    expect(client.getBenchmarkSuggestions).toHaveBeenCalledExactlyOnceWith('p1')
+    expect(client.discoverBenchmarkSuggestions).not.toHaveBeenCalled()
+    expect(client.addBenchmarkSuggestion).not.toHaveBeenCalled()
+  })
+
+  it('opens Papers when the user confirms the profile in chat', async () => {
+    const before = { ...bundleOf({ ...P1, currentStage: 'clarify', stages: stages(0) }), profileMeta: {
+      version: 3, canConfirm: true, status: 'IN_PROGRESS', blocking: [],
+    } as ProjectBundle['profileMeta'] }
+    client.getProject.mockResolvedValue(before)
+    client.askAgent.mockImplementationOnce(async () => {
+      client.getProject.mockResolvedValue({ ...before, project: P1, profileMeta: { ...before.profileMeta, status: 'CLARIFIED' } })
+      return { message: { id: 'confirmed', role: 'agent', text: 'Đã xác nhận.' }, reload: true }
+    })
+    client.getBenchmarkSuggestions.mockResolvedValue({ searched: false, suggestions: [] })
+    client.discoverBenchmarkSuggestions.mockResolvedValue({ searched: true, suggestions: [] })
+    app('/projects/p1')
+    await userEvent.type(await screen.findByRole('textbox', { name: 'Message' }), 'Xác nhận')
+    await userEvent.click(screen.getByRole('button', { name: 'Send', exact: true }))
+    const suggestions = within(await screen.findByRole('region', { name: 'Benchmark gợi ý' }))
+    expect(await suggestions.findByText(/Chưa tìm thấy benchmark/)).toBeVisible()
+    expect(client.discoverBenchmarkSuggestions).toHaveBeenCalledExactlyOnceWith('p1')
+    expect(client.searchAfterClarification).not.toHaveBeenCalled()
+
+    client.getBenchmarkSuggestions.mockResolvedValue({ searched: true, suggestions: [] })
+    client.discoverBenchmarkSuggestions.mockResolvedValue({ searched: true, suggestions: [{
+      id: 'task-match', name: 'Task match', originalPaperUrl: 'https://example.org/original',
+      reason: 'Khớp với bài toán.', dataVerified: true, metricVerified: false, added: false,
+    }] })
+    await userEvent.click(suggestions.getByRole('button', { name: 'Tìm lại gợi ý' }))
+    expect(await suggestions.findByRole('link', { name: 'Bài báo gốc của Task match' })).toBeVisible()
+    expect(suggestions.getByText('Chưa đối chiếu cách chấm.')).toBeVisible()
+    expect(suggestions.getByRole('button', { name: 'Thêm benchmark Task match' })).toBeEnabled()
+    expect(client.discoverBenchmarkSuggestions).toHaveBeenCalledTimes(2)
+  })
 
   it('restores a pending automatic search after reload without running it again', async () => {
     client.getProject.mockResolvedValue({ ...bundleOf(P1), automaticSearchRequested: true })

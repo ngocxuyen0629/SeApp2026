@@ -170,12 +170,12 @@ describe('ProfilePanel', () => {
 
   it('uses the shared tool card style for Understand while retaining statuses and editable fields', async () => {
     set(bundle({ profile: fields, profileMeta: meta() }))
-    render(<ProfilePanel compact onAutomaticSearch={vi.fn()} />)
+    render(<ProfilePanel compact onConfirmed={vi.fn()} />)
     expect(screen.getByRole('heading', { name: 'Understand', exact: true }).closest('header')).toHaveClass('rounded-xl', 'border', 'p-4')
     expect(screen.getByRole('region', { name: 'Profile status' })).toHaveClass('rounded-xl', 'border', 'p-4')
     expect(screen.getByRole('heading', { name: 'Research brief' })).toBeVisible()
     expect(screen.getByText('Missing')).toBeVisible()
-    expect(screen.getByRole('button', { name: 'Xác nhận hồ sơ và tìm bài' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Xác nhận hồ sơ' })).toBeDisabled()
     await userEvent.click(screen.getByRole('button', { name: 'Edit Who' }))
     await userEvent.type(screen.getByLabelText('Who'), 'First-year students')
     await userEvent.click(screen.getByRole('button', { name: 'Save' }))

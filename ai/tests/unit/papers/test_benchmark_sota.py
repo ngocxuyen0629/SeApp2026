@@ -453,29 +453,36 @@ def test_cityscapes_test_uses_paper_linked_official_score(monkeypatch):
                   "publink": "https://arxiv.org/abs/2312.02021", "submissionID": "4", "iouclass": "86.4"}
     details = {"name": "Atlas", "challenge": "pixel-level semantic labeling", "IoU Classes": "86.3781",
                "used Cityscapes data": "fine annotations", "used external data": "Mapillary"}
+    listing = 'https://official.example/rows'
+    detail = 'https://official.example/different-detail-path'
+    discovered = set()
+
+    async def discover(_query, requirement):
+        url = (submission['publink'] if requirement.startswith('Publication')
+               else detail if 'submission details' in requirement else listing)
+        discovered.add(url)
+        return [{'url': url}]
 
     async def fetch(client, url, **kwargs):
-        if url == board.BOARD:
+        assert url in discovered
+        if url == listing:
             return url, json.dumps({"data": [submission]}).encode()
-        assert url == board.DETAILS + '4'
+        if url == submission['publink']:
+            return url, (f'<meta name="citation_title" content="Atlas paper">'
+                         f'<meta name="citation_date" content="{today.isoformat()}">').encode()
+        assert url == detail
         return url, ('<table>' + ''.join(f'<tr><td>{key}</td><td>{value}</td></tr>' for key, value in details.items())
                      + '</table>').encode()
 
-    async def feed(client, params):
-        from xml.etree import ElementTree
-        assert params['id_list'] == '2312.02021'
-        return [ElementTree.fromstring(f'<entry xmlns="http://www.w3.org/2005/Atom"><id>{submission["publink"]}</id>'
-                                       f'<title>Atlas paper</title><published>{today.isoformat()}T00:00:00Z</published></entry>')]
-
     monkeypatch.setattr(board, 'fetch_benchmark_resource', fetch)
-    monkeypatch.setattr(board.arxiv, 'metadata_feed', feed)
+    monkeypatch.setattr(board.web, 'official_results', discover)
     assert board.requested(plan, {'fields': {'evaluation': 'Cityscapes test split class mIoU'}})
     assert not board.requested(plan, {'fields': {'evaluation': 'Cityscapes validation mIoU'}})
     assert not board.requested(plan, {'fields': {'evaluation': 'Cityscapes test mIoU without external data'}})
     result = asyncio.run(board.search(None, plan, seed, None, today))
     winner, = result.results
     assert (result.status, winner.model, winner.split, winner.score) == ('found', 'Atlas', 'test', '86.3781')
-    assert winner.source_url == board.DETAILS + '4'
+    assert winner.source_url == detail
     assert 'Mapillary' in winner.protocol
 
 
@@ -495,14 +502,25 @@ def test_cityscapes_leaderboard_submission_month_ranks_across_years(monkeypatch)
         '5': ('Echo', '91.2', 'December, 2026', 'ImageNet'),
         '6': ('Foxtrot', '90.2', '', 'ImageNet'),
     }
+    listing = 'https://official.example/rows'
+    discovered = set()
+
+    async def discover(_query, requirement):
+        url = listing
+        if 'submission details' in requirement:
+            identifier = next(key for key, (name, *_rest) in rows.items() if name in requirement)
+            url = f'https://official.example/records/by-search/{identifier}'
+        discovered.add(url)
+        return [{'url': url}]
 
     async def fetch(_client, url):
-        if url == board.BOARD:
+        assert url in discovered
+        if url == listing:
             data = [{'name': name, 'pub': 'yes', 'fine': 'yes', 'coarse': 'no', 'pubtitle': name + ' paper',
                      'publink': f'https://doi.org/10.1234/{identifier}', 'submissionID': identifier,
                      'iouclass': score} for identifier, (name, score, _, _) in rows.items()]
             return url, json.dumps({'data': data}).encode()
-        identifier = url.removeprefix(board.DETAILS)
+        identifier = url.rsplit('/', 1)[-1]
         assert identifier in rows, f'Unexpected request for publication metadata: {url}'
         name, score, submitted, external = rows[identifier]
         details = {'name': name, 'challenge': 'pixel-level semantic labeling', 'IoU Classes': score,
@@ -512,6 +530,7 @@ def test_cityscapes_leaderboard_submission_month_ranks_across_years(monkeypatch)
         return url, f'<table>{markup}</table>'.encode()
 
     monkeypatch.setattr(board, 'fetch_benchmark_resource', fetch)
+    monkeypatch.setattr(board.web, 'official_results', discover)
     profile = {'query': 'Cityscapes test class mIoU using official leaderboard submission dates'}
     result = asyncio.run(board.search(None, plan, seed, None, date(2026, 11, 30),
                                       submission_dates=board.requests_submission_dates(profile)))
@@ -669,14 +688,19 @@ def test_official_robustbench_ranks_both_columns_without_a_scholar_seed(monkeypa
         return None
 
     async def fetch(_client, url):
-        assert url == 'https://robustbench.github.io/cifar10/Linf.html'
+        assert url == 'https://official.example/robust-leaderboard'
         return url, rows.encode()
+
+    async def discover(query, _requirement):
+        assert 'AutoAttack' in query
+        return [{'url': 'https://official.example/robust-leaderboard'}]
 
     monkeypatch.setattr(flow.settings, 'cloudflare_account_id', 'fixture')
     monkeypatch.setattr(flow.settings, 'cloudflare_api_token', SecretStr('fixture'))
     monkeypatch.setattr(flow.models, 'propose', propose)
     monkeypatch.setattr(flow, 'seed_for', no_seed)
     monkeypatch.setattr(board, 'fetch_benchmark_resource', fetch)
+    monkeypatch.setattr(board.web, 'official_results', discover)
 
     result = asyncio.run(flow.benchmark_search(flow.BenchmarkSearchRequest(query=(
         'Official RobustBench CIFAR-10 test leaderboard for untargeted Linf at epsilon 8/255. '
@@ -690,6 +714,39 @@ def test_official_robustbench_ranks_both_columns_without_a_scholar_seed(monkeypa
     }
     assert 'potentially unreliable' in snapshot.results[0].quote
     assert '73.10% is due to APGD with BPDA' in snapshot.results[0].quote
+
+
+def test_explicit_leaderboard_does_not_fall_back_to_scholar_sources(monkeypatch):
+    plan = BenchmarkPlan(name='Cityscapes', seed_title='Cityscapes', task='semantic segmentation',
+                         terms=['segmentation'], metrics=['mIoU'])
+
+    async def single_scope(profile):
+        return [profile]
+
+    async def propose(_profile):
+        return [plan]
+
+    async def no_official_listing(*_args, **_kwargs):
+        return None
+
+    async def unexpected(*_args, **_kwargs):
+        pytest.fail('An explicit leaderboard request must not fall back to the scholarly search')
+
+    monkeypatch.setattr(flow.settings, 'cloudflare_account_id', 'fixture')
+    monkeypatch.setattr(flow.settings, 'cloudflare_api_token', SecretStr('fixture'))
+    monkeypatch.setattr(flow.models, 'search_profiles', single_scope)
+    monkeypatch.setattr(flow.models, 'propose', propose)
+    monkeypatch.setattr(flow.catalog, 'expand_proposals', unexpected)
+    monkeypatch.setattr(flow, 'seed_for', unexpected)
+    monkeypatch.setattr(flow, '_search_sota', unexpected)
+    monkeypatch.setattr(flow.leaderboard, 'search', no_official_listing)
+
+    result = asyncio.run(flow.benchmark_search(flow.BenchmarkSearchRequest(
+        query='Cityscapes test mIoU pixel-level semantic segmentation official leaderboard',
+    )))
+    snapshot, = result.sota
+    assert snapshot.status == 'incomplete'
+    assert snapshot.results == []
 
 
 def test_cached_tables_with_unattributed_duplicate_columns_do_not_emit_scores():
