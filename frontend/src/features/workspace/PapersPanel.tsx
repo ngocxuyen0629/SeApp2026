@@ -12,6 +12,7 @@ import { useProject } from '@/store/project'
 import type { Paper } from '@/types'
 import { BenchmarkBaselinePanel } from './BenchmarkBaselinePanel'
 import { BenchmarkExplorer } from './BenchmarkExplorer'
+import { CitationGraphButton, PaperCitationGraph, type CitationRoot } from './PaperCitationGraph'
 import { BenchmarkEvidencePanel } from './BenchmarkEvidencePanel'
 import { PaperPdfUpload, pdfButton } from './PaperPdfUpload'
 import { AskButton, CARD, Chips, H3, ProgressBar, RankBadge, SUMMARY, Toolbar, byRank, stagger } from './shared'
@@ -100,7 +101,9 @@ const SEARCH_VIEWS = [
   { id: 'SCREENED', label: 'All found', description: 'Every paper the search kept after its first screening, before checking and ranking.' },
 ] as const
 
-function SearchStages({ searches, term }: { searches: PastSearch[]; term: string }) {
+function SearchStages({ searches, term, openCitationGraph }: {
+  searches: PastSearch[]; term: string; openCitationGraph: (paper: CitationRoot) => void
+}) {
   const { bundle, refresh, benchmarkSelection, setBenchmarkSelection, retryAutomaticSearch, thinking } = useProject()
   const [selection, setSelection] = useState(benchmarkSelection?.searchId)
   const [chosenBenchmark, setChosenBenchmark] = useState(benchmarkSelection)
@@ -224,7 +227,11 @@ function SearchStages({ searches, term }: { searches: PastSearch[]; term: string
               {paper.fullTextSource === 'abstract_only' && <Badge tone="warn" className="mt-1">Abstract only</Badge>}
               {paper.fullTextSource === 'unavailable' && <Badge tone="warn" className="mt-1">Full text unavailable</Badge>}
               {paper.abstractText && <details className="mt-1 text-xs text-ink-soft"><summary className="cursor-pointer">Abstract</summary><p className="mt-1">{paper.abstractText}</p></details>}
-              {paper.sourceUrl && /^https?:\/\//i.test(paper.sourceUrl) && <a href={paper.sourceUrl} target="_blank" rel="noreferrer" className="mt-1 inline-flex items-center gap-1 text-xs text-brand">Open source <ExternalLink aria-hidden size={11} /></a>}
+              <div className="mt-1 flex flex-wrap items-center gap-x-3">
+                {paper.sourceUrl && /^https?:\/\//i.test(paper.sourceUrl) && <a href={paper.sourceUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-xs text-brand">Open source <ExternalLink aria-hidden size={11} /></a>}
+                <CitationGraphButton paper={{ id: paper.id, title: paper.title, year: paper.publicationYear,
+                  citationCount: paper.citationCount }} onOpen={openCitationGraph} />
+              </div>
             </div>
             <button type="button" aria-label={linked.has(paper.id) ? `${paper.title} is in the project` : `Add ${paper.title} to the project`}
               disabled={linked.has(paper.id) || busy !== null} onClick={() => void add(paper.id)}
@@ -263,6 +270,7 @@ export function PapersPanel({ onAsk, onCompare = () => onAsk('Compare methods'),
   const [q, setQ] = useState('')
   const [sortBy, setSortBy] = useState<SortBy>('rank')
   const [pdfOpen, setPdfOpen] = useState(false)
+  const [citationRoot, setCitationRoot] = useState<CitationRoot | null>(null)
   const pdfFormId = useId()
   const benchmarkExplorerId = useId()
   const [explorer, setExplorer] = useState<{ projectId: string; open: boolean; searchIds: string[] }>()
@@ -396,6 +404,7 @@ export function PapersPanel({ onAsk, onCompare = () => onAsk('Compare methods'),
               </label>
             </Toolbar>
             {currentExplorer && <BenchmarkExplorer key={benchmarkExplorerId} id={benchmarkExplorerId} projectId={projectId} open={currentExplorer.open}
+              openCitationGraph={setCitationRoot}
               linkedIds={b.papers.map((paper) => paper.id)} refreshPapers={refresh}
               onSearchStarted={(id) => setExplorer((previous) => previous?.projectId === projectId
                 ? { ...previous, searchIds: [...previous.searchIds, id] } : previous)} />}
@@ -414,17 +423,20 @@ export function PapersPanel({ onAsk, onCompare = () => onAsk('Compare methods'),
               open={pdfOpen} onOpenChange={setPdfOpen} refreshPapers={refresh} />
             {papers.length === 0 && <p className="rounded-xl border border-dashed border-line-strong px-4 py-6 text-center text-sm text-ink-soft">No papers match these filters.</p>}
             <ul aria-label="Papers" className="space-y-3">
-              {papers.map((p, i) => <PaperCard key={p.id} i={i} p={p} onSelect={(selection) => updatePaper(p.id, { selection })} />)}
+              {papers.map((p, i) => <PaperCard key={p.id} i={i} p={p} openCitationGraph={setCitationRoot}
+                onSelect={(selection) => updatePaper(p.id, { selection })} />)}
             </ul>
             <div className="mt-6 border-t border-line pt-4">
               <h3 className="mb-3 font-sans text-sm font-semibold tracking-normal text-ink">More ways to add papers</h3>
-              {staged.length > 0 && <SearchStages key={`search-${projectId}`} searches={staged} term={term} />}
+              {staged.length > 0 && <SearchStages key={`search-${projectId}`} searches={staged} term={term}
+                openCitationGraph={setCitationRoot} />}
               <PastSearches rows={searches} />
               <AddPaperForm />
             </div>
           </div>
         </div>
       </div>
+      <PaperCitationGraph key={projectId} projectId={projectId} paper={citationRoot} onClose={() => setCitationRoot(null)} />
     </>
   )
 }
@@ -491,7 +503,9 @@ function PaperTools({ p }: { p: Paper }) {
   )
 }
 
-function PaperCard({ p, i, onSelect }: { p: Paper; i: number; onSelect: (s: Paper['selection']) => void }) {
+function PaperCard({ p, i, onSelect, openCitationGraph }: {
+  p: Paper; i: number; onSelect: (s: Paper['selection']) => void; openCitationGraph: (paper: CitationRoot) => void
+}) {
   const included = p.selection === 'selected'
   const excluded = p.selection === 'excluded'
   return (
@@ -535,6 +549,10 @@ function PaperCard({ p, i, onSelect }: { p: Paper; i: number; onSelect: (s: Pape
             {excluded ? <RotateCcw aria-hidden size={13} /> : <X aria-hidden size={13} />}{excluded ? 'Restore' : 'Exclude'}
           </button>
         </div>
+      </div>
+      <div className="mt-2">
+        <CitationGraphButton paper={{ id: p.id, title: p.title, year: p.year || null,
+          citationCount: p.citationsKnown === false ? null : p.citations }} onOpen={openCitationGraph} />
       </div>
       <details className="mt-3 text-sm">
         <summary className={SUMMARY}>Full abstract and source</summary>

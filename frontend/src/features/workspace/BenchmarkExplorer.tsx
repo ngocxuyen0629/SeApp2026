@@ -4,6 +4,7 @@ import { describeError, discoverProfileBenchmarks, getSearchStage, linkSearchPap
   type BenchmarkChoice } from '@/api/client'
 import { ApiError } from '@/api/http'
 import { BenchmarkBaselinePanel } from './BenchmarkBaselinePanel'
+import { CitationGraphButton, type CitationRoot } from './PaperCitationGraph'
 import { pdfButton } from './PaperPdfUpload'
 
 type Stage = Awaited<ReturnType<typeof getSearchStage>>
@@ -32,9 +33,9 @@ function isRunning(run?: Run) {
   return !run.stage || run.stage.status === 'RUNNING' || run.stage.status === 'PENDING'
 }
 
-export function BenchmarkExplorer({ id, projectId, open, linkedIds, refreshPapers, onSearchStarted }: {
+export function BenchmarkExplorer({ id, projectId, open, linkedIds, refreshPapers, onSearchStarted, openCitationGraph }: {
   id: string; projectId: string; open: boolean; linkedIds: string[]; refreshPapers: () => Promise<void>;
-  onSearchStarted: (id: string) => void;
+  onSearchStarted: (id: string) => void; openCitationGraph: (paper: CitationRoot) => void;
 }) {
   const [discovery, setDiscovery] = useState<{ choices?: BenchmarkChoice[]; error?: string }>({})
   const [attempt, setAttempt] = useState(0)
@@ -196,7 +197,11 @@ export function BenchmarkExplorer({ id, projectId, open, linkedIds, refreshPaper
                 <div className="min-w-0">
                   <p className="break-words text-sm font-medium text-ink">{paper.title}</p>
                   <p className="mt-0.5 break-words text-xs text-ink-soft">{[paper.authors?.join(', '), paper.publicationYear, paper.publicationVenue].filter(Boolean).join(' · ')}</p>
-                  {href && <a href={href} target="_blank" rel="noreferrer" className="inline-flex min-h-11 items-center text-xs text-brand underline">Open paper source</a>}
+                   <div className="flex flex-wrap items-center gap-x-3">
+                     {href && <a href={href} target="_blank" rel="noreferrer" className="inline-flex min-h-11 items-center text-xs text-brand underline">Open paper source</a>}
+                     <CitationGraphButton paper={{ id: paper.id, title: paper.title, year: paper.publicationYear,
+                       citationCount: paper.citationCount }} onOpen={openCitationGraph} />
+                   </div>
                 </div>
                 <button type="button" aria-label={linked ? `${paper.title} is in the project` : `Add ${paper.title} to the project`}
                   disabled={linked || !!adding} className={clsx(pdfButton, 'min-h-11 shrink-0')} onClick={() => void add(paper.id)}>

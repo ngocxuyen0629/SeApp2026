@@ -40,6 +40,38 @@ def test_openalex_traversal_uses_the_correct_direction_and_bounded_requests(monk
     assert result[0].external_id == "W2"
 
 
+@pytest.mark.parametrize("openalex_id", ["W1", None])
+def test_citation_neighborhood_requests_top_ten_in_both_directions(monkeypatch, openalex_id):
+    calls = []
+
+    def handler(request):
+        calls.append(request)
+        if request.url.path != "/works":
+            assert request.url.path == "/works/https://doi.org/10.1234/seed"
+            return httpx.Response(200, json={"id": "https://openalex.org/W1", "publication_year": 2019,
+                                             "publication_date": "2019-08-15", "publication_date_precision": "day"})
+        assert request.url.params["sort"] == "cited_by_count:desc"
+        assert request.url.params["per_page"] == "10"
+        start = 2 if request.url.params["filter"] == "cites:W1" else 20
+        return httpx.Response(200, json={"results": [
+            {"id": f"https://openalex.org/W{i}", "display_name": f"Paper {i}", "cited_by_count": 20 - i,
+             "publication_year": 2020, "publication_date": "2020-01-01" if i % 2 == 0 else "2020-05-01",
+             "publication_date_precision": "year" if i % 2 == 0 else "month"}
+            for i in range(start, start + 11)
+        ]})
+
+    transport(monkeypatch, handler)
+    stored_period = "2019-08" if openalex_id else None
+    graph = asyncio.run(OpenAlexClient().citation_neighborhood(openalex_id, "10.1234/seed", None, stored_period, True))
+    assert graph["paperId"] == "W1"
+    assert graph["publicationPeriod"] == "2019-08"
+    assert [row["id"] for row in graph["citations"]] == [f"W{i}" for i in range(2, 12)]
+    assert [row["id"] for row in graph["references"]] == [f"W{i}" for i in range(20, 30)]
+    assert {req.url.params["filter"] for req in calls if req.url.path == "/works"} == {"cites:W1", "cited_by:W1"}
+    assert [row["publicationPeriod"] for row in graph["citations"][:2]] == ["2020", "2020-05"]
+    assert len(calls) == (2 if openalex_id else 3)
+
+
 @pytest.mark.parametrize("relation,field", [("citations", "citingPaper"), ("references", "citedPaper")])
 def test_semantic_scholar_extracts_the_correct_nested_paper(monkeypatch, relation, field):
     def handler(request):

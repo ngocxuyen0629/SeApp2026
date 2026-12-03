@@ -17,6 +17,18 @@ import {
 } from './mappers'
 
 export type ResultsTab = 'overview' | 'profile' | 'papers' | 'matrix' | 'gaps' | 'directions' | 'evidence' | 'activity'
+export interface CitationPaper {
+  id: string; title: string; year: number | null; citationCount: number | null; publicationPeriod: string | null
+}
+export interface CitationNeighborhood {
+  paperId: string; publicationPeriod: string | null; citations: CitationPaper[]; references: CitationPaper[]
+}
+
+export function getCitationNeighborhood(projectId: string, paperId: string, expand?: string) {
+  const path = `/projects/${projectId}/papers/${paperId}/citation-graph`
+  return apiRequest<CitationNeighborhood>('GET', expand ? `${path}?${new URLSearchParams({ expand })}` : path)
+}
+
 export interface AgentReply { message: ChatMessage; tab?: ResultsTab; reload?: boolean; report?: boolean; verification?: { verificationGapId: string; verificationSnapshotId?: string } }
 export type AgentUpdate = { type: 'status'; text: string; scope?: 'clarification' } | { type: 'text'; delta: string } | { type: 'reset' }
 type UpdateAgent = (update: AgentUpdate) => void
@@ -99,6 +111,7 @@ function toPaper(d: PaperDetailDto, rank?: PaperRank): Paper {
   return {
     id: p.id, title: p.title, authors: p.authors ?? [], year: p.publicationYear ?? 0, venue: p.publicationVenue ?? '',
     doi: p.doi, url: p.sourceUrl ?? (p.doi ? `https://doi.org/${p.doi}` : ''), citations: p.citationCount ?? 0,
+    citationsKnown: p.citationCount != null,
     relevance: 0, abstract: p.abstractText ?? '', level,
     selection: SELECTION[d.relevanceStatus] ?? 'candidate', readStatus: READ[d.readingStatus] ?? 'unread', tags: [], note: d.userNote ?? undefined, rank,
   }

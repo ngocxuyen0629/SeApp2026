@@ -10,4 +10,6 @@ public interface LiteratureSearchResultRepository extends JpaRepository<Literatu
     List<LiteratureSearchResult> findBySearchId(UUID searchId);
 
     List<LiteratureSearchResult> findBySearch_IdOrderByRankPositionAsc(UUID searchId);
+
+    boolean existsBySearch_Project_IdAndPaper_Id(UUID projectId, UUID paperId);
 }
