@@ -393,19 +393,28 @@ describe('workspace frame', () => {
     expect(stages.getByText('Checking for more scores…')).toBeVisible()
   }, 8000)
 
-  it('compares the older selected search and selected benchmark rather than the newest search', async () => {
+  it('requires an included paper to compare and keeps the selected search as context', async () => {
     const shared = { provider: 'semanticscholar', status: 'COMPLETED', benchmarkSearch: true, resultCount: 0 }
     client.listSearches.mockResolvedValue([
       { ...shared, id: 'gsm', query: 'GSM8K', benchmarks: ['GSM8K'], createdAt: '2026-11-29T00:00:00Z' },
       { ...shared, id: 'city', query: 'Cityscapes', benchmarks: ['BDD100K', 'Cityscapes'], createdAt: '2026-11-28T00:00:00Z' },
     ])
     client.getSearchStage.mockResolvedValue({ papers: [] })
+    const project = bundleOf(P1)
+    const paper = { ...samplePapers[0], selection: 'candidate' as const }
+    client.getProject.mockResolvedValue({ ...project, papers: [paper] })
+    client.patchPaper.mockImplementationOnce(async () => {
+      client.getProject.mockResolvedValue({ ...project, papers: [{ ...paper, selection: 'selected' }] })
+    })
     client.askAgent.mockResolvedValueOnce({ message: { id: 'city-report', role: 'agent', text: 'Cityscapes report', resultTab: 'matrix' } })
     app('/projects/p1')
     await openTool('Papers')
     await userEvent.selectOptions(await screen.findByRole('combobox', { name: 'Choose literature search' }), 'city')
     await userEvent.selectOptions(await screen.findByRole('combobox', { name: 'Choose benchmark to compare' }), 'Cityscapes')
-    await userEvent.click(screen.getByRole('button', { name: 'Compare Cityscapes benchmark scores' }))
+    expect(screen.getByRole('button', { name: 'Compare papers', exact: true })).toBeDisabled()
+    expect(screen.queryByRole('button', { name: 'Compare Cityscapes benchmark scores' })).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Include', exact: true }))
+    await userEvent.click(screen.getByRole('button', { name: 'Compare 1 paper', exact: true }))
 
     expect(client.askAgent).toHaveBeenCalledExactlyOnceWith(expect.anything(), 'Compare methods',
       undefined, expect.any(Function), undefined, undefined, { searchId: 'city', benchmark: 'Cityscapes' })

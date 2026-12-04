@@ -324,8 +324,7 @@ export function PapersPanel({ onAsk, onCompare = () => onAsk('Compare methods'),
   const compareNote = compared ? 'All included papers are in the comparison. Include more papers to extend it.'
     : included > 0 ? (pending ? `${pending} included ${pending === 1 ? 'paper is' : 'papers are'} not compared yet.`
       : `All included papers are compared. Compare again to add the ${benchmarkSelection?.benchmark} benchmark scores.`)
-      : benchmarkSelection ? `No papers included yet. You can still compare the ${benchmarkSelection.benchmark} benchmark scores (ML papers).`
-        : 'Include at least one paper to compare.'
+       : 'Include at least one paper to compare.'
   const kw = b.clarification?.keywords
   const query = b.clarification?.searchQuery
   return (
@@ -371,10 +370,10 @@ export function PapersPanel({ onAsk, onCompare = () => onAsk('Compare methods'),
                     Go to Compare <ArrowRight aria-hidden size={15} />
                   </button>
                 ) : (
-                  <button type="button" onClick={onCompare} disabled={(!included && !benchmarkSelection) || thinking}
+                   <button type="button" onClick={onCompare} disabled={!included || thinking}
                     className="btn-aurora flex h-10 w-full items-center justify-center gap-2 rounded-lg text-sm font-semibold disabled:opacity-40">
                     {thinking ? <Loader2 aria-hidden size={15} className="animate-spin" /> : <Table2 aria-hidden size={15} />}
-                    {included || !benchmarkSelection ? 'Compare included papers' : `Compare ${benchmarkSelection.benchmark} benchmark scores`}
+                     {included ? `Compare ${included} ${included === 1 ? 'paper' : 'papers'}` : 'Compare papers'}
                   </button>
                 )}
                 <button type="button" onClick={() => downloadText('papers.bib', toBibTeX(bag), 'text/plain')} disabled={included === 0}
