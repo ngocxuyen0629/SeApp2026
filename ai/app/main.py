@@ -1,5 +1,4 @@
 """Composition root for the SEApp AI service."""
-import asyncio
 from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from .api.analysis import router as analysis_router
@@ -13,7 +12,6 @@ from .gaps.runtime import GapRunLimiter, M5BodyLimit
 @asynccontextmanager
 async def lifespan(app):
     app.state.m5_limiter = GapRunLimiter(settings.m5_max_concurrent_runs)
-    app.state.m4_code_mode_slots = asyncio.Semaphore(10)
     yield
 
 app = FastAPI(title="SEApp AI service", description="Scholarly search, paper analysis, clarification and gap exploration.", lifespan=lifespan)

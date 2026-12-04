@@ -89,34 +89,6 @@ def table_evidence_rows(quotes, spec):
     return bool(gold) and gold <= observed
 
 
-def comparison_commentary_evidence(text, rows):
-    if not isinstance(text, str) or not rows:
-        return False
-    citations = re.compile(r"\[(E\d+)\]")
-    lines = {}
-    for line in text.splitlines():
-        refs = citations.findall(line)
-        if not refs:
-            continue
-        if len(refs) != 1 or refs[0] in lines:
-            return False
-        lines[refs[0]] = normalized_text(citations.sub("", line))
-
-    if set(lines) != {f"E{i}" for i in range(1, len(rows) + 1)}:
-        return False
-    for index, row in enumerate(rows, 1):
-        line = lines[f"E{index}"]
-        labels = (row["model"], row["metric"], row["split"])
-        if any(not re.search(rf"(?<![\w-]){re.escape(normalized_text(label))}(?![\w-])", line)
-               for label in labels):
-            return False
-        numbers = re.findall(r"(?<![\w.,+-])([+-]?\d+(?:[.,]\d+)?)(?!\w|[.,]\d)\s*(%?)", line)
-        if not any(float(number.replace(",", ".")) == row["score"] and (row["unit"] != "%" or unit == "%")
-                   for number, unit in numbers):
-            return False
-    return True
-
-
 def matches(actual, operation, expected):
     if operation == "exists":
         return (actual is not MISSING) is expected
@@ -144,16 +116,6 @@ def matches(actual, operation, expected):
             return False
     if operation == "table_evidence_rows":
         return table_evidence_rows(actual, expected)
-    if operation == "comparison_commentary_evidence":
-        return comparison_commentary_evidence(actual, expected)
-    if operation == "comparison_rows_eq":
-        if not isinstance(actual, list) or any(not isinstance(row, dict)
-                                               or not isinstance(row.get("protocol"), str) for row in actual):
-            return False
-        aliases = {normalized_text(alias): label for alias, label in expected["protocol_aliases"].items()}
-        rows = [{**row, "protocol": aliases.get(normalized_text(row["protocol"]), row["protocol"])}
-                for row in actual]
-        return rows == expected["rows"]
     if operation == "evidence_span":
         if not isinstance(actual, list):
             return False

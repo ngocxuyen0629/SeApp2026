@@ -12,38 +12,6 @@ from app.core.config import settings
 from evals.run_pipeline import HERE, matches, run_case
 
 
-@pytest.mark.parametrize(("text", "expected"), [
-    ("Atlas đạt 8,2% WER trên test [E1].\nBeacon đạt 7.10% WER trên test [E2].", True),
-    ("Atlas đạt 8.2% WER trên test [E2].\nBeacon đạt 7.1% WER trên test [E1].", False),
-    ("Atlas đạt 18.2% WER trên test [E1].\nBeacon đạt 7.1% WER trên test [E2].", False),
-    ("Atlas đạt 8.2% WER trên validation [E1].\nBeacon đạt 7.1% WER trên test [E2].", False),
-    ("Atlas đạt 8.2% WER trên test [E1].\nBeacon đạt 7.1% WER trên test.", False),
-    ("Atlas đạt 8.2% WER trên test [E1] [E3].\nBeacon đạt 7.1% WER trên test [E2].", False),
-])
-def test_comparison_commentary_cites_the_matching_result(text, expected):
-    rows = [
-        {"model": "Atlas", "score": 8.2, "unit": "%", "split": "test", "metric": "WER"},
-        {"model": "Beacon", "score": 7.1, "unit": "%", "split": "test", "metric": "WER"},
-    ]
-    assert matches(text, "comparison_commentary_evidence", rows) is expected
-
-
-@pytest.mark.parametrize(("change", "expected"), [
-    ({}, True),
-    ({"protocol": "We only compare to published methods without using extra segmentation datasets."}, True),
-    ({"protocol": "with extra segmentation datasets"}, False),
-    ({"protocol": "without using extra segmentation datasets except Mapillary"}, False),
-    ({"split": "validation"}, False),
-    ({"rank": 2}, False),
-])
-def test_comparison_rows_accept_only_explicit_protocol_aliases(change, expected):
-    row = {"protocol": "without using extra segmentation datasets", "split": "test", "rank": 1}
-    check = {"rows": [row], "protocol_aliases": {
-        "We only compare to published methods without using extra segmentation datasets.": row["protocol"],
-    }}
-    assert matches([{**row, **change}], "comparison_rows_eq", check) is expected
-
-
 @pytest.mark.parametrize(("quote", "expected"), [
     ("| AFA-DLA (Ours) | 85.14 | 83.58 |", True),
     ("AFA-DLA (Ours) | 83.58 | 85.14", False),
