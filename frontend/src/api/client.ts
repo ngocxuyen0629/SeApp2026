@@ -70,11 +70,19 @@ interface PaperDetailDto {
 interface MatrixDto { rows: { paper: { id: string }; rank: PaperRank | null }[] }
 type FullTextSource = 'semantic_scholar_pdf' | 'semantic_scholar_html' | 'openalex_pdf' | 'openalex_html'
   | 'arxiv_html' | 'arxiv_pdf' | 'paperswithcode_markdown' | 'abstract_only' | 'unavailable'
+interface LeaderboardEvidence { entry: string; paperUrl: string; sourceUrl: string; relation?: 'evaluation' | 'reference' | null }
+interface LeaderboardEntry {
+  entry: string; sourceUrl: string
+  evaluationPaperUrl?: string | null; referencePaperUrl?: string | null; paperFiltered: boolean
+}
 interface SearchDto {
   id: string
   status?: string
-  results: { paper: PaperDto; fullTextSource?: FullTextSource | null }[]
+  results: { paper: PaperDto; fullTextSource?: FullTextSource | null;
+    pdfEvidence?: { excerpt: string; url: string; page: number | null } | null; pdfFailure?: string | null;
+    leaderboardEvidence?: LeaderboardEvidence | null }[]
   benchmarkSota?: BenchmarkEvidence[] | null
+  leaderboardEntries?: LeaderboardEntry[] | null
   benchmarkBaselines?: BenchmarkBaseline[] | null
 }
 
@@ -1037,12 +1045,27 @@ export function getPaperPdfFile(projectId: string, uploadId: string): Promise<Bl
   return apiBlob(`${paperPdfPath(projectId)}/${uploadId}/file`)
 }
 
+export interface StoredPaperPdf { uploadId: string; paperId: string; title: string }
+
+export function uploadPaperPdf(projectId: string, file: File, title?: string): Promise<StoredPaperPdf> {
+  if (demoEnabled()) throw new Error('PDF uploads are available in your own projects.')
+  const body = new FormData()
+  body.set('file', file)
+  if (title?.trim()) body.set('title', title.trim())
+  return apiRequest('POST', paperPdfPath(projectId), body)
+}
+
+export function listPaperPdfs(projectId: string): Promise<StoredPaperPdf[]> {
+  if (demoEnabled()) return Promise.resolve([])
+  return apiRequest('GET', paperPdfPath(projectId))
+}
+
 export async function getSearchBenchmarkEvidence(searchId: string): Promise<BenchmarkEvidence[]> {
   const res = await apiRequest<SearchDto>('GET', `/literature-searches/${searchId}`)
   return res?.benchmarkSota ?? []
 }
 
-export interface PastSearch { id: string; provider: string; query: string; status: string; resultCount: number; createdAt: string; error: string | null; benchmarkSearch?: boolean; benchmarks?: string[]; afterClarification?: boolean }
+export interface PastSearch { id: string; provider: string; query: string; status: string; resultCount: number; createdAt: string; error: string | null; benchmarkSearch?: boolean; benchmarks?: string[]; afterClarification?: boolean; pdfScreened?: boolean }
 export interface BenchmarkSuggestions {
   suggestions: {
     id: string
@@ -1104,9 +1127,12 @@ export type PaperSearchView = 'RANKED' | 'VERIFIED' | 'SCREENED'
 export async function getSearchStage(searchId: string, view: PaperSearchView) {
   const res = await apiRequest<SearchDto>('GET', `/literature-searches/${searchId}?view=${view}`)
   return {
-    papers: res?.results.map(({ paper, fullTextSource }) => ({ ...paper, fullTextSource })) ?? [],
+    papers: res?.results.map(({ paper, fullTextSource, pdfEvidence, pdfFailure, leaderboardEvidence }) => ({
+      ...paper, fullTextSource, pdfEvidence, pdfFailure, leaderboardEvidence,
+    })) ?? [],
     status: res?.status,
     benchmarkBaselines: res?.benchmarkBaselines ?? undefined,
+    leaderboardEntries: res?.leaderboardEntries ?? undefined,
   }
 }
 

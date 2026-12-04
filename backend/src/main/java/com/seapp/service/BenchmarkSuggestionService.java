@@ -133,7 +133,7 @@ public class BenchmarkSuggestionService {
     private record ProfileSnapshot(UUID id, Instant updatedAt, Map<?, ?> fields) {}
 
     private ProfileSnapshot confirmedProfile(UUID projectId) {
-        var profile = profiles.findByProjectIdOrderByVersionDesc(projectId).stream().findFirst().orElse(null);
+        var profile = profiles.findFirstByProjectIdOrderByVersionDesc(projectId).orElse(null);
         if (profile == null || profile.getClarificationStatus() != ClarificationStatus.CLARIFIED
                 || profile.getProfileData() == null
                 || !(profile.getProfileData().get("fields") instanceof Map<?, ?> fields) || fields.isEmpty()) {

@@ -13,18 +13,6 @@ class UpstreamFailure(RuntimeError):
     pass
 
 
-def public_web_url(url):
-    try:
-        parsed = httpx.URL(url)
-    except (httpx.InvalidURL, TypeError, ValueError):
-        return None
-    if (parsed.scheme not in ('http', 'https') or not parsed.host or parsed.userinfo
-            or parsed.port not in (None, 443 if parsed.scheme == 'https' else 80)
-            or len(str(parsed)) > 1000):
-        return None
-    return parsed.copy_with(fragment=None)
-
-
 async def search(query, *, domains=()):
     key = settings.tavily_api_key
     if not key or not key.get_secret_value():

@@ -10,6 +10,7 @@ import java.util.UUID;
 
 public interface ProblemProfileRepository extends JpaRepository<ProblemProfile, UUID> {
     List<ProblemProfile> findByProjectIdOrderByVersionDesc(UUID projectId);
+    Optional<ProblemProfile> findFirstByProjectIdOrderByVersionDesc(UUID projectId);
 
     Optional<ProblemProfile> findFirstByProjectIdAndClarificationStatusOrderByVersionDesc(
             UUID projectId, ClarificationStatus status);

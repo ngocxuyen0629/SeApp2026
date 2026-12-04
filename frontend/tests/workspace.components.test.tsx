@@ -11,7 +11,7 @@ const client = vi.hoisted(() => ({
   listAgentRuns: vi.fn(), listSearches: vi.fn(), addPaperManually: vi.fn(), getAgentSteps: vi.fn(),
   searchOpenAlexPapers: vi.fn(), getSearchStage: vi.fn(),
   toSearchPaper: (paper: Paper) => paper,
-  listPaperPdfEvidence: vi.fn(), getSearchBenchmarkEvidence: vi.fn(),
+  listPaperPdfs: vi.fn(), getSearchBenchmarkEvidence: vi.fn(),
   describeError: (e: unknown) => (e instanceof Error ? e.message : 'failed'),
 }))
 vi.mock('../src/api/client', () => client)
@@ -50,7 +50,7 @@ beforeEach(() => {
   client.listAgentRuns.mockResolvedValue([])
   client.listSearches.mockResolvedValue([])
   client.searchOpenAlexPapers.mockResolvedValue({ id: 'run' })
-  client.listPaperPdfEvidence.mockResolvedValue([])
+  client.listPaperPdfs.mockResolvedValue([])
   client.getSearchBenchmarkEvidence.mockResolvedValue([])
   client.getAgentSteps.mockResolvedValue([])
 })
@@ -763,13 +763,13 @@ describe('filters and actions on the tabs', () => {
     const list = () => within(screen.getByRole('list', { name: 'Papers' }))
     expect(list().getByText('Sleep and memory')).toBeInTheDocument()
     expect(list().queryByText('Tutoring study')).toBeNull()
-    await userEvent.click(screen.getByRole('button', { name: 'All', exact: true }))
+    await userEvent.click(screen.getByRole('button', { name: 'All 3', exact: true }))
     await userEvent.click(screen.getByText('Profile search context'))
     await userEvent.click(screen.getByRole('button', { name: 'pair', exact: true }))
     expect(list().getByText('Pair programming')).toBeInTheDocument()
     expect(list().queryByText('Tutoring study')).toBeNull()
     await userEvent.click(screen.getByRole('button', { name: 'zzz', exact: true }))
-    expect(screen.getByText('No papers match these filters.')).toBeInTheDocument()
+    expect(screen.getByText('No paper matches.')).toBeInTheDocument()
     expect(onAsk).not.toHaveBeenCalled()
     const search = screen.getByRole('searchbox', { name: 'Search papers' })
     await userEvent.clear(search)
@@ -833,7 +833,8 @@ describe('filters and actions on the tabs', () => {
   it('submits the profile seed to the Papers search without asking the assistant', async () => {
     set(bundle({ papers: [pp('a', 'Tutoring study', 'selected')], gaps: [g('g1', 'Open one', 'candidate')], analyses: [{ paperId: 'a', extractedAt: 't', cells: {} as never }] }))
     const onAsk = view('papers')
-    await userEvent.click(screen.getByRole('button', { name: 'Search', exact: true }))
+    await userEvent.type(screen.getByRole('searchbox', { name: 'Search papers' }), 'literature topic')
+    await userEvent.click(screen.getByRole('button', { name: 'Search OpenAlex', exact: true }))
     expect(client.searchOpenAlexPapers).toHaveBeenCalledTimes(1)
     expect(onAsk).not.toHaveBeenCalled()
   })

@@ -34,7 +34,7 @@ import com.seapp.security.CustomUserDetails;
 import com.seapp.service.PaperAnalysisService;
 import com.seapp.service.PaperCitationService;
 import com.seapp.service.PaperService;
-import com.seapp.service.ProjectPaperPdfService;
+import com.seapp.pdf.ProjectPaperPdfStorage;
 
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -47,35 +47,14 @@ public class PaperController {
 
     private final PaperService paperService;
     private final PaperAnalysisService analysisService;
-    private final ProjectPaperPdfService pdfService;
+    private final ProjectPaperPdfStorage pdfStorage;
     private final PaperCitationService citations;
 
-    @PostMapping(path = PROJECT_PDFS + "/benchmark-suggestions", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
-    public ResponseEntity<ApiResponse<List<PaperPdfDto.BenchmarkSuggestion>>> suggestPdfBenchmarks(
-            @AuthenticationPrincipal CustomUserDetails user, @PathVariable UUID projectId,
-            @RequestParam(required = false) MultipartFile file) {
-        return ApiResponse.success(pdfService.suggestBenchmarks(user.getId(), projectId, file));
-    }
-
-    @PostMapping(path = PROJECT_PDFS + "/inspect", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
-    public ResponseEntity<ApiResponse<PaperPdfDto>> inspectPdf(@AuthenticationPrincipal CustomUserDetails user,
+    @PostMapping(path = PROJECT_PDFS, consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public ResponseEntity<ApiResponse<PaperPdfDto>> uploadPdf(@AuthenticationPrincipal CustomUserDetails user,
             @PathVariable UUID projectId, @RequestParam(required = false) MultipartFile file,
-            @RequestParam(required = false) String benchmark) {
-        return ApiResponse.success(pdfService.inspect(user.getId(), projectId, file, benchmark));
-    }
-
-    @PostMapping(PROJECT_PDFS + "/{uploadId}/confirm")
-    public ResponseEntity<ApiResponse<PaperPdfDto>> confirmPdf(@AuthenticationPrincipal CustomUserDetails user,
-            @PathVariable UUID projectId, @PathVariable UUID uploadId,
-            @Valid @RequestBody(required = false) PaperPdfDto.ConfirmRequest request) {
-        return ApiResponse.success(pdfService.confirm(user.getId(), projectId, uploadId,
-                request == null ? null : request.title()));
-    }
-
-    @GetMapping(PROJECT_PDFS)
-    public ResponseEntity<ApiResponse<List<PaperPdfDto>>> listPdfs(@AuthenticationPrincipal CustomUserDetails user,
-            @PathVariable UUID projectId, @RequestParam(required = false) String benchmark) {
-        return ApiResponse.success(pdfService.list(user.getId(), projectId, benchmark));
+            @RequestParam(required = false) String title) {
+        return ApiResponse.created(pdfStorage.upload(user.getId(), projectId, file, title));
     }
 
     @GetMapping(PROJECT_PDFS + "/{uploadId}/file")
@@ -83,7 +62,13 @@ public class PaperController {
             @PathVariable UUID projectId, @PathVariable UUID uploadId) {
         return ResponseEntity.ok().contentType(MediaType.APPLICATION_PDF).cacheControl(CacheControl.noStore())
                 .header(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.inline().filename("paper.pdf").build().toString())
-                .body(pdfService.file(user.getId(), projectId, uploadId));
+                .body(pdfStorage.file(user.getId(), projectId, uploadId));
+    }
+
+    @GetMapping(PROJECT_PDFS)
+    public ResponseEntity<ApiResponse<List<PaperPdfDto>>> listPdfs(
+            @AuthenticationPrincipal CustomUserDetails user, @PathVariable UUID projectId) {
+        return ApiResponse.success(pdfStorage.list(user.getId(), projectId));
     }
 
     @PostMapping("/projects/{projectId}/papers")

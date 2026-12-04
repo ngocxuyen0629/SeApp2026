@@ -95,7 +95,8 @@ interface ProjectApi {
    * Sends a clarification answer or runs a workflow step. Resolves with the reply and the tab its results belong to;
    * the request and reply are tagged so only clarification turns show in the chat.
    */
-  sendMessage: (text: string, verificationGapId?: string, initialIdea?: boolean, activeGapId?: string) => Promise<SentReply | undefined>
+  sendMessage: (text: string, verificationGapId?: string, initialIdea?: boolean, activeGapId?: string,
+    onSearchStart?: () => void) => Promise<SentReply | undefined>
 }
 
 export interface SentReply { message: ChatMessage; tab?: ResultsTab }
@@ -125,9 +126,14 @@ export function ProjectProvider({ projectId, children }: { projectId: string; ch
   }, [projectId, attempt])
   const { status } = state
 
-  const refresh = useCallback(async () => {
-    try { dispatch({ type: 'refreshed', bundle: await getProject(projectId) }) } catch { /* keep what is on screen */ }
+  const refreshBundle = useCallback(async () => {
+    try {
+      const bundle = await getProject(projectId)
+      dispatch({ type: 'refreshed', bundle })
+      return bundle
+    } catch { /* keep what is on screen */ }
   }, [projectId])
+  const refresh = useCallback(async () => { await refreshBundle() }, [refreshBundle])
   // A rename from the sidebar menu: reload so the open page shows the new title.
   useEffect(() => {
     const onRenamed = (e: Event) => { if ((e as CustomEvent<string>).detail === projectId) void refresh() }
@@ -231,7 +237,7 @@ export function ProjectProvider({ projectId, children }: { projectId: string; ch
     }
   }, [projectId, reloadClarification])
 
-  const sendMessage = useCallback<ProjectApi['sendMessage']>(async (text, verificationGapId, initialIdea, activeGapId) => {
+  const sendMessage = useCallback<ProjectApi['sendMessage']>(async (text, verificationGapId, initialIdea, activeGapId, onSearchStart) => {
     const b = bundleRef.current
     if (!b) return undefined
     const user: ChatMessage = { id: `u${Date.now()}`, role: 'user', text }
@@ -242,7 +248,14 @@ export function ProjectProvider({ projectId, children }: { projectId: string; ch
       const clarification = !!reply.message.clarification
       dispatch({ type: 'tag-message', id: user.id, clarification })
       dispatch({ type: 'message', message: { ...reply.message, clarification } })
-      if (reply.reload) await refresh()
+      if (reply.reload) {
+        const latest = await refreshBundle()
+        if (clarification && !b.automaticSearchRequested && latest?.automaticSearchRequested
+            && !latest.messages.some(message => message.automaticPaperReport)) {
+          onSearchStart?.()
+          await runAutomaticSearch(latest)
+        }
+      }
       return { message: reply.message, tab: reply.message.resultTab ?? reply.tab }
     } catch (error) {
       // Clarification answers report failures as replies; a thrown error belongs to a workflow step.
@@ -256,7 +269,7 @@ export function ProjectProvider({ projectId, children }: { projectId: string; ch
     } finally {
       dispatch({ type: 'thinking', value: false })
     }
-  }, [projectId, refresh, benchmarkSelection])
+  }, [projectId, refreshBundle, benchmarkSelection, runAutomaticSearch])
 
   const api = useMemo<ProjectApi>(
     () => ({ status, loadError, reload, bundle: state.bundle, thinking: state.thinking, liveReply: state.liveReply, refresh, updatePaper, setDirection, reviewGap, retryClarification, cancelClarification, sendMessage, confirmProfileAndSearch, automaticSearchError: automaticSearchNotice, retryAutomaticSearch, benchmarkSelection, setBenchmarkSelection }),

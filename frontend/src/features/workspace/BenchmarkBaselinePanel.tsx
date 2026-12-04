@@ -21,7 +21,7 @@ export function BenchmarkBaselinePanel({ snapshots, benchmark, running = false }
   snapshots: BenchmarkBaseline[]; benchmark?: string; running?: boolean
 }) {
   const empty = <p role={running ? 'status' : undefined} className="mt-3 text-sm text-ink-soft">
-    {running ? 'Checking papers for source-backed scores…'
+    {running ? 'Looking for published benchmark scores…'
       : `No source-backed baseline measurements were saved for ${benchmark || 'this search'}.`}
   </p>
   return (

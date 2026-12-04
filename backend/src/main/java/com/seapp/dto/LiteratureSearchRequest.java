@@ -20,7 +20,7 @@ public record LiteratureSearchRequest(
         @Size(max = 100) String benchmarkName
 ) {
     public LiteratureSearchRequest(String query, UUID problemProfileId, Integer perPage, Integer page, String provider,
-            LocalDate fromPublicationDate, Boolean newest, Boolean mostCited, Integer minCitations) {
+                                   LocalDate fromPublicationDate, Boolean newest, Boolean mostCited, Integer minCitations) {
         this(query, problemProfileId, perPage, page, provider, fromPublicationDate, newest, mostCited, minCitations, null);
     }
 

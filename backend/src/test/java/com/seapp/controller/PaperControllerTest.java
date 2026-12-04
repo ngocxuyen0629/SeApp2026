@@ -131,25 +131,15 @@ class PaperControllerTest {
     void pdfEndpointsRequireAuthenticationAndProjectOwnership() throws Exception {
         UUID uploadId = UUID.randomUUID();
         var file = new MockMultipartFile("file", "paper.pdf", "application/pdf", new byte[] {1});
-        mockMvc.perform(multipart(PDF + "/inspect", project.getId()).file(file).param("benchmark", "GSM8K"))
-                .andExpect(status().isUnauthorized());
-        mockMvc.perform(multipart(PDF + "/benchmark-suggestions", project.getId()).file(file))
-                .andExpect(status().isUnauthorized());
-        mockMvc.perform(post(PDF + "/{uploadId}/confirm", project.getId(), uploadId))
+        mockMvc.perform(multipart(PDF, project.getId()).file(file))
                 .andExpect(status().isUnauthorized());
         mockMvc.perform(get(PDF, project.getId())).andExpect(status().isUnauthorized());
         mockMvc.perform(get(PDF + "/{uploadId}/file", project.getId(), uploadId))
                 .andExpect(status().isUnauthorized());
 
         String authorization = "Bearer " + strangerToken;
-        mockMvc.perform(multipart(PDF + "/inspect", project.getId()).file(file).param("benchmark", "GSM8K")
+        mockMvc.perform(multipart(PDF, project.getId()).file(file)
                         .header("Authorization", authorization))
-                .andExpect(status().isNotFound());
-        mockMvc.perform(multipart(PDF + "/benchmark-suggestions", project.getId()).file(file)
-                        .header("Authorization", authorization))
-                .andExpect(status().isNotFound());
-        mockMvc.perform(post(PDF + "/{uploadId}/confirm", project.getId(), uploadId)
-                        .contentType(MediaType.APPLICATION_JSON).content("{}").header("Authorization", authorization))
                 .andExpect(status().isNotFound());
         mockMvc.perform(get(PDF, project.getId()).header("Authorization", authorization))
                 .andExpect(status().isNotFound());
@@ -159,13 +149,13 @@ class PaperControllerTest {
     }
 
     @Test
-    void pdfInspectRejectsOtherContentAndOversizeFiles() throws Exception {
+    void pdfUploadRejectsOtherContentAndOversizeFiles() throws Exception {
         var invalid = new MockMultipartFile("file", "paper.pdf", "application/pdf", new byte[] {1});
         var oversize = new MockMultipartFile("file", "paper.pdf", "application/pdf", new byte[20 * 1024 * 1024 + 1]);
-        mockMvc.perform(multipart(PDF + "/inspect", project.getId()).file(invalid).param("benchmark", "GSM8K")
+        mockMvc.perform(multipart(PDF, project.getId()).file(invalid)
                         .header("Authorization", "Bearer " + ownerToken))
                 .andExpect(status().isBadRequest());
-        mockMvc.perform(multipart(PDF + "/inspect", project.getId()).file(oversize).param("benchmark", "GSM8K")
+        mockMvc.perform(multipart(PDF, project.getId()).file(oversize)
                         .header("Authorization", "Bearer " + ownerToken))
                 .andExpect(status().isPayloadTooLarge());
     }

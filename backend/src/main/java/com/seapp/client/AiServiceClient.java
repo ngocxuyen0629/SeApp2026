@@ -24,6 +24,7 @@ public class AiServiceClient {
     private final RestClient gapRestClient;
     /** Paper analysis may fetch an open-access PDF and run a chunked map-reduce over it (up to ~280 s). */
     private final RestClient analysisRestClient;
+    private final RestClient pdfMetadataRestClient;
 
     public AiServiceClient(@Value("${seapp.ai.base-url}") String baseUrl,
             @Value("${seapp.ai.timeout-seconds}") long timeoutSeconds,
@@ -32,6 +33,7 @@ public class AiServiceClient {
         this.restClient = build(baseUrl, timeoutSeconds);
         this.gapRestClient = build(baseUrl, gapTimeoutSeconds);
         this.analysisRestClient = build(baseUrl, analysisTimeoutSeconds);
+        this.pdfMetadataRestClient = build(baseUrl, 5);
     }
 
     private static RestClient build(String baseUrl, long readTimeoutSeconds) {
@@ -58,6 +60,17 @@ public class AiServiceClient {
                 .body(AiPaperAnalysis.Response.class);
     }
 
+    public record PdfMetadata(String title, String author) {}
+
+    public PdfMetadata readPdfMetadata(byte[] pdf) {
+        return pdfMetadataRestClient.post()
+                .uri("/api/v1/papers/pdf-metadata")
+                .contentType(MediaType.APPLICATION_PDF)
+                .body(pdf)
+                .retrieve()
+                .body(PdfMetadata.class);
+    }
+
     public AiGapVerification.Response verifyGap(AiGapVerification.Request request) {
         return restClient.post()
                 .uri("/api/v1/verification/gaps/verify")
@@ -71,7 +84,7 @@ public class AiServiceClient {
         try {
             return JSON.writeValueAsString(value);
         } catch (JsonProcessingException ex) {
-            throw new IllegalArgumentException("Could not build the gap validation request", ex);
+            throw new IllegalArgumentException("Không thể tạo yêu cầu xác minh gap", ex);
         }
     }
 }

@@ -65,18 +65,18 @@ public class PaperAnalysisService {
             projectAccess.requireOwned(userId, projectId);
             Paper paper = requirePaperInProject(projectId, paperId);
             var upload = uploadedPdfs
-                    .findFirstByProjectIdAndPaperIdAndConfirmedAtIsNotNullAndFullTextIsNotNullOrderByConfirmedAtDescIdDesc(
+                    .findFirstByProjectIdAndPaperIdAndConfirmedAtIsNotNullOrderByConfirmedAtDescIdDesc(
                             projectId, paperId, ProjectPaperPdfRepository.Reading.class);
-            String fullText = upload.map(ProjectPaperPdfRepository.Reading::getFullText).orElse(null);
-            boolean allowFullText = upload.isEmpty()
-                    && !uploadedPdfs.existsByProjectIdAndPaperIdAndConfirmedAtIsNotNull(projectId, paperId);
+            String fullText = upload.map(ProjectPaperPdfRepository.Reading::getFullText)
+                    .filter(text -> !text.isBlank()).orElse(null);
+            byte[] pdf = fullText == null ? upload.map(ProjectPaperPdfRepository.Reading::getPdf).orElse(null) : null;
             boolean hasAbstract = paper.getAbstractText() != null && !paper.getAbstractText().isBlank();
             AnalysisScope scope = fullText != null ? AnalysisScope.FULL_TEXT
                     : hasAbstract ? AnalysisScope.ABSTRACT : AnalysisScope.METADATA;
             var request = new AiPaperAnalysis.Request(paper.getId(), paper.getTitle(), paper.getAbstractText(),
                     mapper.readStringList(paper.getAuthors()), paper.getPublicationYear(),
-                    paper.getPublicationVenue(), paper.getDoi(), fullText, paper.getSourceUrl(), allowFullText,
-                    scope.name());
+                    paper.getPublicationVenue(), paper.getDoi(), fullText, paper.getSourceUrl(), upload.isEmpty(),
+                    scope.name(), pdf);
             return new AnalysisInput(request, upload.map(ProjectPaperPdfRepository.Reading::getSha256).orElse(null));
         });
 
@@ -84,10 +84,10 @@ public class PaperAnalysisService {
         try {
             response = aiClient.analyzePaper(input.request());
         } catch (RestClientException ex) {
-            throw new AiServiceException("The AI service could not analyse the paper: " + ex.getMessage(), ex);
+            throw new AiServiceException("AI service không phân tích được bài báo: " + ex.getMessage(), ex);
         }
         if (response == null || response.fields() == null) {
-            throw new AiServiceException("The AI service returned an empty result.", null);
+            throw new AiServiceException("AI service trả về kết quả rỗng", null);
         }
 
         return tx.execute(status -> save(userId, projectId, paperId, input, response));
@@ -171,7 +171,7 @@ public class PaperAnalysisService {
 
     private Paper requirePaperInProject(UUID projectId, UUID paperId) {
         return projectPaperRepository.findByProjectIdAndPaperId(projectId, paperId)
-                .orElseThrow(() -> new ResourceNotFoundException("Paper is not in this project: " + paperId))
+                .orElseThrow(() -> new ResourceNotFoundException("Bài báo không thuộc dự án: " + paperId))
                 .getPaper();
     }
 

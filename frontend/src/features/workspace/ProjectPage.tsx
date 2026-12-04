@@ -124,7 +124,10 @@ function Frame() {
     setStepTab(tab)
     if (target) navigate(target)
     try {
-      const reply = await sendMessage(text, verificationGapId, undefined, activeTool === 'gaps' ? selectedGapId : undefined)
+      const reply = await sendMessage(text, verificationGapId, undefined, activeTool === 'gaps' ? selectedGapId : undefined, () => {
+        setStepTab('papers')
+        if (activeToolRef.current === 'profile') navigate('papers')
+      })
       if (!reply || reply.message.clarification) return
       const landed = reply.tab ?? tab
       if (landed !== activeToolRef.current && activeToolRef.current === tab) navigate(landed)
@@ -190,7 +193,7 @@ function Frame() {
         </div>
           : tab === 'overview' ? <section aria-label="Overview tools"><OverviewPanel onNavigate={(t) => navigate(t)} /></section>
           : tab === 'evidence' ? <section aria-label="Evidence tools"><EvidenceView embedded /></section>
-          : tab === 'papers' ? <section aria-label="Papers">{stepMessages('papers')}<PapersPanel onAsk={send} onCompare={() => void send('Compare methods', undefined, 'matrix')} onGoTo={(t) => navigate(t)} /></section>
+          : tab === 'papers' ? <section aria-label="Papers">{stepMessages('papers')}<PapersPanel onAsk={send} onCompare={() => void send('Compare methods', undefined, 'matrix')} /></section>
             : <section aria-label={`${tab === 'matrix' ? 'Compare' : tab === 'gaps' ? 'Gaps' : tab === 'directions' ? 'Directions' : 'Activity'} tools`}>{stepMessages(tab)}<ChatResults tab={tab} onAsk={send} onNavigate={navigate} onGapSelected={setSelectedGapId} /></section>
       )} />
     </div>

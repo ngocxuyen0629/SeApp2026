@@ -9,13 +9,12 @@ import httpx
 from openai import APIConnectionError, APIStatusError
 
 from ..core.llm.factory import create_chat_model
-from ..core.paper_identity import arxiv_id
-from .benchmark_rank import title_key
-from .benchmark_suggestion_schemas import BenchmarkOrigin, ProfileBenchmarkEvidence, ProfileBenchmarkQuote, ProfileBenchmarkSuggestion
-from .benchmark_text import benchmark_pattern
-from .openalex import OpenAlexClient
-from .semanticscholar import SemanticScholarClient
-from .services import UpstreamFailure, decide as _decide, public_web_url, search as _search
+from ..core.open_access import public_web_url
+from ..core.paper_identity import arxiv_id, benchmark_pattern, normalize_doi, title_key
+from .openalex_client import OpenAlexClient
+from .schemas import BenchmarkOrigin, ProfileBenchmarkEvidence, ProfileBenchmarkQuote, ProfileBenchmarkSuggestion
+from .semantic_scholar_client import SemanticScholarClient
+from .services import UpstreamFailure, decide as _decide, search as _search
 
 
 log = logging.getLogger(__name__)
@@ -121,7 +120,7 @@ async def verify_origins(state: BenchmarkSuggestionState):
 async def _attach_openalex_id(origin: BenchmarkOrigin):
     identifier = arxiv_id(origin.url)
     parsed = public_web_url(origin.url)
-    doi = parsed.path.lstrip('/').casefold() if parsed and parsed.host == 'doi.org' else None
+    doi = normalize_doi(origin.url) if parsed and parsed.host == 'doi.org' else None
     try:
         if identifier and not doi:
             doi = '10.48550/arXiv.' + re.sub(r'v\d+$', '', identifier, flags=re.I)

@@ -1,0 +1,84 @@
+version: 1
+suite: m3-benchmark-paper-search
+# Pooled positives from the reviewed 2026-12-03 top five. A new, unlabelled
+# result is not evidence of irrelevance. The original papers are not positives.
+cases:
+  - id: M3-BENCH-PAPERS-WEBARENA
+    title: WebArena exact-benchmark paper retrieval
+    mode: live
+    steps:
+      - &web_baseline
+        name: Benchmark name only
+        service: ai
+        method: GET
+        path: /api/v1/papers/search
+        query: &web_query {provider: openalex, per_page: 5, from_publication_date: '2023-12-04', q: '"WebArena"'}
+        checks:
+          - {path: '$', op: length_gte, value: 1}
+          - {path: '$', op: length_lte, value: 5}
+          - {path: '0.sourceProvider', op: eq, value: openalex}
+        retrieval: {path: '$', key: externalId, k: 5, gold: [W4403622204, W4403885061, W4417248776, W4404396586, W4409362971, W7140162323, W4394776438]}
+      - <<: *web_baseline
+        name: Evaluation proximity plus origin citation
+        query:
+          <<: *web_query
+          q: >-
+            "WebArena"~14~"evaluate" OR "WebArena"~14~"evaluation" OR "WebArena"~14~"results" OR
+            "WebArena"~14~"success rate" OR "WebArena"~14~"accuracy" OR "WebArena"~14~"outperform" cites:W7236514781
+    rubric:
+      - WebArena-Lite and WebArena-Pro are separate benchmarks; AutoGLM is not a positive for full WebArena.
+    references: [https://arxiv.org/html/2411.00820, https://proceedings.mlr.press/v267/wang25bx.html]
+  - id: M3-BENCH-PAPERS-AGENTBENCH
+    title: AgentBench exact-benchmark paper retrieval
+    mode: live
+    steps:
+      - &agent_baseline
+        <<: *web_baseline
+        query: &agent_query {<<: *web_query, q: '"AgentBench"'}
+        retrieval: {path: '$', key: externalId, k: 5, gold: [W7203724046, W7140189079, W7119799535]}
+      - <<: *agent_baseline
+        name: Evaluation proximity plus origin citation
+        query:
+          <<: *agent_query
+          q: >-
+            "AgentBench"~14~"evaluate" OR "AgentBench"~14~"evaluation" OR "AgentBench"~14~"results" OR
+            "AgentBench"~14~"success rate" OR "AgentBench"~14~"accuracy" OR "AgentBench"~14~"outperform" cites:W4385682136
+    rubric:
+      - Exclude similarly named benchmarks, surveys and the original AgentBench paper.
+    references: [https://arxiv.org/html/2601.04237]
+  - id: M3-BENCH-PAPERS-EMBODIEDBENCH
+    title: EmbodiedBench exact-benchmark paper retrieval
+    mode: live
+    steps:
+      - &embodied_baseline
+        <<: *web_baseline
+        query: &embodied_query {<<: *web_query, q: '"EmbodiedBench"'}
+        retrieval: {path: '$', key: externalId, k: 5, gold: [W4414975255, W7160860593, W7224923455, W7160919065, W7166868261, W7220961419, W7167081564]}
+      - <<: *embodied_baseline
+        name: Evaluation proximity plus origin citation
+        query:
+          <<: *embodied_query
+          q: >-
+            "EmbodiedBench"~14~"evaluate" OR "EmbodiedBench"~14~"evaluation" OR "EmbodiedBench"~14~"results" OR
+            "EmbodiedBench"~14~"success rate" OR "EmbodiedBench"~14~"accuracy" OR "EmbodiedBench"~14~"outperform" cites:W4407590542
+    rubric:
+      - MuSix is a positive based on its experiments section even if the OpenAlex abstract omits EmbodiedBench.
+    references: [https://arxiv.org/html/2607.00457, https://aclanthology.org/2026.acl-long.1822/]
+  - id: M3-BENCH-PAPERS-GAIA
+    title: GAIA General AI Assistants exact-benchmark paper retrieval
+    mode: live
+    steps:
+      - &gaia_baseline
+        <<: *web_baseline
+        query: &gaia_query {<<: *web_query, q: '"GAIA" AND ("agent" OR "assistant" OR "LLM")'}
+        retrieval: {path: '$', key: externalId, k: 5, gold: [W4391799114, W7164018682, W7084066371, W4410313742]}
+      - <<: *gaia_baseline
+        name: Evaluation proximity plus origin citation
+        query:
+          <<: *gaia_query
+          q: >-
+            "GAIA"~14~"evaluate" OR "GAIA"~14~"evaluation" OR "GAIA"~14~"results" OR
+            "GAIA"~14~"success rate" OR "GAIA"~14~"accuracy" OR "GAIA"~14~"outperform" cites:W4388964563
+    rubric:
+      - Exclude unrelated GAIA acronyms and derived datasets without a run on the original benchmark.
+    references: [https://arxiv.org/abs/2606.08529, https://arxiv.org/abs/2509.25370]
