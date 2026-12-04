@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from 'react'
 import clsx from 'clsx'
-import { ArrowRight, BarChart3, Check, Download, ExternalLink, FileUp, Loader2, Plus, Table2, Trash2, X } from 'lucide-react'
+import { ArrowRight, BarChart3, Check, ChevronDown, Download, ExternalLink, FileUp, History, Loader2, Plus, Sparkles, Table2, Trash2, X } from 'lucide-react'
 import { addPaperManually, addSearchResults, describeError, getSearchBenchmarkEvidence, getSearchStage, linkSearchPaper, listSearches, removePaper, saveNote, type BenchmarkEvidence, type PaperSearchView, type PastSearch, type ResultsTab } from '@/api/client'
 import { ConfirmDialog } from '@/components/ConfirmDialog'
 import { Badge } from '@/components/ui'
@@ -14,8 +14,8 @@ import { BenchmarkBaselinePanel } from './BenchmarkBaselinePanel'
 import { BenchmarkExplorer } from './BenchmarkExplorer'
 import { CitationGraphButton, PaperCitationGraph, type CitationRoot } from './PaperCitationGraph'
 import { BenchmarkEvidencePanel } from './BenchmarkEvidencePanel'
-import { PaperPdfUpload, pdfButton } from './PaperPdfUpload'
-import { AskButton, CARD, Chips, H3, ProgressBar, RankBadge, SUMMARY, Toolbar, byRank, stagger } from './shared'
+import { PaperPdfUpload } from './PaperPdfUpload'
+import { CARD, Chips, H3, SUMMARY, Toolbar, byRank, stagger } from './shared'
 
 /** Add a paper the search missed, by typing what is known about it. */
 function AddPaperForm() {
@@ -38,9 +38,9 @@ function AddPaperForm() {
   }
   const input = 'mt-1 h-9 w-full rounded-lg border border-line-strong bg-surface px-3 text-sm outline-none focus:border-brand'
   return (
-    <details className="mb-3 rounded-xl border border-line bg-surface px-4 py-3">
+    <details className="mb-3">
       <summary className="cursor-pointer text-sm font-medium text-brand">Add a paper by hand</summary>
-      <form onSubmit={submit} className="mt-3 grid gap-3 sm:grid-cols-2">
+      <form onSubmit={submit} className="mt-2 grid gap-3 rounded-xl border border-line bg-surface p-4 sm:grid-cols-2">
         <label className="text-xs font-medium text-ink-soft sm:col-span-2">Title *<input value={f.title} onChange={set('title')} required className={input} /></label>
         <label className="text-xs font-medium text-ink-soft">Authors <span className="font-normal text-ink-faint">(separate with ; )</span><input value={f.authors} onChange={set('authors')} className={input} /></label>
         <label className="text-xs font-medium text-ink-soft">DOI<input value={f.doi} onChange={set('doi')} className={input} /></label>
@@ -76,21 +76,25 @@ function PastSearches({ rows }: { rows: PastSearch[] }) {
     } catch (err) { setNote({ error: true, text: describeError(err) }) } finally { setBusy(null) }
   }
   return (
-    <details className="mb-3 rounded-xl border border-line bg-surface px-4 py-3">
-      <summary className="cursor-pointer text-sm font-medium text-brand">Earlier searches · {rows.length}</summary>
-      <ul className="mt-3 space-y-2">
-        {rows.map((s) => (
-          <li key={s.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-line bg-canvas px-3 py-2 text-xs">
-            <span className="min-w-0 flex-1 basis-56"><code className="block truncate font-mono text-ink" title={s.query}>{s.query}</code>
-              <span className="text-ink-faint">{s.provider} · {s.resultCount} results · {formatDateTime(s.createdAt)}{s.error ? ` · ${s.error}` : ''}</span></span>
-            <button type="button" disabled={busy !== null || s.resultCount === 0} onClick={() => bring(s)}
-              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-line-strong bg-surface px-3 font-medium text-ink hover:border-brand hover:text-brand disabled:opacity-40">
-              {busy === s.id && <Loader2 aria-hidden size={12} className="animate-spin" />}Add its papers
-            </button>
-          </li>
-        ))}
-      </ul>
-      {note && <p role={note.error ? 'alert' : 'status'} className={clsx('mt-2 text-xs', note.error ? 'text-bad' : 'text-ok')}>{note.text}</p>}
+    <details className="relative min-w-0">
+      <summary className="flex h-9 cursor-pointer items-center gap-2 rounded-full border border-line bg-surface px-3 text-sm font-medium text-ink">
+        <History aria-hidden size={14} />Earlier searches · {rows.length}<ChevronDown aria-hidden size={13} />
+      </summary>
+      <div className="mt-2 rounded-xl border border-line bg-surface p-2 shadow-pop sm:absolute sm:right-0 sm:top-full sm:z-20 sm:w-96">
+        <ul aria-label="Earlier searches" className="max-h-[min(22rem,55vh)] space-y-2 overflow-y-auto">
+          {rows.map((s) => (
+            <li key={s.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-line bg-canvas px-3 py-2 text-xs">
+              <span className="min-w-0 flex-1 basis-56"><code className="block truncate font-mono text-ink" title={s.query}>{s.query}</code>
+                <span className="text-ink-faint">{s.provider} · {s.resultCount} results · {formatDateTime(s.createdAt)}{s.error ? ` · ${s.error}` : ''}</span></span>
+              <button type="button" disabled={busy !== null || s.resultCount === 0} onClick={() => bring(s)}
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-line-strong bg-surface px-3 font-medium text-ink hover:border-brand hover:text-brand disabled:opacity-40">
+                {busy === s.id && <Loader2 aria-hidden size={12} className="animate-spin" />}Add its papers
+              </button>
+            </li>
+          ))}
+        </ul>
+        {note && <p role={note.error ? 'alert' : 'status'} className={clsx('mt-2 text-xs', note.error ? 'text-bad' : 'text-ok')}>{note.text}</p>}
+      </div>
     </details>
   )
 }
@@ -268,7 +272,7 @@ export function PapersPanel({ onAsk, onCompare = () => onAsk('Compare methods'),
   const b = bundle!
   const [which, setWhich] = useState<Which>('all')
   const [q, setQ] = useState('')
-  const [draftQuery, setDraftQuery] = useState('')
+  const [draftQuery, setDraftQuery] = useState<string>()
   const searchInput = useRef<HTMLInputElement>(null)
   const benchmarkExplorer = useRef<{ search: (query: string) => boolean }>(null)
   const [sortBy, setSortBy] = useState<SortBy>('rank')
@@ -280,17 +284,19 @@ export function PapersPanel({ onAsk, onCompare = () => onAsk('Compare methods'),
   const [history, setHistory] = useState<{ projectId: string; rows: PastSearch[] } | null>(null)
   const projectId = b.project.id
   const currentExplorer = explorer?.projectId === projectId ? explorer : undefined
+  const searches = history?.projectId === projectId ? history.rows : []
+  const profileQuery = b.clarification?.searchQuery
+  const paperQuery = draftQuery ?? profileQuery ?? searches.find((search) => search.afterClarification)?.query ?? b.project.originalIdea
   const submitSearch = (event: FormEvent) => {
     event.preventDefault()
-    const value = draftQuery.trim()
+    const value = paperQuery.trim()
     if (thinking || !value) return
     if (benchmarkExplorer.current?.search(value)) {
       setExplorer((previous) => previous && { ...previous, open: true })
     } else {
-      onAsk(`/papers ${value}`)
+      onAsk(draftQuery === undefined ? 'Find papers' : `/papers ${value}`)
     }
   }
-  const searches = history?.projectId === projectId ? history.rows : []
   const activeSearch = searches.some((search) => search.status === 'RUNNING' || search.status === 'PENDING')
   useEffect(() => {
     let active = true
@@ -320,43 +326,25 @@ export function PapersPanel({ onAsk, onCompare = () => onAsk('Compare methods'),
   // Every included paper already has a row in the matrix: the next action only opens Compare, it does not rerun it.
   // A newly chosen benchmark still needs its own comparison run, so it keeps the compare action available.
   const compared = included > 0 && bag.every((p) => b.analyses.some((a) => a.paperId === p.id)) && !benchmarkSelection
-  const pending = bag.filter((p) => !b.analyses.some((a) => a.paperId === p.id)).length
-  const compareNote = compared ? 'All included papers are in the comparison. Include more papers to extend it.'
-    : included > 0 ? (pending ? `${pending} included ${pending === 1 ? 'paper is' : 'papers are'} not compared yet.`
-      : `All included papers are compared. Compare again to add the ${benchmarkSelection?.benchmark} benchmark scores.`)
-       : 'Include at least one paper to compare.'
   const kw = b.clarification?.keywords
-  const query = b.clarification?.searchQuery
   return (
     <>
-      <section aria-label="Literature discovery" className="mb-3">
-        <h2 className="font-sans text-lg font-semibold tracking-normal text-ink">Papers</h2>
-        <p className="mt-0.5 text-sm text-ink-soft">Found for your confirmed profile, best match first. Include the papers you want compared.</p>
-        {query && (
-          <p className="mt-1 flex min-w-0 items-baseline gap-1.5 text-xs text-ink-faint">
-            <span className="shrink-0">Search query from your profile:</span>
-            <code className="min-w-0 truncate font-mono text-ink-soft" title={query}>{query}</code>
-          </p>
-        )}
-      </section>
       <div className="@container">
         <div className="grid gap-4 @3xl:grid-cols-[minmax(0,1fr)_17rem]">
           <aside aria-label="Papers to compare" className="@3xl:order-2">
             <div className="rounded-xl border border-line bg-surface p-4 @3xl:sticky @3xl:top-0">
               <div className="flex items-center justify-between gap-2">
                 <h3 className="font-sans text-sm font-semibold tracking-normal text-ink">Papers to compare</h3>
-                <span className="tabular rounded-full bg-brand-soft px-2 py-0.5 text-xs font-medium text-brand">{included} included</span>
+                 <span className="tabular rounded-full bg-brand-soft px-2 py-0.5 text-xs font-medium text-brand">{included} chosen</span>
               </div>
               <div className="mt-3">
-                <div className="flex items-center justify-between text-xs text-ink-soft"><span>Included out of {b.papers.length} found</span><span className="tabular">{included}/{b.papers.length}</span></div>
-                <ProgressBar className="mt-1.5" percent={b.papers.length ? Math.round(included / b.papers.length * 100) : 0} color="#f58bd8" />
-                <p className="mt-2 text-xs text-ink-faint">{compareNote}</p>
+                 <p className="text-xs text-ink-soft">{included > 0 ? 'Ready to compare.' : 'Select papers from any search to compare them.'}</p>
               </div>
               {bag.length > 0 && (
                 <ul className="mt-3 max-h-56 space-y-1 overflow-y-auto border-t border-line pt-3">
                   {bag.map((p) => (
                     <li key={p.id} className="flex items-start gap-2 rounded-md px-1.5 py-1 text-xs text-ink hover:bg-sunken">
-                      <span className="min-w-0 flex-1"><span className="line-clamp-2 font-medium">{p.title}</span><span className="text-ink-faint">{authorsShort(p.authors)} · {p.year}</span></span>
+                       <span className="min-w-0 flex-1"><span className="line-clamp-2 font-medium">{p.title}</span><span className="text-ink-faint">{[p.authors.length ? authorsShort(p.authors) : '', p.year || ''].filter(Boolean).join(' · ')}</span></span>
                       <button type="button" aria-label={`Stop including ${p.title}`} title="Stop including" onClick={() => updatePaper(p.id, { selection: 'candidate' })}
                         className="mt-0.5 inline-flex size-6 shrink-0 items-center justify-center rounded-full text-ink-faint hover:bg-bad-bg hover:text-bad"><X aria-hidden size={13} /></button>
                     </li>
@@ -384,31 +372,56 @@ export function PapersPanel({ onAsk, onCompare = () => onAsk('Compare methods'),
             </div>
           </aside>
           <div className="min-w-0">
-            <Toolbar action={<div className="flex flex-wrap items-center gap-2">
-              <AskButton busy={thinking} onClick={() => onAsk('Find papers')}>Find more papers</AskButton>
-              <button type="button" className={clsx(pdfButton, 'min-h-11')} aria-expanded={currentExplorer?.open ?? false}
-                aria-controls={currentExplorer ? benchmarkExplorerId : undefined}
-                onClick={() => setExplorer({ projectId, open: !currentExplorer?.open, searchIds: currentExplorer?.searchIds ?? [] })}>
-                Find benchmarks
-              </button>
-              <button type="button" className={pdfButton} aria-expanded={pdfOpen} aria-controls={pdfOpen ? pdfFormId : undefined} onClick={() => setPdfOpen(!pdfOpen)}>
-                <FileUp size={15} aria-hidden />Upload PDF
-              </button>
-            </div>}>
-              <Chips<Which> label="Show papers" value={which} onChange={setWhich} options={[
-                { id: 'all', label: 'All', count: b.papers.length },
-                { id: 'included', label: 'Included', count: included },
-                { id: 'undecided', label: 'Not decided', count: b.papers.length - included },
-              ]} />
-              <form onSubmit={submitSearch} className="flex min-w-0 items-center gap-2">
-                <label className="relative min-w-0">
-                  <span className="sr-only">Search papers</span>
-                  <Search aria-hidden size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-faint" />
-                  <input ref={searchInput} type="search" value={draftQuery} onChange={(e) => setDraftQuery(e.target.value)} placeholder="Search papers"
-                    className="h-8 w-44 max-w-full rounded-full border border-line-strong bg-surface pl-8 pr-3 text-xs outline-none focus:border-brand" />
-                </label>
-                <button type="submit" disabled={thinking || !draftQuery.trim()} className={clsx(pdfButton, 'disabled:opacity-40')}>Search</button>
-              </form>
+             <section aria-label="Literature discovery" className="mb-4 rounded-xl border border-line bg-surface p-3 sm:p-4">
+               <h2 className="mb-2 font-sans text-base font-semibold tracking-normal text-ink">Search papers</h2>
+               <form onSubmit={submitSearch} className="flex min-w-0 items-center gap-2">
+                 <input ref={searchInput} type="search" aria-label="Search papers" value={paperQuery}
+                   onChange={(event) => setDraftQuery(event.target.value)} placeholder="Enter a title, keywords, or a benchmark query"
+                   className="h-11 min-w-0 flex-1 rounded-lg border border-line-strong bg-canvas px-3 text-sm text-ink outline-none focus:border-brand focus:ring-1 focus:ring-brand" />
+                 <button type="submit" disabled={thinking || !paperQuery.trim()}
+                   className="btn-aurora inline-flex h-11 shrink-0 items-center gap-1.5 rounded-lg px-3 text-sm font-semibold disabled:opacity-50 sm:px-4">
+                   {thinking ? <Loader2 aria-hidden size={15} className="animate-spin" /> : <Search aria-hidden size={15} />}Search
+                 </button>
+               </form>
+               <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1">
+                 <button type="button" className="inline-flex min-h-9 items-center gap-1.5 rounded-md text-sm font-medium text-brand hover:underline"
+                   aria-expanded={currentExplorer?.open ?? false} aria-controls={currentExplorer ? benchmarkExplorerId : undefined}
+                   onClick={() => setExplorer({ projectId, open: !currentExplorer?.open, searchIds: currentExplorer?.searchIds ?? [] })}>
+                   <Sparkles aria-hidden size={15} />Benchmark suggestions
+                 </button>
+                 <button type="button" className="inline-flex min-h-9 items-center gap-1.5 rounded-md text-sm font-medium text-ink hover:underline"
+                   aria-expanded={pdfOpen} aria-controls={pdfOpen ? pdfFormId : undefined} onClick={() => setPdfOpen(!pdfOpen)}>
+                   <FileUp size={15} aria-hidden />Upload PDF
+                 </button>
+               </div>
+               {currentExplorer && <BenchmarkExplorer ref={benchmarkExplorer} key={`benchmarks-${projectId}`} id={benchmarkExplorerId} projectId={projectId} open={currentExplorer.open}
+                 onChoose={(value) => { setDraftQuery(value); searchInput.current?.focus() }}
+                 openCitationGraph={setCitationRoot} linkedIds={b.papers.map((paper) => paper.id)} refreshPapers={refresh}
+                 onSearchStarted={(id) => setExplorer((previous) => previous?.projectId === projectId
+                   ? { ...previous, searchIds: [...previous.searchIds, id] } : previous)} />}
+               <PaperPdfUpload key={projectId} projectId={projectId} paperCount={b.papers.length} benchmark={benchmarkSelection?.benchmark} formId={pdfFormId}
+                 open={pdfOpen} onOpenChange={setPdfOpen} refreshPapers={refresh} />
+             </section>
+             <AddPaperForm />
+             {(profileQuery || !!kw?.core.length) && <details className="mb-3">
+               <summary className={SUMMARY}>Profile search context</summary>
+               {profileQuery && <code className="mt-2 block break-words text-xs text-ink-soft">{profileQuery}</code>}
+               {!!kw?.core.length && <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                 <span className="text-xs text-ink-soft">Filter by term</span>
+                 {kw.core.slice(0, 6).map((term) => (
+                   <button key={term} type="button" aria-pressed={q === term} onClick={() => setQ(q === term ? '' : term)}
+                     className={clsx('min-h-8 rounded-md border px-2.5 text-xs', q === term ? 'border-brand bg-brand-soft text-brand' : 'border-line-strong bg-surface text-ink-soft')}>
+                     {term}
+                   </button>
+                 ))}
+               </div>}
+             </details>}
+             <Toolbar>
+               <Chips<Which> label="Show papers" value={which} onChange={setWhich} options={[
+                 { id: 'all', label: 'All' },
+                 { id: 'included', label: 'In comparison', count: included },
+                 { id: 'undecided', label: 'Not selected' },
+               ]} />
               <label className="flex items-center gap-1.5 text-xs text-ink-soft">
                 <span>Sort by</span>
                 <select value={sortBy} onChange={(e) => setSortBy(e.target.value as SortBy)} className="h-8 rounded-lg border border-line-strong bg-surface px-2 text-xs text-ink outline-none focus:border-brand">
@@ -416,37 +429,21 @@ export function PapersPanel({ onAsk, onCompare = () => onAsk('Compare methods'),
                 </select>
               </label>
             </Toolbar>
-             {currentExplorer && <BenchmarkExplorer ref={benchmarkExplorer} key={`benchmarks-${projectId}`} id={benchmarkExplorerId} projectId={projectId} open={currentExplorer.open}
-               onChoose={(value) => { setDraftQuery(value); searchInput.current?.focus() }}
-              openCitationGraph={setCitationRoot}
-              linkedIds={b.papers.map((paper) => paper.id)} refreshPapers={refresh}
-              onSearchStarted={(id) => setExplorer((previous) => previous?.projectId === projectId
-                ? { ...previous, searchIds: [...previous.searchIds, id] } : previous)} />}
-            {kw && kw.core.length > 0 && (
-              <div className="mb-3 flex flex-wrap items-center gap-1.5">
-                <span className="text-xs text-ink-faint">Filter by term</span>
-                {kw.core.slice(0, 6).map((t) => (
-                  <button key={t} type="button" aria-pressed={q === t} onClick={() => setQ(q === t ? '' : t)}
-                    className={clsx('inline-flex h-7 items-center gap-1 rounded-md border px-2.5 text-xs transition-colors', q === t ? 'border-brand bg-brand-soft text-brand' : 'border-line-strong bg-surface text-ink-soft hover:border-brand hover:text-brand')}>
-                    <Plus aria-hidden size={12} />{t}
-                  </button>
-                ))}
-              </div>
-            )}
-            <PaperPdfUpload key={projectId} projectId={projectId} paperCount={b.papers.length} benchmark={benchmarkSelection?.benchmark} formId={pdfFormId}
-              open={pdfOpen} onOpenChange={setPdfOpen} refreshPapers={refresh} />
+             <div className="relative mb-3 flex flex-wrap items-center justify-between gap-2">
+               <div className="flex flex-wrap items-baseline gap-x-2">
+                 <h2 className="font-sans text-lg font-semibold tracking-normal text-ink">Search results</h2>
+                 <span className="text-xs tabular text-ink-soft">{b.papers.length} found</span>
+               </div>
+               <PastSearches rows={searches} />
+             </div>
             {papers.length === 0 && <p className="rounded-xl border border-dashed border-line-strong px-4 py-6 text-center text-sm text-ink-soft">No papers match these filters.</p>}
-            <ul aria-label="Papers" className="space-y-3">
+             <ul aria-label="Papers" className="space-y-2.5">
               {papers.map((p, i) => <PaperCard key={p.id} i={i} p={p} openCitationGraph={setCitationRoot}
                 onSelect={(selection) => updatePaper(p.id, { selection })} />)}
             </ul>
-            <div className="mt-6 border-t border-line pt-4">
-              <h3 className="mb-3 font-sans text-sm font-semibold tracking-normal text-ink">More ways to add papers</h3>
-              {staged.length > 0 && <SearchStages key={`search-${projectId}`} searches={staged} term={term}
-                openCitationGraph={setCitationRoot} />}
-              <PastSearches rows={searches} />
-              <AddPaperForm />
-            </div>
+             {staged.length > 0 && <div className="mt-6 border-t border-line pt-4">
+               <SearchStages key={`search-${projectId}`} searches={staged} term={term} openCitationGraph={setCitationRoot} />
+             </div>}
           </div>
         </div>
       </div>
@@ -498,7 +495,7 @@ function PaperTools({ p }: { p: Paper }) {
         <ConfirmDialog title="Remove this paper from the project?" confirmLabel={removing ? 'Removing…' : 'Remove paper'} busy={removing}
           onConfirm={() => void remove()} onCancel={cancelRemove}>
           <p>“{p.title}” will be deleted from this project.</p>
-           {p.selection === 'selected' && <p className="mt-2">To keep it in the project but leave it out of Compare, click Included to undo the selection.</p>}
+           {p.selection === 'selected' && <p className="mt-2">To keep it in the project but leave it out of Compare, click In comparison to undo the selection.</p>}
         </ConfirmDialog>
       )}
       <div>
@@ -521,28 +518,41 @@ function PaperCard({ p, i, onSelect, openCitationGraph }: {
   p: Paper; i: number; onSelect: (s: Paper['selection']) => void; openCitationGraph: (paper: CitationRoot) => void
 }) {
   const included = p.selection === 'selected'
+  const abstractId = useId()
+  const abstractRef = useRef<HTMLParagraphElement>(null)
+  const [abstractOpen, setAbstractOpen] = useState(false)
+  const [abstractClipped, setAbstractClipped] = useState(false)
+  const source = /^https?:\/\//i.test(p.url) ? p.url : undefined
+  useEffect(() => {
+    const paragraph = abstractRef.current
+    if (!paragraph || abstractOpen) return
+    const measure = () => setAbstractClipped(paragraph.scrollHeight > paragraph.clientHeight + 1)
+    measure()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(measure)
+    observer.observe(paragraph)
+    return () => observer.disconnect()
+  }, [p.abstract, abstractOpen])
+
   return (
-    <li style={stagger(i)} className={clsx(CARD, 'relative overflow-hidden !rounded-3xl !p-5', included && 'bg-gradient-to-r from-brand-soft/70 to-surface')}>
+    <li style={stagger(i)} className={clsx(CARD, 'relative overflow-hidden !rounded-xl', included && 'border-brand/40')}>
       <span aria-hidden className={clsx('absolute inset-y-4 left-0 w-1.5 rounded-r-full transition-colors', included ? 'bg-brand' : 'bg-transparent')} />
-      <div className="flex items-start gap-4">
-        <div className="min-w-0 flex-1">
+       <div className="flex flex-wrap items-start justify-between gap-3 sm:flex-nowrap">
+         <div className="min-w-0 flex-1 basis-full sm:basis-0">
+           <h3 className={clsx(H3, 'mb-1 break-words text-base text-ink')}>{p.title}</h3>
+           <p className="mb-1 text-xs text-ink-soft">{authorsShort(p.authors)}</p>
           <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-ink-faint">
-            <span className="tabular">{p.year}</span>
+             {p.year > 0 && <span className="tabular">{p.year}</span>}
             {p.venue && <><span aria-hidden>·</span><span className="truncate font-medium text-ink-soft">{p.venue}</span></>}
             <span aria-hidden>·</span><span className="tabular font-semibold text-ink">{p.citations} citations</span>
-            {p.rank && <RankBadge rank={p.rank} />}
             <LevelBadge level={p.level} short />
             {p.duplicateOf && <Badge tone="warn">Duplicate</Badge>}
           </p>
-          <h3 className={clsx(H3, 'mt-1.5 text-[1.05rem] text-ink')}>{p.title}</h3>
-          <p className="mt-1 text-xs text-ink-soft">{authorsShort(p.authors)}</p>
-          {p.abstract && <p className="mt-2 line-clamp-3 text-sm leading-relaxed text-ink-soft">{p.abstract}</p>}
           {p.tags.length > 0 && (
             <ul className="mt-2.5 flex flex-wrap gap-1.5">
               {p.tags.slice(0, 5).map((t) => <li key={t} className="rounded-full bg-sunken px-2.5 py-0.5 font-mono text-[0.68rem] text-ink-soft">#{t}</li>)}
             </ul>
           )}
-          {p.doi && <p className="mt-2 font-mono text-[0.7rem] text-ink-faint">doi:{p.doi}</p>}
         </div>
         <div className="flex shrink-0 flex-col items-end gap-2">
           {/* The backend does not score relevance yet; showing "0% match" would claim a measurement that was never made */}
@@ -553,25 +563,30 @@ function PaperCard({ p, i, onSelect, openCitationGraph }: {
             </span>
           )}
           <button type="button" onClick={() => onSelect(included ? 'candidate' : 'selected')} aria-pressed={included}
-            className={clsx('inline-flex h-9 items-center gap-1.5 whitespace-nowrap rounded-full border px-4 text-sm font-semibold transition-[background-color,color,transform] duration-200 active:scale-95',
-              included ? 'border-transparent bg-ok-bg text-ok' : 'border-transparent bg-brand text-white shadow-[0_8px_16px_-8px_rgb(66_99_216/0.8)] hover:bg-brand-hover')}>
-            {included ? <Check aria-hidden size={14} strokeWidth={3} /> : <Plus aria-hidden size={14} />}{included ? 'Included' : 'Include'}
+             className={clsx('inline-flex min-h-10 items-center gap-1.5 rounded-lg border px-3 text-sm font-medium',
+               included ? 'border-brand/30 bg-brand-soft text-brand' : 'border-line-strong bg-surface text-brand hover:border-brand hover:bg-brand-soft')}>
+             {included ? <Check aria-hidden size={14} strokeWidth={3} /> : <Plus aria-hidden size={14} />}
+             {included ? 'In comparison' : 'Add to comparison'}
           </button>
         </div>
       </div>
-      <div className="mt-2">
-        <CitationGraphButton paper={{ id: p.id, title: p.title, year: p.year || null,
-          citationCount: p.citationsKnown === false ? null : p.citations }} onOpen={openCitationGraph} />
-      </div>
-      <details className="mt-3 text-sm">
-        <summary className={SUMMARY}>Full abstract and source</summary>
-        <p className="mt-1.5 font-serif text-ink-soft">{p.abstract}</p>
-        {p.url && (
-          <a href={p.url} target="_blank" rel="noreferrer" className="mt-1.5 inline-flex items-center gap-1 text-xs">
-            Open source <ExternalLink aria-hidden size={12} />
-          </a>
-        )}
-      </details>
+       {p.abstract && <p ref={abstractRef} id={abstractId}
+         className={clsx('mt-2 break-words text-sm leading-relaxed text-ink-soft', !abstractOpen && 'line-clamp-2')}>{p.abstract}</p>}
+       {p.abstract && (abstractClipped || abstractOpen) &&
+         <button type="button" aria-expanded={abstractOpen} aria-controls={abstractId} onClick={() => setAbstractOpen(!abstractOpen)}
+           className="inline-flex min-h-8 items-center gap-1 rounded-sm text-xs text-ink-soft hover:underline focus-visible:outline-2 focus-visible:outline-brand">
+           {abstractOpen ? 'Show less' : 'Show full abstract'}
+           <ChevronDown aria-hidden size={12} className={abstractOpen ? 'rotate-180' : undefined} />
+         </button>}
+       <div className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1">
+         {source && <a href={source} target="_blank" rel="noreferrer"
+           className="inline-flex min-h-8 items-center gap-1 text-xs font-medium text-brand hover:underline">
+           Open source <ExternalLink aria-hidden size={12} />
+         </a>}
+         <CitationGraphButton paper={{ id: p.id, title: p.title, year: p.year || null,
+           citationCount: p.citationsKnown === false ? null : p.citations }} onOpen={openCitationGraph} />
+         {p.doi && <span className="break-all font-mono text-xs text-ink-soft">DOI: {p.doi}</span>}
+       </div>
       <details className="mt-2 text-sm">
         <summary className={SUMMARY}>Notes and reading status</summary>
         <PaperTools p={p} />

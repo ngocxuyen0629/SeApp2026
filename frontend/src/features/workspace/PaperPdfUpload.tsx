@@ -342,8 +342,7 @@ export function PaperPdfUpload({ projectId, paperCount, benchmark, formId, open,
         </button>}
       </div>}
       {notice && <p role="status" className="mb-3 text-sm text-ok">{notice}</p>}
-      {(listError || uploads.length > 0) && <section aria-label="Uploaded PDFs" className="mb-4 space-y-3">
-        <h2 className="font-sans text-base font-semibold text-ink">Uploaded PDFs</h2>
+      {(listError || uploads.length > 0) && <section aria-label="Uploaded PDFs" className="space-y-2">
         {listError && <div className="flex flex-wrap items-center gap-2">
           <p role="alert" className="text-sm text-bad">{listError}</p>
           <button type="button" className={pdfButton} onClick={() => void loadUploads()}>Reload uploads</button>
@@ -355,10 +354,13 @@ export function PaperPdfUpload({ projectId, paperCount, benchmark, formId, open,
               <span>{item.evidence.benchmark} · Waiting for you to confirm the title</span>
             </li>)}
         </ul>}
-        {current.map(uploadCard)}
-        {other.length > 0 && <details className="space-y-2">
-          <summary className="cursor-pointer text-sm font-medium text-brand">PDFs for other benchmarks</summary>
-          {other.map(uploadCard)}
+        {current.length + other.length > 0 && <details className="space-y-2">
+          <summary className="cursor-pointer text-sm font-medium text-brand">Saved PDFs · {current.length + other.length}</summary>
+          {current.map(uploadCard)}
+          {other.length > 0 && <details className="space-y-2">
+            <summary className="cursor-pointer text-sm font-medium text-brand">PDFs for other benchmarks</summary>
+            {other.map(uploadCard)}
+          </details>}
         </details>}
       </section>}
       {source && <PdfViewer projectId={projectId} source={source} close={() => setSource(undefined)} />}

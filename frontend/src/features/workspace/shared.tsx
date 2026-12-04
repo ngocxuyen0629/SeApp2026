@@ -109,9 +109,9 @@ export function RankBadge({ rank }: { rank: NonNullable<Paper['rank']> }) {
   )
 }
 
-/** A row of choices that narrows a list; each choice says how many items it holds. */
+/** A row of choices that narrows a list, with optional item counts. */
 export function Chips<T extends string>({ label, value, onChange, options }: {
-  label: string; value: T; onChange: (v: T) => void; options: { id: T; label: string; count: number }[]
+  label: string; value: T; onChange: (v: T) => void; options: { id: T; label: string; count?: number }[]
 }) {
   return (
     <div role="group" aria-label={label} className="flex flex-wrap gap-1.5">
@@ -119,7 +119,7 @@ export function Chips<T extends string>({ label, value, onChange, options }: {
         <button key={o.id} type="button" aria-pressed={value === o.id} onClick={() => onChange(o.id)}
           className={clsx('h-8 rounded-full border px-3 text-xs font-medium transition-colors',
             value === o.id ? 'border-brand bg-brand text-white' : 'border-line-strong bg-surface text-ink-soft hover:border-brand hover:text-brand')}>
-          {o.label} <span className="tabular opacity-70">{o.count}</span>
+          {o.label}{o.count !== undefined && <> <span className="tabular opacity-70">{o.count}</span></>}
         </button>
       ))}
     </div>
