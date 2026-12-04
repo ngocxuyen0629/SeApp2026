@@ -3,8 +3,9 @@ import json
 
 import httpx
 import pytest
-from pydantic import ValidationError
+from pydantic import SecretStr, ValidationError
 
+from app.core.config import settings
 from app.papers.discovery import SourceRequest, discover
 from app.papers.openalex import OpenAlexClient
 from app.papers.semanticscholar import SemanticScholarClient
@@ -24,6 +25,19 @@ def test_doi_lookup_is_an_encoded_path_on_the_fixed_source_host(monkeypatch):
     result = asyncio.run(discover(SourceRequest(action="get_paper_details", external_id="10.1234/test")))
     assert result[0].title == "Original title"
     assert result[0].doi == "10.1234/test"
+
+
+def test_benchmark_query_sends_cites_as_an_openalex_filter(monkeypatch):
+    monkeypatch.setattr(settings, 'openalex_api_key', SecretStr('fixture-key'))
+
+    def handler(request):
+        assert request.headers['Authorization'] == 'Bearer fixture-key'
+        assert request.url.params['search'] == '"SampleBench"~14~"evaluation"'
+        assert request.url.params['filter'] == 'cites:W42'
+        return httpx.Response(200, json={'results': []})
+
+    transport(monkeypatch, handler)
+    assert asyncio.run(OpenAlexClient().search('"SampleBench"~14~"evaluation" cites:W42')) == []
 
 
 @pytest.mark.parametrize("relation", ["citations", "references"])

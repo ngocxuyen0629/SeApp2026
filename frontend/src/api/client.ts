@@ -117,6 +117,13 @@ function toPaper(d: PaperDetailDto, rank?: PaperRank): Paper {
   }
 }
 
+export function toSearchPaper(paper: PaperDto): Paper {
+  return toPaper({
+    paper: { ...paper, evidenceLevel: paper.abstractText ? 'abstract_only' : 'metadata_only' },
+    relevanceStatus: 'UNREVIEWED', readingStatus: 'UNREAD', userNote: null, analysis: null,
+  })
+}
+
 const FIELD_KEYS: Record<string, MatrixFieldKey> = {
   research_problem: 'problem', research_objective: 'objective', target_context: 'context',
   dataset_or_sample: 'dataset', methodology: 'methodology', evaluation_metrics: 'metrics',
@@ -1036,6 +1043,36 @@ export async function getSearchBenchmarkEvidence(searchId: string): Promise<Benc
 }
 
 export interface PastSearch { id: string; provider: string; query: string; status: string; resultCount: number; createdAt: string; error: string | null; benchmarkSearch?: boolean; benchmarks?: string[]; afterClarification?: boolean }
+export interface BenchmarkSuggestions {
+  suggestions: {
+    id: string
+    name: string
+    originalPaperUrl: string
+    reason?: string
+    origin?: { title: string; url: string } | null
+    paperQuery?: string
+  }[]
+  searched: boolean
+}
+
+export async function getBenchmarkSuggestions(projectId: string): Promise<BenchmarkSuggestions> {
+  if (demoEnabled()) return { suggestions: [], searched: true }
+  return apiRequest('GET', `/projects/${projectId}/benchmark-suggestions`)
+}
+
+export async function discoverBenchmarkSuggestions(projectId: string): Promise<BenchmarkSuggestions> {
+  if (demoEnabled()) return { suggestions: [], searched: true }
+  return apiRequest('POST', `/projects/${projectId}/benchmark-suggestions/discover`, undefined, 110_000)
+}
+
+export async function searchOpenAlexPapers(projectId: string, query: string, benchmarkName?: string): Promise<{ id: string }> {
+  if (demoEnabled()) throw new Error('OpenAlex search is available in your own projects.')
+  const fromPublicationDate = benchmarkName
+    ? new Date(Date.now() - 3 * 365 * 86_400_000).toISOString().slice(0, 10) : undefined
+  return apiRequest('POST', `/projects/${projectId}/literature-searches`,
+    { query, benchmarkName, provider: 'openalex', perPage: 20, fromPublicationDate })
+}
+
 export interface BenchmarkChoice {
   plan: { name: string; task: string; arxiv?: string | null; doi?: string | null; documentation?: string | null }
   query: string

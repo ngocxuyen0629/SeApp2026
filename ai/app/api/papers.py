@@ -18,6 +18,9 @@ from ..papers.benchmark_search import (
 from ..papers.benchmark_suggestions import BenchmarkSuggestion, suggest_benchmarks
 from ..papers.benchmark_upload import BenchmarkUploadAnalysis, MAX_UPLOAD_BYTES, analyze_benchmark_upload
 from ..core.config import settings
+from ..papers import benchmark_suggestion_workflow
+from ..papers.benchmark_suggestion_schemas import ProfileBenchmarkRequest, ProfileBenchmarkSuggestion
+from ..papers.services import UpstreamFailure
 from ..papers.openalex import OpenAlexClient
 from ..papers.semanticscholar import SemanticScholarBusy, SemanticScholarClient
 
@@ -121,6 +124,22 @@ async def papers_benchmark_suggestions(request: Request, x_service_key: str = He
         raise HTTPException(413, 'PDF exceeds the page limit') from exc
     except (ValueError, RuntimeError) as exc:
         raise HTTPException(422, 'PDF is encrypted or cannot be read') from exc
+
+
+@router.post('/api/v1/papers/profile-benchmark-suggestions', response_model=list[ProfileBenchmarkSuggestion])
+async def profile_benchmark_suggestions(request: ProfileBenchmarkRequest, x_service_key: str = Header(default='')):
+    _require_benchmark_key(x_service_key)
+    if (profile := request.confirmed_profile()) is None:
+        raise HTTPException(422, 'A confirmed research task is required')
+    if not benchmark_suggestion_workflow.benchmarks_configured():
+        raise HTTPException(503, 'Profile benchmark suggestions are not configured')
+    try:
+        return await benchmark_suggestion_workflow.suggest_benchmarks(profile)
+    except TimeoutError as exc:
+        raise HTTPException(504, 'Profile benchmark suggestions timed out') from exc
+    except UpstreamFailure as exc:
+        log.warning('Profile benchmark suggestions failed: %s', exc)
+        raise HTTPException(502, str(exc)) from exc
 
 
 async def _read_uploaded_pdf(request: Request) -> bytes:

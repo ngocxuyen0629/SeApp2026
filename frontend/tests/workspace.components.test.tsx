@@ -8,13 +8,15 @@ import type { Evidence, Journey, Paper, ProfileField, ProfileMeta, ProjectBundle
 const client = vi.hoisted(() => ({
   advanceStage: vi.fn(), setProfileField: vi.fn(), reviewProfile: vi.fn(), confirmProfile: vi.fn(),
   verifyEvidence: vi.fn(), saveNote: vi.fn(), removePaper: vi.fn(), renameProject: vi.fn(), deleteProject: vi.fn(),
-  listAgentRuns: vi.fn(), listSearches: vi.fn(), addSearchResults: vi.fn(), addPaperManually: vi.fn(), getAgentSteps: vi.fn(),
+  listAgentRuns: vi.fn(), listSearches: vi.fn(), addPaperManually: vi.fn(), getAgentSteps: vi.fn(),
+  searchOpenAlexPapers: vi.fn(), getSearchStage: vi.fn(),
+  toSearchPaper: (paper: Paper) => paper,
   listPaperPdfEvidence: vi.fn(), getSearchBenchmarkEvidence: vi.fn(),
   describeError: (e: unknown) => (e instanceof Error ? e.message : 'failed'),
 }))
 vi.mock('../src/api/client', () => client)
 
-const store = vi.hoisted(() => ({ bundle: null as unknown, refresh: vi.fn(), updatePaper: vi.fn(), reviewGap: vi.fn(), setDirection: vi.fn() }))
+const store = vi.hoisted(() => ({ bundle: null as unknown, refresh: vi.fn(), updatePaper: vi.fn(), reviewGap: vi.fn(), setDirection: vi.fn(), setBenchmarkSelection: vi.fn() }))
 vi.mock('../src/store/project', () => ({
   useProject: () => ({ status: 'ready', bundle: store.bundle, thinking: false, ...store }),
 }))
@@ -47,6 +49,7 @@ beforeEach(() => {
   store.refresh.mockResolvedValue(undefined)
   client.listAgentRuns.mockResolvedValue([])
   client.listSearches.mockResolvedValue([])
+  client.searchOpenAlexPapers.mockResolvedValue({ id: 'run' })
   client.listPaperPdfEvidence.mockResolvedValue([])
   client.getSearchBenchmarkEvidence.mockResolvedValue([])
   client.getAgentSteps.mockResolvedValue([])
@@ -771,7 +774,7 @@ describe('filters and actions on the tabs', () => {
     const search = screen.getByRole('searchbox', { name: 'Search papers' })
     await userEvent.clear(search)
     await userEvent.type(search, 'web agent evaluation{Enter}')
-    expect(onAsk).toHaveBeenCalledExactlyOnceWith('/papers web agent evaluation')
+    expect(client.searchOpenAlexPapers).toHaveBeenCalledWith(expect.anything(), 'web agent evaluation', undefined)
   })
 
   it('a keyword chip finds papers by their abstract and tags, not only the title', async () => {
@@ -808,22 +811,31 @@ describe('filters and actions on the tabs', () => {
     expect(client.addPaperManually).not.toHaveBeenCalled()
   })
 
-  it('lists earlier searches and brings in the papers that are new', async () => {
-    client.listSearches.mockResolvedValue([{ id: 's1', provider: 'OPENALEX', query: 'ehr rag', status: 'COMPLETED', resultCount: 5, createdAt: '2026-11-04T10:00:00Z', error: null }])
-    client.addSearchResults.mockResolvedValue(3)
+  it('opens an earlier search without linking its papers or submitting another search', async () => {
+    const run = { provider: 'openalex', status: 'COMPLETED', resultCount: 1, error: null }
+    client.listSearches.mockResolvedValue([
+      { ...run, id: 's2', query: 'ehr rag', createdAt: '2026-11-05T10:00:00Z' },
+      { ...run, id: 's1', query: 'tutoring', createdAt: '2026-11-04T10:00:00Z' },
+    ])
+    client.getSearchStage.mockImplementation(async (id: string) => ({
+      papers: id === 's2' ? [pp('b', 'Archived paper', 'candidate')] : [pp('a', 'Tutoring study', 'selected')],
+    }))
     set(bundle({ papers: [pp('a', 'Tutoring study', 'selected')] }))
     view('papers')
     await userEvent.click(await screen.findByText(/Earlier searches/))
-    await userEvent.click(screen.getByRole('button', { name: 'Add its papers' }))
-    expect(client.addSearchResults).toHaveBeenCalledWith(expect.anything(), 's1', ['a'])
-    expect(await screen.findByText('Added 3 papers.')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: /ehr rag/ }))
+    expect(await screen.findByText('Archived paper')).toBeVisible()
+    expect(screen.getByRole('searchbox', { name: 'Search papers' })).toHaveValue('ehr rag')
+    expect(client.getSearchStage).toHaveBeenCalledWith('s2', 'RANKED')
+    expect(client.searchOpenAlexPapers).not.toHaveBeenCalled()
   })
 
-  it('has one main action per tab that asks the assistant', async () => {
+  it('submits the profile seed to the Papers search without asking the assistant', async () => {
     set(bundle({ papers: [pp('a', 'Tutoring study', 'selected')], gaps: [g('g1', 'Open one', 'candidate')], analyses: [{ paperId: 'a', extractedAt: 't', cells: {} as never }] }))
     const onAsk = view('papers')
     await userEvent.click(screen.getByRole('button', { name: 'Search', exact: true }))
-    expect(onAsk).toHaveBeenCalledWith('Find papers')
+    expect(client.searchOpenAlexPapers).toHaveBeenCalledTimes(1)
+    expect(onAsk).not.toHaveBeenCalled()
   })
 
   it('asks for gaps again from the gaps tab', async () => {

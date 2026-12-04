@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from 'react'
 import clsx from 'clsx'
 import { ArrowRight, BarChart3, Check, ChevronDown, Download, ExternalLink, FileUp, History, Loader2, Plus, Sparkles, Table2, Trash2, X } from 'lucide-react'
-import { addPaperManually, addSearchResults, describeError, getSearchBenchmarkEvidence, getSearchStage, linkSearchPaper, listSearches, removePaper, saveNote, type BenchmarkEvidence, type PaperSearchView, type PastSearch, type ResultsTab } from '@/api/client'
+import { addPaperManually, describeError, getSearchBenchmarkEvidence, getSearchStage, linkSearchPaper, listSearches, patchPaper, removePaper, saveNote, searchOpenAlexPapers, toSearchPaper, type BenchmarkEvidence, type PaperSearchView, type PastSearch, type ResultsTab } from '@/api/client'
 import { ConfirmDialog } from '@/components/ConfirmDialog'
 import { Badge } from '@/components/ui'
 import { LevelBadge } from '@/components/badges'
@@ -11,7 +11,7 @@ import { Search } from 'lucide-react'
 import { useProject } from '@/store/project'
 import type { Paper } from '@/types'
 import { BenchmarkBaselinePanel } from './BenchmarkBaselinePanel'
-import { BenchmarkExplorer } from './BenchmarkExplorer'
+import { BenchmarkSuggestionsPanel } from './BenchmarkSuggestionsPanel'
 import { CitationGraphButton, PaperCitationGraph, type CitationRoot } from './PaperCitationGraph'
 import { BenchmarkEvidencePanel } from './BenchmarkEvidencePanel'
 import { PaperPdfUpload } from './PaperPdfUpload'
@@ -59,41 +59,32 @@ function AddPaperForm() {
   )
 }
 
-/** Earlier literature searches for this project, with a way to bring their papers in. */
-function PastSearches({ rows }: { rows: PastSearch[] }) {
-  const { bundle, refresh } = useProject()
-  const [busy, setBusy] = useState<string | null>(null)
-  const [note, setNote] = useState<{ error: boolean; text: string } | null>(null)
-  const id = bundle!.project.id
+function PastSearches({ rows, activeId, busy, onChoose }: {
+  rows: PastSearch[]; activeId?: string; busy: boolean; onChoose: (search: PastSearch) => void
+}) {
+  const disclosure = useRef<HTMLDetailsElement>(null)
   if (rows.length === 0) return null
-  const bring = async (s: PastSearch) => {
-    setBusy(s.id)
-    setNote(null)
-    try {
-      const n = await addSearchResults(id, s.id, bundle!.papers.map((p) => p.id))
-      await refresh()
-      setNote({ error: false, text: n === 0 ? 'Nothing new: every paper from that search is already here.' : `Added ${n} ${n === 1 ? 'paper' : 'papers'}.` })
-    } catch (err) { setNote({ error: true, text: describeError(err) }) } finally { setBusy(null) }
-  }
   return (
-    <details className="relative min-w-0">
+    <details ref={disclosure} className="relative min-w-0">
       <summary className="flex h-9 cursor-pointer items-center gap-2 rounded-full border border-line bg-surface px-3 text-sm font-medium text-ink">
         <History aria-hidden size={14} />Earlier searches · {rows.length}<ChevronDown aria-hidden size={13} />
       </summary>
       <div className="mt-2 rounded-xl border border-line bg-surface p-2 shadow-pop sm:absolute sm:right-0 sm:top-full sm:z-20 sm:w-96">
         <ul aria-label="Earlier searches" className="max-h-[min(22rem,55vh)] space-y-2 overflow-y-auto">
           {rows.map((s) => (
-            <li key={s.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-line bg-canvas px-3 py-2 text-xs">
-              <span className="min-w-0 flex-1 basis-56"><code className="block truncate font-mono text-ink" title={s.query}>{s.query}</code>
-                <span className="text-ink-faint">{s.provider} · {s.resultCount} results · {formatDateTime(s.createdAt)}{s.error ? ` · ${s.error}` : ''}</span></span>
-              <button type="button" disabled={busy !== null || s.resultCount === 0} onClick={() => bring(s)}
-                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-line-strong bg-surface px-3 font-medium text-ink hover:border-brand hover:text-brand disabled:opacity-40">
-                {busy === s.id && <Loader2 aria-hidden size={12} className="animate-spin" />}Add its papers
+            <li key={s.id}>
+              <button type="button" disabled={busy} aria-current={activeId === s.id}
+                onClick={() => { onChoose(s); if (disclosure.current) disclosure.current.open = false }}
+                className="flex w-full items-start justify-between gap-2 rounded-lg p-2 text-left hover:bg-canvas disabled:opacity-40">
+                <span className="min-w-0">
+                  <span className="block truncate text-sm font-medium text-ink" title={s.query}>{s.query}</span>
+                  <span className="mt-0.5 block text-xs text-ink-soft">{s.provider} · {s.resultCount} found · {formatDateTime(s.createdAt)}{s.error ? ` · ${s.error}` : ''}</span>
+                </span>
+                {activeId === s.id && <Check aria-hidden size={15} className="shrink-0 text-brand" />}
               </button>
             </li>
           ))}
         </ul>
-        {note && <p role={note.error ? 'alert' : 'status'} className={clsx('mt-2 text-xs', note.error ? 'text-bad' : 'text-ok')}>{note.text}</p>}
       </div>
     </details>
   )
@@ -268,57 +259,101 @@ export function PapersPanel({ onAsk, onCompare = () => onAsk('Compare methods'),
   /** Opens another tab without running anything; used for "Go to Compare" once every included paper is compared. */
   onGoTo?: (tab: ResultsTab) => void
 }) {
-  const { bundle, updatePaper, thinking, benchmarkSelection, refresh } = useProject()
+  const { bundle, updatePaper, thinking, benchmarkSelection, setBenchmarkSelection, refresh } = useProject()
   const b = bundle!
   const [which, setWhich] = useState<Which>('all')
   const [q, setQ] = useState('')
   const [draftQuery, setDraftQuery] = useState<string>()
+  const [searchBenchmark, setSearchBenchmark] = useState<string>()
+  const [searchBusy, setSearchBusy] = useState(false)
+  const [searchError, setSearchError] = useState('')
+  const searchInFlight = useRef(false)
   const searchInput = useRef<HTMLInputElement>(null)
-  const benchmarkExplorer = useRef<{ search: (query: string) => boolean }>(null)
   const [sortBy, setSortBy] = useState<SortBy>('rank')
   const [pdfOpen, setPdfOpen] = useState(false)
   const [citationRoot, setCitationRoot] = useState<CitationRoot | null>(null)
   const pdfFormId = useId()
   const benchmarkExplorerId = useId()
-  const [explorer, setExplorer] = useState<{ projectId: string; open: boolean; searchIds: string[] }>()
+  const [suggestionsOpen, setSuggestionsOpen] = useState(false)
+  const [preferredSearchId, setPreferredSearchId] = useState<string>()
+  const [ranked, setRanked] = useState<{ id: string; papers: Paper[]; error?: string }>()
+  const [addingPaper, setAddingPaper] = useState<string>()
   const [history, setHistory] = useState<{ projectId: string; rows: PastSearch[] } | null>(null)
   const projectId = b.project.id
-  const currentExplorer = explorer?.projectId === projectId ? explorer : undefined
   const searches = history?.projectId === projectId ? history.rows : []
-  const profileQuery = b.clarification?.searchQuery
-  const paperQuery = draftQuery ?? profileQuery ?? searches.find((search) => search.afterClarification)?.query ?? b.project.originalIdea
-  const submitSearch = (event: FormEvent) => {
+  const initialSearch = searches.find((search) => search.afterClarification && !search.benchmarkSearch)
+    ?? [...searches].reverse().find((search) => !search.benchmarkSearch && search.status === 'COMPLETED')
+  const chosenSearch = searches.find((search) => search.id === preferredSearchId) ?? initialSearch
+  const metadataSearch = chosenSearch && !chosenSearch.benchmarkSearch ? chosenSearch : undefined
+  const profileQuery = initialSearch?.query ?? b.clarification?.searchQuery
+  const paperQuery = draftQuery ?? chosenSearch?.query ?? profileQuery ?? b.project.originalIdea
+  const submitSearch = async (event: FormEvent) => {
     event.preventDefault()
     const value = paperQuery.trim()
-    if (thinking || !value) return
-    if (benchmarkExplorer.current?.search(value)) {
-      setExplorer((previous) => previous && { ...previous, open: true })
-    } else {
-      onAsk(draftQuery === undefined ? 'Find papers' : `/papers ${value}`)
+    if (thinking || searchInFlight.current || !value) return
+    searchInFlight.current = true
+    setSearchBusy(true)
+    setSearchError('')
+    try {
+      const search = await searchOpenAlexPapers(projectId, value, searchBenchmark)
+      setDraftQuery(value)
+      setBenchmarkSelection(undefined)
+      setPreferredSearchId(search.id)
+    } catch (error) {
+      setSearchError(describeError(error))
+    } finally {
+      searchInFlight.current = false
+      setSearchBusy(false)
     }
+  }
+  const chooseEarlierSearch = (search: PastSearch) => {
+    setDraftQuery(search.query)
+    setSearchBenchmark(search.provider === 'openalex' && search.benchmarks?.length === 1 ? search.benchmarks[0] : undefined)
+    setSearchError('')
+    setBenchmarkSelection(undefined)
+    setPreferredSearchId(search.id)
   }
   const activeSearch = searches.some((search) => search.status === 'RUNNING' || search.status === 'PENDING')
   useEffect(() => {
     let active = true
     let timer: ReturnType<typeof setTimeout> | undefined
+    let foundPreferred = !preferredSearchId
     async function load() {
       try {
         const rows = await listSearches(projectId)
         if (active) {
           setHistory({ projectId, rows })
+          foundPreferred ||= rows.some((search) => search.id === preferredSearchId)
           if (activeSearch && !rows.some((search) => search.status === 'RUNNING' || search.status === 'PENDING')) {
             void refresh()
           }
         }
       } catch { /* keep saved searches visible during a transient refresh failure */ }
-      if (active && (thinking || activeSearch)) timer = setTimeout(() => void load(), 3000)
+      if (active && (thinking || activeSearch || !foundPreferred)) timer = setTimeout(() => void load(), 3000)
     }
     void load()
     return () => { active = false; clearTimeout(timer) }
-  }, [projectId, thinking, b.papers.length, activeSearch, refresh])
-  const staged = searches.filter((search) => search.benchmarkSearch && search.status !== 'PENDING' && !currentExplorer?.searchIds.includes(search.id))
+  }, [projectId, thinking, b.papers.length, activeSearch, preferredSearchId, refresh])
+  const rankedSearchId = metadataSearch?.id
+  const rankedSearchStatus = metadataSearch?.status
+  useEffect(() => {
+    if (!rankedSearchId) return
+    let active = true
+    getSearchStage(rankedSearchId, 'RANKED').then(
+      ({ papers }) => { if (active) setRanked({ id: rankedSearchId, papers: papers.map(toSearchPaper) }) },
+      (error: unknown) => { if (active) setRanked({ id: rankedSearchId, papers: [], error: describeError(error) }) },
+    )
+    return () => { active = false }
+  }, [rankedSearchId, rankedSearchStatus])
+  const staged = searches.filter((search) => search.benchmarkSearch && search.status !== 'PENDING')
   const term = q.trim().toLowerCase()
-  const papers = [...b.papers].sort(sortBy === 'year' ? (a, c) => c.year - a.year : sortBy === 'citations' ? (a, c) => c.citations - a.citations : byRank)
+  const savedPapers = new Map(b.papers.map((paper) => [paper.id, paper]))
+  const results = ranked?.id === rankedSearchId ? ranked : undefined
+  const searchPapers = results && !results.error
+    ? results.papers.map((paper) => savedPapers.get(paper.id) ?? paper)
+    : b.papers
+  const papers = [...searchPapers].sort(sortBy === 'year' ? (a, c) => c.year - a.year
+    : sortBy === 'citations' ? (a, c) => c.citations - a.citations : results ? () => 0 : byRank)
     .filter((p) => which === 'all' || (p.selection === 'selected') === (which === 'included'))
     .filter((p) => !term || `${p.title} ${p.authors.join(' ')} ${p.venue} ${p.abstract} ${p.tags.join(' ')}`.toLowerCase().includes(term))
   const included = b.papers.filter((p) => p.selection === 'selected').length
@@ -327,6 +362,19 @@ export function PapersPanel({ onAsk, onCompare = () => onAsk('Compare methods'),
   // A newly chosen benchmark still needs its own comparison run, so it keeps the compare action available.
   const compared = included > 0 && bag.every((p) => b.analyses.some((a) => a.paperId === p.id)) && !benchmarkSelection
   const kw = b.clarification?.keywords
+  const addToComparison = async (paperId: string) => {
+    setAddingPaper(paperId)
+    setSearchError('')
+    try {
+      await linkSearchPaper(projectId, paperId)
+      await patchPaper(projectId, paperId, { selection: 'selected' })
+    } catch (error) {
+      setSearchError(describeError(error))
+    } finally {
+      await refresh()
+      setAddingPaper(undefined)
+    }
+  }
   return (
     <>
       <div className="@container">
@@ -376,17 +424,22 @@ export function PapersPanel({ onAsk, onCompare = () => onAsk('Compare methods'),
                <h2 className="mb-2 font-sans text-base font-semibold tracking-normal text-ink">Search papers</h2>
                <form onSubmit={submitSearch} className="flex min-w-0 items-center gap-2">
                  <input ref={searchInput} type="search" aria-label="Search papers" value={paperQuery}
-                   onChange={(event) => setDraftQuery(event.target.value)} placeholder="Enter a title, keywords, or a benchmark query"
+                   onChange={(event) => {
+                     const value = event.target.value
+                     setDraftQuery(value)
+                     if (searchBenchmark && !value.toLowerCase().includes(searchBenchmark.toLowerCase())) setSearchBenchmark(undefined)
+                     setSearchError('')
+                   }} placeholder="Enter a title, keywords, or a benchmark query" readOnly={searchBusy}
                    className="h-11 min-w-0 flex-1 rounded-lg border border-line-strong bg-canvas px-3 text-sm text-ink outline-none focus:border-brand focus:ring-1 focus:ring-brand" />
-                 <button type="submit" disabled={thinking || !paperQuery.trim()}
+                 <button type="submit" disabled={searchBusy || thinking || !paperQuery.trim()}
                    className="btn-aurora inline-flex h-11 shrink-0 items-center gap-1.5 rounded-lg px-3 text-sm font-semibold disabled:opacity-50 sm:px-4">
-                   {thinking ? <Loader2 aria-hidden size={15} className="animate-spin" /> : <Search aria-hidden size={15} />}Search
+                   {searchBusy ? <Loader2 aria-hidden size={15} className="animate-spin" /> : <Search aria-hidden size={15} />}Search
                  </button>
                </form>
                <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1">
                  <button type="button" className="inline-flex min-h-9 items-center gap-1.5 rounded-md text-sm font-medium text-brand hover:underline"
-                   aria-expanded={currentExplorer?.open ?? false} aria-controls={currentExplorer ? benchmarkExplorerId : undefined}
-                   onClick={() => setExplorer({ projectId, open: !currentExplorer?.open, searchIds: currentExplorer?.searchIds ?? [] })}>
+                   aria-expanded={suggestionsOpen} aria-controls={benchmarkExplorerId}
+                   onClick={() => setSuggestionsOpen(!suggestionsOpen)}>
                    <Sparkles aria-hidden size={15} />Benchmark suggestions
                  </button>
                  <button type="button" className="inline-flex min-h-9 items-center gap-1.5 rounded-md text-sm font-medium text-ink hover:underline"
@@ -394,13 +447,20 @@ export function PapersPanel({ onAsk, onCompare = () => onAsk('Compare methods'),
                    <FileUp size={15} aria-hidden />Upload PDF
                  </button>
                </div>
-               {currentExplorer && <BenchmarkExplorer ref={benchmarkExplorer} key={`benchmarks-${projectId}`} id={benchmarkExplorerId} projectId={projectId} open={currentExplorer.open}
-                 onChoose={(value) => { setDraftQuery(value); searchInput.current?.focus() }}
-                 openCitationGraph={setCitationRoot} linkedIds={b.papers.map((paper) => paper.id)} refreshPapers={refresh}
-                 onSearchStarted={(id) => setExplorer((previous) => previous?.projectId === projectId
-                   ? { ...previous, searchIds: [...previous.searchIds, id] } : previous)} />}
+               <div id={benchmarkExplorerId} hidden={!suggestionsOpen}>
+                 {suggestionsOpen && <BenchmarkSuggestionsPanel key={projectId} projectId={projectId} paperSearchBusy={searchBusy}
+                   onChooseQuery={(query, benchmark) => {
+                     setDraftQuery(query)
+                     setSearchBenchmark(benchmark)
+                     setSearchError('')
+                     setSuggestionsOpen(false)
+                     searchInput.current?.focus()
+                   }} />}
+               </div>
                <PaperPdfUpload key={projectId} projectId={projectId} paperCount={b.papers.length} benchmark={benchmarkSelection?.benchmark} formId={pdfFormId}
                  open={pdfOpen} onOpenChange={setPdfOpen} refreshPapers={refresh} />
+               {searchBusy && <p role="status" className="mt-2 text-sm text-ink-soft">Searching OpenAlex…</p>}
+               {searchError && <p role="alert" className="mt-2 text-sm text-bad">{searchError}</p>}
              </section>
              <AddPaperForm />
              {(profileQuery || !!kw?.core.length) && <details className="mb-3">
@@ -432,17 +492,26 @@ export function PapersPanel({ onAsk, onCompare = () => onAsk('Compare methods'),
              <div className="relative mb-3 flex flex-wrap items-center justify-between gap-2">
                <div className="flex flex-wrap items-baseline gap-x-2">
                  <h2 className="font-sans text-lg font-semibold tracking-normal text-ink">Search results</h2>
-                 <span className="text-xs tabular text-ink-soft">{b.papers.length} found</span>
+                 <span className="text-xs tabular text-ink-soft">{chosenSearch?.resultCount ?? b.papers.length} found</span>
                </div>
-               <PastSearches rows={searches} />
+               <PastSearches rows={searches} activeId={chosenSearch?.id} busy={searchBusy} onChoose={chooseEarlierSearch} />
              </div>
-            {papers.length === 0 && <p className="rounded-xl border border-dashed border-line-strong px-4 py-6 text-center text-sm text-ink-soft">No papers match these filters.</p>}
-             <ul aria-label="Papers" className="space-y-2.5">
-              {papers.map((p, i) => <PaperCard key={p.id} i={i} p={p} openCitationGraph={setCitationRoot}
-                onSelect={(selection) => updatePaper(p.id, { selection })} />)}
-            </ul>
-             {staged.length > 0 && <div className="mt-6 border-t border-line pt-4">
-               <SearchStages key={`search-${projectId}`} searches={staged} term={term} openCitationGraph={setCitationRoot} />
+             {metadataSearch && !results && <p role="status" className="text-sm text-ink-soft">Loading papers…</p>}
+             {results?.error && <p role="alert" className="text-sm text-bad">{results.error}</p>}
+             {chosenSearch?.status === 'FAILED' && !chosenSearch.benchmarkSearch &&
+               <p role="status" className="text-sm text-bad">{chosenSearch.error || 'Search interrupted.'}</p>}
+             {!chosenSearch?.benchmarkSearch && (!metadataSearch || results) && <>
+               {papers.length === 0 && <p className="rounded-xl border border-dashed border-line-strong px-4 py-6 text-center text-sm text-ink-soft">No papers match these filters.</p>}
+               <ul aria-label="Papers" className="space-y-2.5">
+                 {papers.map((p, i) => <PaperCard key={p.id} i={i} p={p} openCitationGraph={setCitationRoot}
+                   unlinked={!savedPapers.has(p.id)} addingPaper={addingPaper}
+                   onSelect={(selection) => savedPapers.has(p.id) ? updatePaper(p.id, { selection }) : void addToComparison(p.id)} />)}
+               </ul>
+             </>}
+             {staged.length > 0 && (!preferredSearchId || chosenSearch?.benchmarkSearch) && <div className="mt-6 border-t border-line pt-4">
+               <SearchStages key={preferredSearchId ?? projectId}
+                 searches={chosenSearch?.benchmarkSearch ? [chosenSearch, ...staged.filter(({ id }) => id !== chosenSearch.id)] : staged}
+                 term={term} openCitationGraph={setCitationRoot} />
              </div>}
           </div>
         </div>
@@ -514,8 +583,9 @@ function PaperTools({ p }: { p: Paper }) {
   )
 }
 
-function PaperCard({ p, i, onSelect, openCitationGraph }: {
+function PaperCard({ p, i, onSelect, openCitationGraph, unlinked, addingPaper }: {
   p: Paper; i: number; onSelect: (s: Paper['selection']) => void; openCitationGraph: (paper: CitationRoot) => void
+  unlinked: boolean; addingPaper?: string
 }) {
   const included = p.selection === 'selected'
   const abstractId = useId()
@@ -562,11 +632,11 @@ function PaperCard({ p, i, onSelect, openCitationGraph }: {
               <span className="block text-[0.68rem] text-ink-faint">match</span>
             </span>
           )}
-          <button type="button" onClick={() => onSelect(included ? 'candidate' : 'selected')} aria-pressed={included}
-             className={clsx('inline-flex min-h-10 items-center gap-1.5 rounded-lg border px-3 text-sm font-medium',
+           <button type="button" onClick={() => onSelect(included ? 'candidate' : 'selected')} aria-pressed={included} disabled={unlinked && !!addingPaper}
+             className={clsx('inline-flex min-h-10 items-center gap-1.5 rounded-lg border px-3 text-sm font-medium disabled:opacity-50',
                included ? 'border-brand/30 bg-brand-soft text-brand' : 'border-line-strong bg-surface text-brand hover:border-brand hover:bg-brand-soft')}>
              {included ? <Check aria-hidden size={14} strokeWidth={3} /> : <Plus aria-hidden size={14} />}
-             {included ? 'In comparison' : 'Add to comparison'}
+             {included ? 'In comparison' : addingPaper === p.id ? 'Adding…' : 'Add to comparison'}
           </button>
         </div>
       </div>
@@ -587,10 +657,10 @@ function PaperCard({ p, i, onSelect, openCitationGraph }: {
            citationCount: p.citationsKnown === false ? null : p.citations }} onOpen={openCitationGraph} />
          {p.doi && <span className="break-all font-mono text-xs text-ink-soft">DOI: {p.doi}</span>}
        </div>
-      <details className="mt-2 text-sm">
-        <summary className={SUMMARY}>Notes and reading status</summary>
-        <PaperTools p={p} />
-      </details>
+       {!unlinked && <details className="mt-2 text-sm">
+         <summary className={SUMMARY}>Notes and reading status</summary>
+         <PaperTools p={p} />
+       </details>}
     </li>
   )
 }

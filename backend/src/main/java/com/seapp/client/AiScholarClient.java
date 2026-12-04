@@ -6,6 +6,7 @@ import com.seapp.dto.BenchmarkSota;
 import com.seapp.dto.paper.PaperPdfDto.BenchmarkSuggestion;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.seapp.dto.paper.CitationNeighborhood;
+import com.seapp.dto.paper.BenchmarkSuggestionDto.Candidate;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.http.MediaType;
@@ -86,6 +87,12 @@ public class AiScholarClient {
                 .contentType(MediaType.APPLICATION_PDF)
                 .body(pdf)
                 .retrieve().body(new ParameterizedTypeReference<List<BenchmarkSuggestion>>() {});
+    }
+
+    public List<Candidate> profileBenchmarkSuggestions(Map<?, ?> fields) {
+        return benchmarkClient.post().uri("/api/v1/papers/profile-benchmark-suggestions")
+                .body(Map.of("fields", fields))
+                .retrieve().body(new ParameterizedTypeReference<List<Candidate>>() {});
     }
 
     public record BenchmarkResults(List<PaperMetadata> candidates, List<String> verified,

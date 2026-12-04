@@ -44,6 +44,9 @@ public class LiteratureSearch {
     @Column(name = "benchmark_search", nullable = false)
     private boolean benchmarkSearch;
 
+    @Column(name = "benchmark_name", length = 100)
+    private String benchmarkName;
+
     @JdbcTypeCode(SqlTypes.JSON)
     @Column(name = "benchmark_sota")
     private List<BenchmarkSota> benchmarkSota;

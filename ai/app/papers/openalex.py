@@ -14,6 +14,7 @@ from .models import PaperMetadata
 from .identifiers import source_identifier
 
 DEFAULT_BASE_URL = "https://api.openalex.org"
+_CITATIONS = re.compile(r"(?:^|\s)cites:(W[0-9]+)\s*$", re.I)
 _WORK_ID = re.compile(r"W[0-9]{1,22}")
 _GRAPH_FIELDS = "id,display_name,publication_year,publication_date,publication_date_precision,cited_by_count"
 _GRAPH_NEIGHBOR_LIMIT = 10
@@ -41,15 +42,23 @@ class OpenAlexClient:
         self.per_page = per_page
         self.timeout = timeout
 
+    def _client(self):
+        key = settings.openalex_api_key
+        headers = {"Authorization": f"Bearer {key.get_secret_value()}"} if key else None
+        return httpx.AsyncClient(timeout=self.timeout, headers=headers)
+
     async def search(self, query: str, per_page: int = 0, page: int = 1, *,
                      from_publication_date: date | None = None, newest: bool = False,
                      most_cited: bool = False, min_citations: int | None = None) -> list[PaperMetadata]:
+        filters = []
+        if cites := _CITATIONS.search(query):
+            filters.append(f"cites:{cites[1].upper()}")
+            query = query[:cites.start()].strip()
         params: dict[str, object] = {
             "search": query,
             "per-page": per_page or self.per_page,
             "page": page or 1,
         }
-        filters = []
         if from_publication_date is not None or newest:
             filters.append(f"to_publication_date:{date.today().isoformat()}")
         if from_publication_date is not None:
@@ -62,14 +71,14 @@ class OpenAlexClient:
             params["sort"] = "cited_by_count:desc"
         elif newest:
             params["sort"] = "publication_date:desc"
-        async with httpx.AsyncClient(timeout=self.timeout) as client:
+        async with self._client() as client:
             r = await client.get(f"{self.base_url}/works", params=params)
             r.raise_for_status()
             data = r.json()
         return [self._to_metadata(w) for w in data.get("results", []) or []]
 
     async def get(self, external_id: str) -> PaperMetadata | None:
-        async with httpx.AsyncClient(timeout=self.timeout) as client:
+        async with self._client() as client:
             r = await client.get(f"{self.base_url}/works/{quote(external_id, safe='')}")
             if r.status_code == 404:
                 return None
@@ -79,9 +88,7 @@ class OpenAlexClient:
 
     async def citation_neighborhood(self, openalex_id: str | None, doi: str | None, source_url: str | None,
                                     publication_period: str | None = None, load_period: bool = False) -> dict:
-        key = settings.openalex_api_key
-        headers = {"Authorization": f"Bearer {key.get_secret_value()}"} if key else None
-        async with httpx.AsyncClient(timeout=self.timeout, headers=headers) as client:
+        async with self._client() as client:
             known_id = bool(_WORK_ID.fullmatch(openalex_id or ""))
             if not known_id or (load_period and publication_period is None):
                 lookup = openalex_id
@@ -140,7 +147,7 @@ class OpenAlexClient:
                 return []
             ids = [source_identifier("openalex", ref.rsplit("/", 1)[-1]) for ref in refs]
             params = {"filter": "openalex_id:" + "|".join(ids), "per-page": limit}
-        async with httpx.AsyncClient(timeout=self.timeout) as client:
+        async with self._client() as client:
             r = await client.get(f"{self.base_url}/works", params=params)
             r.raise_for_status()
         return [self._to_metadata(w) for w in r.json().get("results", [])[:limit]]

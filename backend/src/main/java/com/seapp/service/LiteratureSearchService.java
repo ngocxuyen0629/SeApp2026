@@ -461,6 +461,10 @@ public class LiteratureSearchService {
         if (plan.profile() != null) search.setProblemProfile(plan.profile());
         search.setProvider(plan.provider());
         search.setQueryText(plan.query());
+        if ("openalex".equals(plan.provider()) && plan.request().benchmarkName() != null
+                && !plan.request().benchmarkName().isBlank()) {
+            search.setBenchmarkName(plan.request().benchmarkName().strip());
+        }
         search.setStatus(SearchStatus.RUNNING);
         search.setStartedAt(Instant.now());
         return searchRepository.save(search);
@@ -633,6 +637,7 @@ public class LiteratureSearchService {
 
     private LiteratureSearchSummary toSummary(LiteratureSearch search) {
         var benchmarks = new LinkedHashSet<String>();
+        if (search.getBenchmarkName() != null) benchmarks.add(search.getBenchmarkName());
         if (search.getBenchmarkSota() != null) {
             search.getBenchmarkSota().forEach(item -> benchmarks.add(item.benchmark()));
         }

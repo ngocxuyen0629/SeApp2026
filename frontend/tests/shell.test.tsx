@@ -5,7 +5,6 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Gap, ProjectBundle, ProjectSummary, StageState } from '../src/types'
 import { papers as samplePapers } from '../src/api/mock-data'
-import { ApiError } from '../src/api/http'
 
 const client = vi.hoisted(() => ({
   listProjects: vi.fn(), getProject: vi.fn(), askAgent: vi.fn(), patchPaper: vi.fn(),
@@ -13,7 +12,8 @@ const client = vi.hoisted(() => ({
   confirmProfile: vi.fn(), searchAfterClarification: vi.fn(), verifyEvidence: vi.fn(), saveNote: vi.fn(), removePaper: vi.fn(), renameProject: vi.fn(), deleteProject: vi.fn(),
   createProject: vi.fn(), describeError: (e: unknown) => (e instanceof Error ? e.message : 'failed'),
   listSearches: vi.fn(), getSearchStage: vi.fn(), linkSearchPaper: vi.fn(), listAgentRuns: vi.fn(), getAgentSteps: vi.fn(),
-  discoverProfileBenchmarks: vi.fn(), startBenchmarkPaperSearch: vi.fn(),
+  getBenchmarkSuggestions: vi.fn(), discoverBenchmarkSuggestions: vi.fn(), searchOpenAlexPapers: vi.fn(),
+  toSearchPaper: (paper: { id: string; title: string }) => ({ ...samplePapers[0], ...paper, selection: 'candidate' }),
   listPaperPdfEvidence: vi.fn(), inspectPaperPdf: vi.fn(), suggestPaperPdfBenchmarks: vi.fn(), confirmPaperPdf: vi.fn(), getPaperPdfFile: vi.fn(), getSearchBenchmarkEvidence: vi.fn(),
   loadMissingEvidence: vi.fn(),
 }))
@@ -79,6 +79,7 @@ beforeEach(() => {
   Element.prototype.scrollIntoView = () => undefined
   client.listProjects.mockResolvedValue([P1, P2])
   client.listSearches.mockResolvedValue([])
+  client.searchOpenAlexPapers.mockReset()
   client.listPaperPdfEvidence.mockReset().mockResolvedValue([])
   client.inspectPaperPdf.mockReset()
   client.suggestPaperPdfBenchmarks.mockReset().mockResolvedValue([])
@@ -274,68 +275,35 @@ describe('Papers PDF upload', () => {
 })
 
 describe('workspace frame', () => {
-  it('prefills the search box without searching and keeps screened papers visible after submitting', async () => {
-    const web = { plan: { name: 'WebArena', task: 'Web tasks', arxiv: '2307.13854' }, query: 'web agents', scope: 'Agents', survey: true }
-    const jev = { plan: { name: 'JevBench', task: 'Decision tasks' }, query: 'System One', scope: 'Decision models', survey: true }
-    client.discoverProfileBenchmarks.mockResolvedValue([web, jev])
-    client.startBenchmarkPaperSearch.mockImplementation(async (_project: string, choice: typeof web) => ({ id: choice.plan.name }))
-    let webCompleted = false
-    client.getSearchStage.mockImplementation(async (id: string, view: string) => {
-      if (id === 'JevBench') return { status: 'COMPLETED', papers: [{ id: 'jev-paper', title: 'Typed decision paper', authors: [] }] }
-      if (webCompleted) return { status: 'COMPLETED', papers: [{ id: 'web-paper', title: 'Ranked web paper', authors: [] }] }
-      return { status: 'RUNNING', papers: view === 'SCREENED' ? [{ id: 'web-paper', title: 'Screened web paper', authors: [] }] : [] }
+  it('loads saved M3 suggestions, fills an editable query and shows OpenAlex results on submit', async () => {
+    const web = { id: 'web', name: 'WebArena', originalPaperUrl: 'https://arxiv.org/abs/2307.13854', paperQuery: '"WebArena" evaluation cites:W123' }
+    client.getBenchmarkSuggestions.mockResolvedValue({ suggestions: [], searched: false })
+    client.discoverBenchmarkSuggestions.mockResolvedValue({ suggestions: [web], searched: true })
+    client.searchOpenAlexPapers.mockImplementationOnce(async () => {
+      client.listSearches.mockResolvedValue([{ id: 'run', provider: 'openalex', status: 'COMPLETED', query: web.paperQuery,
+        resultCount: 1, createdAt: '2026-11-28T00:00:00Z' }])
+      return { id: 'run' }
     })
+    client.getSearchStage.mockResolvedValue({ papers: [{ id: 'web-paper', title: 'Ranked web paper' }] })
+    client.linkSearchPaper.mockResolvedValue(undefined)
+    client.patchPaper.mockResolvedValue(undefined)
     app('/projects/p1')
     await openTool('Papers')
-    expect(screen.queryByRole('button', { name: 'Find more papers' })).not.toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'Benchmark suggestions' }))
-    const explorer = within(await screen.findByRole('region', { name: 'Benchmarks from Understand' }))
-    expect(await explorer.findByText('Decision models')).toBeVisible()
-    expect(client.startBenchmarkPaperSearch).not.toHaveBeenCalled()
-    await userEvent.click(explorer.getByRole('button', { name: 'WebArena' }))
+    const explorer = within(await screen.findByRole('region', { name: 'Suggested benchmarks' }))
+    await userEvent.click(await explorer.findByRole('button', { name: 'Find benchmarks' }))
+    await userEvent.click(await explorer.findByRole('button', { name: 'Use query for WebArena' }))
     const search = screen.getByRole('searchbox', { name: 'Search papers' })
-    expect(search).toHaveValue('web agents')
+    expect(search).toHaveValue(web.paperQuery)
     expect(search).toHaveFocus()
-    expect(client.startBenchmarkPaperSearch).not.toHaveBeenCalled()
+    expect(client.searchOpenAlexPapers).not.toHaveBeenCalled()
     await userEvent.keyboard('{Enter}')
-    expect(await explorer.findByText('Screened web paper')).toBeVisible()
-    expect(explorer.getByText('Screened papers')).toBeVisible()
-    expect(explorer.getByRole('link', { name: 'Benchmark source' })).toHaveAttribute('href', 'https://arxiv.org/abs/2307.13854')
-    await userEvent.click(explorer.getByRole('button', { name: 'JevBench' }))
-    expect(search).toHaveValue('System One')
-    await userEvent.click(screen.getByRole('button', { name: 'Search', exact: true }))
-    expect(await explorer.findByText('Typed decision paper')).toBeVisible()
-    expect(explorer.queryByText('Screened web paper')).not.toBeInTheDocument()
-    webCompleted = true
-    await userEvent.click(explorer.getByRole('button', { name: 'WebArena' }))
-    expect(await explorer.findByText('Ranked web paper')).toBeVisible()
-    expect(explorer.getByText('Ranked papers')).toBeVisible()
-    expect(client.startBenchmarkPaperSearch.mock.calls).toEqual([['p1', web], ['p1', jev]])
-  })
-
-  it('refreshes expired benchmark choices and retries a failed search on demand', async () => {
-    const web = { plan: { name: 'WebArena', task: 'Web tasks' }, query: 'web agents', scope: null, survey: true }
-    client.discoverProfileBenchmarks.mockResolvedValue([web])
-    client.startBenchmarkPaperSearch.mockRejectedValueOnce(new ApiError('Benchmark choices expired', 409))
-      .mockResolvedValueOnce({ id: 'failed' }).mockResolvedValueOnce({ id: 'retried' })
-    client.getSearchStage.mockImplementation(async (id: string) => ({
-      status: id === 'failed' ? 'FAILED' : 'COMPLETED',
-      papers: [{ id: 'paper', title: id === 'failed' ? 'Saved partial paper' : 'Completed paper' }],
-    }))
-    app('/projects/p1')
-    await openTool('Papers')
-    await userEvent.click(screen.getByRole('button', { name: 'Benchmark suggestions' }))
-    const explorer = within(await screen.findByRole('region', { name: 'Benchmarks from Understand' }))
-    await userEvent.click(await explorer.findByRole('button', { name: 'WebArena' }))
-    await userEvent.click(screen.getByRole('button', { name: 'Search', exact: true }))
-    expect(await explorer.findByText('Benchmark choices expired')).toBeVisible()
-    await userEvent.click(explorer.getByRole('button', { name: 'Refresh benchmarks' }))
-    await userEvent.click(await explorer.findByRole('button', { name: 'Retry paper search' }))
-    expect(await explorer.findByText('Saved partial paper')).toBeVisible()
-    await userEvent.click(explorer.getByRole('button', { name: 'Retry paper search' }))
-    expect(await explorer.findByText('Completed paper')).toBeVisible()
-    expect(client.discoverProfileBenchmarks).toHaveBeenCalledTimes(2)
-    expect(client.startBenchmarkPaperSearch).toHaveBeenCalledTimes(3)
+    expect(await screen.findByText('Ranked web paper')).toBeVisible()
+    expect(client.searchOpenAlexPapers).toHaveBeenCalledExactlyOnceWith('p1', web.paperQuery, 'WebArena')
+    expect(client.askAgent).not.toHaveBeenCalled()
+    await userEvent.click(screen.getByRole('button', { name: 'Add to comparison', exact: true }))
+    expect(client.linkSearchPaper).toHaveBeenCalledWith('p1', 'web-paper')
+    expect(client.patchPaper).toHaveBeenCalledWith('p1', 'web-paper', { selection: 'selected' })
   })
 
   it('shows a retryable banner when projects fail to load instead of pretending the list is empty', async () => {
@@ -867,29 +835,20 @@ describe('project page in the frame', () => {
     expect(screen.getAllByText('Stage updated.')).toHaveLength(1)
   })
 
-  it('runs a search from Papers once, shows its progress above the views and its summary as a notice', async () => {
+  it('runs an OpenAlex search once and disables submission while it is in progress', async () => {
     let complete!: () => void
-    client.askAgent.mockImplementationOnce((_bundle, _text, _gap, update) => {
-      update?.({ type: 'status', text: 'Đang tìm bài báo trên OpenAlex…' })
-      update?.({ type: 'status', text: 'Đang viết tóm tắt kết quả…' })
+    client.searchOpenAlexPapers.mockImplementationOnce(() => {
       return new Promise((resolve) => {
-        complete = () => resolve({ message: { id: 'search', role: 'agent', text: 'Đã thêm **3** bài mới.' }, tab: 'papers', reload: true })
+        complete = () => resolve({ id: 'run' })
       })
     })
     app('/projects/p1?tab=papers')
     await userEvent.click(await screen.findByRole('button', { name: 'Search', exact: true }))
-    expect(await screen.findByText('Đang viết tóm tắt kết quả…')).toHaveAttribute('role', 'status')
-    await userEvent.click(screen.getByText('Steps completed so far'))
-    expect(screen.getByText('Đang tìm bài báo trên OpenAlex…')).toBeVisible()
-    expect(screen.getByRole('region', { name: 'Papers', exact: true })).toBeVisible()
+    expect(await screen.findByText('Searching OpenAlex…')).toHaveAttribute('role', 'status')
     expect(screen.getByRole('button', { name: 'Search', exact: true })).toBeDisabled()
     complete()
-    expect(await screen.findByText('3')).toHaveProperty('tagName', 'STRONG')
-    expect(screen.queryByText('Đang viết tóm tắt kết quả…')).toBeNull()
-    expect(screen.getByRole('region', { name: 'Papers', exact: true })).toBeVisible()
-    await userEvent.click(screen.getByRole('button', { name: 'Dismiss message' }))
-    expect(screen.queryByText('3')).toBeNull()
-    expect(client.askAgent).toHaveBeenCalledExactlyOnceWith(expect.anything(), 'Find papers', undefined, expect.any(Function), undefined, undefined, undefined)
+    await waitFor(() => expect(screen.queryByText('Searching OpenAlex…')).toBeNull())
+    expect(client.searchOpenAlexPapers).toHaveBeenCalledExactlyOnceWith('p1', P1.originalIdea, undefined)
   })
 
   it('opens saved gaps from a deep link and verifies the explicitly selected gap once', async () => {
@@ -942,25 +901,15 @@ describe('project page in the frame', () => {
     expect(client.askAgent).toHaveBeenCalledExactlyOnceWith(expect.anything(), 'Show research gaps', undefined, expect.any(Function), undefined, undefined, undefined)
   })
 
-  it('opens the view a step points to and shows its guidance as a notice', async () => {
-    client.askAgent.mockResolvedValueOnce({ message: { id: 'review-help', role: 'agent', text: 'Chọn gap để kiểm chứng.' }, tab: 'gaps' })
-    app('/projects/p1?tab=papers')
-    await userEvent.click(await screen.findByRole('button', { name: 'Search', exact: true }))
-    expect(await screen.findByRole('region', { name: 'Gaps tools' })).toBeVisible()
-    expect(screen.getByText('Chọn gap để kiểm chứng.')).toBeVisible()
-  })
-
   it('keeps failures visible without retrying the request or opening a result', async () => {
-    client.askAgent.mockRejectedValueOnce(new Error('Service unavailable'))
+    client.searchOpenAlexPapers.mockRejectedValueOnce(new Error('Service unavailable'))
     app('/projects/p1?tab=papers')
     await userEvent.click(await screen.findByRole('button', { name: 'Search', exact: true }))
     expect(await screen.findByRole('alert')).toHaveTextContent('Service unavailable')
     expect(within(screen.getByRole('region', { name: 'Papers', exact: true })).getByRole('alert')).toHaveTextContent('Service unavailable')
     await openTool('Gaps')
     expect(screen.getByText('Service unavailable')).not.toBeVisible()
-    await openTool('Papers')
-    expect(screen.getByText('Service unavailable')).toBeVisible()
-    expect(client.askAgent).toHaveBeenCalledTimes(1)
+    expect(client.searchOpenAlexPapers).toHaveBeenCalledTimes(1)
   })
 
   it('opens Evidence as a project view, also from the old standalone address', async () => {
