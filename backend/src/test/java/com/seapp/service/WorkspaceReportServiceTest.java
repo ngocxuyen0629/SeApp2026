@@ -120,17 +120,8 @@ class WorkspaceReportServiceTest {
                 .benchmarkSota(java.util.List.of(other)).build());
         em.clear();
 
-        var mvc = org.springframework.test.web.servlet.setup.MockMvcBuilders.webAppContextSetup(web)
-                .apply(org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity()).build();
-        var response = mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
-                .post("/api/projects/" + project + "/chat/report")
-                .header("Authorization", "Bearer " + jwt.generateToken(users.findById(user).orElseThrow()))
-                .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
-                .content(json.writeValueAsString(java.util.Map.of("requestId", UUID.randomUUID(), "text", "/compare SOTA",
-                        "section", "matrix", "executionNote", "",
-                        "benchmarkSelection", java.util.Map.of("searchId", selected.getId(), "benchmark", "Benchmark X")))))
-                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isOk())
-                .andReturn().getResponse();
+        String report = service.reply(user, project, UUID.randomUUID(), "/compare SOTA", "matrix", "", null, null,
+                new WorkspaceReportService.BenchmarkSelection(selected.getId(), "Benchmark X")).text();
         String scopeText = switch (scope) {
             case "submission_month" -> "theo tháng nộp";
             case "all_windows" -> "qua các khoảng thời gian";
@@ -138,7 +129,6 @@ class WorkspaceReportServiceTest {
             case "visual_pending" -> "Quan sát từ PDF cần xác minh";
             default -> "cửa sổ gần nhất";
         };
-        String report = json.readTree(response.getContentAsByteArray()).path("data").path("text").asText();
         assertThat(report)
                 .contains("Benchmark X", "Atlas", "81.5%", "2025-01-01", "2025-12-31",
                         "https://example.org/original", "https://example.org/atlas", "0/0")
@@ -151,6 +141,23 @@ class WorkspaceReportServiceTest {
                 .doesNotContain("| Hạng |", "Lượt tìm M3 chưa hoàn tất.");
         else assertThat(report).contains("https://example.org/evaluation.json");
         verify(ai).report(eq(project), argThat(body -> body.path("snapshot").asText().contains("81.5%")));
+    }
+
+    @Test void legacyBenchmarkSelectionDoesNotActivateWorkspaceBenchmarkCompare() throws Exception {
+        var mvc = org.springframework.test.web.servlet.setup.MockMvcBuilders.webAppContextSetup(web)
+                .apply(org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity()).build();
+        var response = mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                .post("/api/projects/" + project + "/chat/report")
+                .header("Authorization", "Bearer " + jwt.generateToken(users.findById(user).orElseThrow()))
+                .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                .content(json.writeValueAsString(java.util.Map.of("requestId", UUID.randomUUID(), "text", "/compare SOTA",
+                        "section", "matrix", "executionNote", "",
+                         "benchmarkSelection", java.util.Map.of("searchId", UUID.randomUUID(), "benchmark", "Benchmark X")))))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isOk())
+                .andReturn().getResponse();
+        String report = json.readTree(response.getContentAsByteArray()).path("data").path("text").asText();
+        assertThat(report).contains("| Bài báo |", "0/0").doesNotContain("Benchmark X");
+        verify(ai, never()).compareCodeMode(any());
     }
 
     @Test void checksOwnershipBeforeReadingHistoryOrSendingContext() {

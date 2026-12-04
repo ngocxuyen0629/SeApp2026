@@ -104,6 +104,11 @@ public class WorkspaceReportService {
     }
 
     public Prepared prepareReport(UUID userId, UUID projectId, UUID requestId, String text, String section,
+                                  UUID verificationGapId, UUID verificationSnapshotId) {
+        return prepareReport(userId, projectId, requestId, text, section, verificationGapId, verificationSnapshotId, null);
+    }
+
+    private Prepared prepareReport(UUID userId, UUID projectId, UUID requestId, String text, String section,
                                   UUID verificationGapId, UUID verificationSnapshotId, BenchmarkSelection benchmarkSelection) {
         return tx.execute(s -> {
             access.requireOwned(userId, projectId);

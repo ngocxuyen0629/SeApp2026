@@ -194,7 +194,7 @@ describe('workspace frame', () => {
     expect(stages.getByText('Checking for more scores…')).toBeVisible()
   }, 8000)
 
-  it('requires an included paper to compare and keeps the selected search as context', async () => {
+  it('requires an included paper to compare even when viewing saved benchmark evidence', async () => {
     const shared = { provider: 'semanticscholar', status: 'COMPLETED', benchmarkSearch: true, resultCount: 0 }
     client.listSearches.mockResolvedValue([
       { ...shared, id: 'gsm', query: 'GSM8K', benchmarks: ['GSM8K'], createdAt: '2026-11-29T00:00:00Z' },
@@ -207,21 +207,24 @@ describe('workspace frame', () => {
     client.patchPaper.mockImplementationOnce(async () => {
       client.getProject.mockResolvedValue({ ...project, papers: [{ ...paper, selection: 'selected' }] })
     })
-    client.askAgent.mockResolvedValueOnce({ message: { id: 'city-report', role: 'agent', text: 'Cityscapes report', resultTab: 'matrix' } })
+    client.askAgent.mockResolvedValueOnce({ message: { id: 'matrix-report', role: 'agent', text: 'Paper comparison report', resultTab: 'matrix' } })
     app('/projects/p1')
     await openTool('Papers')
     await userEvent.click(await screen.findByText(/Earlier searches/))
     await userEvent.click(within(screen.getByRole('list', { name: 'Earlier searches' })).getByRole('button', { name: /Cityscapes/ }))
-    await userEvent.selectOptions(await screen.findByRole('combobox', { name: 'Choose benchmark to compare' }), 'Cityscapes')
+    await userEvent.selectOptions(await screen.findByRole('combobox', { name: 'Choose benchmark evidence to view' }), 'Cityscapes')
     expect(screen.getByRole('button', { name: 'Compare papers', exact: true })).toBeDisabled()
+    await openTool('Compare')
+    expect(screen.getByRole('button', { name: 'Compare included papers' })).toBeDisabled()
     expect(screen.queryByRole('button', { name: 'Compare Cityscapes benchmark scores' })).not.toBeInTheDocument()
+    await openTool('Papers')
     await userEvent.click(await screen.findByRole('button', { name: `Add ${paper.title} to comparison`, exact: true }))
     await userEvent.click(screen.getByRole('button', { name: 'Compare 1 paper', exact: true }))
 
     expect(client.askAgent).toHaveBeenCalledExactlyOnceWith(expect.anything(), 'Compare methods',
-      undefined, expect.any(Function), undefined, undefined, { searchId: 'city', benchmark: 'Cityscapes' })
+      undefined, expect.any(Function), undefined, undefined)
     expect(await screen.findByRole('region', { name: 'Compare tools' })).toBeVisible()
-    expect(screen.queryByText('Cityscapes report')).toBeNull()
+    expect(screen.queryByText('Paper comparison report')).toBeNull()
   })
 
   it('compares source-backed baselines by setup and preserves the historical score chart', async () => {
@@ -285,7 +288,7 @@ describe('workspace frame', () => {
     expect(await screen.findByText('Verified Atlas paper')).toBeVisible()
     expect(within(details).getByText('Atlas 7B produces 88.2 accuracy.')).toBeVisible()
     expect(multilingual.getByText('Willow 7B')).toBeVisible()
-    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Choose benchmark to compare' }), 'Alternate')
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Choose benchmark evidence to view' }), 'Alternate')
     expect(await screen.findByText('No source-backed baseline measurements were saved for Alternate.')).toBeVisible()
     await userEvent.click(screen.getByText(/Earlier searches/))
     await userEvent.click(within(screen.getByRole('list', { name: 'Earlier searches' })).getByRole('button', { name: /Empty baseline search/ }))
@@ -346,7 +349,7 @@ describe('workspace frame', () => {
     await waitFor(() => expect(client.askAgent).toHaveBeenCalledTimes(1))
     expect(await screen.findByText('Bạn muốn đo kết quả nào?', undefined, { timeout: 5000 })).toBeVisible()
     expect(client.createProject).toHaveBeenCalledExactlyOnceWith(idea, true)
-    expect(client.askAgent).toHaveBeenCalledExactlyOnceWith(expect.anything(), idea, undefined, expect.any(Function), true, undefined, undefined)
+    expect(client.askAgent).toHaveBeenCalledExactlyOnceWith(expect.anything(), idea, undefined, expect.any(Function), true, undefined)
     expect(sessionStorage.getItem('seapp.start-idea')).toBeNull()
   }, 10000)
 
@@ -372,7 +375,7 @@ describe('workspace frame', () => {
     app('/projects/p1', { startClarification: true })
     expect(await screen.findByText('Câu hỏi nháp', undefined, { timeout: 5000 })).toBeVisible()
     expect(screen.getByText('Writing a reply…')).toBeVisible()
-    expect(client.askAgent).toHaveBeenCalledExactlyOnceWith(expect.anything(), P1.originalIdea, undefined, expect.any(Function), true, undefined, undefined)
+    expect(client.askAgent).toHaveBeenCalledExactlyOnceWith(expect.anything(), P1.originalIdea, undefined, expect.any(Function), true, undefined)
   })
 
   it('shows the breadcrumb down to the open project and a search box', async () => {
@@ -700,7 +703,7 @@ describe('project page in the frame', () => {
     expect(running).toBeDisabled()
     await userEvent.click(running)
     expect(client.askAgent).toHaveBeenCalledExactlyOnceWith(
-      expect.anything(), 'Verify “Missing populations”', 'g2', expect.any(Function), undefined, 'g2', undefined,
+      expect.anything(), 'Verify “Missing populations”', 'g2', expect.any(Function), undefined, 'g2',
     )
     finish({ message: { id: 'verified', role: 'agent', text: 'Verification finished.' } })
     expect(await screen.findByText('Verification finished.')).toBeInTheDocument()
@@ -731,7 +734,7 @@ describe('project page in the frame', () => {
     app('/projects/p1?tab=matrix')
     await userEvent.click(await screen.findByRole('button', { name: 'Find gaps' }))
     expect(await screen.findByRole('region', { name: 'Gaps tools' })).toBeVisible()
-    expect(client.askAgent).toHaveBeenCalledExactlyOnceWith(expect.anything(), 'Show research gaps', undefined, expect.any(Function), undefined, undefined, undefined)
+    expect(client.askAgent).toHaveBeenCalledExactlyOnceWith(expect.anything(), 'Show research gaps', undefined, expect.any(Function), undefined, undefined)
   })
 
   it('keeps failures visible without retrying the request or opening a result', async () => {

@@ -35,7 +35,7 @@ export function MatrixPanel({ wide, onAsk, onNext, compact = false }: {
   onNext?: () => void
   compact?: boolean
 }) {
-  const { bundle, thinking, refresh, benchmarkSelection } = useProject()
+  const { bundle, thinking, refresh } = useProject()
   const b = bundle!
   const compareReasonId = useId()
   const [picked, setPicked] = useState<Picked | null>(null)
@@ -68,10 +68,8 @@ export function MatrixPanel({ wide, onAsk, onNext, compact = false }: {
   const hasGaps = b.gaps.length > 0
   const includedDone = b.papers.filter((p) => p.selection === 'selected' && b.analyses.some((a) => a.paperId === p.id)).length
 
-  // Without an included paper there is nothing to compare, unless a benchmark from a search is chosen on the Papers tab.
-  const canCompare = includedTotal > 0 || !!benchmarkSelection
-  const compareLabel = includedTotal === 0 && benchmarkSelection ? `Compare ${benchmarkSelection.benchmark} benchmark scores`
-    : includedTotal > 0 && includedDone === includedTotal && !benchmarkSelection ? 'Compare again' : 'Compare included papers'
+  const canCompare = includedTotal > 0
+  const compareLabel = canCompare && includedDone === includedTotal ? 'Compare again' : 'Compare included papers'
   const emptyCells = (
     <details className="mt-2 text-xs text-ink-soft">
       <summary className="inline-block cursor-pointer rounded font-medium text-brand">About empty cells</summary>

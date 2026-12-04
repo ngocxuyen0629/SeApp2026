@@ -500,11 +500,10 @@ async function searchReply(bundle: ProjectBundle, options?: SearchOptions, live?
 }
 
 async function streamReport(projectId: string, section: WorkspaceTurnDto['section'], live: LiveAgent,
-  executionNote: string, ids: { searchId?: string; verification?: AgentReply['verification']; benchmarkSelection?: BenchmarkSelection } = {}): Promise<WorkspaceTurnDto> {
+  executionNote: string, ids: { searchId?: string; verification?: AgentReply['verification'] } = {}): Promise<WorkspaceTurnDto> {
   let turn: WorkspaceTurnDto | undefined
   const endpoint = section === 'papers' ? 'paper-report' : 'report'
-  const source = section === 'papers' ? { searchId: ids.searchId } : { section, ...ids.verification,
-    ...(ids.benchmarkSelection ? { benchmarkSelection: ids.benchmarkSelection } : {}) }
+  const source = section === 'papers' ? { searchId: ids.searchId } : { section, ...ids.verification }
   await apiEventStream(`/projects/${projectId}/chat/${endpoint}/stream`,
     { requestId: crypto.randomUUID(), text: live.question, ...source, executionNote }, (raw) => {
       const event = raw as { type?: string; delta?: string; turn?: WorkspaceTurnDto } | null
@@ -515,7 +514,7 @@ async function streamReport(projectId: string, section: WorkspaceTurnDto['sectio
   return turn
 }
 
-async function runWorkspaceTool(bundle: ProjectBundle, text: string, expected?: WorkspacePlan['action'], live?: LiveAgent, activeGapId?: string, benchmarkSelection?: BenchmarkSelection): Promise<AgentReply> {
+async function runWorkspaceTool(bundle: ProjectBundle, text: string, expected?: WorkspacePlan['action'], live?: LiveAgent, activeGapId?: string): Promise<AgentReply> {
   live?.update({ type: 'status', text: 'Reading the request and choosing an action…' })
   const report = bundle.messages?.slice().reverse().find(message => message.resultTab === 'gaps')
   const plan = await apiRequest<WorkspacePlan>('POST', `/projects/${bundle.project.id}/chat/plan`, {
@@ -541,7 +540,7 @@ async function runWorkspaceTool(bundle: ProjectBundle, text: string, expected?: 
         }
         bundle = { ...bundle, papers: bundle.papers.map((p) => ids.has(p.id) ? { ...p, selection: 'selected' } : p.selection === 'selected' ? { ...p, selection: 'candidate' } : p) }
       }
-      const result = await executeAgent(bundle, 'Compare methods', undefined, live, undefined, benchmarkSelection)
+      const result = await executeAgent(bundle, 'Compare methods', undefined, live)
       return plan.paper_ids === null ? result : { ...result, reload: true }
     }
     case 'find_gaps': return executeAgent(bundle, 'Show research gaps', undefined, live)
@@ -626,7 +625,7 @@ export function intentOf(text: string): Intent {
  * The agent: routes a message to the matching backend action. While the idea is still being clarified, anything
  * that is not one of the quick commands is an answer to the clarifying question.
  */
-export async function askAgent(bundle: ProjectBundle, text: string, requestedGapId?: string, update?: UpdateAgent, initialIdea = false, activeGapId?: string, benchmarkSelection?: BenchmarkSelection): Promise<AgentReply> {
+export async function askAgent(bundle: ProjectBundle, text: string, requestedGapId?: string, update?: UpdateAgent, initialIdea = false, activeGapId?: string): Promise<AgentReply> {
   const live = update && !demoEnabled() ? { question: text, update } : undefined
   if (initialIdea && !demoEnabled()) return clarificationReply(bundle.project.id, text, live?.update, { initialIdea })
   const command = parseChatCommand(text)
@@ -635,21 +634,19 @@ export async function askAgent(bundle: ProjectBundle, text: string, requestedGap
   const instruction = command?.request ? `${command.request}${command.args ? `. ${command.args}` : ''}` : text
   const action = { papers: 'search_papers', matrix: 'compare_papers', gaps: 'find_gaps', directions: 'show_directions' } as const
   const result = command?.args && command.request && !demoEnabled()
-    ? await runWorkspaceTool(bundle, instruction, action[command.tab as keyof typeof action], live, activeGapId, benchmarkSelection)
-    : await executeAgent(bundle, command?.request ?? instruction, requestedGapId, live, command?.request ? undefined : activeGapId, benchmarkSelection)
+    ? await runWorkspaceTool(bundle, instruction, action[command.tab as keyof typeof action], live, activeGapId)
+    : await executeAgent(bundle, command?.request ?? instruction, requestedGapId, live, command?.request ? undefined : activeGapId)
   if (!result.report || !result.tab || !['matrix', 'gaps', 'directions'].includes(result.tab)) return result
   const section = result.tab as Exclude<WorkspaceTurnDto['section'], 'papers'>
-  const selection = section === 'matrix' ? benchmarkSelection : undefined
   live?.update({ type: 'status', text: 'Preparing the table and writing the report…' })
   try {
     const turn: WorkspaceTurnDto = live
-      ? await streamReport(bundle.project.id, section, live, result.message.text, { verification: result.verification, benchmarkSelection: selection })
+      ? await streamReport(bundle.project.id, section, live, result.message.text, { verification: result.verification })
       : demoEnabled()
         ? await demo.researchReport(bundle.project.id, text, section, result.message.text)
         : await apiRequest<WorkspaceTurnDto>('POST', `/projects/${bundle.project.id}/chat/report`, {
           requestId: crypto.randomUUID(), text, section, executionNote: result.message.text,
           ...result.verification,
-          ...(selection ? { benchmarkSelection: selection } : {}),
         })
     return { ...result, reload: true, message: reportMessage(turn) }
   } catch (error) {
@@ -672,7 +669,7 @@ async function clarificationReply(projectId: string, text: string, update?: Upda
   }
 }
 
-async function executeAgent(bundle: ProjectBundle, text: string, requestedGapId?: string, live?: LiveAgent, activeGapId?: string, benchmarkSelection?: BenchmarkSelection): Promise<AgentReply> {
+async function executeAgent(bundle: ProjectBundle, text: string, requestedGapId?: string, live?: LiveAgent, activeGapId?: string): Promise<AgentReply> {
   const t = text.toLowerCase().trim()
   const reply = (body: string, tab?: ResultsTab, options?: string[], reload?: boolean): AgentReply =>
     ({ message: { id: `a${Date.now()}`, role: 'agent', text: body, options }, tab, reload })
@@ -691,7 +688,7 @@ async function executeAgent(bundle: ProjectBundle, text: string, requestedGapId?
 
   if (!clarifying && !COMMANDS.has(t) && !requestedGapId) {
     try {
-      return await runWorkspaceTool(bundle, text, undefined, live, activeGapId, benchmarkSelection)
+      return await runWorkspaceTool(bundle, text, undefined, live, activeGapId)
     } catch (error) {
       return reply(describeError(error), undefined, undefined, true)
     }
@@ -708,9 +705,6 @@ async function executeAgent(bundle: ProjectBundle, text: string, requestedGapId?
   if (intent === 'compare') {
     const r = await analysePapers(bundle, live?.update)
     if (r.skipped) {
-      if (benchmarkSelection && !bundle.analyses.length) {
-        return { ...reply('Comparing benchmark results from the chosen search.', 'matrix'), report: true }
-      }
       return bundle.analyses.length
         ? { ...reply('The analysed papers are shown side by side in the comparison table. An empty cell means the paper does not report that information.', 'matrix'), report: true }
         : reply('Include the papers you want to compare first.', 'papers', ['Find papers'])
@@ -720,8 +714,8 @@ async function executeAgent(bundle: ProjectBundle, text: string, requestedGapId?
       r.done > 0
         ? `Analysed ${r.done} ${r.done === 1 ? 'paper' : 'papers'}. An empty cell means the paper does not report that information.${note}`
         : `The papers could not be analysed.${note}`,
-      r.done > 0 || benchmarkSelection ? 'matrix' : undefined, undefined, r.done > 0,
-    ), report: r.done > 0 || !!benchmarkSelection }
+      r.done > 0 ? 'matrix' : undefined, undefined, r.done > 0,
+    ), report: r.done > 0 }
   }
   if (requestedGapId) {
     try {
@@ -958,7 +952,6 @@ export async function addPaperManually(projectId: string, p: ManualPaper): Promi
   })
 }
 
-export interface BenchmarkSelection { searchId: string; benchmark: string }
 
 export interface BenchmarkObservation {
   paper_title: string

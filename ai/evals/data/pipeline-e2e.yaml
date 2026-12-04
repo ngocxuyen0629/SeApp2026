@@ -323,7 +323,7 @@ cases:
       - "Do the report's saved citations support the claims and match the evidence from the original paper?"
 
   - id: E2E-005
-    title: Compare the selected Cityscapes snapshot even when a GSM8K search is newer
+    title: Keep saved benchmark searches available without adding their scores to Compare
     mode: live
     variables:
       project: fc500000-0000-4000-8000-000000000002
@@ -344,52 +344,27 @@ cases:
           - {path: data.0.benchmarks, op: eq, value: [GSM8K]}
           - {path: data.1.id, op: eq, value: "${city_search}"}
           - {path: data.1.benchmarks, op: eq, value: [Cityscapes, BDD100K]}
-      - name: select the older search and only its Cityscapes benchmark
+      - name: an older client can send benchmark selection and still gets the normal matrix
         service: backend
         method: POST
         path: "/api/projects/${project}/chat/report"
         body: &city_compare_request
           requestId: "${run_id}"
-          text: /compare Kết quả Cityscapes
+          text: Compare methods
           section: matrix
-          executionNote: Đã chọn lượt tìm Cityscapes.
+          executionNote: ""
           benchmarkSelection: {searchId: "${city_search}", benchmark: Cityscapes}
         checks:
-          - {path: data.text, op: contains, value: '83.58%'}
-          - {path: data.text, op: contains, value: 'AFA-DLA'}
-          - {path: data.text, op: not_contains, value: GSM8K}
-          - {path: data.text, op: not_contains, value: BDD100K}
+          - {path: data.text, op: contains, value: '| Bài báo | Phương pháp |'}
+          - {path: data.text, op: not_contains, value: '83.58%'}
+          - {path: data.text, op: not_contains, value: '91.25%'}
         capture: {city_report: data.text}
-      - name: switch explicitly to GSM8K
-        service: backend
-        method: POST
-        path: "/api/projects/${project}/chat/report"
-        body:
-          requestId: "${step_id}"
-          text: /compare Kết quả GSM8K
-          section: matrix
-          executionNote: Đã chọn lượt tìm GSM8K.
-          benchmarkSelection: {searchId: "${gsm_search}", benchmark: GSM8K}
-        checks:
-          - {path: data.text, op: contains, value: '91.25%'}
-          - {path: data.text, op: not_contains, value: AFA-DLA}
-      - name: reload the Cityscapes report as originally saved
+      - name: replay the matrix report as originally saved
         service: backend
         method: POST
         path: "/api/projects/${project}/chat/report"
         body: *city_compare_request
         checks:
           - {path: data.text, op: eq, value: "${city_report}"}
-      - name: reject a benchmark from a different search
-        service: backend
-        method: POST
-        path: "/api/projects/${project}/chat/report"
-        status: 404
-        body:
-          requestId: "${step_id}"
-          text: /compare
-          section: matrix
-          executionNote: ""
-          benchmarkSelection: {searchId: "${gsm_search}", benchmark: Cityscapes}
     rubric:
-      - Does the saved report retain the older selected Cityscapes result and exclude both the newer GSM8K and the sibling benchmark BDD100K?
+      - Does the saved report show the regular paper matrix without including scores from the older or newer benchmark search?

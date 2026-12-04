@@ -124,13 +124,13 @@ const PDF_FAILURE_LABELS: Record<string, string> = {
 const isLeaderboardSearch = (search: PastSearch) =>
   search.provider === 'benchmark_leaderboard' || search.provider === 'webarena_leaderboard'
 
-function SearchStages({ search, searches, term, preferredSearchId, projectPapers, includeNew, sortBy, openCitationGraph }: {
-  search: PastSearch; searches: PastSearch[]; term: string; preferredSearchId?: string
+function SearchStages({ search, term, projectPapers, includeNew, sortBy, openCitationGraph }: {
+  search: PastSearch; term: string
   projectPapers: Paper[]; includeNew: boolean; sortBy: SortBy
   openCitationGraph: (paper: CitationRoot) => void
 }) {
-  const { bundle, refresh, updatePaper, benchmarkSelection, setBenchmarkSelection, retryAutomaticSearch, thinking } = useProject()
-  const [chosenBenchmark, setChosenBenchmark] = useState(benchmarkSelection)
+  const { bundle, refresh, updatePaper, retryAutomaticSearch, thinking } = useProject()
+  const [chosenBenchmark, setChosenBenchmark] = useState<{ searchId: string; benchmark: string }>()
   const [view, setView] = useState<PaperSearchView>('RANKED')
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
@@ -151,14 +151,6 @@ function SearchStages({ search, searches, term, preferredSearchId, projectPapers
   const benchmarkBaselines = baselines?.filter((item) => item.benchmark === benchmark)
   const linked = new Set(bundle!.papers.map((paper) => paper.id))
   const selected = new Set(bundle!.papers.filter((paper) => paper.selection === 'selected').map((paper) => paper.id))
-
-  useEffect(() => {
-    if (preferredSearchId && key !== preferredSearchId) return
-    if (benchmarkSelection && !searches.some((item) => item.id === benchmarkSelection.searchId)) return
-    if (benchmarkSelection?.searchId !== (benchmark ? key : undefined) || benchmarkSelection?.benchmark !== benchmark) {
-      setBenchmarkSelection(benchmark ? { searchId: key, benchmark } : undefined)
-    }
-  }, [benchmarkSelection, benchmark, key, preferredSearchId, searches, setBenchmarkSelection])
 
   useEffect(() => {
     let active = true
@@ -248,7 +240,7 @@ function SearchStages({ search, searches, term, preferredSearchId, projectPapers
           ))}
         </div>}
         {benchmarks.length > 1 && (
-          <select aria-label="Choose benchmark to compare" value={benchmark}
+          <select aria-label="Choose benchmark evidence to view" value={benchmark}
             onChange={(event) => setChosenBenchmark({ searchId: key, benchmark: event.target.value })}
             className="my-1 min-h-11 max-w-full rounded-md border border-line bg-surface px-2 text-xs text-ink focus-visible:outline-2 focus-visible:outline-brand sm:max-w-56">
             {benchmarks.map((name) => <option key={name} value={name}>{name}</option>)}
@@ -375,7 +367,7 @@ export function PapersPanel({ onAsk, onCompare = () => onAsk('Compare methods') 
   onAsk: (text: string) => void
   onCompare?: () => void
 }) {
-  const { bundle, updatePaper, thinking, setBenchmarkSelection, refresh } = useProject()
+  const { bundle, updatePaper, thinking, refresh } = useProject()
   const b = bundle!
   const [which, setWhich] = useState<Which>('all')
   const [filterTerm, setFilterTerm] = useState('')
@@ -439,7 +431,6 @@ export function PapersPanel({ onAsk, onCompare = () => onAsk('Compare methods') 
     setPaperQuery(search.query)
     setSearchBenchmark(search.provider === 'openalex' && search.benchmarks?.length === 1 ? search.benchmarks[0] : undefined)
     setPaperSearchError('')
-    setBenchmarkSelection(undefined)
     setPreferredSearchId(search.id)
   }
   const submitPaperSearch = async (event: FormEvent<HTMLFormElement>) => {
@@ -453,7 +444,6 @@ export function PapersPanel({ onAsk, onCompare = () => onAsk('Compare methods') 
     try {
       const result = await searchOpenAlexPapers(projectId, query, searchBenchmark)
       if (paperSearchRequest.current !== request) return
-      setBenchmarkSelection(undefined)
       setPreferredSearchId(result.id)
     } catch (error) {
       if (paperSearchRequest.current === request) setPaperSearchError(describeError(error))
@@ -581,8 +571,8 @@ export function PapersPanel({ onAsk, onCompare = () => onAsk('Compare methods') 
              <PastSearches rows={searches} activeId={activeRun?.id} initialId={initialRun?.id}
                busy={paperSearchBusy} onChoose={chooseEarlierSearch} />
            </div>
-          {activeRun && <SearchStages key={`search-${preferredSearchId ?? projectId}`} search={activeRun} searches={staged} term={term}
-             preferredSearchId={preferredSearchId} projectPapers={papers} includeNew={which !== 'included'} sortBy={sortBy}
+           {activeRun && <SearchStages key={`search-${preferredSearchId ?? projectId}`} search={activeRun} term={term}
+              projectPapers={papers} includeNew={which !== 'included'} sortBy={sortBy}
              openCitationGraph={setCitationRoot} />}
         </section>}
          {staged.length === 0 && <PaperList papers={papers} openCitationGraph={setCitationRoot} />}
