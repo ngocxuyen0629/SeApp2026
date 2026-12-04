@@ -1,4 +1,4 @@
-from app.papers.benchmark_arxiv import read_html
+from app.analysis.benchmark_arxiv import read_html
 
 
 def test_native_table_retains_grouped_header_and_section_scope():
@@ -135,7 +135,7 @@ def test_latexml_does_not_treat_partially_merged_measurements_as_cells():
     assert '81.2%' in text
     assert tables == []
 def test_native_table_retains_inline_headers_without_accepting_nested_grids():
-    from app.papers.benchmark_arxiv import read_html
+    from app.analysis.benchmark_arxiv import read_html
 
     formatting = ('<span class="ltx_tabular"><span class="ltx_tr"><span class="ltx_td">Dataset</span></span>'
                   '<span class="ltx_tr"><span class="ltx_td">label</span></span></span>')

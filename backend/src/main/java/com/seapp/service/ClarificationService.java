@@ -27,6 +27,8 @@ import com.seapp.exception.ApiException;
 import com.seapp.exception.ErrorCode;
 import com.seapp.repository.ProblemProfileRepository;
 
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.LockModeType;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 
@@ -46,6 +48,7 @@ public class ClarificationService {
     private final WorkflowEngineService workflow;
     private final ObjectMapper objectMapper;
     private final TransactionTemplate tx;
+    private final EntityManager entityManager;
 
     /** Opens (or re-opens) the project's session and returns its current state. */
     public JsonNode open(UUID userId, UUID projectId) {
@@ -66,7 +69,7 @@ public class ClarificationService {
     public JsonNode turn(UUID userId, UUID projectId, String text, UUID clientTurnId, Integer expectedRevision) {
         owned(userId, projectId);
         var body = turnBody(projectId, text, clientTurnId, expectedRevision);
-        return mirror(projectId, call(() -> client.post(projectId, projectId, "turns", body)));
+        return mirror(projectId, call(() -> client.post(projectId, projectId, "turns", body)), true);
     }
 
     /** Profile action (set/skip/review/confirm/resolve/cancel); the body is validated by the AI service. */
@@ -91,7 +94,7 @@ public class ClarificationService {
     public JsonNode retry(UUID userId, UUID projectId, UUID clientTurnId, Integer expectedRevision) {
         owned(userId, projectId);
         var body = turnBody(projectId, null, clientTurnId, expectedRevision);
-        return mirror(projectId, call(() -> client.post(projectId, projectId, "retry", body)));
+        return mirror(projectId, call(() -> client.post(projectId, projectId, "retry", body)), true);
     }
 
     public void streamTurn(UUID userId, UUID projectId, String text, UUID clientTurnId, Integer expectedRevision,
@@ -100,7 +103,7 @@ public class ClarificationService {
         var body = turnBody(projectId, text, clientTurnId, expectedRevision);
         var event = call(() -> client.streamTurn(projectId, text == null ? "retry" : "turns", body, objectMapper, emit));
         if ("done".equals(event.path("type").asText())) {
-            mirror(projectId, event.path("view"));
+            mirror(projectId, event.path("view"), true);
         }
         emit.accept(event);
     }
@@ -183,13 +186,16 @@ public class ClarificationService {
         }
         try {
             tx.executeWithoutResult(s -> {
+                ResearchProject project = projectAccess.requireOwnedProject(projectId);
+                // Serialize profile changes with benchmark discovery commits and selections.
+                entityManager.lock(project, LockModeType.PESSIMISTIC_WRITE);
                 int version = profile.get("version").asInt();
                 ClarificationStatus status = status(profile.path("clarificationStatus").asText(null));
                 Map<String, Object> data = objectMapper.convertValue(profile.path("profileData"),
                         objectMapper.getTypeFactory().constructMapType(HashMap.class, String.class, Object.class));
                 ProblemProfile row = profileRepository.findByProjectIdAndVersion(projectId, version)
                         .orElseGet(() -> ProblemProfile.builder()
-                                .project(projectAccess.requireOwnedProject(projectId))
+                                .project(project)
                                 .version(version)
                                 .createdBy(profile.path("createdBy").asText("USER"))
                                 .build());
@@ -198,7 +204,6 @@ public class ClarificationService {
                 profileRepository.save(row);
                 String suggestedTitle = normalizeSuggestedTitle(view.path("suggestedTitle").asText(null));
                 if (suggestedTitle != null) {
-                    ResearchProject project = projectAccess.requireOwnedProject(projectId);
                     if (!project.isTitleLocked()) {
                         project.setTitle(suggestedTitle);
                         project.setTitleLocked(true);
@@ -209,7 +214,7 @@ public class ClarificationService {
                 if (status == ClarificationStatus.CLARIFIED) {
                     boolean advanced = workflow.autoAdvanceIfEligible(projectId, JourneyStage.IDEA_CLARIFICATION);
                     if (advanced && searchOnAdvance) {
-                        projectAccess.requireOwnedProject(projectId).setAutomaticLiteratureProfileId(row.getId());
+                        project.setAutomaticLiteratureProfileId(row.getId());
                     }
                 }
             });

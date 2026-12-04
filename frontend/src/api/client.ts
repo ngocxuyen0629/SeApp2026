@@ -17,6 +17,18 @@ import {
 } from './mappers'
 
 export type ResultsTab = 'overview' | 'profile' | 'papers' | 'matrix' | 'gaps' | 'directions' | 'evidence' | 'activity'
+export interface CitationPaper {
+  id: string; title: string; year: number | null; citationCount: number | null; publicationPeriod: string | null
+}
+export interface CitationNeighborhood {
+  paperId: string; publicationPeriod: string | null; citations: CitationPaper[]; references: CitationPaper[]
+}
+
+export function getCitationNeighborhood(projectId: string, paperId: string, expand?: string) {
+  const path = `/projects/${projectId}/papers/${paperId}/citation-graph`
+  return apiRequest<CitationNeighborhood>('GET', expand ? `${path}?${new URLSearchParams({ expand })}` : path)
+}
+
 export interface AgentReply { message: ChatMessage; tab?: ResultsTab; reload?: boolean; report?: boolean; verification?: { verificationGapId: string; verificationSnapshotId?: string } }
 export type AgentUpdate = { type: 'status'; text: string; scope?: 'clarification' } | { type: 'text'; delta: string } | { type: 'reset' }
 type UpdateAgent = (update: AgentUpdate) => void
@@ -58,11 +70,19 @@ interface PaperDetailDto {
 interface MatrixDto { rows: { paper: { id: string }; rank: PaperRank | null }[] }
 type FullTextSource = 'semantic_scholar_pdf' | 'semantic_scholar_html' | 'openalex_pdf' | 'openalex_html'
   | 'arxiv_html' | 'arxiv_pdf' | 'paperswithcode_markdown' | 'abstract_only' | 'unavailable'
+interface LeaderboardEvidence { entry: string; paperUrl: string; sourceUrl: string; relation?: 'evaluation' | 'reference' | null }
+interface LeaderboardEntry {
+  entry: string; sourceUrl: string
+  evaluationPaperUrl?: string | null; referencePaperUrl?: string | null; paperFiltered: boolean
+}
 interface SearchDto {
   id: string
   status?: string
-  results: { paper: PaperDto; fullTextSource?: FullTextSource | null }[]
+  results: { paper: PaperDto; fullTextSource?: FullTextSource | null;
+    pdfEvidence?: { excerpt: string; url: string; page: number | null } | null; pdfFailure?: string | null;
+    leaderboardEvidence?: LeaderboardEvidence | null }[]
   benchmarkSota?: BenchmarkEvidence[] | null
+  leaderboardEntries?: LeaderboardEntry[] | null
   benchmarkBaselines?: BenchmarkBaseline[] | null
 }
 
@@ -99,9 +119,17 @@ function toPaper(d: PaperDetailDto, rank?: PaperRank): Paper {
   return {
     id: p.id, title: p.title, authors: p.authors ?? [], year: p.publicationYear ?? 0, venue: p.publicationVenue ?? '',
     doi: p.doi, url: p.sourceUrl ?? (p.doi ? `https://doi.org/${p.doi}` : ''), citations: p.citationCount ?? 0,
+    citationsKnown: p.citationCount != null,
     relevance: 0, abstract: p.abstractText ?? '', level,
     selection: SELECTION[d.relevanceStatus] ?? 'candidate', readStatus: READ[d.readingStatus] ?? 'unread', tags: [], note: d.userNote ?? undefined, rank,
   }
+}
+
+export function toSearchPaper(paper: PaperDto): Paper {
+  return toPaper({
+    paper: { ...paper, evidenceLevel: paper.abstractText ? 'abstract_only' : 'metadata_only' },
+    relevanceStatus: 'UNREVIEWED', readingStatus: 'UNREAD', userNote: null, analysis: null,
+  })
 }
 
 const FIELD_KEYS: Record<string, MatrixFieldKey> = {
@@ -1017,12 +1045,57 @@ export function getPaperPdfFile(projectId: string, uploadId: string): Promise<Bl
   return apiBlob(`${paperPdfPath(projectId)}/${uploadId}/file`)
 }
 
+export interface StoredPaperPdf { uploadId: string; paperId: string; title: string }
+
+export function uploadPaperPdf(projectId: string, file: File, title?: string): Promise<StoredPaperPdf> {
+  if (demoEnabled()) throw new Error('PDF uploads are available in your own projects.')
+  const body = new FormData()
+  body.set('file', file)
+  if (title?.trim()) body.set('title', title.trim())
+  return apiRequest('POST', paperPdfPath(projectId), body)
+}
+
+export function listPaperPdfs(projectId: string): Promise<StoredPaperPdf[]> {
+  if (demoEnabled()) return Promise.resolve([])
+  return apiRequest('GET', paperPdfPath(projectId))
+}
+
 export async function getSearchBenchmarkEvidence(searchId: string): Promise<BenchmarkEvidence[]> {
   const res = await apiRequest<SearchDto>('GET', `/literature-searches/${searchId}`)
   return res?.benchmarkSota ?? []
 }
 
-export interface PastSearch { id: string; provider: string; query: string; status: string; resultCount: number; createdAt: string; error: string | null; benchmarkSearch?: boolean; benchmarks?: string[]; afterClarification?: boolean }
+export interface PastSearch { id: string; provider: string; query: string; status: string; resultCount: number; createdAt: string; error: string | null; benchmarkSearch?: boolean; benchmarks?: string[]; afterClarification?: boolean; pdfScreened?: boolean }
+export interface BenchmarkSuggestions {
+  suggestions: {
+    id: string
+    name: string
+    originalPaperUrl: string
+    reason?: string
+    origin?: { title: string; url: string } | null
+    paperQuery?: string
+  }[]
+  searched: boolean
+}
+
+export async function getBenchmarkSuggestions(projectId: string): Promise<BenchmarkSuggestions> {
+  if (demoEnabled()) return { suggestions: [], searched: true }
+  return apiRequest('GET', `/projects/${projectId}/benchmark-suggestions`)
+}
+
+export async function discoverBenchmarkSuggestions(projectId: string): Promise<BenchmarkSuggestions> {
+  if (demoEnabled()) return { suggestions: [], searched: true }
+  return apiRequest('POST', `/projects/${projectId}/benchmark-suggestions/discover`, undefined, 110_000)
+}
+
+export async function searchOpenAlexPapers(projectId: string, query: string, benchmarkName?: string): Promise<{ id: string }> {
+  if (demoEnabled()) throw new Error('OpenAlex search is available in your own projects.')
+  const fromPublicationDate = benchmarkName
+    ? new Date(Date.now() - 3 * 365 * 86_400_000).toISOString().slice(0, 10) : undefined
+  return apiRequest('POST', `/projects/${projectId}/literature-searches`,
+    { query, benchmarkName, provider: 'openalex', perPage: 20, fromPublicationDate })
+}
+
 export interface BenchmarkChoice {
   plan: { name: string; task: string; arxiv?: string | null; doi?: string | null; documentation?: string | null }
   query: string
@@ -1054,9 +1127,12 @@ export type PaperSearchView = 'RANKED' | 'VERIFIED' | 'SCREENED'
 export async function getSearchStage(searchId: string, view: PaperSearchView) {
   const res = await apiRequest<SearchDto>('GET', `/literature-searches/${searchId}?view=${view}`)
   return {
-    papers: res?.results.map(({ paper, fullTextSource }) => ({ ...paper, fullTextSource })) ?? [],
+    papers: res?.results.map(({ paper, fullTextSource, pdfEvidence, pdfFailure, leaderboardEvidence }) => ({
+      ...paper, fullTextSource, pdfEvidence, pdfFailure, leaderboardEvidence,
+    })) ?? [],
     status: res?.status,
     benchmarkBaselines: res?.benchmarkBaselines ?? undefined,
+    leaderboardEntries: res?.leaderboardEntries ?? undefined,
   }
 }
 

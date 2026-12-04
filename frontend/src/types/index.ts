@@ -80,6 +80,7 @@ export interface Paper {
   doi: string | null
   url: string
   citations: number
+  citationsKnown?: boolean
   relevance: number // 0–100, used to sort, never to hide
   abstract: string
   level: ExtractionLevel

@@ -13,7 +13,8 @@ FIELDS: dict[str, str] = {
     "methodology": "Approach, model or study design actually used.",
     "dataset_or_sample": "Datasets, corpora or participant sample used.",
     "evaluation_metrics": "Metrics or measures used to evaluate. Put each one in `items`.",
-    "main_findings": "Principal results the authors report.",
+    "main_findings": "Principal results the authors report. When available, tie each benchmark score to its "
+                     "metric, dataset split and evaluation protocol using the source table or surrounding text.",
     "limitations": "Limitations the authors state or that the text clearly shows.",
     "future_work": "Future work the authors propose.",
 }
@@ -32,6 +33,7 @@ class AnalyzeRequest(_Model):
     venue: str | None = None
     doi: str | None = None
     full_text: str | None = None
+    pdf_base64: str | None = Field(default=None, max_length=4 * ((20 * 1024 * 1024 + 2) // 3))
     source_url: str | None = None
     # When true and no full_text is supplied, try to fetch an open-access PDF by DOI / source_url.
     allow_full_text: bool = False

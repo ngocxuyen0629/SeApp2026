@@ -5,7 +5,7 @@ vi.mock('../src/api/http', () => ({ apiRequest: vi.fn(), apiBlob: vi.fn(), apiEv
 } }))
 vi.mock('../src/api/demo', () => ({ demoEnabled: () => false, demo: {} }))
 import { ApiError, apiBlob, apiEventStream, apiRequest } from '../src/api/http'
-import { askAgent, confirmPaperPdf, discoverProfileBenchmarks, getPaperPdfFile, getProject, getSearchBenchmarkEvidence, getSearchStage, inspectPaperPdf, intentOf, listPaperPdfEvidence, startBenchmarkPaperSearch, suggestPaperPdfBenchmarks } from '../src/api/client'
+import { askAgent, discoverBenchmarkSuggestions, getPaperPdfFile, getProject, getSearchBenchmarkEvidence, getSearchStage, intentOf, listPaperPdfs, searchOpenAlexPapers, uploadPaperPdf } from '../src/api/client'
 import type { ProjectBundle } from '../src/types'
 
 beforeEach(() => {
@@ -13,22 +13,18 @@ beforeEach(() => {
   vi.mocked(apiEventStream).mockReset()
 })
 
-it('sends an inspected PDF as multipart and confirms the title through the project endpoint', async () => {
+it('uploads a PDF as multipart and lists it without running analysis', async () => {
   const file = new File(['%PDF-test'], 'math.pdf', { type: 'application/pdf' })
-  const pending = { uploadId: 'upload', title: 'A paper', readStatus: 'read', reviewReasons: [],
-    evidence: { benchmark: 'GSM8K', results: [], visual_observations: [] } }
-  const saved = { ...pending, paperId: 'paper' }
-  vi.mocked(apiRequest).mockResolvedValueOnce(pending).mockResolvedValueOnce(saved).mockResolvedValueOnce([saved])
-  expect(await inspectPaperPdf('p', file, 'GSM8K')).toEqual(pending)
+  const saved = { uploadId: 'upload', title: 'A paper', paperId: 'paper' }
+  vi.mocked(apiRequest).mockResolvedValueOnce(saved).mockResolvedValueOnce([saved])
+  expect(await uploadPaperPdf('p', file, 'A paper')).toEqual(saved)
   const [method, path, body] = vi.mocked(apiRequest).mock.calls[0]
-  expect([method, path]).toEqual(['POST', '/projects/p/papers/pdf/inspect'])
+  expect([method, path]).toEqual(['POST', '/projects/p/papers/pdf'])
   expect(body).toBeInstanceOf(FormData)
   expect((body as FormData).get('file')).toBe(file)
-  expect((body as FormData).get('benchmark')).toBe('GSM8K')
-  expect(await confirmPaperPdf('p', 'upload', 'A paper')).toEqual(saved)
-  expect(apiRequest).toHaveBeenNthCalledWith(2, 'POST', '/projects/p/papers/pdf/upload/confirm', { title: 'A paper' })
-  expect(await listPaperPdfEvidence('p', 'MATH 500')).toEqual([saved])
-  expect(apiRequest).toHaveBeenNthCalledWith(3, 'GET', '/projects/p/papers/pdf?benchmark=MATH+500')
+  expect((body as FormData).get('title')).toBe('A paper')
+  expect(await listPaperPdfs('p')).toEqual([saved])
+  expect(apiRequest).toHaveBeenNthCalledWith(2, 'GET', '/projects/p/papers/pdf')
 })
 
 it('loads the uploaded PDF as binary and the original search evidence as its own snapshot', async () => {
@@ -49,29 +45,14 @@ it('distinguishes an empty baseline outcome from a historical search stage', asy
   expect((await getSearchStage('historical', 'RANKED')).benchmarkBaselines).toBeUndefined()
 })
 
-it('uses the scoped benchmark route and preserves the selected scope when starting a paper search', async () => {
-  const choice = { plan: { name: 'JevBench', task: 'Decision tasks' }, query: 'System One', scope: 'Decision models',
-    survey: true, fields: { setting: { value: 'Typing' } } }
-  vi.mocked(apiRequest).mockResolvedValueOnce([choice]).mockResolvedValueOnce({ id: 'run', status: 'RUNNING' })
-    .mockResolvedValueOnce({ id: 'run', status: 'RUNNING', results: [], benchmarkBaselines: [] })
-  expect(await discoverProfileBenchmarks('project')).toEqual([choice])
-  expect(await startBenchmarkPaperSearch('project', choice)).toEqual({ id: 'run', status: 'RUNNING' })
-  expect(await getSearchStage('run', 'RANKED')).toMatchObject({ status: 'RUNNING' })
-  expect(vi.mocked(apiRequest).mock.calls.map(call => call.slice(0, 3))).toEqual([
-    ['POST', '/projects/project/literature-searches/benchmarks', {}],
-    ['POST', '/projects/project/literature-searches/benchmark-runs', choice],
-    ['GET', '/literature-searches/run?view=RANKED'],
-  ])
-})
-
-it('sends the PDF alone as multipart for benchmark suggestions', async () => {
-  const file = new File(['%PDF-test'], 'math.pdf', { type: 'application/pdf' })
-  const suggestions = [{ benchmark: 'MATH', page: 5 }]
-  vi.mocked(apiRequest).mockResolvedValueOnce(suggestions)
-  expect(await suggestPaperPdfBenchmarks('p', file)).toEqual(suggestions)
-  const [method, path, body] = vi.mocked(apiRequest).mock.calls[0]
-  expect([method, path]).toEqual(['POST', '/projects/p/papers/pdf/benchmark-suggestions'])
-  expect(Array.from((body as FormData).entries())).toEqual([['file', file]])
+it('discovers profile suggestions separately and starts the requested OpenAlex search', async () => {
+  const suggestions = { searched: true, suggestions: [{ id: 'web', name: 'WebArena', paperQuery: 'web agents' }] }
+  vi.mocked(apiRequest).mockResolvedValueOnce(suggestions).mockResolvedValueOnce({ id: 'run' })
+  expect(await discoverBenchmarkSuggestions('project')).toEqual(suggestions)
+  expect(await searchOpenAlexPapers('project', 'web agents', 'WebArena')).toEqual({ id: 'run' })
+  expect(apiRequest).toHaveBeenNthCalledWith(1, 'POST', '/projects/project/benchmark-suggestions/discover', undefined, 110_000)
+  expect(apiRequest).toHaveBeenNthCalledWith(2, 'POST', '/projects/project/literature-searches',
+    expect.objectContaining({ query: 'web agents', provider: 'openalex', benchmarkName: 'WebArena', perPage: 20 }))
 })
 
 it('keeps M4/M5 load failures distinct from legitimately empty data', async () => {

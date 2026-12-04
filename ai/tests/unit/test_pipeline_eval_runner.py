@@ -9,7 +9,6 @@ from fastapi.testclient import TestClient
 from app.analysis import extraction
 from app.api.analysis import router as analysis_router
 from app.core.config import settings
-from evals.m3_sota_replay import replay_case, replay_client
 from evals.run_pipeline import HERE, matches, run_case
 
 
@@ -112,22 +111,6 @@ def test_pipeline_case_captures_state_without_reporting_credentials():
     assert result["status"] == "PASS"
     assert "private" not in json.dumps(result)
     assert result["steps"][1]["retrieval"]["recall_at_k"] == 1
-
-
-def test_m3_replay_queries_each_window_and_stops_before_out_of_range_paper():
-    dataset = yaml.safe_load((HERE / "data" / "m3-search.yaml").read_text(encoding="utf-8"))
-    case = next(case for case in dataset["cases"] if case["id"] == "M3-011")
-
-    with replay_client() as client:
-        outcome = replay_case(case, run_case, client)
-
-    assert outcome["status"] == "PASS"
-    for order in ("publicationDate:desc", "citationCount:desc"):
-        assert [request["params"]["publicationDateOrYear"] for request in outcome["index_requests"]
-                if request["route"].endswith("/bulk") and request["params"]["sort"] == order] == [
-            "2025-11-30:2026-11-29", "2024-11-30:2025-11-29", "2023-11-30:2024-11-29",
-        ]
-    assert outcome["extraction_calls"] == []
 
 
 def test_pipeline_failed_step_blocks_dependent_requests():

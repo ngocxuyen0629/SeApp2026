@@ -9,10 +9,10 @@ from fastapi.testclient import TestClient
 
 from app import main
 from app.api import papers
-from app.papers import benchmark_search, semanticscholar
-from app.papers.models import PaperMetadata
-from app.papers.openalex import OpenAlexClient, reconstruct_abstract
-from app.papers.semanticscholar import SemanticScholarClient
+from app.papers import semantic_scholar_client as semanticscholar
+from app.papers.openalex_client import OpenAlexClient, reconstruct_abstract
+from app.papers.schemas import PaperMetadata
+from app.papers.semantic_scholar_client import SemanticScholarClient
 
 
 def test_reconstruct_abstract():
@@ -142,7 +142,9 @@ def test_m3_search_uses_result_after_provider_cooldown(monkeypatch, scholar_cloc
 
     async def search():
         async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
-            return await benchmark_search.scholar(client, "/paper/search/bulk", params={"query": "test"})
+            response = await SemanticScholarClient().request(client, "GET", "/graph/v1/paper/search/bulk",
+                                                               params={"query": "test"})
+            return response.json()
 
     assert asyncio.run(search()) == {"data": [{"paperId": "recovered"}]}
     assert attempts == [0.0, 6.0]

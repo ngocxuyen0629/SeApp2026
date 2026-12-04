@@ -9,7 +9,7 @@ import pytest
 from langchain_core.messages import AIMessage
 
 from app.core.errors import ApiProblem
-from app.papers.openalex import OpenAlexClient
+from app.papers.openalex_client import OpenAlexClient
 from app.workspace import WorkspaceRequest, plan_action
 
 
@@ -126,7 +126,7 @@ def test_openalex_applies_date_filter_and_newest_order(monkeypatch):
         async def get(self, url, params):
             seen.append(params)
             return httpx.Response(200, json={"results": []}, request=httpx.Request("GET", url))
-    monkeypatch.setattr("app.papers.openalex.httpx.AsyncClient", lambda **_: Client())
+    monkeypatch.setattr("app.papers.openalex_client.httpx.AsyncClient", lambda **_: Client())
     asyncio.run(OpenAlexClient().search("AI tutoring", from_publication_date=date(2024, 11, 15), newest=True))
     assert set(seen[0]["filter"].split(",")) == {"from_publication_date:2024-11-15", f"to_publication_date:{date.today().isoformat()}"}
     assert seen[0]["sort"] == "publication_date:desc"
@@ -142,7 +142,7 @@ def test_openalex_combines_date_and_inclusive_citation_filter_with_citation_orde
             seen.append(params)
             return httpx.Response(200, json={"results": []}, request=httpx.Request("GET", url))
 
-    monkeypatch.setattr("app.papers.openalex.httpx.AsyncClient", lambda **_: Client())
+    monkeypatch.setattr("app.papers.openalex_client.httpx.AsyncClient", lambda **_: Client())
     asyncio.run(OpenAlexClient().search("AI tutoring", from_publication_date=date(2024, 11, 15),
                                       newest=True, most_cited=True, min_citations=20))
     assert seen[0]["sort"] == "cited_by_count:desc"
