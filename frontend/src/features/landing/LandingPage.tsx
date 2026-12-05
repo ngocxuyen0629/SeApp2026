@@ -12,7 +12,6 @@ import { Hero } from '@/components/hero/Hero'
 import { HERO_BG } from '@/components/hero/constants'
 import { IconButton } from '@/components/ui'
 import { Aurora, Glow } from '@/components/motion/Aurora'
-import { CountUp } from '@/components/motion/CountUp'
 import { Magnetic } from '@/components/motion/Magnetic'
 import { ScrollProgress } from '@/components/motion/ScrollProgress'
 import { SpotCard } from '@/components/motion/Spotlight'
@@ -46,7 +45,6 @@ export function LandingPage() {
       <SectionDots />
       <div id="top"><Hero /></div>
 
-      <Stats />
       <Journey />
 
       <div id="features">
@@ -92,28 +90,6 @@ export function LandingPage() {
         SEApp · Research Discovery Platform. AI output can be wrong — check the quotes before you rely on it.
       </footer>
     </main>
-  )
-}
-
-/* ───────────── Numbers that count up ───────────── */
-
-function Stats() {
-  const items = [
-    { n: 6, label: 'research steps, one evidence trail' },
-    { n: 3, label: 'scores behind each direction, each out of 5' },
-    { n: 0, label: 'gaps confirmed without your review' },
-  ]
-  return (
-    <section aria-label="At a glance" className="relative z-10 bg-canvas px-4 pb-20 lg:pb-28">
-      <dl className="mx-auto -mt-10 grid max-w-6xl gap-y-8 rounded-3xl border border-line bg-surface px-6 py-10 shadow-[0_30px_80px_-40px_rgb(75_91_200/0.35)] sm:grid-cols-3 sm:px-10 lg:-mt-16 lg:py-12">
-        {items.map((s, i) => (
-          <Reveal key={s.label} from="up" delay={i * 0.1} className="flex flex-col sm:border-l sm:border-line sm:pl-8 sm:first:border-l-0 sm:first:pl-0">
-            <dd className="order-1 font-display text-6xl leading-none text-brand sm:text-7xl"><CountUp to={s.n} /></dd>
-            <dt className="order-2 mt-3 max-w-[14rem] text-sm text-ink-soft">{s.label}</dt>
-          </Reveal>
-        ))}
-      </dl>
-    </section>
   )
 }
 
@@ -176,7 +152,10 @@ function PinnedJourney() {
       const s = section.current, t = track.current
       if (!s || !t) return
       const p = Math.min(1, Math.max(0, -s.getBoundingClientRect().top / (s.offsetHeight - innerHeight)))
-      const dist = Math.max(0, t.scrollWidth - (t.parentElement as HTMLElement).clientWidth)
+      // Travel from the first card's centre to the last card's. scrollWidth is not used: browsers
+      // leave the flex track's end padding out of it, so the last card would stop short of centre.
+      const first = cards.current[0], last = cards.current[cards.current.length - 1]
+      const dist = first && last ? Math.max(0, last.offsetLeft - first.offsetLeft) : 0
       t.style.transform = `translate3d(${-p * dist}px,0,0)`
       if (fill.current) fill.current.style.transform = `scaleX(${p})`
 
