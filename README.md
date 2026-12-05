@@ -1,4 +1,4 @@
-# SEApp — Research Discovery Platform
+# Scholia — Research Discovery Platform
 
 Nền tảng hỗ trợ khám phá nghiên cứu: từ một vấn đề nghiên cứu, hệ thống tìm bài báo, trích xuất bằng chứng, xây dựng ma trận so sánh, phát hiện khoảng trống (research gap) và đề xuất hướng nghiên cứu.
 

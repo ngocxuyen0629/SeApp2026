@@ -26,7 +26,7 @@ export function PublicLayout() {
         <div className="mx-auto flex h-14 max-w-6xl items-center gap-3 px-4">
           <Link to="/" className={clsx('flex items-center gap-2 rounded-md font-semibold no-underline', landing ? 'text-white' : 'text-ink')}>
             <Logo />
-            <span className="font-serif text-lg">SEApp</span>
+            <span className="font-serif text-lg">Scholia</span>
           </Link>
           {landing && (
             <nav aria-label="Sections" className="ml-6 hidden items-center gap-1 md:flex">

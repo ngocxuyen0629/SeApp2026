@@ -54,7 +54,7 @@ function DemoEntry() {
 }
 
 function NotFound() {
-  useDocumentTitle('Page not found — SEApp')
+  useDocumentTitle('Page not found — Scholia')
   const { user } = useAuth()
   return (
     <main id="main" className="mx-auto w-full max-w-xl px-4 py-16">

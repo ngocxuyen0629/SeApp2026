@@ -45,7 +45,8 @@
 .dock-activity:not([aria-pressed="true"]) { color: var(--color-ink-faint); }
 .dock-activity:not([aria-pressed="true"]):hover { color: var(--color-brand); }
 @media (max-width: 767px) {
-  .dock-steps { scrollbar-width: thin; }
+  /* The tab row scrolls sideways on narrow screens; fade its right edge so a clipped tab reads as "more to the right". */
+  .dock-steps { scrollbar-width: thin; padding-right: 1.5rem; -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 2rem), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 2rem), transparent); }
   .journey-bar { justify-content: flex-start; }
 }
 .workspace-dock { isolation: isolate; display: grid; flex: 1; min-height: 0; overflow: hidden; margin: 0 1.25rem 1.25rem; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); grid-template-areas: "view"; }

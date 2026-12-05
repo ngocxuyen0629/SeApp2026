@@ -74,7 +74,7 @@ export function Hero() {
           </h1>
 
           <p className="mt-7 max-w-md text-base leading-relaxed text-white/70 sm:text-lg">
-            SEApp helps you clarify an idea, find and compare papers, and work out research gaps and directions — with the source quotes kept beside the answers.
+            Scholia helps you clarify an idea, find and compare papers, and work out research gaps and directions — with the source quotes kept beside the answers.
           </p>
 
           <form className="mt-7 max-w-md" onSubmit={start}>

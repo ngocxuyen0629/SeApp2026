@@ -27,7 +27,7 @@ const TEST_ACCOUNTS = [
 ]
 
 export function LoginPage() {
-  useDocumentTitle('Sign in — SEApp')
+  useDocumentTitle('Sign in — Scholia')
   const { user, signIn } = useAuth()
   const location = useLocation()
   const from = (location.state as { from?: Location } | null)?.from

@@ -72,7 +72,7 @@ async def download_pdf(client: httpx.AsyncClient, url: str) -> bytes | None:
 async def fetch_full_text(doi: str | None, source_url: str | None) -> str | None:
     """Best effort: returns None whenever no readable open-access PDF is found."""
     try:
-        async with httpx.AsyncClient(timeout=30, headers={"User-Agent": "SEApp/0.1"}) as client:
+        async with httpx.AsyncClient(timeout=30, headers={"User-Agent": "Scholia/0.1"}) as client:
             url = await resolve_pdf_url(client, doi, source_url)
             if not url:
                 return None
