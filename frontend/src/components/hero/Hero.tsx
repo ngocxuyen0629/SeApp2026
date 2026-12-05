@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useRef, useState, type FormEvent } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import clsx from 'clsx'
-import { ArrowDown, ArrowRight, Hand, Quote, SearchCheck, ShieldCheck } from 'lucide-react'
+import { ArrowDown, ArrowRight, Hand } from 'lucide-react'
 import { useAuth } from '@/store/auth'
 import { Aurora } from '@/components/motion/Aurora'
 import { Magnetic } from '@/components/motion/Magnetic'
@@ -20,14 +20,9 @@ function hasWebGL() {
   } catch { return false }
 }
 
-const POINTS = [
-  { icon: Quote, text: 'Extracted values open the quote they were taken from', color: 'text-periwinkle' },
-  { icon: SearchCheck, text: 'Any gap can be checked against counter-evidence — you decide if it holds', color: 'text-lilac' },
-  { icon: ShieldCheck, text: 'What a paper doesn’t report is shown as “Not reported”', color: 'text-pink' },
-]
-
 export function Hero() {
-  const { user } = useAuth()
+  const { user, isSample } = useAuth()
+  const signedIn = !!user && !isSample
   const navigate = useNavigate()
   const [idea, setIdea] = useState(readStartIdea)
   const [draftError, setDraftError] = useState(false)
@@ -40,8 +35,10 @@ export function Hero() {
     event.preventDefault()
     const text = idea.trim()
     if (!text) return
-    if (saveStartIdea(text)) navigate('/projects?start=idea')
-    else setDraftError(true)
+    if (!saveStartIdea(text)) { setDraftError(true); return }
+    // In sample mode the workspace would open with sample data, so ask for a real sign-in first.
+    if (isSample) navigate('/login', { state: { from: { pathname: '/projects', search: '?start=idea', hash: '' } } })
+    else navigate('/projects?start=idea')
   }
 
   // A pool of light that follows the pointer across the whole hero.
@@ -87,7 +84,7 @@ export function Hero() {
             <div className="mt-4 flex flex-wrap items-center gap-3">
               <button type="submit"
                 className="inline-flex h-12 items-center gap-2 rounded-full bg-peach px-6 text-sm font-semibold text-night hover:bg-pink">
-                {user ? 'Start research' : 'Sign in and continue'} <ArrowRight aria-hidden size={17} />
+                {signedIn ? 'Start research' : 'Sign in and continue'} <ArrowRight aria-hidden size={17} />
               </button>
               <Magnetic strength={0.2}>
                 <a href="#journey" className="inline-flex h-12 items-center gap-2 rounded-full border border-white/25 px-5 text-sm font-medium text-white no-underline hover:bg-white/10">
@@ -97,13 +94,11 @@ export function Hero() {
             </div>
           </form>
 
-          <ul className="mt-12 space-y-3">
-            {POINTS.map(({ icon: Icon, text, color }) => (
-              <li key={text} className="flex items-start gap-3 text-sm text-white/65">
-                <Icon aria-hidden size={16} className={clsx('mt-0.5 shrink-0', color)} />{text}
-              </li>
-            ))}
-          </ul>
+          <p className="mt-6 text-sm text-white/65">
+            {isSample ? 'You’re trying SEApp with sample data. ' : 'Just looking? '}
+            <Link to="/demo" className="font-medium text-white underline underline-offset-4 hover:text-peach">{isSample ? 'Back to sample data' : 'Explore with sample data'}</Link>
+            {!isSample && ' — no sign-in, nothing saved.'}
+          </p>
         </div>
 
         <div className="relative -mx-4 h-[360px] sm:h-[440px] lg:mx-0 lg:h-[620px]" onPointerDown={() => setTouched(true)}>
