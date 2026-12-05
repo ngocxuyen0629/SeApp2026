@@ -8,14 +8,15 @@ from typing import Protocol, TypeVar
 from urllib.parse import urlparse
 
 import httpx
-from langchain_core.messages import HumanMessage, SystemMessage
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 from pydantic_core import from_json
 
 from ..core.llm.factory import create_chat_model
 from .context import MAX_CONTEXT_CHARS, target_suffix
-from .models import Analysis, Composition, LlmContext, QuestionTarget
+from .models import Analysis, Composition, LlmContext, QuestionTarget, WebLookupRequest, WebRefinement, WebSearchCall
 
 T = TypeVar("T")
+ANALYSIS_INTERNAL_FIELDS = {"web_lookup", "web_call_id", "web_refinement"}
 
 
 class PermanentLlmError(ValueError):
@@ -64,6 +65,10 @@ def generation_schema(model, *, suggestion_count=None, allow_question=True):
             schema["properties"]["question"] = {"type": "null"}
             schema["properties"]["options"]["maxItems"] = 0
     schema["required"] = list(model.model_fields)
+    if model is Analysis:
+        for name in ANALYSIS_INTERNAL_FIELDS:
+            schema["properties"].pop(name)
+            schema["required"].remove(name)
     return schema
 
 
@@ -106,7 +111,9 @@ def preview_text(source: str, phase: str) -> str:
 def validate_analysis(raw: object, context: LlmContext) -> Analysis:
     from .rules import apply_analysis
 
-    if not isinstance(raw, dict) or not set(Analysis.model_fields).issubset(raw):
+    optional = ANALYSIS_INTERNAL_FIELDS | {"clarification_focus", "suggested_title"}
+    if (not isinstance(raw, dict) or not (set(Analysis.model_fields) - optional).issubset(raw)
+            or any(raw.get(name) is not None for name in ANALYSIS_INTERNAL_FIELDS)):
         raise LlmOutputError("SCHEMA", "Analysis must contain every schema field")
     if isinstance(raw["patches"], list):
         patches = []
@@ -162,7 +169,7 @@ class GatewayLlmClient:
         self.model = create_chat_model(
             base_url=_test_base_url or settings.base_url,
             api_key=settings.require_api_key(),
-            model=settings.model,
+            model=settings.m2_model or settings.model,
             timeout=settings.timeout_seconds,
             max_tokens=settings.analyze_output_tokens,
             http_client=self.http_client,
@@ -216,21 +223,48 @@ class GatewayLlmClient:
                 allow_question=target is not None,
             )
             tool = self._structured_tool("compose_clarification", "Return the next clarification reply.", schema)
+        elif context.phase == "refine":
+            output_tokens = self.settings.compose_output_tokens
+            tool = self._structured_tool(
+                "refine_clarification", "Analyze the search evidence and select the next clarification question.",
+                generation_schema(WebRefinement),
+            )
         else:
             output_tokens = self.settings.analyze_output_tokens
             tool = self._structured_tool("analyze_clarification", "Analyze the clarification context.", generation_schema(Analysis))
+        tools = [tool]
+        can_search = context.phase in {"analyze", "refine"} and self.settings.web_search_enabled and not self.settings.offline
+        if can_search:
+            prompt_data["web_search_available"] = True
+            schema = generation_schema(Analysis) if context.phase == "analyze" else {
+                "type": "object", "properties": {}, "required": [], "additionalProperties": False,
+            }
+            schema["properties"]["lookup"] = generation_schema(WebLookupRequest)
+            schema["required"].append("lookup")
+            tools.append(self._structured_tool(
+                "web_search", "Analyze the user's message and search for one unresolved public entity in Tavily.", schema,
+            ))
+        web_exchanges = prompt_data.pop("web_tool_exchanges", [])
         # The schema is already supplied through response_json_schema. Keep all
         # profile/messages/sources, but don't pay to send the same schema twice.
         prompt_data.pop("schema", None)
         payload = json.dumps(prompt_data, ensure_ascii=False, separators=(",", ":")) + suffix
         try:
-            runnable = self.model.bind(max_tokens=output_tokens).bind_tools(
-                [tool], tool_choice={"type": "function", "function": {"name": tool["function"]["name"]}}
-            )
-            streaming = self.on_event and (context.phase == "analyze" or target is not None)
+            tool_choice = "required" if can_search else {"type": "function", "function": {"name": tool["function"]["name"]}}
+            options = {"parallel_tool_calls": False} if can_search else {}
+            runnable = self.model.bind(max_tokens=output_tokens).bind_tools(tools, tool_choice=tool_choice, **options)
+            streaming = self.on_event and not can_search and (context.phase == "analyze" or target is not None)
             with tracing_context(enabled=False):
                 async with asyncio.timeout(self.settings.timeout_seconds):
                     messages = [SystemMessage(context.system_prompt), HumanMessage(payload)]
+                    for web_call, web_result in web_exchanges:
+                        messages.extend([
+                            AIMessage(content="", tool_calls=[web_call]),
+                            ToolMessage(
+                                content=json.dumps(web_result, ensure_ascii=False), tool_call_id=web_call["id"],
+                                name=web_call["name"], status="success" if web_result["status"] in {"found", "empty"} else "error",
+                            ),
+                        ])
                     invocation = (
                         self._stream(runnable, messages, context.phase)
                         if streaming
@@ -296,7 +330,23 @@ class GatewayLlmClient:
             except ValueError:
                 raise ValueError("Model returned incomplete tool arguments") from None
         elif raw.tool_calls:
-            data = raw.tool_calls[0]["args"]
+            calls = raw.tool_calls
+            if len(calls) != 1:
+                raise LlmOutputError("SCHEMA", "Expected one clarification tool call")
+            call = calls[0]
+            data = call["args"]
+            if can_search and call["name"] == "web_search":
+                request = WebSearchCall(id=call.get("id"), lookup=data.get("lookup"))
+                if context.phase == "refine":
+                    return request
+                analysis = validate_analysis({key: value for key, value in data.items() if key != "lookup"}, context)
+                if analysis.clarification_focus is None:
+                    raise LlmOutputError("SCHEMA", "Web search requires a question focus")
+                analysis.web_lookup = request.lookup
+                analysis.web_call_id = request.id
+                return analysis
+            if call["name"] != tool["function"]["name"]:
+                raise LlmOutputError("SCHEMA", "Unexpected clarification tool")
         else:
             # Some gateways ignore a forced tool_choice and answer with the JSON as plain text.
             data = _json_from_text(raw.content)
@@ -304,6 +354,8 @@ class GatewayLlmClient:
                 raise LlmOutputError("STRUCTURED_OUTPUT", "LLM did not return the required structured tool call")
         if context.phase == "analyze":
             return validate_analysis(data, context)
+        if context.phase == "refine":
+            return WebRefinement.model_validate(data)
         return validate_composition(
             data, target, suggestion_count=prompt_data.get("suggestion_count")
         )
@@ -321,7 +373,7 @@ class GatewayLlmClient:
 
 
 class LlmClient(Protocol):
-    async def analyze(self, context: LlmContext) -> Analysis: ...
+    async def analyze(self, context: LlmContext) -> Analysis | WebRefinement | WebSearchCall: ...
     async def compose(self, context: LlmContext, target: QuestionTarget | None) -> Composition: ...
 
 

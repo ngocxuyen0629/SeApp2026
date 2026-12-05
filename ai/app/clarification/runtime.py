@@ -9,6 +9,7 @@ from pathlib import Path
 
 from filelock import FileLock, Timeout
 import httpx
+from langgraph.errors import GraphRecursionError
 
 from ..core.errors import ApiProblem
 from .schemas import (
@@ -53,11 +54,12 @@ class ApiRuntime:
 
     def reject_secrets(self, text):
         secrets = [self.service_key]
-        if self.settings.api_key:
-            secrets.append(self.settings.api_key.get_secret_value())
+        secrets.extend(
+            key.get_secret_value() for key in (self.settings.api_key, self.settings.web_search_api_key) if key
+        )
         if any(secret and secret in text for secret in secrets):
             raise ApiProblem(
-                400, "SECRET_IN_INPUT", "Không gửi khóa dịch vụ vào dữ liệu hội thoại."
+                400, "SECRET_IN_INPUT", "Do not send service keys in conversation data."
             )
 
     @contextmanager
@@ -65,21 +67,21 @@ class ApiRuntime:
         store = SqliteSessionStore(self.data_dir)
         try:
             if not store.directory(session_id).is_dir():
-                raise ApiProblem(404, "SESSION_NOT_FOUND", "Không tìm thấy phiên.")
+                raise ApiProblem(404, "SESSION_NOT_FOUND", "Session not found.")
             with store.lock(session_id).acquire(timeout=0):
                 session = store.load(session_id)
                 if session.project_id != project_id:
-                    raise ApiProblem(404, "SESSION_NOT_FOUND", "Không tìm thấy phiên.")
+                    raise ApiProblem(404, "SESSION_NOT_FOUND", "Session not found.")
                 yield store, session
         except Timeout:
-            raise ApiProblem(409, "SESSION_BUSY", "Phiên đang được xử lý; hãy thử lại.") from None
+            raise ApiProblem(409, "SESSION_BUSY", "The session is being processed; please try again.") from None
         except (sqlite3.Error, OSError):
             raise ApiProblem(
-                503, "STORAGE_UNAVAILABLE", "Không truy cập được dữ liệu phiên."
+                503, "STORAGE_UNAVAILABLE", "Could not access session data."
             ) from None
         except ValueError:
             raise ApiProblem(
-                503, "INVALID_SESSION_DATA", "Dữ liệu phiên cần được kiểm tra."
+                503, "INVALID_SESSION_DATA", "The session data needs to be checked."
             ) from None
         finally:
             store.close()
@@ -109,6 +111,7 @@ class ApiRuntime:
             pending_question=QuestionView(**question.model_dump()) if question else None,
             last_reviewed_version=session.last_reviewed_version,
             initial_search_query=initial_search_query(profile),
+            suggested_title=session.suggested_title,
             reply=reply,
             display_text=text,
         )
@@ -130,22 +133,22 @@ class ApiRuntime:
                 finally:
                     store.close()
         except Timeout:
-            raise ApiProblem(409, "SESSION_BUSY", "Đang tạo phiên; hãy thử lại.") from None
+            raise ApiProblem(409, "SESSION_BUSY", "The session is being created; please try again.") from None
         except (sqlite3.Error, OSError):
-            raise ApiProblem(503, "STORAGE_UNAVAILABLE", "Không tạo được phiên.") from None
+            raise ApiProblem(503, "STORAGE_UNAVAILABLE", "Could not create the session.") from None
         with self.locked(project_id, request.session_id) as (store, session):
             first = store.list_profiles(session.id, limit=1)[0]
             if (
                 session.original_idea != request.original_idea
                 or first.version != request.initial_version
             ):
-                raise ApiProblem(409, "SESSION_ID_REUSED", "Session ID đã dùng cho đầu vào khác.")
+                raise ApiProblem(409, "SESSION_ID_REUSED", "The session ID was already used for different input.")
             return self.view(store, session)
 
     @staticmethod
     def require_revision(session, expected_revision):
         if session.revision != expected_revision:
-            raise ApiProblem(409, "REVISION_CONFLICT", "Phiên đã thay đổi; hãy tải lại.", session)
+            raise ApiProblem(409, "REVISION_CONFLICT", "The session has changed; please reload.", session)
 
     def execute(self, store, session, operation, *, model=False, on_event=None):
         async def invoke():
@@ -157,7 +160,7 @@ class ApiRuntime:
                     llm = OfflineLlmClient()
                 else:
                     if self.settings.api_key is None:
-                        raise ApiProblem(503, "LLM_NOT_CONFIGURED", "Chưa cấu hình dịch vụ LLM.")
+                        raise ApiProblem(503, "LLM_NOT_CONFIGURED", "The LLM service is not configured.")
                     from .llm import GatewayLlmClient
 
                     llm = GatewayLlmClient(
@@ -180,24 +183,30 @@ class ApiRuntime:
             return asyncio.run(invoke())
         except ApiProblem:
             raise
+        except GraphRecursionError:
+            current = store.load(session.id)
+            current = store.mark_paused(current, expected_revision=current.revision, error="GRAPH_RECURSION_LIMIT")
+            raise ApiProblem(
+                502, "GRAPH_RECURSION_LIMIT", "The clarification turn hit its processing limit; use retry or cancel.", current,
+            ) from None
         except TimeoutError:
             raise ApiProblem(
                 504,
                 "LLM_TIMEOUT",
-                "LLM hết thời gian; dùng retry hoặc cancel.",
+                "The LLM timed out; use retry or cancel.",
                 store.load(session.id),
             ) from None
         except (ConnectionError, OSError):
             raise ApiProblem(
                 502 if model else 503,
                 "UPSTREAM_UNAVAILABLE" if model else "STORAGE_UNAVAILABLE",
-                "Dịch vụ chưa xử lý được yêu cầu.",
+                "The service could not process the request.",
                 store.load(session.id),
             ) from None
         except ValueError as error:
             # Provider errors can include sensitive bodies. Only local validation is displayed.
             message = (
-                "LLM chưa xử lý được yêu cầu; dùng retry hoặc cancel." if model else str(error)
+                "The LLM could not process the request; use retry or cancel." if model else str(error)
             )
             raise ApiProblem(
                 502 if model else 400,
@@ -217,7 +226,7 @@ class ApiRuntime:
                     or existing["input_hash"] != digest
                     or existing["status"] == "CANCELLED"
                 ):
-                    raise ApiProblem(409, "TURN_ID_REUSED", "Turn ID không khớp đầu vào.", session)
+                    raise ApiProblem(409, "TURN_ID_REUSED", "The turn ID does not match the input.", session)
                 replay = store.completed_result(session, request.client_turn_id)
                 if replay:
                     return self.view(store, replay.session)
@@ -225,7 +234,7 @@ class ApiRuntime:
                 self.require_revision(session, request.expected_revision)
             if session.pending_turn:
                 raise ApiProblem(
-                    409, "TURN_PENDING", "Dùng retry hoặc cancel cho lượt đang chờ.", session
+                    409, "TURN_PENDING", "Use retry or cancel for the pending turn.", session
                 )
 
             async def operation(service, current):
@@ -246,7 +255,7 @@ class ApiRuntime:
                 or session.pending_turn.client_turn_id != request.client_turn_id
             ):
                 raise ApiProblem(
-                    409, "NO_MATCHING_PENDING_TURN", "Không có lượt pending tương ứng.", session
+                    409, "NO_MATCHING_PENDING_TURN", "No matching pending turn.", session
                 )
 
             async def operation(service, current):
@@ -274,7 +283,7 @@ class ApiRuntime:
                 f" version={request.profile_version}" if request.profile_version else ""
             )
         if len(raw) > 8000:
-            raise ApiProblem(422, "ACTION_TOO_LARGE", "Thao tác vượt giới hạn 8000 ký tự.")
+            raise ApiProblem(422, "ACTION_TOO_LARGE", "The action exceeds the 8000-character limit.")
         command = LocalCommand(
             command_id=request.command_id, raw_text=raw, name=request.action, arguments=arguments
         )
@@ -288,28 +297,28 @@ class ApiRuntime:
                 )
                 if existing["kind"] != "LOCAL" or existing["input_hash"] != digest:
                     raise ApiProblem(
-                        409, "COMMAND_ID_REUSED", "Command ID không khớp đầu vào.", session
+                        409, "COMMAND_ID_REUSED", "The command ID does not match the input.", session
                     )
-                return self.view(store, session, notice="Thao tác đã được lưu.")
+                return self.view(store, session, notice="The action was already saved.")
             self.require_revision(session, request.expected_revision)
             if request.action == "cancel" and not session.pending_turn:
-                raise ApiProblem(409, "NO_PENDING_TURN", "Không có lượt cần hủy.", session)
+                raise ApiProblem(409, "NO_PENDING_TURN", "There is no turn to cancel.", session)
             if session.pending_turn and request.action != "cancel":
                 raise ApiProblem(
-                    409, "TURN_PENDING", "Dùng retry hoặc cancel cho lượt đang chờ.", session
+                    409, "TURN_PENDING", "Use retry or cancel for the pending turn.", session
                 )
             if request.action == "skip" and (
                 not session.pending_question or session.pending_question.field in REQUIRED_FIELDS
             ):
                 raise ApiProblem(
-                    409, "QUESTION_NOT_SKIPPABLE", "Cần làm rõ trường bắt buộc này.", session
+                    409, "QUESTION_NOT_SKIPPABLE", "This required field must be clarified.", session
                 )
             if (
                 request.action in {"review", "confirm"}
                 and request.profile_version != session.current_profile.version
             ):
                 raise ApiProblem(
-                    409, "PROFILE_VERSION_CONFLICT", "Hồ sơ đã thay đổi; hãy tải lại.", session
+                    409, "PROFILE_VERSION_CONFLICT", "The profile has changed; please reload.", session
                 )
 
             async def operation(service, current):
@@ -330,11 +339,11 @@ class ApiRuntime:
                         != request.issue_fingerprint
                     ):
                         raise ApiProblem(
-                            409, "ISSUE_CHANGED", "Issue đã thay đổi; hãy tải lại.", current
+                            409, "ISSUE_CHANGED", "The issue has changed; please reload.", current
                         )
                     if issue.status == "RESOLVED":
                         raise ApiProblem(
-                            409, "ISSUE_ALREADY_RESOLVED", "Issue đã được xử lý.", current
+                            409, "ISSUE_ALREADY_RESOLVED", "The issue has already been resolved.", current
                         )
                     service.displayed_issues[issue.id] = request.issue_fingerprint
                 return service.apply_local_command(current, command, profile_version=request.profile_version)
@@ -342,7 +351,7 @@ class ApiRuntime:
             result = self.execute(store, session, operation)
             if request.action == "skip":
                 return self.view(store, result.session, result)
-            notices = {"confirm": "Đã xác nhận hồ sơ.", "review": "Đã review phiên bản hiện tại."}
+            notices = {"confirm": "Profile confirmed.", "review": "Reviewed the current version."}
             return self.view(
-                store, result.session, notice=notices.get(request.action, "Đã xử lý thao tác.")
+                store, result.session, notice=notices.get(request.action, "Action processed.")
             )

@@ -3,13 +3,11 @@
  * components as the app. They are decorative (aria-hidden); the surrounding copy carries the meaning.
  */
 import type { ReactNode } from 'react'
-import clsx from 'clsx'
-import { CircleAlert, CircleCheck, CircleDashed, CircleX, Quote } from 'lucide-react'
-import type { LucideIcon } from 'lucide-react'
+import { Quote } from 'lucide-react'
 import { analyses, directions, evidence, gaps, papers } from '@/api/mock-data'
-import type { MatrixFieldKey, VerificationCheck } from '@/types'
+import type { MatrixFieldKey } from '@/types'
 import { Badge, ScorePips } from '@/components/ui'
-import { GapStatusBadge, LevelBadge, VerificationBadge } from '@/components/badges'
+import { GapStatusBadge, VerificationBadge } from '@/components/badges'
 import { FIELDS, authorsShort } from '@/lib/labels'
 
 function AppFrame({ title, children }: { title: string; children: ReactNode }) {
@@ -26,45 +24,13 @@ function AppFrame({ title, children }: { title: string; children: ReactNode }) {
 
 const label = (k: MatrixFieldKey) => FIELDS.find((f) => f.key === k)!.label
 
-export function ReaderPreview() {
-  const paper = papers[0]
-  const cells = analyses[0].cells
-  const quote = evidence.find((e) => e.id === cells.sample.evidenceId)!
-  return (
-    <AppFrame title={`Reader · ${paper.title}`}>
-      <div className="mb-3 flex flex-wrap items-center gap-1.5"><LevelBadge level={paper.level} /></div>
-      <div className="space-y-2.5">
-        {(['problem', 'sample'] as const).map((k) => (
-          <div key={k} className={clsx('rounded-lg border px-3.5 py-2.5', k === 'sample' ? 'border-brand ring-1 ring-brand' : 'border-line')}>
-            <p className="text-sm font-semibold">{label(k)}</p>
-            <p className="mt-0.5 text-sm">{cells[k].value}</p>
-            {cells[k].evidenceId && (
-              <p className="mt-1.5 flex items-center gap-1 text-xs font-medium text-link"><Quote size={12} /> Show quote · {quote.location}</p>
-            )}
-          </div>
-        ))}
-        <div className="rounded-md border-l-4 border-brand bg-brand-soft px-3 py-2">
-          <p className="font-serif text-[1.0625rem] leading-relaxed">“{quote.quote}”</p>
-          <p className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-ink-soft">{quote.location} <VerificationBadge status={quote.verification} /></p>
-        </div>
-        <div className="rounded-lg border border-line px-3.5 py-2.5">
-          <p className="text-sm font-semibold">{label('dataset')}</p>
-          <p className="mt-0.5 text-sm">{cells.dataset.value}</p>
-        </div>
-        <div className="rounded-lg border border-line px-3.5 py-2.5">
-          <p className="text-sm font-semibold">{label('futureWork')}</p>
-          <p className="mt-0.5 text-sm italic text-ink-faint">Not reported in the paper</p>
-        </div>
-      </div>
-    </AppFrame>
-  )
-}
-
 export function MatrixPreview() {
   const cols: MatrixFieldKey[] = ['sample', 'limitations']
-  const rows = [papers[0], papers[1], papers[3], papers[4]]
+  const rows = [papers[0], papers[1], papers[3]]
+  const sampleQuote = analyses[0].cells.sample.evidenceId
+  const quote = evidence.find((e) => e.id === sampleQuote)!
   return (
-    <AppFrame title="Literature matrix · 6 papers, columns you choose">
+    <AppFrame title="Compare papers · columns you choose">
       <div className="overflow-hidden rounded-lg border border-line">
         <table className="w-full table-fixed border-collapse text-xs sm:text-sm">
           <thead>
@@ -96,47 +62,41 @@ export function MatrixPreview() {
           </tbody>
         </table>
       </div>
-      <p className="mt-3 flex items-center gap-4 text-xs text-ink-soft">
-        <span className="flex items-center gap-1"><Quote size={12} className="text-src-paper" /> Backed by a quote</span>
-        <span><span className="italic text-ink-faint">Not reported</span> = the paper does not say</span>
-      </p>
+      <div className="mt-3 rounded-lg border border-brand/30 px-3.5 py-2.5">
+        <p className="text-xs font-semibold text-ink-soft">Source quote · {label('sample')}</p>
+        <p className="mt-1 font-serif text-[1.0625rem] leading-snug">“{quote.quote}”</p>
+        <p className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-ink-soft">{quote.location} <VerificationBadge status={quote.verification} /></p>
+        <div className="mt-2 flex gap-1.5">
+          <span className="inline-flex h-7 items-center rounded-full border border-line-strong px-3 text-xs font-medium text-ink-soft">It matches</span>
+          <span className="inline-flex h-7 items-center rounded-full border border-line-strong px-3 text-xs font-medium text-ink-soft">It does not match</span>
+        </div>
+      </div>
     </AppFrame>
   )
-}
-
-const CHECK: Record<VerificationCheck['result'], { icon: LucideIcon; cls: string; text: string }> = {
-  pass: { icon: CircleCheck, cls: 'text-ok', text: 'Passed' },
-  warn: { icon: CircleAlert, cls: 'text-warn', text: 'Warning' },
-  fail: { icon: CircleX, cls: 'text-bad', text: 'Failed' },
-  pending: { icon: CircleDashed, cls: 'text-ink-faint', text: 'Not run yet' },
 }
 
 export function GapPreview() {
   const gap = gaps[0]
   const link = gap.links[0]
   const ev = evidence.find((e) => e.id === link.evidenceId)!
+  const paper = papers.find((p) => p.id === ev.paperId)
   return (
     <AppFrame title="Research gaps · Validate">
-      <div className="mb-2 flex flex-wrap items-center gap-1.5"><GapStatusBadge status={gap.status} /><Badge>{gap.type}</Badge></div>
+      <div className="mb-2 flex flex-wrap items-center gap-1.5"><Badge tone="brand">{gap.type}</Badge><GapStatusBadge status={gap.status} /></div>
       <p className="font-display text-lg leading-snug">{gap.title}</p>
-      <div className="mt-3 rounded-lg border border-line border-l-4 border-l-ok px-3.5 py-2.5">
-        <div className="mb-1.5 flex flex-wrap gap-1.5">
-          <Badge tone="ok">Author statement</Badge><VerificationBadge status={ev.verification} />
+      <p className="mt-2 text-xs font-medium text-brand">{link.claimKind === 'system_inference' ? 'AI-inferred opportunity · not a proven gap' : 'Author-stated limitation'}</p>
+      <div className="mt-3 rounded-lg border border-line px-3.5 py-2.5">
+        <div className="mb-1.5 flex flex-wrap items-center gap-1.5">
+          <span className="rounded-sm bg-ok-bg px-1.5 py-0.5 text-[0.7rem] font-medium text-ok">Supports</span>
+          {paper && <span className="min-w-0 truncate text-xs text-ink-faint">{paper.title}</span>}
         </div>
         <p className="font-serif text-[1.0625rem] leading-relaxed">“{ev.quote}”</p>
       </div>
-      <ul className="mt-3 divide-y divide-line rounded-lg border border-line">
-        {gap.checks.slice(0, 4).map((c) => {
-          const k = CHECK[c.result]
-          return (
-            <li key={c.id} className="flex items-center gap-2.5 px-3.5 py-2 text-sm">
-              <k.icon size={16} className={clsx('shrink-0', k.cls)} />
-              <span className="flex-1">{c.label}</span>
-              <span className={clsx('text-xs font-semibold', k.cls)}>{k.text}</span>
-            </li>
-          )
-        })}
-      </ul>
+      <span className="mt-3 inline-flex h-9 items-center rounded-full bg-brand px-4 text-sm font-semibold text-white">Validate this gap</span>
+      <div className="mt-3 flex flex-wrap gap-2 border-t border-line pt-3">
+        <span className="inline-flex h-8 items-center rounded-full border border-line-strong px-3.5 text-sm text-ink-soft">Supported</span>
+        <span className="inline-flex h-8 items-center rounded-full border border-line-strong px-3.5 text-sm text-ink-soft">Not supported</span>
+      </div>
     </AppFrame>
   )
 }
@@ -144,7 +104,7 @@ export function GapPreview() {
 export function DirectionPreview() {
   const d = directions[0]
   return (
-    <AppFrame title="Research directions · #1">
+    <AppFrame title="Research directions">
       <p className="font-display text-lg leading-snug">{d.title}</p>
       <div className="mt-3 rounded-md bg-sunken px-3.5 py-2.5">
         <p className="text-xs font-semibold text-ink-soft">Research question</p>
@@ -159,8 +119,7 @@ export function DirectionPreview() {
         ))}
       </div>
       <div className="mt-4 flex gap-2 border-t border-line pt-3">
-        <span className="inline-flex h-8 items-center rounded-md bg-brand px-3 text-sm font-medium text-white">Choose</span>
-        <span className="inline-flex h-8 items-center rounded-md px-3 text-sm text-ink-soft">Dismiss</span>
+        <span className="inline-flex h-8 items-center rounded-md bg-brand px-3 text-sm font-medium text-white">Choose this</span>
       </div>
     </AppFrame>
   )

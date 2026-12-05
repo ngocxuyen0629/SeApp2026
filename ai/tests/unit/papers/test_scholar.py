@@ -1,13 +1,18 @@
 """Unit tests for scholarly adapters and the AI-service contract."""
+import asyncio
 import json
+from email.utils import formatdate
 
+import httpx
+import pytest
 from fastapi.testclient import TestClient
 
 from app import main
 from app.api import papers
-from app.papers.models import PaperMetadata
-from app.papers.openalex import OpenAlexClient, reconstruct_abstract
-from app.papers.semanticscholar import SemanticScholarClient
+from app.papers import semantic_scholar_client as semanticscholar
+from app.papers.openalex_client import OpenAlexClient, reconstruct_abstract
+from app.papers.schemas import PaperMetadata
+from app.papers.semantic_scholar_client import SemanticScholarClient
 
 
 def test_reconstruct_abstract():
@@ -105,3 +110,113 @@ def test_search_route_maps_upstream_error_to_502(monkeypatch):
     r = client.get("/api/v1/papers/search", params={"q": "x"})
     assert r.status_code == 502
     assert "scholarly search failed" in r.json()["detail"]
+
+
+@pytest.fixture
+def scholar_clock(monkeypatch):
+    now = 0.0
+
+    def clock():
+        return now
+
+    async def sleep(seconds):
+        nonlocal now
+        now += seconds
+
+    monkeypatch.setattr(semanticscholar, "monotonic", clock)
+    monkeypatch.setattr(semanticscholar.asyncio, "sleep", sleep)
+    monkeypatch.setattr(semanticscholar, "_next_request", 0.0)
+    return clock
+
+
+@pytest.mark.parametrize("retry_after", ["6", formatdate(1_700_000_006, usegmt=True)])
+def test_m3_search_uses_result_after_provider_cooldown(monkeypatch, scholar_clock, retry_after):
+    monkeypatch.setattr(semanticscholar, "time", lambda: 1_700_000_000 + scholar_clock(), raising=False)
+    attempts = []
+
+    def respond(request):
+        attempts.append(scholar_clock())
+        if len(attempts) == 1:
+            return httpx.Response(429, headers={"Retry-After": retry_after})
+        return httpx.Response(200, json={"data": [{"paperId": "recovered"}]})
+
+    async def search():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
+            response = await SemanticScholarClient().request(client, "GET", "/graph/v1/paper/search/bulk",
+                                                               params={"query": "test"})
+            return response.json()
+
+    assert asyncio.run(search()) == {"data": [{"paperId": "recovered"}]}
+    assert attempts == [0.0, 6.0]
+
+
+def test_semantic_scholar_shares_backoff_across_requests(scholar_clock):
+    attempts = []
+
+    def respond(request):
+        attempts.append((request.url.path, scholar_clock()))
+        if request.url.path.endswith("/first"):
+            return httpx.Response(429)
+        return httpx.Response(200)
+
+    async def search():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
+            with pytest.raises(httpx.RequestError):
+                await SemanticScholarClient().request(client, "GET", "/first", params={})
+            return await SemanticScholarClient().request(client, "GET", "/second", params={})
+
+    assert asyncio.run(search()).status_code == 200
+    assert [path for path, _ in attempts] == ["/first", "/first", "/first", "/second"]
+    assert [seconds for _, seconds in attempts] == pytest.approx([0, 1.1, 3.3, 7.7])
+
+
+def test_parallel_search_waits_for_the_same_provider_cooldown(monkeypatch, scholar_clock):
+    attempts = []
+
+    def respond(request):
+        attempts.append((request.url.path, scholar_clock()))
+        if len(attempts) == 1:
+            return httpx.Response(429, headers={"Retry-After": "6"})
+        return httpx.Response(200)
+
+    async def search():
+        sleeping, release = asyncio.Event(), asyncio.Event()
+        advance_clock = asyncio.sleep
+
+        async def sleep(seconds):
+            sleeping.set()
+            await release.wait()
+            await advance_clock(seconds)
+
+        monkeypatch.setattr(semanticscholar.asyncio, "sleep", sleep)
+        async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
+            retry = asyncio.create_task(SemanticScholarClient().request(client, "GET", "/first", params={}))
+            async with asyncio.timeout(1):
+                await sleeping.wait()
+            with pytest.raises(semanticscholar.SemanticScholarBusy):
+                await SemanticScholarClient(timeout=3).request(client, "GET", "/parallel", params={})
+            release.set()
+            return await retry
+
+    assert asyncio.run(search()).status_code == 200
+    assert attempts == [("/first", 0), ("/first", 6)]
+
+
+def test_search_route_reports_once_when_provider_cooldown_exceeds_budget(monkeypatch, scholar_clock):
+    attempts = []
+
+    def respond(request):
+        attempts.append(scholar_clock())
+        return httpx.Response(429, headers={"Retry-After": "60"})
+
+    client_class = httpx.AsyncClient
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kwargs: client_class(
+        transport=httpx.MockTransport(respond), **kwargs))
+
+    with TestClient(main.app) as client:
+        for query in ("A", "B"):
+            response = client.get("/api/v1/papers/search", params={"q": query, "provider": "s2"})
+            assert response.status_code == 503
+            assert response.json()["detail"] == "Semantic Scholar is temporarily busy. Please try again shortly."
+
+    assert attempts == [0.0]

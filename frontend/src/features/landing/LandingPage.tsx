@@ -2,11 +2,12 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import clsx from 'clsx'
 import {
-  ArrowRight, BookOpenText, Check, ChevronLeft, ChevronRight, Compass, Download, Keyboard, Lightbulb,
-  MessagesSquare, Quote, Search, SearchCheck, ShieldCheck, Target, Undo2,
+  ArrowRight, Check, ChevronLeft, ChevronRight, Compass, Download, FileUp, History, Lightbulb,
+  MessagesSquare, Quote, Search, SearchCheck, ShieldCheck, Table2, Target, UserCheck,
 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import { useAuth } from '@/store/auth'
+import { useDocumentTitle } from '@/lib/useDocumentTitle'
 import { Hero } from '@/components/hero/Hero'
 import { HERO_BG } from '@/components/hero/constants'
 import { IconButton } from '@/components/ui'
@@ -19,13 +20,12 @@ import { SplitText } from '@/components/motion/SplitText'
 import { Tilt } from '@/components/motion/Tilt'
 import { prefersReducedMotion } from '@/components/motion/env'
 import { Reveal } from './Reveal'
-import { DirectionPreview, GapPreview, MatrixPreview, ReaderPreview } from './previews'
+import { DirectionPreview, GapPreview, MatrixPreview } from './previews'
 
 const SECTIONS = [
   { id: 'top', label: 'Intro' },
   { id: 'journey', label: 'How it works' },
-  { id: 'reader', label: 'Reader' },
-  { id: 'matrix', label: 'Matrix' },
+  { id: 'matrix', label: 'Compare' },
   { id: 'gaps', label: 'Gaps' },
   { id: 'directions', label: 'Directions' },
   { id: 'more', label: 'Also included' },
@@ -36,6 +36,7 @@ const SECTIONS = [
 const H2 = 'font-display text-[clamp(2.4rem,5vw,4rem)] leading-[1.02] tracking-[-0.02em] text-balance'
 
 export function LandingPage() {
+  useDocumentTitle('SEApp — From research idea to direction')
   const { user } = useAuth()
   const cta = user ? { to: '/projects', label: 'Open your workspace' } : { to: '/login', label: 'Sign in to start' }
 
@@ -49,21 +50,17 @@ export function LandingPage() {
       <Journey />
 
       <div id="features">
-        <FeatureRow id="reader" glow="108 126 225" step="Step 4 · Understand" title="Read with the *evidence* open"
-          body="Open a paper and the AI’s extraction sits next to the source. Every value links to the exact sentence it came from, so checking takes a click instead of a search."
-          points={['Ten fields per paper, from research problem to future work', 'Fields the paper never reports say so — nothing is guessed', 'Edit any value; one click returns it to the extracted version']}
-          preview={<ReaderPreview />} />
-        <FeatureRow id="matrix" flip tone="surface" glow="251 162 208" step="Step 4 · Understand" title="Every paper, *side* by side"
-          body="The literature matrix lines up all selected papers across the same fields, so patterns and holes show up at a glance. Select a cell to see the quote behind it."
-          points={['Pin the paper column and header while you scroll', 'Show only the columns you need, export the rest to CSV', 'Abstract-only papers are flagged so you know what to trust']}
+        <FeatureRow id="matrix" glow="251 162 208" step="Step 3 · Compare papers" title="Every paper, *side* by side"
+          body="The AI reads each included paper into the same fields, from research problem to future work. The comparison matrix lines them up so patterns and holes show at a glance — and any value opens the quote it came from."
+          points={['Click a value to see its source quote and location, then mark whether it matches', 'Fields a paper doesn’t report show “Not reported” instead of a guess', 'Search, filter and choose columns; the paper column and header stay in view as you scroll']}
           preview={<MatrixPreview />} />
-        <FeatureRow id="gaps" glow="146 185 227" step="Steps 5–6 · Gaps and validation" title="Gaps that survive a *counter-search*"
-          body="A research gap is a claim, so it has to earn its place. Each one lists the quotes it rests on, separates what authors said from what the system inferred, and shows what was checked."
-          points={['Author statements and system inferences are labelled differently', 'Five verification checks per gap, each with a plain-language reason', 'Refuted gaps stay visible, struck through, with the reason they were withdrawn']}
+        <FeatureRow id="gaps" flip tone="surface" glow="146 185 227" step="Steps 4–5 · Find and validate gaps" title="Gaps that face a *counter-search*"
+          body="A research gap is a claim, so it has to earn its place. Each candidate shows the quotes it rests on and says whether an author stated it or the AI inferred it. Ask for a check and the app searches for counter-evidence."
+          points={['Author-stated limitations and AI inferences are labelled differently', 'A check lists every source it found, with its stance and quote', 'You decide whether a gap holds up; gaps marked not supported stay visible, struck through']}
           preview={<GapPreview />} />
-        <FeatureRow id="directions" flip tone="surface" glow="255 196 164" step="Step 7 · Directions" title="Directions you can *defend*"
-          body="Validated gaps turn into ranked research directions, each with a research question, a method and an honest list of what could still go wrong."
-          points={['Novelty, feasibility and impact scored 1–5, with a reason for every score', 'Counter-evidence and uncertainties listed before you commit', 'Choose or dismiss — and undo either']}
+        <FeatureRow id="directions" glow="255 196 164" step="Step 6 · Choose a direction" title="Directions you can *defend*"
+          body="Gaps turn into research directions, each with a research question, a method and an honest list of what is still uncertain."
+          points={['Novelty, feasibility and impact scored out of 5, with the reasoning shown', 'Directions that were not scored say so, instead of posing as a ranking', 'Choose the direction to pursue — and change your mind later']}
           preview={<DirectionPreview />} />
       </div>
 
@@ -73,10 +70,10 @@ export function LandingPage() {
       <section id="start" aria-labelledby="start-h" className="on-dark relative isolate scroll-mt-14 overflow-hidden px-4 py-28 text-center text-white lg:py-40" style={{ background: HERO_BG }}>
         <Aurora />
         <div className="relative mx-auto max-w-3xl">
-          <SplitText as="h2" id="start-h" text="Bring your first *paper* in." emClassName="text-aurora italic"
+          <SplitText as="h2" id="start-h" text="Bring your first *idea* in." emClassName="text-aurora italic"
             className="font-display text-[clamp(3rem,8vw,6.5rem)] leading-[0.98] tracking-[-0.02em] text-balance" />
           <Reveal from="up" delay={0.3}>
-            <p className="mx-auto mt-6 max-w-md text-white/70">Open the demo project to explore every step with sample data — no setup needed.</p>
+            <p className="mx-auto mt-6 max-w-md text-white/70">Start with your own idea, or first explore every step with made-up sample data — nothing is saved.</p>
             <div className="mt-10">
               <Magnetic>
                 <Link to={cta.to}
@@ -86,12 +83,13 @@ export function LandingPage() {
                 </Link>
               </Magnetic>
             </div>
+            <p className="mt-6 text-sm"><Link to="/demo" className="text-white/80 underline underline-offset-4 hover:text-white">Explore with sample data</Link></p>
           </Reveal>
         </div>
       </section>
 
       <footer className="on-dark border-t border-white/10 px-4 py-6 text-center text-xs text-white/50" style={{ background: HERO_BG }}>
-        SEApp · Research Discovery Platform. This preview runs on fictional sample data; the AI service is not connected yet.
+        SEApp · Research Discovery Platform. AI output can be wrong — check the quotes before you rely on it.
       </footer>
     </main>
   )
@@ -101,16 +99,15 @@ export function LandingPage() {
 
 function Stats() {
   const items = [
-    { n: 7, label: 'research steps, one evidence trail' },
-    { n: 10, label: 'fields read from every paper' },
-    { n: 5, label: 'checks before a gap is trusted' },
-    { n: 3, label: 'scores behind each direction' },
+    { n: 6, label: 'research steps, one evidence trail' },
+    { n: 3, label: 'scores behind each direction, each out of 5' },
+    { n: 0, label: 'gaps confirmed without your review' },
   ]
   return (
     <section aria-label="At a glance" className="relative z-10 bg-canvas px-4 pb-20 lg:pb-28">
-      <dl className="mx-auto -mt-10 grid max-w-6xl gap-y-8 rounded-3xl border border-line bg-surface px-6 py-10 shadow-[0_30px_80px_-40px_rgb(75_91_200/0.35)] sm:grid-cols-2 sm:px-10 lg:-mt-16 lg:grid-cols-4 lg:py-12">
+      <dl className="mx-auto -mt-10 grid max-w-6xl gap-y-8 rounded-3xl border border-line bg-surface px-6 py-10 shadow-[0_30px_80px_-40px_rgb(75_91_200/0.35)] sm:grid-cols-3 sm:px-10 lg:-mt-16 lg:py-12">
         {items.map((s, i) => (
-          <Reveal key={s.label} from="up" delay={i * 0.1} className="flex flex-col lg:border-l lg:border-line lg:pl-8 lg:first:border-l-0 lg:first:pl-0">
+          <Reveal key={s.label} from="up" delay={i * 0.1} className="flex flex-col sm:border-l sm:border-line sm:pl-8 sm:first:border-l-0 sm:first:pl-0">
             <dd className="order-1 font-display text-6xl leading-none text-brand sm:text-7xl"><CountUp to={s.n} /></dd>
             <dt className="order-2 mt-3 max-w-[14rem] text-sm text-ink-soft">{s.label}</dt>
           </Reveal>
@@ -122,15 +119,19 @@ function Stats() {
 
 /* ───────────── "How it works": pinned, scroll drives it sideways ───────────── */
 
-const JOURNEY: { icon: LucideIcon; label: string; text: string; tint: string }[] = [
-  { icon: Lightbulb, label: 'Idea', tint: 'bg-periwinkle/15 border-periwinkle/40', text: 'Start with a rough question. Your original wording stays as the anchor for everything after it.' },
-  { icon: MessagesSquare, label: 'Clarify', tint: 'bg-sky/25 border-sky/60', text: 'A chat asks one question at a time and never assumes the answer. “I don’t know yet” is always allowed.' },
-  { icon: Search, label: 'Find papers', tint: 'bg-peach/30 border-peach/70', text: 'Screen results by relevance. Select, exclude and restore — nothing is ever deleted.' },
-  { icon: BookOpenText, label: 'Understand', tint: 'bg-pink/25 border-pink/60', text: 'Read each paper beside its extraction, then compare all of them in one matrix.' },
-  { icon: Target, label: 'Gaps', tint: 'bg-lilac/20 border-lilac/50', text: 'Candidate gaps built from quotes, each labelled as an author statement or a system inference.' },
-  { icon: ShieldCheck, label: 'Validate', tint: 'bg-periwinkle/15 border-periwinkle/40', text: 'Every gap is searched for counter-evidence. Weak or refuted claims are shown, not hidden.' },
-  { icon: Compass, label: 'Directions', tint: 'bg-sky/25 border-sky/60', text: 'Ranked research directions with scores, reasons and what could still go wrong.' },
+/** The unnumbered starting point, then the six numbered steps of the research journey. */
+const JOURNEY: { icon: LucideIcon; label: string; text: string; tint: string; intro?: boolean }[] = [
+  { icon: Lightbulb, label: 'Start with an idea', intro: true, tint: 'bg-periwinkle/15 border-periwinkle/40', text: 'Type a rough question in your own words. You don’t need keywords or a finished hypothesis.' },
+  { icon: MessagesSquare, label: 'Clarify your idea', tint: 'bg-sky/25 border-sky/60', text: 'A chat asks about one detail at a time and suggests answers. “I’m not sure” is always an option.' },
+  { icon: Search, label: 'Find papers', tint: 'bg-peach/30 border-peach/70', text: 'Search from your research profile, add a paper by hand, or upload the PDF of an ML paper with benchmark results. Include or exclude papers; excluded ones can be restored.' },
+  { icon: Table2, label: 'Compare papers', tint: 'bg-pink/25 border-pink/60', text: 'The AI reads each included paper into the same fields. Compare them in one matrix and open the quote behind any value.' },
+  { icon: Target, label: 'Find gaps', tint: 'bg-lilac/20 border-lilac/50', text: 'Candidate gaps built from the papers, each labelled as an author-stated limitation or an AI inference.' },
+  { icon: ShieldCheck, label: 'Validate gaps', tint: 'bg-periwinkle/15 border-periwinkle/40', text: 'Run a counter-evidence search on a gap, read what it found, then decide whether the evidence supports it.' },
+  { icon: Compass, label: 'Choose a direction', tint: 'bg-sky/25 border-sky/60', text: 'Validate a gap to get proposed directions, each with a question, a method and scores for novelty, feasibility and impact. The choice is yours.' },
 ]
+const STEP_COUNT = JOURNEY.filter((s) => !s.intro).length
+/** Step number of a card: the intro has none, so numbering starts at the first real step. */
+const stepOf = (i: number) => (JOURNEY[0].intro ? i : i + 1)
 
 function useMedia(query: string) {
   const [match, setMatch] = useState(() => matchMedia(query).matches)
@@ -150,12 +151,13 @@ function Journey() {
 }
 
 function JourneyCard({ i, step, cardRef }: { i: number; step: (typeof JOURNEY)[number]; cardRef?: (el: HTMLElement | null) => void }) {
-  const { icon: Icon, label, text, tint } = step
+  const { icon: Icon, label, text, tint, intro } = step
   return (
     <article ref={cardRef} className={clsx('relative w-[min(26rem,78vw)] shrink-0 overflow-hidden rounded-3xl border p-7 backdrop-blur-sm', tint)}>
-      <span aria-hidden className="pointer-events-none absolute -right-2 -top-6 select-none font-display text-[9rem] italic leading-none text-ink/[0.07]">{i + 1}</span>
+      {!intro && <span aria-hidden className="pointer-events-none absolute -right-2 -top-6 select-none font-display text-[9rem] italic leading-none text-ink/[0.07]">{stepOf(i)}</span>}
       <span className="relative flex size-12 items-center justify-center rounded-2xl bg-surface/80 text-brand shadow-sm"><Icon aria-hidden size={22} /></span>
-      <h3 className="relative mt-10 text-[2.6rem]"><span className="sr-only">Step {i + 1}: </span>{label}</h3>
+      {intro && <p className="relative mt-6 font-mono text-xs uppercase tracking-[0.1em] text-ink-faint">Before step 1</p>}
+      <h3 className={clsx('relative text-[2.6rem] leading-[1.05]', intro ? 'mt-2' : 'mt-10')}><span className="sr-only">{intro ? 'Starting point: ' : `Step ${stepOf(i)} of ${STEP_COUNT}: `}</span>{label}</h3>
       <p className="relative mt-3 text-[0.95rem] leading-relaxed text-ink-soft">{text}</p>
     </article>
   )
@@ -189,7 +191,8 @@ function PinnedJourney() {
         c.style.opacity = String(0.4 + 0.6 * k)
         if (d < bestD) { bestD = d; best = i }
       })
-      if (counter.current) counter.current.textContent = String(best + 1).padStart(2, '0')
+      // The intro card leads into step 1, so the counter shows 01 for it too.
+      if (counter.current) counter.current.textContent = String(Math.max(1, stepOf(best))).padStart(2, '0')
     }
     const onScroll = () => { cancelAnimationFrame(raf); raf = requestAnimationFrame(update) }
     update()
@@ -208,7 +211,7 @@ function PinnedJourney() {
             <SplitText as="h2" id="journey-h" text="From a rough idea to a direction you can *defend*" emClassName="mark italic"
               className={clsx(H2, 'max-w-3xl')} />
             <p className="font-display text-7xl leading-none text-ink" aria-hidden>
-              <span ref={counter} className="tabular">01</span><span className="text-3xl text-ink-faint"> / 0{JOURNEY.length}</span>
+              <span ref={counter} className="tabular">01</span><span className="text-3xl text-ink-faint"> / {String(STEP_COUNT).padStart(2, '0')}</span>
             </p>
           </div>
           <div className="mt-6 h-px w-full bg-line" aria-hidden>
@@ -222,7 +225,7 @@ function PinnedJourney() {
             {JOURNEY.map((step, i) => <JourneyCard key={step.label} i={i} step={step} cardRef={(el) => { cards.current[i] = el }} />)}
           </div>
         </div>
-        <p className="sr-only">Scroll down to move through the seven steps.</p>
+        <p className="sr-only">Scroll down to move through the six steps.</p>
       </div>
     </section>
   )
@@ -250,7 +253,7 @@ function JourneyStrip() {
           <div className="max-w-2xl">
             <p className="eyebrow">How it works</p>
             <h2 id="journey-h" className={clsx(H2, 'mt-2')}>From a rough idea to a direction you can <em className="mark">defend</em></h2>
-            <p className="mt-3 text-ink-soft">Seven steps, each one handing its evidence to the next. Swipe or use the arrows to walk through them.</p>
+            <p className="mt-3 text-ink-soft">Six steps, each one handing its evidence to the next. Swipe or use the arrows to walk through them.</p>
           </div>
           <div className="flex gap-1" role="group" aria-label="Scroll steps">
             <IconButton label="Previous steps" icon={ChevronLeft} disabled={edge.start} onClick={() => step(-1)} className="border border-line-strong bg-surface" />
@@ -303,12 +306,12 @@ function FeatureRow({ id, step, title, body, points, preview, glow, flip, tone =
 /* ───────────── Smaller features ───────────── */
 
 const MORE: { icon: LucideIcon; title: string; text: string; spot: string }[] = [
-  { icon: MessagesSquare, title: 'Guided clarification', spot: 'rgb(108 126 225 / 0.22)', text: 'Turn a vague idea into a problem profile, field by field, with each answer marked as yours, the paper’s or the AI’s.' },
-  { icon: Search, title: 'Paper screening', spot: 'rgb(146 185 227 / 0.3)', text: 'Filter, sort and triage results. Duplicates are flagged and excluded papers can always be restored.' },
-  { icon: Download, title: 'CSV export', spot: 'rgb(255 196 164 / 0.4)', text: 'Take the matrix into a spreadsheet or your write-up, with unreported fields kept explicit.' },
-  { icon: Undo2, title: 'Undo everywhere', spot: 'rgb(251 162 208 / 0.3)', text: 'Selecting, excluding, editing and choosing a direction all offer an Undo instead of an “are you sure?”.' },
-  { icon: Keyboard, title: 'Keyboard first', spot: 'rgb(198 136 235 / 0.28)', text: 'Move between papers with [ and ], save edits with Ctrl+Enter, and use every screen without a mouse.' },
-  { icon: SearchCheck, title: 'Visible search scope', spot: 'rgb(108 126 225 / 0.22)', text: 'See which sources and queries were searched, so you know what a gap does — and doesn’t — cover.' },
+  { icon: MessagesSquare, title: 'Guided clarification', spot: 'rgb(91 120 232 / 0.22)', text: 'Turn a vague idea into a research profile, detail by detail, and you can see whether each answer came from you, a paper or the AI.' },
+  { icon: Search, title: 'Paper screening', spot: 'rgb(146 185 227 / 0.3)', text: 'Search, filter and sort results. Excluded papers stay on the list and can be restored; removing a paper always asks first.' },
+  { icon: FileUp, title: 'Your own papers', spot: 'rgb(249 169 143 / 0.4)', text: 'When the search misses a paper you need, add it by hand, or upload the PDF of an ML paper with benchmark results.' },
+  { icon: Download, title: 'BibTeX and evidence export', spot: 'rgb(245 139 216 / 0.3)', text: 'Download your included papers as BibTeX, or the project’s quotes as a JSON evidence pack for a reviewer.' },
+  { icon: History, title: 'Evidence and history', spot: 'rgb(198 136 235 / 0.28)', text: 'One page collects every quote with its location, plus a record of what you and the AI did.' },
+  { icon: SearchCheck, title: 'Visible search scope', spot: 'rgb(91 120 232 / 0.22)', text: 'Every search keeps its query, source, date and result count, so you know what was — and wasn’t — covered.' },
 ]
 
 function More() {
@@ -338,9 +341,9 @@ function More() {
 /* ───────────── Principles ───────────── */
 
 const PRINCIPLES: { icon: LucideIcon; title: string; text: string; spot: string; accent: string }[] = [
-  { icon: Quote, title: 'Every claim has a quote', spot: 'rgb(108 126 225 / 0.4)', accent: 'text-periwinkle', text: 'If a value can’t be traced to a sentence in the source, it is marked unverifiable — never presented as fact.' },
-  { icon: ShieldCheck, title: 'Unknown stays unknown', spot: 'rgb(198 136 235 / 0.4)', accent: 'text-lilac', text: 'A paper that doesn’t report something shows “Not reported”. The AI is not allowed to fill the gap with a guess.' },
-  { icon: Undo2, title: 'You stay in control', spot: 'rgb(251 162 208 / 0.4)', accent: 'text-pink', text: 'The AI proposes, you decide. Nothing is deleted, and every decision you make can be taken back.' },
+  { icon: Quote, title: 'Answers come with quotes', spot: 'rgb(91 120 232 / 0.4)', accent: 'text-periwinkle', text: 'Extracted values and gaps show the source quote when there is one. When none is attached, the app says so and asks you to check the paper.' },
+  { icon: ShieldCheck, title: 'Unknown stays unknown', spot: 'rgb(198 136 235 / 0.4)', accent: 'text-lilac', text: 'A field the paper doesn’t report shows “Not reported”. The AI is instructed not to fill it with a guess.' },
+  { icon: UserCheck, title: 'You stay in control', spot: 'rgb(245 139 216 / 0.4)', accent: 'text-pink', text: 'The AI proposes, you decide. A gap changes status only when you review it, and the direction you choose is your call.' },
 ]
 
 function Principles() {

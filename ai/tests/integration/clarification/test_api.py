@@ -33,9 +33,10 @@ def test_english_opening_and_short_followup_use_english(monkeypatch, tmp_path, c
         return analysis.model_dump() | {"reply_language": "en"}
 
     monkeypatch.setattr(OfflineLlmClient, "analyze", analyze)
+    question = r"What should we evaluate using $F_1 = \frac{2PR}{P+R}$?"
     compose = AsyncMock(
         return_value={
-            "question": "What aspect of AI tutoring would you like to study?",
+            "question": question,
             "options": ["Feedback quality", "Learning outcomes"],
         },
         side_effect=None if compose_available else ValueError("Unavailable"),
@@ -61,20 +62,42 @@ def test_english_opening_and_short_followup_use_english(monkeypatch, tmp_path, c
             })
             assert response.status_code == 200
             result = response.json()
-            assert "Suggestions to consider" in result["displayText"]
+            assert "**Suggestions to consider:**\n\n1. " in result["displayText"]
             assert "Gợi ý" not in result["displayText"]
             if text == "OK":
                 assert "Choose one of the suggestions" in result["displayText"]
                 assert '“AI tutoring”' in result["displayText"]
             else:
                 assert result["pendingQuestion"]["reason"] == "EXPLORE"
-                if not compose_available:
+                if compose_available:
+                    assert question + "\n\n**Suggestions to consider:**" in result["displayText"]
+                else:
                     assert '“AI tutoring”' in result["displayText"]
             assert "English" in compose.await_args.args[0].system_prompt
             revision = result["revision"]
         messages = client.get(f"{url}/messages", headers=headers).json()["items"]
         assert messages[-1]["text"] == result["displayText"]
+        if compose_available:
+            assert any(question in message["text"] for message in messages)
         assert analyzed == [opening]
+
+
+@pytest.mark.parametrize(("field", "reason"), [
+    ("domain", "UNCERTAIN"),
+    ("target", "REFINE"),
+    ("target", "EXPLORE"),
+])
+def test_vietnamese_fallback_suggestions_are_a_separate_markdown_block(field, reason):
+    from app.clarification.models import Profile, QuestionTarget
+    from app.clarification.rendering import question_text
+
+    target = QuestionTarget(field=field, reason=reason, context_revision="1")
+    question = question_text(target, Profile())
+    intro, heading, options, guidance = question.split("\n\n")
+    assert intro.strip()
+    assert heading.startswith("**") and heading.endswith("**")
+    assert options.startswith("1. ")
+    assert guidance.strip()
 
 
 def test_clarification_is_mounted_in_the_ai_app(monkeypatch, tmp_path):
@@ -167,7 +190,7 @@ def test_ready_profile_reply_points_to_understand_and_preserves_review(monkeypat
         assert view["readiness"]["can_confirm"]
         assert view["lastReviewedVersion"] == view["profile"]["version"]
         assert view["profile"]["profileData"]["fields"]["topic"]["value"] == "AI tutoring"
-        assert "Understand" in view["displayText"]
+        assert "Clarify" in view["displayText"]
         assert "**Xác nhận**" in view["displayText"]
         assert "MISSING_KEYWORDS" not in view["displayText"]
         assert "LlmOutputError" not in view["displayText"]

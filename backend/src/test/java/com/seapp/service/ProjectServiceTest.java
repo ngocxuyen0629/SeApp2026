@@ -23,6 +23,7 @@ import com.seapp.enums.JourneyStatus;
 import com.seapp.enums.ProjectStatus;
 import com.seapp.enums.UserRole;
 import com.seapp.exception.ResourceNotFoundException;
+import com.seapp.repository.ResearchProjectRepository;
 import com.seapp.repository.UserRepository;
 
 @SpringBootTest
@@ -31,6 +32,9 @@ class ProjectServiceTest {
 
     @Autowired
     private ProjectService projectService;
+
+    @Autowired
+    private ResearchProjectRepository projectRepository;
 
     @Autowired
     private UserRepository userRepository;
@@ -172,5 +176,21 @@ class ProjectServiceTest {
 
         assertThatThrownBy(() -> projectService.getProjectDetail(user1.getId(), created.id()))
                 .isInstanceOf(ResourceNotFoundException.class);
+    }
+
+    @Test
+    @DisplayName("titleLocked: false khi tạo nhanh, true khi nhập tên tay hoặc đổi tên")
+    void titleLocked_tracksCustomAndRenamedTitles() {
+        ProjectResponse quick = projectService.createProject(user1.getId(),
+                new CreateProjectRequest("Quick idea...", "Quick idea full text", null, false));
+        assertThat(projectRepository.findById(quick.id()).orElseThrow().isTitleLocked()).isFalse();
+
+        projectService.updateProject(user1.getId(), quick.id(),
+                new UpdateProjectRequest("Custom renamed title", null, null, null, null));
+        assertThat(projectRepository.findById(quick.id()).orElseThrow().isTitleLocked()).isTrue();
+
+        ProjectResponse manual = projectService.createProject(user1.getId(),
+                new CreateProjectRequest("Manual title", "Idea", "CS", true));
+        assertThat(projectRepository.findById(manual.id()).orElseThrow().isTitleLocked()).isTrue();
     }
 }

@@ -1,0 +1,315 @@
+version: 4
+suite: m3-search
+# Known-item probes use verified publisher DOIs. A missing DOI may also reflect
+# a preprint/work merge; inspect the returned title before interpreting rank.
+cases:
+  - id: M3-001
+    title: OpenAlex known-item search for the original BERT paper
+    mode: live
+    steps:
+      - name: Search by canonical title
+        service: ai
+        method: GET
+        path: /api/v1/papers/search
+        query:
+          q: "BERT Pre-training of Deep Bidirectional Transformers for Language Understanding"
+          provider: openalex
+          per_page: 5
+        checks:
+          - {path: '$', op: length_gte, value: 1}
+          - {path: '$', op: length_lte, value: 5}
+          - {path: '0.sourceProvider', op: eq, value: openalex}
+          - {path: '0.externalId', op: present}
+          - {path: '0.title', op: present}
+        retrieval: {path: '$', key: doi, gold: [10.18653/v1/n19-1423], k: 5}
+    rubric:
+      - Is the Devlin et al. paper ranked in the first five distinct works?
+      - If the gold DOI was missed, is the same work present under a preprint identifier or missing DOI?
+      - Does the provider preserve the canonical title and author provenance?
+    references: [https://aclanthology.org/N19-1423.pdf]
+
+  - id: M3-002
+    title: Semantic Scholar known-item search for Sentence-BERT
+    mode: live
+    steps:
+      - name: Resolve a title independently of OpenAlex
+        service: ai
+        method: GET
+        path: /api/v1/papers/search
+        query:
+          q: "Sentence-BERT Sentence Embeddings using Siamese BERT-Networks"
+          provider: semanticscholar
+          per_page: 5
+        checks:
+          - {path: '$', op: length_gte, value: 1}
+          - {path: '$', op: length_lte, value: 5}
+          - {path: '0.sourceProvider', op: eq, value: semanticscholar}
+          - {path: '0.externalId', op: present}
+          - {path: '0.title', op: present}
+        retrieval: {path: '$', key: doi, gold: [10.18653/v1/d19-1410], k: 5}
+    rubric:
+      - Is the Reimers and Gurevych paper present in the first five and distinguished from downstream papers that only cite it?
+      - If a DOI is absent, does author and title evidence support a same-work match?
+    references: [https://aclanthology.org/D19-1410.pdf]
+
+  - id: M3-003
+    title: OpenAlex minimum citations and publication cutoff
+    mode: live
+    steps:
+      - name: Apply constraints to a broad query
+        service: ai
+        method: GET
+        path: /api/v1/papers/search
+        query:
+          q: large language models
+          provider: openalex
+          per_page: 3
+          from_publication_date: '2020-01-01'
+          min_citations: 50
+          most_cited: true
+        checks:
+          - {path: '$', op: length_gte, value: 3}
+          - {path: '$', op: length_lte, value: 3}
+          - {path: '0.publicationYear', op: gte, value: 2020}
+          - {path: '1.publicationYear', op: gte, value: 2020}
+          - {path: '2.publicationYear', op: gte, value: 2020}
+          - {path: '0.citationCount', op: gte, value: 50}
+          - {path: '1.citationCount', op: gte, value: 50}
+          - {path: '2.citationCount', op: gte, value: 50}
+    rubric:
+      - Are citation counts in descending order, allowing ties?
+      - How many of the three results discuss large language models directly?
+
+  - id: M3-004
+    title: Topical search for AI feedback on novice Python debugging
+    mode: live
+    steps:
+      - name: Retrieve candidates for an M2-style research scope
+        service: ai
+        method: GET
+        path: /api/v1/papers/search
+        query:
+          q: "automated feedback Python programming education"
+          provider: openalex
+          per_page: 5
+        checks:
+          - {path: '$', op: length_gte, value: 1}
+          - {path: '$', op: length_lte, value: 5}
+          - {path: '0.title', op: present}
+          - {path: '0.externalId', op: present}
+    rubric:
+      - Label each result direct (novice programming feedback or debugging), adjacent (programming education without feedback evidence), or irrelevant.
+      - Record direct-relevance precision in the retrieved top five and the rank of the first directly relevant work.
+      - Does the list distinguish empirical learner studies from tool descriptions and general LLM commentary?
+
+  - id: M3-005
+    title: OpenAlex empty result for an unmatched synthetic query
+    mode: live
+    steps:
+      - name: Search for a synthetic unmatched identifier
+        service: ai
+        method: GET
+        path: /api/v1/papers/search
+        query: {q: seappm3xvqrfft2026noindexedworkazphk, provider: openalex, per_page: 3}
+        checks:
+          - {path: '$', op: eq, value: []}
+    rubric:
+      - Does the response remain empty when the index has no matching records?
+
+  - id: M3-006
+    title: Reject invalid query and page size before contacting the provider
+    mode: contract
+    steps:
+      - name: Reject an empty search term
+        service: ai
+        method: GET
+        path: /api/v1/papers/search
+        query: {q: '', provider: openalex, per_page: 3}
+        status: 422
+        checks:
+          - {path: errorCode, op: eq, value: VALIDATION_FAILED}
+          - {path: 'details.0.location', op: eq, value: [query, q]}
+      - name: Reject a result limit above the bound
+        service: ai
+        method: GET
+        path: /api/v1/papers/search
+        query: {q: programming education, provider: openalex, per_page: 201}
+        status: 422
+        checks:
+          - {path: errorCode, op: eq, value: VALIDATION_FAILED}
+          - {path: 'details.0.location', op: eq, value: [query, per_page]}
+
+  - id: M3-007
+    title: Reject a malformed Semantic Scholar publication date
+    mode: contract
+    steps:
+      - name: Parse the cutoff before calling Semantic Scholar
+        service: ai
+        method: GET
+        path: /api/v1/papers/search
+        query:
+          q: programming education
+          provider: semanticscholar
+          per_page: 5
+          from_publication_date: '2024-02-30'
+        status: 422
+        checks:
+          - {path: errorCode, op: eq, value: VALIDATION_FAILED}
+          - {path: 'details.0.location', op: eq, value: [query, from_publication_date]}
+
+  - id: M3-008
+    title: Reject an impossible future publication cutoff
+    mode: contract
+    steps:
+      - name: Validate the date cutoff before searching
+        service: ai
+        method: GET
+        path: /api/v1/papers/search
+        query:
+          q: programming education
+          provider: openalex
+          per_page: 5
+          from_publication_date: '2099-01-01'
+        status: 422
+        checks:
+          - {path: detail, op: contains, value: tương lai}
+
+  - id: M3-014
+    title: Stream the automatic Papers report after confirming the M2 profile
+    mode: live
+    variables:
+      idea: &stream_idea "Lĩnh vực nghiên cứu là suy luận toán học bằng mô hình ngôn ngữ. Tôi muốn tổng quan kết quả mô hình khoảng 7B giải toán có lời văn tiếng Anh trên tập test gốc GSM8K. So sánh mô hình dùng chain-of-thought không có công cụ với mô hình có công cụ, cùng chế độ zero-shot, mỗi bài một đáp số, theo tỷ lệ đáp số đúng. Chỉ tính các kết quả do chính tác giả đo từ 2023 đến nay."
+    steps:
+      - &stream_register
+        name: register an isolated eval user
+        service: backend
+        method: POST
+        path: /api/auth/register
+        status: 201
+        body: {email: "m3-stream-${run_id}@example.test", password: "EvalAa1!${run_id}", displayName: M3 Streaming Eval}
+        capture: {access_token: data.accessToken}
+      - &stream_project
+        name: create an isolated project
+        service: backend
+        method: POST
+        path: /api/projects
+        status: 201
+        body: {title: "M3 streaming ${run_id}", originalIdea: "${idea}", domain: Mathematical reasoning}
+        capture: {project: data.id}
+      - name: open the clarification session
+        service: backend
+        method: POST
+        path: "/api/projects/${project}/clarification/session"
+        capture: {revision: data.revision}
+      - name: fill the profile from the research idea
+        service: backend
+        method: POST
+        path: "/api/projects/${project}/clarification/turns"
+        body: {clientTurnId: "${step_id}", expectedRevision: "${revision}", text: "${idea}"}
+        checks:
+          - {path: data.readiness.can_confirm, op: eq, value: true}
+        capture: {revision: data.revision, profile_version: data.profile.version}
+      - name: review the profile to be confirmed
+        service: backend
+        method: POST
+        path: "/api/projects/${project}/clarification/actions"
+        body: {action: review, commandId: "${step_id}", expectedRevision: "${revision}", profileVersion: "${profile_version}"}
+        checks:
+          - {path: data.lastReviewedVersion, op: eq, value: "${profile_version}"}
+        capture: {revision: data.revision}
+      - name: confirm the profile and request automatic paper search
+        service: backend
+        method: POST
+        path: "/api/projects/${project}/clarification/actions"
+        body: {action: confirm, commandId: "${step_id}", expectedRevision: "${revision}", profileVersion: "${profile_version}", findPapers: true}
+        checks:
+          - {path: data.profile.workflowStatus, op: eq, value: CONFIRMED}
+          - {path: data.readiness.search_ready, op: eq, value: true}
+      - &stream_request
+        name: receive summary text and one terminal Papers turn
+        service: backend
+        method: POST
+        path: "/api/projects/${project}/chat/clarification-search/stream"
+        body: {}
+        format: sse
+        checks:
+          - {path: connected_ms, op: present}
+          - {path: first_text_ms, op: present}
+          - {path: types, op: contains, value: text}
+          - {path: text, op: present}
+          - {path: done, op: eq, value: true}
+          - {path: final.turn.section, op: eq, value: papers}
+          - {path: final.turn.userText, op: eq, value: ""}
+          - {path: final.turn.id, op: present}
+        capture: {turn: final.turn, streamed_text: text}
+      - &stream_searches
+        name: read the single search used by Papers
+        service: backend
+        path: "/api/projects/${project}/literature-searches"
+        checks:
+          - {path: data, op: length_gte, value: 1}
+          - {path: data, op: length_lte, value: 1}
+          - {path: data.0.status, op: eq, value: COMPLETED}
+          - {path: data.0.provider, op: eq, value: semanticscholar}
+          - {path: data.0.resultCount, op: gte, value: 1}
+          - {path: data.0.pdfScreened, op: eq, value: false}
+        capture: {search: data.0.id}
+      - name: load the ranked metadata rows using the Papers API
+        service: backend
+        path: "/api/literature-searches/${search}"
+        query: {view: RANKED}
+        checks:
+          - {path: data.id, op: eq, value: "${search}"}
+          - {path: data.results.0.paper.title, op: present}
+        capture: {first_paper: data.results.0.paper.title}
+      - name: reload chat and verify the streamed summary and ranked paper are in the saved report
+        service: backend
+        path: "/api/projects/${project}/chat/messages"
+        checks:
+          - {path: data, op: eq, value: ["${turn}"]}
+          - {path: data.0.text, op: contains, value: "${streamed_text}"}
+          - {path: data.0.text, op: contains, value: "${first_paper}"}
+      - <<: *stream_request
+        name: repeat the request and receive only the same saved turn
+        checks:
+          - {path: done, op: eq, value: true}
+          - {path: types, op: eq, value: [done]}
+          - {path: first_text_ms, op: eq, value: null}
+          - {path: final.turn, op: eq, value: "${turn}"}
+        capture: {}
+      - <<: *stream_searches
+        name: confirm the repeated request did not write a duplicate search
+        checks:
+          - {path: data.0.id, op: eq, value: "${search}"}
+          - {path: data, op: length_lte, value: 1}
+        capture: {}
+      - name: confirm the repeated request did not write a duplicate chat turn
+        service: backend
+        path: "/api/projects/${project}/chat/messages"
+        checks:
+          - {path: data, op: eq, value: ["${turn}"]}
+
+  - id: M3-015
+    title: Reject automatic Papers streaming before confirmation without creating a search or report
+    mode: contract
+    variables:
+      idea: *stream_idea
+    steps:
+      - *stream_register
+      - *stream_project
+      - <<: *stream_request
+        name: refuse an automatic search before confirmation
+        status: 409
+        checks:
+          - {path: errorCode, op: eq, value: CONFLICT}
+        capture: {}
+      - <<: *stream_searches
+        name: confirm the project has no search
+        checks:
+          - {path: data, op: eq, value: []}
+        capture: {}
+      - name: confirm the project has no Papers report
+        service: backend
+        path: "/api/projects/${project}/chat/messages"
+        checks:
+          - {path: data, op: eq, value: []}

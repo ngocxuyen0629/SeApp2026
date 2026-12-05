@@ -15,11 +15,11 @@
 
 /* Input frame: a quiet border that lights up in lilac on focus. */
 .glow-ring { position: relative; border-radius: 1.25rem; padding: 1px; background: rgb(255 255 255 / 0.14); transition: background-color 0.3s, box-shadow 0.3s; }
-.glow-ring:focus-within { background: var(--color-peach); box-shadow: 0 0 0 4px rgb(255 196 164 / 0.2); }
+.glow-ring:focus-within { background: var(--color-peach); box-shadow: 0 0 0 4px rgb(249 169 143 / 0.2); }
 
 /* Primary button: solid peach, as on the landing page. */
 .btn-aurora { background-color: var(--color-peach); transition: background-color 0.3s, box-shadow 0.3s, transform 0.2s; }
-.btn-aurora:hover:not(:disabled) { background-color: var(--color-pink); box-shadow: 0 8px 28px -6px rgb(251 162 208 / 0.7); }
+.btn-aurora:hover:not(:disabled) { background-color: var(--color-pink); box-shadow: 0 8px 28px -6px rgb(245 139 216 / 0.7); }
 .btn-aurora:active:not(:disabled) { transform: scale(0.94); }
 
 .msg-in { animation: msg-in 0.45s var(--ease-spring) both; }
@@ -30,17 +30,47 @@
 .typing-dot:nth-child(2) { animation-delay: 0.15s; }
 .typing-dot:nth-child(3) { animation-delay: 0.3s; }
 
-/* Thin aurora line used as the active-tab indicator and card accents. */
-.dock-launcher { display: inline-flex; align-items: center; justify-content: center; gap: 0.5rem; min-height: 2.5rem; padding: 0.4rem 0.75rem; border-radius: 0.5rem; white-space: nowrap; font-size: 0.8rem; color: var(--color-ink-soft); }
+/* View tabs: flat text at body size; the open view is marked by brand text and a short underline, not a filled pill. */
+.dock-launcher { position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 0.45rem; min-height: 2.5rem; padding: 0.4rem 0.75rem; border-radius: 0.625rem; white-space: nowrap; font-size: 0.875rem; font-weight: 500; color: var(--color-ink-soft); }
 .dock-launcher:hover, .dock-launcher[aria-pressed="true"], .dock-launcher[aria-selected="true"] { background: var(--color-sunken); color: var(--color-brand); }
 .workspace-toolbar > nav { gap: 0.25rem; }
+/* Groups in the tab row: Overview | the five steps | Evidence. */
+.dock-divider { flex-shrink: 0; width: 1px; height: 1.25rem; margin-inline: 0.25rem; background: var(--color-line-strong); }
+/* Step tabs show their journey status: a check when done, a brand dot on the current step. */
+.dock-mark-done { flex-shrink: 0; margin-left: -0.2rem; color: var(--color-ok); }
+.dock-mark-current { flex-shrink: 0; margin-left: -0.15rem; color: var(--color-brand); }
+.dock-launcher[aria-pressed="true"] > .dock-mark-done, .dock-launcher[aria-pressed="true"] > .dock-mark-current { color: currentColor; }
+/* Activity is a history view, not a step: kept apart at the end of the toolbar and quieter than the step tabs. */
+.dock-activity { gap: 0.35rem; margin-left: 0.25rem; border: 1px solid var(--color-line); }
+.dock-activity:not([aria-pressed="true"]) { color: var(--color-ink-faint); }
+.dock-activity:not([aria-pressed="true"]):hover { color: var(--color-brand); }
+@media (max-width: 767px) {
+  .dock-steps { scrollbar-width: thin; }
+  .journey-bar { justify-content: flex-start; }
+}
 .workspace-dock { isolation: isolate; display: grid; flex: 1; min-height: 0; overflow: hidden; margin: 0 1.25rem 1.25rem; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); grid-template-areas: "view"; }
-.dock-chat, .dock-panel { grid-area: view; }
+.dock-panel { grid-area: view; }
 .dock-panel { min-width: 0; min-height: 0; padding: 1rem; overflow: auto; border: 1px solid var(--color-line); border-radius: 0.75rem; background: var(--color-surface); scrollbar-width: thin; }
-.dock-launcher[aria-pressed="true"] { background: var(--color-brand-soft); font-weight: 600; }
+.dock-launcher[aria-pressed="true"] { background: transparent; color: var(--color-brand); font-weight: 600; }
+.dock-launcher[aria-pressed="true"]::after { content: ""; position: absolute; left: 0.75rem; right: 0.75rem; bottom: 0.15rem; height: 2px; border-radius: 9999px; background: var(--color-brand); }
 .workspace-dock [hidden] { display: none !important; }
+/* The panel takes focus only so screen readers land in the new view; it is not a control. Its outline would sit outside
+   the panel and be clipped by the dock's overflow, leaving blue arcs at the rounded corners. */
+.dock-panel:focus { outline: none; }
 @media (max-width: 1023px) {
   .workspace-dock { margin: 0 0.75rem 0.75rem; }
+}
+
+/* Clarify: the clarifying chat beside the profile on wide screens, stacked (chat first) on narrow ones. */
+.dock-panel-split { padding: 0; }
+.understand-split { display: grid; min-height: 100%; grid-template-columns: minmax(0, 1fr); }
+.understand-chat { display: flex; flex-direction: column; min-width: 0; height: min(42rem, 75vh); border-bottom: 1px solid var(--color-line); }
+.understand-profile { min-width: 0; padding: 1rem; }
+@media (min-width: 1024px) {
+  .dock-panel-split { overflow: hidden; }
+  .understand-split { height: 100%; grid-template-columns: minmax(0, 1.15fr) minmax(20rem, 0.85fr); }
+  .understand-chat { height: auto; min-height: 0; border-bottom: 0; border-right: 1px solid var(--color-line); }
+  .understand-profile { min-height: 0; overflow: auto; scrollbar-width: thin; }
 }
 
 .line-aurora { background: var(--color-peach); }
@@ -61,41 +91,41 @@
 /* Dark text on the peach button; the light results sheet uses the brand colour instead. */
 .theme-bright .btn-aurora { color: var(--color-ink); }
 .on-light .btn-aurora { background-color: var(--color-brand); color: #fff; }
-.on-light .btn-aurora:hover:not(:disabled) { background-color: var(--color-brand-hover); box-shadow: 0 8px 24px -6px rgb(75 91 200 / 0.5); }
+.on-light .btn-aurora:hover:not(:disabled) { background-color: var(--color-brand-hover); box-shadow: 0 8px 24px -6px rgb(66 99 216 / 0.5); }
 .on-light .on-dark .btn-aurora { background-color: var(--color-peach); color: var(--color-ink); }
-.on-light .on-dark .btn-aurora:hover:not(:disabled) { background-color: var(--color-pink); box-shadow: 0 8px 28px -6px rgb(251 162 208 / 0.7); }
+.on-light .on-dark .btn-aurora:hover:not(:disabled) { background-color: var(--color-pink); box-shadow: 0 8px 28px -6px rgb(245 139 216 / 0.7); }
 .on-dark .on-light .btn-aurora { background-color: var(--color-brand); color: #fff; }
-.on-dark .on-light .btn-aurora:hover:not(:disabled) { background-color: var(--color-brand-hover); box-shadow: 0 8px 24px -6px rgb(75 91 200 / 0.5); }
+.on-dark .on-light .btn-aurora:hover:not(:disabled) { background-color: var(--color-brand-hover); box-shadow: 0 8px 24px -6px rgb(66 99 216 / 0.5); }
 
 /* ───────── Light workspace: make actions and progress stand out ───────── */
-:root { --grad-brand: linear-gradient(135deg, #4b5bc8 0%, #7b69e0 55%, #c688eb 100%); --grad-bar: linear-gradient(90deg, #6c7ee1, #c688eb 55%, #fba2d0); }
+:root { --grad-brand: linear-gradient(135deg, #4263d8 0%, #5b78e8 55%, #8b9cf2 100%); --grad-bar: linear-gradient(90deg, #5b78e8, #8b9cf2 55%, #f58bd8); }
 .bg-grad { background-image: var(--grad-brand); color: #fff; }
 .bar-fill { background-image: var(--grad-bar); }
 
 .on-light .btn-aurora {
   background-image: var(--grad-brand); background-color: var(--color-brand); color: #fff;
-  box-shadow: 0 6px 16px -6px rgb(75 91 200 / 0.65), inset 0 1px 0 rgb(255 255 255 / 0.25);
+  box-shadow: 0 6px 16px -6px rgb(66 99 216 / 0.55), inset 0 1px 0 rgb(255 255 255 / 0.25);
   transition: transform 0.2s var(--ease-out), box-shadow 0.25s, filter 0.25s;
 }
 .on-light .btn-aurora:hover:not(:disabled) {
   background-image: var(--grad-brand); filter: brightness(1.08) saturate(1.1); transform: translateY(-1px);
-  box-shadow: 0 10px 22px -6px rgb(123 105 224 / 0.7), inset 0 1px 0 rgb(255 255 255 / 0.3);
+  box-shadow: 0 10px 22px -6px rgb(91 120 232 / 0.6), inset 0 1px 0 rgb(255 255 255 / 0.3);
 }
 .on-light .btn-aurora:active:not(:disabled) { transform: translateY(0) scale(0.97); }
 
 /* Soft palette wash behind page headers */
 .hero-wash {
   background:
-    radial-gradient(60% 140% at 0% 0%, rgb(108 126 225 / 0.16), transparent 70%),
-    radial-gradient(50% 140% at 100% 0%, rgb(251 162 208 / 0.2), transparent 70%),
-    radial-gradient(40% 120% at 60% 100%, rgb(255 196 164 / 0.22), transparent 70%),
+    radial-gradient(60% 140% at 0% 0%, rgb(91 120 232 / 0.14), transparent 70%),
+    radial-gradient(50% 140% at 100% 0%, rgb(157 180 245 / 0.22), transparent 70%),
+    radial-gradient(40% 120% at 60% 100%, rgb(249 169 143 / 0.18), transparent 70%),
     var(--color-surface);
 }
 
-@keyframes step-pulse { 0% { box-shadow: 0 0 0 0 rgb(123 105 224 / 0.45); } 100% { box-shadow: 0 0 0 12px rgb(123 105 224 / 0); } }
+@keyframes step-pulse { 0% { box-shadow: 0 0 0 0 rgb(91 120 232 / 0.45); } 100% { box-shadow: 0 0 0 12px rgb(91 120 232 / 0); } }
 .step-pulse { animation: step-pulse 2s ease-out infinite; }
 .text-grad { background-image: var(--grad-brand); -webkit-background-clip: text; background-clip: text; color: transparent; }
-.side-wash { background: linear-gradient(180deg, rgb(238 240 253) 0%, #fff 38%); }
+.side-wash { background: linear-gradient(180deg, rgb(233 237 252) 0%, #fff 38%); }
 .top-line { position: relative; }
 .top-line::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 2px; background-image: var(--grad-bar); opacity: 0.8; }
 @media (prefers-reduced-motion: reduce) { .step-pulse { animation: none; } }
@@ -109,11 +139,19 @@
 @media (min-width: 1024px) {
   .workspace-sidebar { width: 16rem; }
   .workspace-sidebar .sidebar-new { justify-content: flex-start; padding-inline: 0.75rem; overflow: hidden; }
-  .workspace-sidebar nav button, .workspace-sidebar nav a, .workspace-sidebar nav [aria-disabled] { height: 2.75rem; padding-inline: 1.25rem; overflow: hidden; }
+  .workspace-sidebar nav button:not(.sidebar-inline-btn), .workspace-sidebar nav a, .workspace-sidebar nav [aria-disabled] { height: 2.75rem; padding-inline: 1.25rem; overflow: hidden; }
   .workspace-sidebar.sidebar-compact { width: 4.5rem; }
   .sidebar-compact .sidebar-new, .sidebar-compact nav a, .sidebar-compact nav [aria-disabled], .sidebar-compact button { justify-content: center; padding-inline: 0; }
   .sidebar-compact .sidebar-label { display: none; }
   .sidebar-compact .sidebar-heading { display: none; }
+  .sidebar-compact .sidebar-search { display: none; }
+  .sidebar-compact .sidebar-search-icon { display: flex; }
+  .sidebar-compact .sidebar-user { flex-direction: column; padding-inline: 0.5rem; }
+  /* Sidebar project rows: room on the right for the ⋮ button, which keeps its own small size. */
+  .workspace-sidebar nav .project-row-link { padding-left: 1.25rem; padding-right: 2.75rem; }
+  .workspace-sidebar nav .project-row-menu { height: 2rem; width: 2rem; padding-inline: 0; }
+  .sidebar-compact nav .project-row-link { padding-inline: 0; }
+  .sidebar-compact .project-row-menu { display: none; }
 }
 
 .chat-composer {
@@ -122,7 +160,7 @@
   background: var(--color-surface);
   transition: border-color 160ms, box-shadow 160ms;
 }
-.chat-composer:focus-within { border-color: var(--color-brand); box-shadow: 0 0 0 4px rgb(75 91 200 / 0.12); }
+.chat-composer:focus-within { border-color: var(--color-brand); box-shadow: 0 0 0 4px rgb(66 99 216 / 0.14); }
 .chat-input {
   field-sizing: content;
   flex: 1;
@@ -149,7 +187,7 @@
   border-radius: 9999px;
   background-image: var(--grad-brand);
   color: #fff;
-  box-shadow: 0 6px 16px -6px rgb(75 91 200 / 0.65);
+  box-shadow: 0 6px 16px -6px rgb(66 99 216 / 0.55);
   transition: filter 160ms, background-color 160ms, opacity 160ms, transform 120ms;
 }
 .chat-send:hover:not(:disabled) { filter: brightness(1.08) saturate(1.1); }
@@ -205,28 +243,33 @@
 /* ───────── Workspace skin: deep indigo on a cool grey-blue canvas, flat (no gradients) ─────────
    Scoped to .on-light so the landing page and sign-in keep their own palette. Fonts are untouched. */
 .on-light {
-  --color-brand: #2f2e8f;
-  --color-brand-hover: #25257a;
-  --color-brand-soft: #e8eaf8;
-  --color-link: #2f2e8f;
-  --color-focus: #2f2e8f;
-  --color-canvas: #f8f9fc;
+  /* A shade deeper than the landing's #4263d8 so brand text passes AA on every tint (4.7:1 on brand-soft). */
+  --color-brand: #3f5fd5;
+  --color-brand-hover: #3450bd;
+  /* Keep the order canvas → sunken → brand-soft: hover fills on the canvas must read as darker. */
+  --color-brand-soft: #e9edfc;
+  --color-link: #3f5fd5;
+  --color-focus: #3f5fd5;
+  --color-canvas: #f1f4fb;
   --color-surface: #ffffff;
-  --color-sunken: #f0f2f8;
-  --color-line: #e2e5ee;
-  --color-line-strong: #c9cedd;
-  --color-ink: #171a33;
-  --color-ink-soft: #494e6b;
-  --color-ink-faint: #666b86;
-  --color-info: #2f2e8f;
-  --color-info-bg: #e8eaf8;
-  --color-ok: #15803d;
-  --color-ok-bg: #e3f6ea;
+  --color-sunken: #eceffa;
+  --color-line: #e3e8f6;
+  --color-line-strong: #c5cef0;
+  --color-ink: #1e2650;
+  --color-ink-soft: #4b5580;
+  --color-ink-faint: #5c6690;     /* 5.1:1 on canvas, 4.9:1 on sunken */
+  /* Borders of fields people type into (≥ 3:1 on surface and sunken); decorative lines keep line-strong. */
+  --color-field: #7a87bd;
+  --color-info: #3450bd;
+  --color-info-bg: #e6ebfc;
+  --color-ok: #166534;            /* 6.3:1 on ok-bg */
+  --color-ok-bg: #e0f5ec;
   --color-warn: #b45309;
-  --color-warn-bg: #fff1e0;
+  --color-warn-bg: #fff1e6;
   --grad-brand: linear-gradient(var(--color-brand), var(--color-brand));
   --grad-bar: linear-gradient(var(--color-brand), var(--color-brand));
-  --shadow-pop: 0 10px 28px -10px rgb(47 46 143 / 0.22), 0 2px 6px rgb(23 26 51 / 0.05);
+  --shadow-pop: 0 12px 30px -10px rgb(66 99 216 / 0.25), 0 2px 6px rgb(30 38 80 / 0.05);
+  --shadow-card: 0 12px 28px -14px rgb(66 99 216 / 0.38), 0 2px 6px rgb(30 38 80 / 0.07);
 }
 .on-light .btn-aurora, .on-light .btn-aurora:hover:not(:disabled) { background-image: none; filter: none; box-shadow: 0 1px 2px rgb(23 26 51 / 0.15); }
 .on-light .btn-aurora:hover:not(:disabled) { background-color: var(--color-brand-hover); transform: none; }
@@ -234,5 +277,62 @@
 .on-light .side-wash { background: var(--color-surface); }
 .on-light .top-line::after { display: none; }
 .on-light ::selection { background: var(--color-brand-soft); color: var(--color-ink); }
-@keyframes step-pulse-brand { 0% { box-shadow: 0 0 0 0 rgb(47 46 143 / 0.35); } 100% { box-shadow: 0 0 0 10px rgb(47 46 143 / 0); } }
+@keyframes step-pulse-brand { 0% { box-shadow: 0 0 0 0 rgb(66 99 216 / 0.35); } 100% { box-shadow: 0 0 0 10px rgb(66 99 216 / 0); } }
 .on-light .step-pulse { animation-name: step-pulse-brand; }
+
+/* Floating rounded sidebar in deep night (the landing hero's colour), so brand blue is left for actions and the
+   current choice. White text on it is 16.9:1; even white/65 placeholders stay above 6:1. */
+.sidebar-dark { background: var(--color-night); color: #fff; box-shadow: 0 14px 30px -14px rgb(20 26 61 / 0.55); }
+@media (min-width: 1024px) { .sidebar-dark { border-radius: 1.75rem; margin: 0.75rem 0 0.75rem 0.75rem; } }
+.sidebar-dark :focus-visible { outline-color: #fff; }
+.sidebar-dark .sidebar-scroll { scrollbar-color: rgb(255 255 255 / 0.35) transparent; }
+.sidebar-dark .sidebar-search input { border-color: rgb(255 255 255 / 0.4); }   /* 3.8:1 against the sidebar */
+.sidebar-dark .sidebar-search input:focus { border-color: #fff; }
+/* The open project's row is white: a white focus ring would vanish on its ⋮ button. */
+.sidebar-dark .project-row-menu[data-active]:focus-visible { outline-color: var(--color-brand); outline-offset: -2px; }
+
+/* Fields people type into get a visible edge (WCAG 1.4.11); dividers and cards keep the lighter line. */
+.on-light :is(input:not([type="checkbox"], [type="radio"], [type="range"]), textarea, select).border-line-strong,
+.on-light .chat-composer { border-color: var(--color-field); }
+.on-light :is(input, textarea, select).border-line-strong:focus, .on-light .chat-composer:focus-within { border-color: var(--color-brand); }
+.sidebar-cta { background: #fff; color: var(--color-brand); box-shadow: 0 6px 16px -8px rgb(20 26 61 / 0.5); transition: transform 0.2s var(--ease-out), background-color 0.2s; }
+.sidebar-cta:hover { background: var(--color-brand-soft); transform: translateY(-1px); }
+.sidebar-cta:active { transform: scale(0.97); }
+
+/* Cards: borderless white panels with a soft indigo shadow and generous corners */
+.on-light .border-line.bg-surface:is(.rounded-lg, .rounded-xl, .rounded-2xl), .on-light .dock-panel {
+  border-color: transparent; border-radius: 1.25rem; box-shadow: var(--shadow-card);
+}
+.on-light .dock-panel { border-radius: 1.5rem; }
+.on-light header.top-line { border-bottom-color: transparent; box-shadow: 0 4px 18px -12px rgb(66 99 216 / 0.35); }
+.on-light .bg-brand-soft.border-line, .on-light .bg-sunken.border-line:is(.rounded-lg, .rounded-xl) { border-color: transparent; }
+
+/* Tab headers inside the results area: a soft blue banner with a decorative ring */
+.on-light .tab-hero {
+  position: relative; overflow: hidden; border-radius: 1.25rem; padding: 1.1rem 1.25rem;
+  background: linear-gradient(120deg, var(--color-brand-soft) 0%, #f4f0fd 100%);
+}
+.on-light .tab-hero::after {
+  content: ""; position: absolute; right: -2rem; top: -2.5rem; width: 9rem; height: 9rem; border-radius: 9999px;
+  border: 1.5px solid rgb(66 99 216 / 0.18); box-shadow: 0 0 0 1.25rem rgb(66 99 216 / 0.05), 0 0 0 2.5rem rgb(66 99 216 / 0.04); pointer-events: none;
+}
+.on-light .tab-hero h2 { color: var(--color-brand); }
+
+/* Fields: quiet filled controls that light up on focus */
+.on-light :is(input, select, textarea).border-line-strong { border-color: transparent; background-color: var(--color-sunken); }
+.on-light :is(input, select, textarea).border-line-strong:focus { border-color: var(--color-brand); background-color: var(--color-surface); }
+.on-light :is(button, a).border-line-strong { border-color: var(--color-line-strong); }
+.on-light :is(button, a).border-line-strong:hover { background-color: var(--color-brand-soft); }
+.on-light tbody tr.border-t { border-color: var(--color-line); }
+
+/* Dock tab bar: flat tabs, soft hover, underlined open view */
+.on-light .dock-launcher { padding-inline: 0.85rem; transition: background-color 0.2s, color 0.2s; }
+.on-light .dock-launcher:hover { background: var(--color-brand-soft); color: var(--color-brand); }
+.on-light .dock-launcher[aria-pressed="true"], .on-light .dock-launcher[aria-selected="true"] { background: transparent; color: var(--color-brand); }
+.on-light .dock-activity:not([aria-pressed="true"]) { background: transparent; border-color: rgb(66 99 216 / 0.14); }
+.on-light .dock-activity:not([aria-pressed="true"]):hover { background: var(--color-brand-soft); }
+
+/* Results area sits on the soft canvas so the white cards stand out and lift on hover */
+.on-light .dock-panel { background: var(--color-canvas); box-shadow: none; }
+.on-light .border-line.bg-surface:is(.rounded-lg, .rounded-xl, .rounded-2xl, .rounded-3xl) { border-color: rgb(66 99 216 / 0.08); }
+.on-light li.card-in:hover { transform: translateY(-2px); box-shadow: var(--shadow-pop); }

@@ -2,16 +2,49 @@
 import { render, screen, fireEvent } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { toChatMessage, replyFromView, type ClarificationView } from '../src/api/mappers'
-import { ApiError, apiEventStream, apiRequest } from '../src/api/http'
+import { ApiError, apiBlob, apiEventStream, apiRequest } from '../src/api/http'
 import { describeError } from '../src/api/client'
 import { ChatPanel } from '../src/features/workspace/ChatPanel'
-const store = vi.hoisted(() => ({ bundle: null as any, thinking: false }))
+const store = vi.hoisted(() => ({
+  bundle: null as any,
+  thinking: false,
+  liveReply: undefined as { scope?: 'clarification'; status: string; steps: string[]; text: string } | undefined,
+}))
 vi.mock('../src/store/project', () => ({ useProject: () => store }))
 afterEach(async () => { if (vi.isFakeTimers()) await vi.runOnlyPendingTimersAsync(); vi.useRealTimers(); vi.unstubAllGlobals(); localStorage.clear() })
 const question = 'Bạn muốn đo **trí nhớ** thế nào?\n\n1. Nhớ sai\n2. Bỏ sót\n\n$F_1$'
 const explanation = 'Cần làm rõ **cách đo**.'
 const full = `${explanation}\n${question}`
 const structured = { kind: 'QUESTION', question, explanation, options: ['Nhớ sai', 'Bỏ sót'] }
+
+it('keeps the active M2 step and previous lookup steps visible until the saved reply arrives', () => {
+  const read = 'Đang đọc yêu cầu và kiểm tra hồ sơ…'
+  const lookup = 'Đang tra cứu thuật ngữ công khai…'
+  const review = 'Đang phân tích kết quả tra cứu…'
+  const steps = [read, lookup, review, lookup]
+  store.bundle = { project: { id: 'm2', originalIdea: 'HFE' }, messages: [] }
+  store.thinking = true
+  store.liveReply = { scope: 'clarification', status: read, steps: [read], text: '' }
+  try {
+    const { rerender } = render(<ChatPanel onSend={vi.fn()} />)
+    expect(screen.getByRole('status')).toHaveTextContent(read)
+    expect(screen.queryByText(lookup)).not.toBeInTheDocument()
+    store.liveReply = { scope: 'clarification', status: lookup, steps, text: '' }
+    rerender(<ChatPanel onSend={vi.fn()} />)
+    expect(screen.getByRole('status')).toHaveTextContent(lookup)
+    expect(screen.getByText(review)).toBeVisible()
+    expect(screen.getAllByText(lookup)).toHaveLength(2)
+    store.thinking = false
+    store.liveReply = undefined
+    store.bundle.messages = [{ id: 'saved', role: 'agent', text: question }]
+    rerender(<ChatPanel onSend={vi.fn()} />)
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+    expect(screen.getByText('trí nhớ')).toBeVisible()
+  } finally {
+    store.thinking = false
+    store.liveReply = undefined
+  }
+})
 
 it('renders explanations before open and historical questions, with Markdown and math', () => {
   store.bundle = { project: { id: 'diagnosis', originalIdea: 'Sleep and memory' }, messages: [
@@ -40,6 +73,22 @@ it('keeps the stored question text on live replies and reload without repeating 
   }
 })
 
+it('renders the cited phrase as a link alongside LaTeX in live and reloaded M2 replies', () => {
+  const text = 'Bạn muốn đo $F_1$ trên [Humanity’s First Exam](<https://example.test/hfe>) thế nào?'
+  const live = replyFromView({ displayText: text } as ClarificationView, 'a')
+  const saved = toChatMessage({ id: 'a', sequence: 1, role: 'ASSISTANT', text, timestamp: '' })
+  store.bundle = { project: { id: 'm2', originalIdea: 'HFE' }, messages: [live] }
+  const { container, rerender } = render(<ChatPanel onSend={vi.fn()} />)
+  function expectLinkedQuestion() {
+    expect(screen.getByRole('link', { name: 'Humanity’s First Exam' })).toHaveAttribute('href', 'https://example.test/hfe')
+    expect(container.querySelector('.katex')).toBeVisible()
+  }
+  expectLinkedQuestion()
+  store.bundle.messages = [saved]
+  rerender(<ChatPanel onSend={vi.fn()} />)
+  expectLinkedQuestion()
+})
+
 it('keeps review text and does not duplicate an explanation already inside it', () => {
   const result = replyFromView({ displayText: full, reply: { ...structured, kind: 'REVIEW', question: null } } as ClarificationView, 'a')
   expect(result.text).toBe(full)
@@ -56,7 +105,7 @@ it('distinguishes gateway failure from network failure and keeps the original er
   const error = describeError(new ApiError('GAP_AI_INVALID_OUTPUT', 502))
   expect(error).not.toContain('could not be reached')
   expect(error).toContain('GAP_AI_INVALID_OUTPUT')
-  expect(describeError(new ApiError('network unavailable', 0))).toContain('Không kết nối được máy chủ')
+  expect(describeError(new ApiError('network unavailable', 0))).toContain('Could not reach the server')
 })
 
 function hangUntilAborted(_url: unknown, init?: RequestInit): Promise<Response> {
@@ -82,6 +131,38 @@ it('allows long AI work but never automatically replays a timed-out mutation', a
   const error = await Promise.race([result, Promise.resolve(null)])
   expect(error?.status).toBe(408)
   expect(fetchMock).toHaveBeenCalledTimes(1)
+})
+
+it('passes multipart content through to the browser and times out PDF inspection after 105 seconds', async () => {
+  vi.useFakeTimers()
+  const fetchMock = vi.fn(hangUntilAborted)
+  vi.stubGlobal('fetch', fetchMock)
+  const form = new FormData()
+  form.set('file', new File(['%PDF-test'], 'math.pdf'))
+  const result = apiRequest('POST', '/projects/p/papers/pdf/inspect', form).catch(e => e)
+  const init = fetchMock.mock.calls[0][1]
+  expect(init?.body).toBe(form)
+  expect(new Headers(init?.headers).has('Content-Type')).toBe(false)
+  await vi.advanceTimersByTimeAsync(104999)
+  expect(init?.signal?.aborted).toBe(false)
+  await vi.advanceTimersByTimeAsync(1)
+  expect((await result).status).toBe(408)
+  expect(fetchMock).toHaveBeenCalledTimes(1)
+})
+
+it('refreshes the session before fetching the authenticated PDF as binary', async () => {
+  vi.useFakeTimers()
+  localStorage.setItem('seapp.session', JSON.stringify({ token: 'old', refreshToken: 'refresh', email: 'test@example.test', name: 'Test' }))
+  vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit) => {
+    if (url.endsWith('/auth/refresh')) return Response.json({ data: { accessToken: 'new', refreshToken: 'next' } })
+    if (new Headers(init.headers).get('Authorization') === 'Bearer new') {
+      return new Response('%PDF-test', { headers: { 'Content-Type': 'application/pdf' } })
+    }
+    return new Response('{}', { status: 401 })
+  }))
+  const pdf = await apiBlob('/projects/p/papers/pdf/upload/file')
+  expect(pdf.type).toBe('application/pdf')
+  expect(pdf.size).toBe(9)
 })
 
 it('bounds response-body reading, not only response headers', async () => {

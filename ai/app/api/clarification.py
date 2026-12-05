@@ -36,8 +36,9 @@ from ..workspace import WorkspaceRequest, WorkspacePlan, plan_action
 from ..workspace_report import (
     PaperSummaryRequest, ReportRequest, ReportResponse, stream_paper_summary, stream_research_report, write_report,
 )
-from ..papers.discovery import SourceRequest, discover
-from ..papers.models import PaperMetadata
+from ..papers.schemas import PaperMetadata, SourceRequest
+from ..papers.semantic_scholar_client import SemanticScholarBusy
+from ..papers.workflow import discover
 
 
 def clarification_stream(operation):
@@ -62,7 +63,7 @@ def clarification_stream(operation):
                 emit({"type": "error", "status": error.status, "code": error.code, "message": error.message})
             except Exception as error:
                 logging.getLogger(__name__).error("Clarification stream failed: %s", type(error).__name__)
-                emit({"type": "error", "status": 502, "message": "Lượt làm rõ bị gián đoạn."})
+                emit({"type": "error", "status": 502, "message": "The clarification turn was interrupted."})
 
         # A disconnected tab must not cancel or re-run the persisted turn.
         loop.run_in_executor(None, run)
@@ -83,11 +84,11 @@ def create_router(runtime: ApiRuntime) -> APIRouter:
 
     def authorize(x_service_key: Annotated[str | None, Security(service_key_header)]):
         if not runtime.service_key:
-            raise ApiProblem(503, "SERVICE_NOT_CONFIGURED", "Chưa cấu hình khóa dịch vụ nội bộ.")
+            raise ApiProblem(503, "SERVICE_NOT_CONFIGURED", "The internal service key is not configured.")
         if not x_service_key or not secrets.compare_digest(
             x_service_key.encode(), runtime.service_key.encode()
         ):
-            raise ApiProblem(401, "UNAUTHORIZED", "Khóa dịch vụ không hợp lệ.")
+            raise ApiProblem(401, "UNAUTHORIZED", "Invalid service key.")
 
     router = APIRouter(
         prefix="/api/v1/clarification/projects/{project_id}/sessions",
@@ -102,7 +103,7 @@ def create_router(runtime: ApiRuntime) -> APIRouter:
     @router.post("/plan", response_model=WorkspacePlan)
     async def plan(project_id: UUID, request: WorkspaceRequest):
         if runtime.settings.offline or runtime.settings.api_key is None:
-            raise ApiProblem(503, "LLM_NOT_CONFIGURED", "Chưa cấu hình model cho hội thoại workspace.")
+            raise ApiProblem(503, "LLM_NOT_CONFIGURED", "No model is configured for the workspace chat.")
         model = create_chat_model(
             base_url=runtime.settings.base_url, api_key=runtime.settings.require_api_key(),
             model=runtime.settings.model, max_tokens=2048, timeout=60,
@@ -113,7 +114,7 @@ def create_router(runtime: ApiRuntime) -> APIRouter:
     @router.post("/report", response_model=ReportResponse)
     async def report(project_id: UUID, request: ReportRequest):
         if runtime.settings.offline or runtime.settings.api_key is None:
-            raise ApiProblem(503, "LLM_NOT_CONFIGURED", "Chưa cấu hình model cho nhận xét workspace.")
+            raise ApiProblem(503, "LLM_NOT_CONFIGURED", "No model is configured for workspace commentary.")
         model = create_chat_model(
             base_url=runtime.settings.base_url, api_key=runtime.settings.require_api_key(),
             model=runtime.settings.model, max_tokens=4096, timeout=60,
@@ -124,7 +125,7 @@ def create_router(runtime: ApiRuntime) -> APIRouter:
     @router.post("/report/stream")
     async def research_report_stream(project_id: UUID, request: ReportRequest):
         if runtime.settings.offline or runtime.settings.api_key is None:
-            raise ApiProblem(503, "LLM_NOT_CONFIGURED", "Chưa cấu hình model cho nhận xét workspace.")
+            raise ApiProblem(503, "LLM_NOT_CONFIGURED", "No model is configured for workspace commentary.")
         model = create_chat_model(
             base_url=runtime.settings.base_url, api_key=runtime.settings.require_api_key(),
             model=runtime.settings.model, max_tokens=4096, timeout=60,
@@ -135,7 +136,7 @@ def create_router(runtime: ApiRuntime) -> APIRouter:
     @router.post("/paper-summary/stream")
     async def paper_summary(project_id: UUID, request: PaperSummaryRequest):
         if runtime.settings.offline or runtime.settings.api_key is None:
-            raise ApiProblem(503, "LLM_NOT_CONFIGURED", "Chưa cấu hình model cho tóm tắt tài liệu.")
+            raise ApiProblem(503, "LLM_NOT_CONFIGURED", "No model is configured for the literature summary.")
         model = create_chat_model(
             base_url=runtime.settings.base_url, api_key=runtime.settings.require_api_key(),
             model=runtime.settings.model, max_tokens=768, timeout=60,
@@ -147,15 +148,17 @@ def create_router(runtime: ApiRuntime) -> APIRouter:
     async def sources(project_id: UUID, request: SourceRequest):
         try:
             return await discover(request)
+        except SemanticScholarBusy:
+            raise ApiProblem(502, "SOURCE_UNAVAILABLE", "The literature source is rate limiting requests. Please try again later.") from None
         except httpx.HTTPStatusError as error:
-            message = "Nguồn tài liệu đang giới hạn lượt gọi. Vui lòng thử lại sau." if error.response.status_code == 429 else "Nguồn tài liệu chưa trả được kết quả."
+            message = "The literature source is rate limiting requests. Please try again later." if error.response.status_code == 429 else "The literature source did not return results."
             raise ApiProblem(502, "SOURCE_UNAVAILABLE", message) from None
         except httpx.RequestError:
-            raise ApiProblem(502, "SOURCE_UNAVAILABLE", "Chưa kết nối được nguồn tài liệu.") from None
+            raise ApiProblem(502, "SOURCE_UNAVAILABLE", "Could not connect to the literature source.") from None
         except (ValueError, KeyError, TypeError):
-            raise ApiProblem(502, "SOURCE_INVALID_RESPONSE", "Nguồn tài liệu trả về dữ liệu không hợp lệ.") from None
+            raise ApiProblem(502, "SOURCE_INVALID_RESPONSE", "The literature source returned invalid data.") from None
         except LookupError:
-            raise ApiProblem(422, "SOURCE_SEED_NOT_FOUND", "Semantic Scholar chưa có bài mẫu hoặc các bài mẫu bị trùng giữa nhóm giữ và nhóm tránh. Hãy chọn bài khác.") from None
+            raise ApiProblem(422, "SOURCE_SEED_NOT_FOUND", "Semantic Scholar does not have the seed papers, or the same paper is in both the keep and avoid groups. Please choose other papers.") from None
 
     @router.post("", response_model=SessionView, status_code=201)
     def create(project_id: UUID, request: CreateSession):
@@ -236,7 +239,7 @@ def install_error_handlers(app: FastAPI):
         return JSONResponse(
             {
                 "errorCode": "VALIDATION_FAILED",
-                "message": "Dữ liệu không hợp lệ.",
+                "message": "Invalid data.",
                 "details": details,
             },
             status_code=422,

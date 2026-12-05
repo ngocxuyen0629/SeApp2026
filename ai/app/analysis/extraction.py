@@ -1,4 +1,5 @@
-"""Paper analysis: extracts the unified research schema with Claude via forced tool use."""
+"""Structured paper extraction, chunking and evidence validation."""
+
 import asyncio
 import json
 import logging
@@ -6,11 +7,11 @@ import re
 
 from fastapi import HTTPException
 from langchain_core.messages import HumanMessage, SystemMessage
+from openai import APIConnectionError, APITimeoutError
 
 from ..core.config import settings
 from ..core.llm.factory import create_chat_model
 from ..core.llm.structured import tool_arguments
-from .fulltext import fetch_full_text
 from .prompts import MERGE_PROMPT, SYSTEM_PROMPT
 from .schemas import FIELDS, AnalyzeRequest, AnalyzeResponse, FieldResult
 
@@ -57,7 +58,7 @@ def _norm(s: str) -> str:
     return re.sub(r"\s+", " ", s).strip().lower()
 
 
-def _header(req: AnalyzeRequest) -> str:
+def build_paper_header(req: AnalyzeRequest) -> str:
     h = [f"Title: {req.title}"]
     if req.authors:
         h.append("Authors: " + ", ".join(req.authors))
@@ -68,7 +69,7 @@ def _header(req: AnalyzeRequest) -> str:
     return "\n".join(h)
 
 
-def _split_chunks(text: str) -> list[str]:
+def split_chunks(text: str) -> list[str]:
     """Splits on paragraph boundaries into pieces of about chunk_chars (at most max_chunks pieces)."""
     text = text[: settings.chunk_chars * settings.max_chunks]
     if len(text) <= settings.single_pass_chars:
@@ -90,7 +91,7 @@ def _clamp(x: float | None) -> float | None:
     return None if x is None else max(0.0, min(1.0, float(x)))
 
 
-def _clean(raw: dict, source: str) -> AnalyzeResponse:
+def validate_evidence(raw: dict, source: str) -> AnalyzeResponse:
     """Drops quotes that are not verbatim in the source so fabricated evidence never reaches the DB."""
     haystack = _norm(source)
     fields: dict[str, FieldResult] = {}
@@ -114,11 +115,19 @@ async def _call_tool(system: str, prompt: str) -> dict:
         },
     }
     try:
-        model = create_chat_model(max_tokens=settings.llm_max_tokens).bind_tools(
+        model = create_chat_model(model=settings.m4_llm_model, max_tokens=settings.llm_max_tokens).bind_tools(
             [tool],
             tool_choice={"type": "function", "function": {"name": "record_analysis"}},
         )
-        message = await model.ainvoke([SystemMessage(content=system), HumanMessage(content=prompt)])
+        messages = [SystemMessage(content=system), HumanMessage(content=prompt)]
+        try:
+            message = await model.ainvoke(messages)
+        except APIConnectionError as error:
+            if isinstance(error, APITimeoutError):
+                raise
+            log.warning("M4 model call lost its gateway connection, retrying once")
+            await asyncio.sleep(0.5)
+            message = await model.ainvoke(messages)
     except ValueError as error:
         raise HTTPException(503, str(error)) from error
     except Exception as error:
@@ -129,15 +138,20 @@ async def _call_tool(system: str, prompt: str) -> dict:
     return args
 
 
-async def _extract_chunked(header: str, chunks: list[str]) -> dict:
-    """Map: extract each part concurrently. Reduce: one LLM call merges values; quotes are unioned."""
+async def extract_source(header: str, text: str, *, source_label: str) -> dict:
+    return await _call_tool(SYSTEM_PROMPT, f"{header}\n\n{source_label}:\n{text}")
+
+
+async def extract_chunks(header: str, chunks: list[str]) -> list[dict]:
     n = len(chunks)
-    parts = await asyncio.gather(*[
+    return await asyncio.gather(*[
         _call_tool(
             SYSTEM_PROMPT + f"\n- This is part {i + 1} of {n} of the full text; extract only what this part reports.",
             f"{header}\n\nFull text (part {i + 1}/{n}):\n{c}")
         for i, c in enumerate(chunks)])
 
+
+async def merge_chunks(header: str, parts: list[dict]) -> dict:
     def part_field(p: dict, k: str) -> dict:
         return (p.get("fields") or {}).get(k) or {}
 
@@ -157,52 +171,5 @@ async def _extract_chunked(header: str, chunks: list[str]) -> dict:
                     seen.add(key)
                     quotes.append(q)
         merged_fields.setdefault(k, {})["evidence"] = quotes[:3]
-    merged["confidence"] = sum(p.get("confidence") or 0 for p in parts) / n
+    merged["confidence"] = sum(p.get("confidence") or 0 for p in parts) / len(parts)
     return merged
-
-
-async def _fetch_full_text_bounded(req: AnalyzeRequest) -> str:
-    """The PDF lookup and download are best effort, so a slow host only costs the fetch budget."""
-    try:
-        return await asyncio.wait_for(fetch_full_text(req.doi, req.source_url),
-                                      settings.fulltext_fetch_timeout_seconds) or ""
-    except asyncio.TimeoutError:
-        log.warning("full text fetch timed out for %r", req.title)
-        return ""
-
-
-async def _extract_full_text(header: str, full: str) -> dict:
-    chunks = _split_chunks(full)
-    if len(chunks) == 1:
-        return await _call_tool(SYSTEM_PROMPT, f"{header}\n\nFull text:\n{chunks[0]}")
-    return await _extract_chunked(header, chunks)
-
-
-async def analyze_paper(req: AnalyzeRequest) -> AnalyzeResponse:
-    full = (req.full_text or "").strip()
-    if not full and req.allow_full_text:
-        full = await _fetch_full_text_bounded(req)
-    abstract = (req.abstract_text or "").strip()
-    header = _header(req)
-
-    if full:
-        try:
-            raw = await asyncio.wait_for(_extract_full_text(header, full),
-                                         settings.fulltext_analysis_timeout_seconds)
-            out = _clean(raw, f"{req.title}\n{abstract}\n{full}")  # quotes are verified against all we sent
-            out.scope = "FULL_TEXT"
-            return out
-        except (asyncio.TimeoutError, HTTPException) as error:
-            if not abstract:
-                if isinstance(error, HTTPException):
-                    raise
-                raise HTTPException(504, "Phân tích toàn văn bài báo quá thời gian") from error
-            # A long or awkward full text must not lose the paper: the abstract still gives a usable row.
-            log.warning("full text analysis failed for %r, falling back to the abstract: %s", req.title, error)
-
-    if not abstract:  # nothing to extract from, skip the LLM call
-        return AnalyzeResponse(fields={k: FieldResult() for k in FIELDS}, confidence=0.0, scope="METADATA")
-    raw = await _call_tool(SYSTEM_PROMPT, f"{header}\n\nAbstract:\n{abstract}")
-    out = _clean(raw, f"{req.title}\n{abstract}")
-    out.scope = "ABSTRACT"
-    return out

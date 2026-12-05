@@ -7,6 +7,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -39,6 +40,7 @@ import com.seapp.exception.ResourceNotFoundException;
 import com.seapp.repository.EvidenceRepository;
 import com.seapp.repository.PaperAnalysisRepository;
 import com.seapp.repository.PaperRepository;
+import com.seapp.repository.ProjectPaperPdfRepository;
 import com.seapp.repository.ProjectPaperRepository;
 
 import lombok.RequiredArgsConstructor;
@@ -51,6 +53,7 @@ public class PaperService {
     private final ProjectAccessService projectAccess;
     private final PaperRepository paperRepository;
     private final ProjectPaperRepository projectPaperRepository;
+    private final ProjectPaperPdfRepository uploadedPdfs;
     private final PaperAnalysisRepository analysisRepository;
     private final EvidenceRepository evidenceRepository;
     private final PaperMapper mapper;
@@ -62,6 +65,7 @@ public class PaperService {
     /** Adds a paper to the project, reusing an existing Paper row when the DOI / provider id matches. */
     public PaperDetailDto addPaper(UUID userId, UUID projectId, AddPaperRequest req) {
         ResearchProject project = projectAccess.requireOwned(userId, projectId);
+        entityManager.lock(project, LockModeType.PESSIMISTIC_WRITE);
 
         Paper paper = findExisting(req).orElseGet(() -> paperRepository.save(Paper.builder()
                 .title(req.title().strip())
@@ -230,8 +234,10 @@ public class PaperService {
     private Map<UUID, PaperAnalysisDto> latestAnalyses(UUID projectId, List<ProjectPaper> links) {
         Map<UUID, PaperAnalysis> analyses = new HashMap<>();
         for (ProjectPaper l : links) {
-            analysisRepository.findFirstByProjectIdAndPaperIdOrderByVersionDesc(projectId, l.getPaper().getId())
-                    .ifPresent(a -> analyses.put(l.getPaper().getId(), a));
+            UUID paperId = l.getPaper().getId();
+            analysisRepository.findFirstByProjectIdAndPaperIdOrderByVersionDesc(projectId, paperId)
+                    .filter(analysis -> matchesLatestPdf(projectId, paperId, analysis))
+                    .ifPresent(analysis -> analyses.put(paperId, analysis));
         }
         Set<UUID> ids = analyses.values().stream().map(PaperAnalysis::getId).collect(Collectors.toSet());
         Map<UUID, List<Evidence>> evidenceByAnalysis = ids.isEmpty() ? Map.of()
@@ -241,6 +247,15 @@ public class PaperService {
         analyses.forEach((paperId, a) -> out.put(paperId,
                 mapper.toDto(a, evidenceByAnalysis.getOrDefault(a.getId(), List.of()))));
         return out;
+    }
+
+    private boolean matchesLatestPdf(UUID projectId, UUID paperId, PaperAnalysis analysis) {
+        String currentSha = uploadedPdfs
+                .findFirstByProjectIdAndPaperIdAndConfirmedAtIsNotNullOrderByConfirmedAtDescIdDesc(
+                        projectId, paperId, ProjectPaperPdfRepository.Revision.class)
+                .map(ProjectPaperPdfRepository.Revision::getSha256)
+                .orElse(null);
+        return Objects.equals(currentSha, analysis.getSourcePdfSha256());
     }
 
     private PaperDetailDto detailOf(ProjectPaper l, PaperAnalysisDto analysis) {

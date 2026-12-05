@@ -79,6 +79,9 @@ class LiteratureSearchServiceTest {
     @Autowired
     private ProblemProfileRepository profiles;
 
+    @Autowired
+    private jakarta.persistence.EntityManager entityManager;
+
     private User owner;
     private User stranger;
     private ResearchProject project;
@@ -140,7 +143,7 @@ class LiteratureSearchServiceTest {
         assertThat(first.query()).isEqualTo(query);
         assertThat(replay.id()).isEqualTo(first.id());
         assertThat(replay.results()).hasSize(2);
-        org.mockito.Mockito.verify(aiScholarClient).search(eq("openalex"), eq(query), anyInt(), anyInt());
+        verify(aiScholarClient).search("semanticscholar", query, 20, 1);
         assertThat(searchRepository.findByProjectIdOrderByCreatedAtDesc(project.getId())).hasSize(1);
     }
 
@@ -153,7 +156,7 @@ class LiteratureSearchServiceTest {
         project.setAutomaticLiteratureProfileId(confirmed.getId());
         projectRepository.saveAndFlush(project);
         var cutoff = LocalDate.of(2019, 1, 1);
-        when(aiScholarClient.search("openalex", query, 0, 1, cutoff, false, false, null)).thenReturn(List.of(
+        when(aiScholarClient.searchProfile(eq(query), anyString(), any(), eq(cutoff), eq(20))).thenReturn(List.of(
                 new PaperMetadata("openalex", "W1", "Older", List.of(), 2018, null, null, null, null, 1, null),
                 new PaperMetadata("openalex", "W2", "In scope", List.of(), 2019, null, null, null, null, 2, null),
                 new PaperMetadata("openalex", "W3", "Unknown year", List.of(), null, null, null, null, null, 3, null)));
@@ -161,7 +164,7 @@ class LiteratureSearchServiceTest {
         var result = literatureSearchService.searchAfterClarification(owner.getId(), project.getId());
         var replay = literatureSearchService.searchAfterClarification(owner.getId(), project.getId());
 
-        verify(aiScholarClient).search("openalex", query, 0, 1, cutoff, false, false, null);
+        verify(aiScholarClient).searchProfile(eq(query), anyString(), any(), eq(cutoff), eq(20));
         assertThat(replay.id()).isEqualTo(result.id());
         assertThat(replay.results()).singleElement().satisfies(item -> {
             assertThat(item.paper().title()).isEqualTo("In scope");
@@ -170,6 +173,30 @@ class LiteratureSearchServiceTest {
         });
         assertThat(paperService.list(owner.getId(), project.getId())).singleElement()
                 .satisfies(item -> assertThat(item.paper().title()).isEqualTo("In scope"));
+    }
+
+    @Test
+    void selectedBenchmarkSearchPersistsMetadataWithoutIncludingPapers() {
+        var query = "\"GSM8K\"~14~\"evaluate\" cites:W1";
+        var paper = new PaperMetadata("openalex", "W2", "Evaluated paper", List.of(),
+                2026, null, null, null, null, 1, null);
+        when(aiScholarClient.search("openalex", query, 5, 1)).thenReturn(List.of(paper));
+        var request = new LiteratureSearchRequest(query, null, 5, 1, "openalex", null, false, false, null, "GSM8K");
+        var search = literatureSearchService.search(owner.getId(), project.getId(), request);
+        entityManager.flush();
+        entityManager.clear();
+        var reloaded = literatureSearchService.getById(owner.getId(), search.id(), LiteratureSearchService.View.RANKED);
+
+        assertThat(reloaded.status()).isEqualTo(SearchStatus.COMPLETED);
+        assertThat(reloaded.results()).singleElement().satisfies(item -> {
+            assertThat(item.paper().title()).isEqualTo("Evaluated paper");
+            assertThat(item.pdfEvidence()).isNull();
+        });
+        assertThat(paperService.list(owner.getId(), project.getId())).isEmpty();
+        assertThat(literatureSearchService.listByProject(owner.getId(), project.getId()).getFirst().benchmarks())
+                .containsExactly("GSM8K");
+        assertThatThrownBy(() -> literatureSearchService.getById(stranger.getId(), search.id()))
+                .isInstanceOf(ResourceNotFoundException.class);
     }
 
     @Test

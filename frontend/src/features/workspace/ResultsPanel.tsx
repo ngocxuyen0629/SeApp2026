@@ -124,8 +124,8 @@ export function ResultsPanel({ tab, onTab, onAsk, wide = false, onToggleWide, on
 /** How much each results tab holds; the sidebar shows the same numbers. */
 export function countsOf(bundle: ProjectBundle): Record<ResultsTab, number> {
   return {
-    profile: bundle.profile.filter((f) => f.value).length, papers: bundle.papers.length, matrix: bundle.analyses.length,
-    gaps: bundle.gaps.length, directions: bundle.directions.length, activity: bundle.history.length,
+    overview: 0, profile: bundle.profile.filter((f) => f.value).length, papers: bundle.papers.length, matrix: bundle.analyses.length,
+    gaps: bundle.gaps.length, directions: bundle.directions.length, evidence: bundle.evidence.length, activity: bundle.history.length,
   }
 }
 

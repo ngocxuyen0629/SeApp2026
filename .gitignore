@@ -51,6 +51,7 @@ ai/htmlcov/
 
 # ---------- Data / uploads ----------
 data/
+!/ai/evals/data/
 uploads/
 storage/
 *.sqlite

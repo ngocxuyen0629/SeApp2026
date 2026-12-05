@@ -205,7 +205,7 @@ describe('toHistory (English lines from structured data, not the server\'s Vietn
   it('maps journey stages and actors', () => {
     const e = toHistory({ id: 'h', timestamp: 't', actor: 'AI', stage: 'GAP_DISCOVERY', title: 'Gaps generated', detail: null })
     expect(e).toMatchObject({ actor: 'ai', stage: 'gaps', detail: undefined })
-    expect(toHistory({ id: 'h', timestamp: 't', actor: 'SYSTEM', stage: null, title: 'x', detail: 'd' })).toMatchObject({ actor: 'system', stage: 'idea', detail: 'd' })
+    expect(toHistory({ id: 'h', timestamp: 't', actor: 'SYSTEM', stage: null, title: 'x', detail: 'd' })).toMatchObject({ actor: 'system', stage: undefined, detail: 'd' })
   })
 })
 

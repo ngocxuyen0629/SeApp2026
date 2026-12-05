@@ -21,9 +21,9 @@ function hasWebGL() {
 }
 
 const POINTS = [
-  { icon: Quote, text: 'Every extracted value links to the sentence it came from', color: 'text-periwinkle' },
-  { icon: SearchCheck, text: 'Gaps are checked against counter-evidence before you see them', color: 'text-lilac' },
-  { icon: ShieldCheck, text: 'Unknowns stay marked unknown — nothing is guessed', color: 'text-pink' },
+  { icon: Quote, text: 'Extracted values open the quote they were taken from', color: 'text-periwinkle' },
+  { icon: SearchCheck, text: 'Any gap can be checked against counter-evidence — you decide if it holds', color: 'text-lilac' },
+  { icon: ShieldCheck, text: 'What a paper doesn’t report is shown as “Not reported”', color: 'text-pink' },
 ]
 
 export function Hero() {
@@ -61,7 +61,7 @@ export function Hero() {
       <div aria-hidden className="pointer-events-none absolute inset-0"
         style={{ background: 'radial-gradient(520px circle at var(--gx) var(--gy), rgb(198 136 235 / 0.16), transparent 65%)' }} />
 
-      <div className="relative mx-auto grid w-full max-w-6xl items-center gap-4 px-4 pb-16 pt-10 lg:grid-cols-[minmax(0,1.05fr)_minmax(0,1fr)] lg:gap-6 lg:py-10">
+      <div className="relative mx-auto grid w-full max-w-6xl items-center gap-4 px-4 pb-16 pt-10 lg:grid-cols-[minmax(0,1.05fr)_minmax(0,1fr)] lg:gap-6 lg:pb-32 lg:pt-10">
         <div className="hero-stagger relative z-10 py-4">
           <p className="inline-flex items-center gap-2.5 rounded-full border border-white/15 bg-white/5 px-3.5 py-1.5 font-mono text-xs tracking-wide text-white/80 backdrop-blur">
             <span aria-hidden className="size-2 rounded-full bg-pink [animation:pulse-ring_1.6s_ease-out_infinite]" />
@@ -69,12 +69,12 @@ export function Hero() {
           </p>
 
           <h1 id="hero-title" className="mt-7 font-display text-[clamp(2.9rem,5vw,5rem)] leading-[0.98] tracking-[-0.02em] text-white">
-            <SplitText className="block" text="Read papers *faster.*" emClassName="text-aurora italic" delay={250} />
-            <SplitText className="block" text="Trust every *claim.*" emClassName="text-aurora italic" delay={700} />
+            <SplitText className="block" text="From a rough *idea*" emClassName="text-aurora italic" delay={250} />
+            <SplitText className="block" text="to a *defensible* direction." emClassName="text-aurora italic" delay={700} />
           </h1>
 
           <p className="mt-7 max-w-md text-base leading-relaxed text-white/70 sm:text-lg">
-            SEApp reads papers with you, lines them up in a comparison matrix and surfaces research gaps — with the quote behind every answer.
+            SEApp helps you clarify an idea, find and compare papers, and work out research gaps and directions — with the source quotes kept beside the answers.
           </p>
 
           <form className="mt-7 max-w-md" onSubmit={start}>
@@ -85,8 +85,8 @@ export function Hero() {
               className="mt-2 block w-full resize-y rounded-xl border border-white/30 bg-white/10 px-4 py-3 text-base text-white placeholder:text-white/65 focus-visible:outline-2 focus-visible:outline-peach" />
             {draftError && <p role="alert" className="mt-2 text-sm text-pink">Could not save the idea in this tab. Sign in to start from your workspace.</p>}
             <div className="mt-4 flex flex-wrap items-center gap-3">
-              <button type="submit" disabled={!idea.trim()}
-                className="inline-flex h-12 items-center gap-2 rounded-full bg-peach px-6 text-sm font-semibold text-night hover:bg-pink disabled:opacity-55">
+              <button type="submit"
+                className="inline-flex h-12 items-center gap-2 rounded-full bg-peach px-6 text-sm font-semibold text-night hover:bg-pink">
                 {user ? 'Start research' : 'Sign in and continue'} <ArrowRight aria-hidden size={17} />
               </button>
               <Magnetic strength={0.2}>
@@ -125,7 +125,7 @@ export function Hero() {
         </div>
       </div>
 
-      <div aria-hidden className="pointer-events-none absolute bottom-5 left-1/2 hidden -translate-x-1/2 flex-col items-center gap-2 font-mono text-[10px] uppercase tracking-[0.2em] text-white/45 xl:flex">
+      <div aria-hidden className="pointer-events-none absolute bottom-20 left-1/2 hidden -translate-x-1/2 flex-col items-center gap-2 font-mono text-[10px] uppercase tracking-[0.2em] text-white/45 xl:flex">
         Scroll
         <span className="h-10 w-px bg-white/40 [animation:scroll-cue_2.2s_var(--ease-out)_infinite]" />
       </div>
@@ -137,7 +137,7 @@ export function Hero() {
 function FloatingChips({ visible }: { visible: boolean }) {
   const chips = [
     { text: 'Verified quote', dot: 'bg-sky', pos: 'left-0 top-[14%] lg:-left-2', delay: '0s' },
-    { text: 'Gap refuted', dot: 'bg-pink', pos: 'right-0 top-[30%] lg:-right-1', delay: '-1.6s' },
+    { text: 'Gap not supported', dot: 'bg-pink', pos: 'right-0 top-[30%] lg:-right-1', delay: '-1.6s' },
     { text: 'Novelty 4 / 5', dot: 'bg-peach', pos: 'left-[6%] bottom-[22%] lg:left-[2%]', delay: '-3.1s' },
   ]
   return (

@@ -80,6 +80,9 @@ Không dựng lại bảng: máy chủ sẽ ghép nguyên bảng snapshot sau nh
 Không thêm số liệu, bài báo, trích dẫn, điểm đánh giá hoặc nguồn ngoài snapshot/context. Không thêm URL.
 Thông tin thiếu ghi rõ chưa được báo cáo; không suy diễn rằng chưa ai nghiên cứu hoặc tính mới đã được chứng minh.
 Phân biệt giới hạn tác giả nêu với suy luận AI, candidate với gap đã kiểm chứng, chưa đánh giá với điểm 0.
+Khi snapshot có kết quả benchmark từ M3, dùng thứ hạng đã lưu cho đúng nhóm metric, split, protocol và đơn vị.
+Giới hạn kết luận trong cửa sổ tìm kiếm ghi trên bảng. Diễn giải khác biệt về metric hoặc protocol như khác biệt
+về cách đánh giá. Chỉ nói đến gap đánh giá khi có căn cứ trong dữ liệu.
 Khi nhận xét về một nhận định có căn cứ đã lưu, đặt từng ký hiệu như [E1] [E2] ngay sau nhận định. Không gộp ký hiệu thành dải.
 Chỉ dùng ký hiệu có trong context.evidence hoặc các mục bằng chứng được định nghĩa trong snapshot.
 Phân biệt nhận xét AI với câu trích nguyên văn từ bài báo. Không đặt nhận xét AI trong dấu ngoặc kép.

@@ -11,46 +11,46 @@
   --font-mono: "DM Mono", ui-monospace, monospace;
 
   /* the palette */
-  --color-periwinkle: #6c7ee1;
-  --color-sky: #92b9e3;
-  --color-peach: #ffc4a4;
-  --color-pink: #fba2d0;
-  --color-lilac: #c688eb;
-  --color-night: #0b0b16;
+  --color-periwinkle: #5b78e8;
+  --color-sky: #9db4f5;
+  --color-peach: #f9a98f;
+  --color-pink: #f58bd8;
+  --color-lilac: #7a73ec;
+  --color-night: #141a3d;
 
   /* surfaces & text */
-  --color-canvas: #faf9fe;
+  --color-canvas: #f1f4fb;
   --color-surface: #ffffff;
-  --color-sunken: #f2f0fa;
-  --color-line: #e5e2f1;
-  --color-line-strong: #c8c4dd;
-  --color-ink: #16142a;
-  --color-ink-soft: #4a4766;      /* 8.6:1 on canvas */
-  --color-ink-faint: #6b6888;     /* 5.3:1 on surface — meta text only */
+  --color-sunken: #eceffa;
+  --color-line: #e3e8f6;
+  --color-line-strong: #c5cef0;
+  --color-ink: #1e2650;
+  --color-ink-soft: #4b5580;      /* 8.6:1 on canvas */
+  --color-ink-faint: #66709a;     /* 5.3:1 on surface — meta text only */
 
   /* brand: a deepened periwinkle so text on it passes AA */
-  --color-brand: #4b5bc8;
-  --color-brand-hover: #3a49ae;
-  --color-brand-soft: #eef0fd;
-  --color-link: #4b5bc8;
-  --color-focus: #4b5bc8;
+  --color-brand: #4263d8;
+  --color-brand-hover: #3450bd;
+  --color-brand-soft: #e9edfc;
+  --color-link: #4263d8;
+  --color-focus: #4263d8;
 
   /* semantic status (fg on bg pairs all ≥ 4.5:1) */
   --color-ok: #166534;       --color-ok-bg: #dcfce7;
   --color-warn: #8a4b08;     --color-warn-bg: #fff0e0;
   --color-bad: #b91c1c;      --color-bad-bg: #fee2e2;
-  --color-info: #3a49ae;     --color-info-bg: #e6e9fb;
-  --color-neutral: #3b3858;  --color-neutral-bg: #ebe9f5;
+  --color-info: #3450bd;     --color-info-bg: #e6ebfc;
+  --color-neutral: #3a4468;  --color-neutral-bg: #eaedf8;
 
   /* provenance: who said it */
-  --color-src-user: #3a49ae;       --color-src-user-bg: #e6e9fb;
+  --color-src-user: #3450bd;       --color-src-user-bg: #e6ebfc;
   --color-src-paper: #0f5132;      --color-src-paper-bg: #d1fae5;
   --color-src-ai: #7a2fb0;         --color-src-ai-bg: #f3e8fc;
 
   --radius-sm: 4px;
   --radius-md: 8px;
-  --radius-lg: 12px;
-  --shadow-pop: 0 12px 32px -8px rgb(75 91 200 / 0.22), 0 2px 8px rgb(22 20 42 / 0.06);
+  --radius-lg: 16px;
+  --shadow-pop: 0 12px 32px -8px rgb(66 99 216 / 0.22), 0 2px 8px rgb(30 38 80 / 0.06);
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
   --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
 }
@@ -89,7 +89,7 @@
 @keyframes word-rise { from { transform: translateY(110%) rotate(2deg); } to { transform: none; } }
 @keyframes aurora-pan { to { background-position: -300% 0; } }
 @keyframes float { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-10px); } }
-@keyframes pulse-ring { 0% { box-shadow: 0 0 0 0 rgb(251 162 208 / 0.6); } 100% { box-shadow: 0 0 0 10px rgb(251 162 208 / 0); } }
+@keyframes pulse-ring { 0% { box-shadow: 0 0 0 0 rgb(245 139 216 / 0.6); } 100% { box-shadow: 0 0 0 10px rgb(245 139 216 / 0); } }
 @keyframes scroll-cue { 0% { transform: scaleY(0); transform-origin: top; } 50% { transform: scaleY(1); transform-origin: top; } 51% { transform-origin: bottom; } 100% { transform: scaleY(0); transform-origin: bottom; } }
 @keyframes blob-a { 0%, 100% { transform: translate3d(0, 0, 0) scale(1); } 33% { transform: translate3d(8%, 10%, 0) scale(1.15); } 66% { transform: translate3d(-6%, 4%, 0) scale(0.92); } }
 @keyframes blob-b { 0%, 100% { transform: translate3d(0, 0, 0) scale(1); } 40% { transform: translate3d(-10%, -8%, 0) scale(1.2); } 70% { transform: translate3d(5%, 6%, 0) scale(0.9); } }

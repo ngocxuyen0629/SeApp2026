@@ -28,13 +28,22 @@
 | `docker-compose.yml` | Main frontend/backend/AI/PostgreSQL stack |
 | `docs/`, `.superpowers/` | Ignored local reports, plans and session notes; never force-add these |
 
+## Naming and folder conventions
+
+- Group code by feature within each service. Keep HTTP contracts at the API boundary and place orchestration in the feature that owns the use case. In Python, use `workflow.py` for graph nodes, routing and fallback, `extraction.py` for model calls and extraction logic, and `schemas.py` for typed contracts. Keep one-way imports from the API to the workflow and then to the feature's helpers or shared code. Create modules when they have distinct responsibilities.
+- Use `ai/app/core/` for code shared by multiple features, such as paper identity, full-text caching and model clients. Code in `core/` should be usable independently of feature packages.
+- Use English names for code and filenames, with the user-facing language in UI copy. Prefer semantic names such as `analyze_paper` and `benchmark_search`. Use milestone numbers such as M3 and M4 in docs and eval IDs.
+- Follow language conventions. Use `snake_case` for Python modules and functions, `PascalCase` for classes and React components, and `camelCase` for Java and TypeScript methods and variables. Name actions with a verb and their input or result with a noun.
+- Use consistent nouns across layers. A `paper` is a publication and its metadata, `full_text` is the source text, and an `analysis` is structured output for one paper. `evidence` is support for a claim and `quote` is verbatim text from the source. A `matrix` is the data for comparison and a `report` is the saved narrative and table. A `search_id` identifies one search run and a `benchmark` identifies a benchmark within that run.
+- Preserve existing public names during internal refactors, including HTTP routes, JSON fields such as `fullText`, and configuration keys such as `FULLTEXT_CACHE_PATH`.
+
 ## Trace the right layer
 
 Browser component → project store / API client → Spring controller/service → AI client → FastAPI route/service → model/provider. Start at the observed failure and follow the actual response and logs; do not infer an AI outage from a generic UI error.
 
-- Display problems: inspect `AgentText.tsx`, `ChatPanel.tsx` and `api/mappers.ts` first. Clarification and later stages share the same chat UI; retain pending-turn recovery/guards and clarification draft persistence.
+- Display problems: inspect `AgentText.tsx`, `ChatPanel.tsx` and `api/mappers.ts` first. Project views (`VIEW_TABS` in `dockLayout.ts`): Overview (default when no `?tab=`; a brand-new project starting clarification opens Clarify), Clarify, Papers, Compare, Gaps, Directions, Evidence, plus a separate Activity button. Overview only navigates; it never sends commands. There is no Chat view: the clarifying chat sits beside the research profile in the Clarify tab (view id `profile`). UI copy is English; command strings sent to the AI (`Find papers`, `Compare methods`, `Show research gaps`, `Suggest directions`, the keyword-regeneration request, `Verify “…”`) are matched literally and must not be reworded. Later steps run from their own tabs; their requests and saved reports carry `clarification: false` and stay out of the chat, with their progress, errors and plain replies shown at the top of that step's own tab. Retain pending-turn recovery/guards and clarification draft persistence.
 - Preserve both live response mapping and saved-message/reload behavior when changing chat rendering.
-- Research reports are immutable backend chat snapshots: do not rebuild old Markdown tables from current project data. Slash tool selection fills a command draft; sending executes it with the full trailing request. Evidence/review controls open current data separately.
+- Research reports are immutable backend chat snapshots: do not rebuild old Markdown tables from current project data. Reports stay stored even though the UI no longer displays them. Evidence/review controls open current data separately.
 - Keep all quick-reply button text and send the complete selected value. Render the original agent text, including numbered suggestions even when full-text buttons repeat them. Historical messages retain the original content.
 - Supplemental `explain` content appears as the first paragraph in the same agent message, without a disclosure. Do not repeat it if it already appears in the message.
 - Reuse the Markdown/math renderer for agent text. Keep raw HTML disabled and existing URL/KaTeX protections. Presentation changes must not silently rewrite stored messages or alter AI prompts/contracts.

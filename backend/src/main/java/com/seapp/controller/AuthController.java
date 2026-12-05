@@ -47,14 +47,14 @@ public class AuthController {
     @PostMapping("/logout")
     public ResponseEntity<ApiResponse<Void>> logout(@RequestBody(required = false) LogoutRequest request) {
         authService.logout(request);
-        return ApiResponse.success(null, "Đăng xuất thành công");
+        return ApiResponse.success(null, "Signed out.");
     }
 
     // /api/auth/** is public in SecurityConfig, so check the principal explicitly.
     @GetMapping("/me")
     public ResponseEntity<ApiResponse<UserDto>> me(@AuthenticationPrincipal CustomUserDetails user) {
         if (user == null) {
-            return ApiResponse.error(HttpStatus.UNAUTHORIZED, "Chưa đăng nhập", "UNAUTHORIZED");
+            return ApiResponse.error(HttpStatus.UNAUTHORIZED, "You are not signed in.", "UNAUTHORIZED");
         }
         return ApiResponse.success(authService.me(user.getId()));
     }

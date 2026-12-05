@@ -63,7 +63,7 @@ public class WorkspaceChatService {
         try {
             return client.plan(projectId, input);
         } catch (RestClientException ex) {
-            throw new AiServiceException("Chưa xác định được thao tác. Vui lòng thử lại hoặc dùng nút thao tác.", ex);
+            throw new AiServiceException("Could not tell which action to run. Try again or use an action button.", ex);
         }
     }
 }

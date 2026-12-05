@@ -6,18 +6,26 @@ from importlib.resources import files
 from itertools import chain
 from typing import Literal
 
-from ..core.response_style import CHAT_MARKDOWN
-
 from .intents import requested_suggestion_count
-from .models import Analysis, Composition, LlmContext, Profile, QuestionTarget, Session
+from .models import Analysis, Composition, LlmContext, Profile, QuestionTarget, Session, WebRefinement
 from .profile_guidance import clarification_reason, open_questions
 from .rules import evaluate_readiness, source_ids, unresolved_required_fields
 from .search import keywords_current
 
-SCHEMAS = {"analyze": Analysis.model_json_schema(), "compose": Composition.model_json_schema()}
+SCHEMAS = {phase: model.model_json_schema() for phase, model in (
+    ("analyze", Analysis), ("refine", WebRefinement), ("compose", Composition),
+)}
+M2_CHAT_MARKDOWN = (
+    "Use Markdown for user-facing prose. Choose paragraphs, short headings, lists, or bold "
+    "emphasis where helpful. A short reply can be a single paragraph. In longer replies, "
+    "separate what is understood from the next question with a blank line. "
+    "Use $...$ for inline formulas and put $$ on separate opening and closing lines for "
+    "display formulas. Use formulas only when needed and keep them outside code blocks. "
+    "Do not use HTML."
+)
 PROMPTS = {
     phase: files(f"{__package__}.prompts").joinpath(f"{phase}.txt").read_text(encoding="utf-8")
-    .replace("{chat_markdown}", CHAT_MARKDOWN)
+    .replace("{chat_markdown}", M2_CHAT_MARKDOWN)
     for phase in SCHEMAS
 }
 
@@ -26,14 +34,14 @@ MAX_CONTEXT_CHARS = 24000
 
 
 def target_suffix(phase, target):
-    if phase == "analyze":
+    if phase != "compose":
         return ""
     return "\nengine_target=" + (target.model_dump_json() if target else "null")
 
 
 def build_context(
-    session: Session, *, phase: Literal["analyze", "compose"], candidate: Profile | None = None,
-    target: QuestionTarget | None = None, history=(),
+    session: Session, *, phase: Literal["analyze", "refine", "compose"], candidate: Profile | None = None,
+    target: QuestionTarget | None = None, history=(), focus=None, web_history=(),
 ) -> LlmContext:
     profile = candidate or session.current_profile
     current = session.recent_messages[-1:]
@@ -76,6 +84,22 @@ def build_context(
             mandatory.update(
                 response_mode="SUGGESTIONS", suggestion_count=count, generate_keywords=False
             )
+    elif phase == "refine":
+        analysis = session.pending_turn.analysis
+        mandatory["clarification_focus"] = focus.question
+        exchanges = []
+        first_args = analysis.model_dump(mode="json", exclude={"web_lookup", "web_call_id", "web_refinement"})
+        source_id = 1
+        for call_id, lookup, status, web_sources in web_history:
+            args = ({} if exchanges else first_args) | {"lookup": lookup}
+            exchanges.append((
+                {"id": call_id, "name": "web_search", "args": args},
+                {"status": status, "sources": [
+                    {"id": index, **source.model_dump()} for index, source in enumerate(web_sources, source_id)
+                ]},
+            ))
+            source_id += len(web_sources)
+        mandatory["web_tool_exchanges"] = exchanges
 
     # Keep the meaning of an ordinal reply even when the long suggestion turn drops out.
     if current and len(session.recent_messages) >= 2:
@@ -120,8 +144,18 @@ def build_context(
         language_instruction = f"Write all user-facing prose in {language}."
         if phase == "analyze":
             language_instruction += " The session language is set. Return reply_language=null."
+    title_instruction = ""
+    if phase == "analyze":
+        if session.suggested_title is None:
+            title_instruction = (
+                " Also return suggested_title: a concise 3-8 word title capturing the user's "
+                "research topic in the same language as the user (no quotes, no prefix like "
+                "'Topic:' or 'Đề tài:', no trailing period), or null if no clear topic is stated yet."
+            )
+        else:
+            title_instruction = " The project title is already set. Return suggested_title=null."
     prompt = (
-        f"{PROMPTS[phase]}\n{language_instruction}"
+        f"{PROMPTS[phase]}\n{language_instruction}{title_instruction}"
         " Preserve exact source quotes, user-provided values, and schema keys."
     )
     budget = MAX_CONTEXT_CHARS - len(prompt) - len(target_suffix(phase, target))

@@ -1,4 +1,4 @@
-"""Finds an open-access PDF for a paper and extracts its text."""
+"""Open-access PDF lookup, download, and text extraction shared by paper workflows."""
 import ipaddress
 import logging
 import re
@@ -6,17 +6,29 @@ import socket
 from urllib.parse import quote, urlparse
 
 import httpx
-import pymupdf
+from pdf_reader import extract_text
 
-from ..core.config import settings
+from .config import settings
+from .paper_identity import arxiv_id
 
 log = logging.getLogger(__name__)
 
 MAX_PDF_BYTES = 25 * 1024 * 1024
-_REFS = re.compile(r"\n\s*(?:\d+\.?\s*)?(references|bibliography|tài liệu tham khảo)\s*\n", re.I)
 
 
-def _is_public_http_url(url: str) -> bool:
+def public_web_url(url):
+    try:
+        parsed = httpx.URL(url)
+    except (httpx.InvalidURL, TypeError, ValueError):
+        return None
+    if (parsed.scheme not in ('http', 'https') or not parsed.host or parsed.userinfo
+            or parsed.port not in (None, 443 if parsed.scheme == 'https' else 80)
+            or len(str(parsed)) > 1000):
+        return None
+    return parsed.copy_with(fragment=None)
+
+
+def is_public_http_url(url: str) -> bool:
     """Blocks non-http(s) and private/loopback targets so the service cannot be used for SSRF."""
     p = urlparse(url)
     if p.scheme not in ("http", "https") or not p.hostname:
@@ -31,10 +43,11 @@ def _is_public_http_url(url: str) -> bool:
 async def resolve_pdf_url(client: httpx.AsyncClient, doi: str | None, source_url: str | None) -> str | None:
     if source_url and urlparse(source_url).path.lower().endswith(".pdf"):
         return source_url
+    if identifier := arxiv_id(source_url) or arxiv_id(doi):
+        return f"https://arxiv.org/pdf/{identifier}"
     if doi:
         bare = re.sub(r"^https?://(dx\.)?doi\.org/", "", doi.strip(), flags=re.I)
-        params = {"mailto": settings.openalex_mailto} if settings.openalex_mailto else {}
-        r = await client.get(f"{settings.openalex_base_url}/works/doi:{quote(bare, safe='/')}", params=params)
+        r = await client.get(f"{settings.openalex_base_url}/works/doi:{quote(bare, safe='/')}")
         if r.status_code == 200:
             w = r.json()
             loc = w.get("best_oa_location") or {}
@@ -43,7 +56,7 @@ async def resolve_pdf_url(client: httpx.AsyncClient, doi: str | None, source_url
 
 
 async def download_pdf(client: httpx.AsyncClient, url: str) -> bytes | None:
-    if not _is_public_http_url(url):
+    if not is_public_http_url(url):
         return None
     buf = bytearray()
     async with client.stream("GET", url, follow_redirects=True) as r:
@@ -54,18 +67,6 @@ async def download_pdf(client: httpx.AsyncClient, url: str) -> bytes | None:
             if len(buf) > MAX_PDF_BYTES:
                 return None
     return bytes(buf) if buf[:5] == b"%PDF-" else None
-
-
-def extract_text(pdf: bytes) -> str:
-    """Plain text of the PDF without the reference list (it carries no claims about the paper itself)."""
-    with pymupdf.open(stream=pdf, filetype="pdf") as doc:
-        text = "\n".join(page.get_text() for page in doc)
-    text = re.sub(r"-\n(?=[a-z])", "", text)  # de-hyphenate line breaks
-    text = re.sub(r"[ \t]+", " ", text)
-    matches = list(_REFS.finditer(text))
-    if matches and matches[-1].start() > len(text) * 0.4:
-        text = text[: matches[-1].start()]
-    return text.strip()
 
 
 async def fetch_full_text(doi: str | None, source_url: str | None) -> str | None:

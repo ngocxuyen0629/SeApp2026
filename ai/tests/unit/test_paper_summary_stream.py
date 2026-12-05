@@ -25,7 +25,7 @@ def test_report_streams_allow_flexible_markdown_in_the_narrative(stream, payload
         return [json.loads(line) async for line in stream(payload, model)]
 
     assert asyncio.run(collect()) == [{"type": "text", "delta": text}, {"type": "done"}]
-    assert "tiêu đề nhỏ" in model.prompt and "danh sách" in model.prompt
+    assert "small headings" in model.prompt and "lists" in model.prompt
     assert "văn bản thường" not in model.prompt
 
 

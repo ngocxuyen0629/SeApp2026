@@ -1,0 +1,66 @@
+import asyncio
+
+import pytest
+
+from app.papers import search_nodes as models
+
+
+@pytest.mark.parametrize('relation,answer_topics,expected', [
+    ('independent', ['Agentic AI', 'Decision Models'], ['Agentic AI', 'Decision Models']),
+    ('joint', ['Agentic AI', 'Decision Models'], [None]),
+    ('single', ['Agentic AI'], [None]),
+    ('ambiguous', ['Agentic AI', 'Decision Models'], [None]),
+    ('independent', ['Agentic AI', 'Invented topic'], [None]),
+    ('independent', ['Agentic AI', 'Agentic AI'], [None]),
+    (None, [], [None]),
+])
+def test_scope_resolver_checks_independence_and_keeps_original_on_uncertainty(monkeypatch, relation, answer_topics, expected):
+    async def classify(prompt, profile, **options):
+        return {'relation': relation, 'survey': True, 'scopes': [
+            {'topic': topic, 'request': f'Find recent papers on {topic}.'} for topic in answer_topics
+        ]}
+
+    monkeypatch.setattr(models, '_json', classify)
+    profile = {'query': 'Benchmarks for Agentic AI and Decision Models',
+               'originalIdea': 'Tìm benchmark và paper gần đây cho Agentic AI và Decision Models.', 'fields': {}}
+    profiles = asyncio.run(models.search_profiles(profile))
+    assert [p.get('search_scope') for p in profiles] == expected
+    if expected == [None]:
+        assert profiles[0]['originalIdea'] == profile['originalIdea']
+    else:
+        assert all(other not in p['originalIdea'] for p, other in zip(profiles, reversed(expected), strict=True))
+
+
+def test_structured_scopes_are_used_without_calling_the_model(monkeypatch):
+    async def classify(*args, **kwargs):
+        pytest.fail('The saved scopes should take precedence')
+
+    monkeypatch.setattr(models, '_json', classify)
+    profile = {'query': 'Explore benchmarks', 'originalIdea': 'Agentic AI and Decision Models',
+               'fields': {'search_scopes': {'relation': 'independent', 'survey': True, 'scopes': [
+                   {'topic': 'Agentic AI', 'request': 'Agentic AI web benchmarks'},
+                   {'topic': 'Decision Models', 'request': 'Decision Models with planning benchmarks'},
+               ]}}}
+    assert [p['search_scope'] for p in asyncio.run(models.search_profiles(profile))] == ['Agentic AI', 'Decision Models']
+
+
+def test_scoped_profiles_keep_confirmed_shared_constraints_and_attached_protocols():
+    strengths = [
+        {'value': 'Exclude proprietary datasets'},
+        {'value': 'Agentic AI: use the official test split'},
+        {'value': 'Decision Models: require decision accuracy'},
+    ]
+    profile = {'query': 'Agentic AI and Decision Models', 'fields': {'constraints': strengths}}
+    data = {'relation': 'independent', 'scopes': [
+        {'topic': topic, 'request': f'Find papers on {topic}.'} for topic in ('Agentic AI', 'Decision Models')
+    ]}
+    first, second = models._scope_profiles(profile, data, from_model=True)
+    assert first['fields']['constraints'] == strengths[:2]
+    assert second['fields']['constraints'] == strengths[::2]
+
+
+def test_timeout_still_uses_survey_mode_for_an_explicit_survey(monkeypatch):
+    monkeypatch.setattr(models, '_json', lambda *args, **kwargs: asyncio.sleep(0, {}))
+    profile = {'query': 'Khảo sát benchmark cho Agentic AI và Decision Models', 'fields': {}}
+    result = asyncio.run(models.search_profiles(profile))
+    assert result == [{**profile, 'survey': True}]

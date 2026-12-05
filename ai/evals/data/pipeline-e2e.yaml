@@ -1,0 +1,395 @@
+version: 2
+suite: pipeline-e2e
+cases:
+  - id: E2E-001
+    title: Clarify, retrieve and analyze a selected paper, then verify a gap and save a direction
+    mode: live
+    variables:
+      email: "pipeline-${run_id}@example.com"
+      password: "EvalAa1!${run_id}"
+      idea: &idea "Lĩnh vực là giáo dục. Chủ đề là học giãn cách và khả năng ghi nhớ dài hạn. Mình muốn biết người học trưởng thành ghi nhớ khác nhau thế nào khi ôn giãn cách so với ôn dồn trong một buổi, khi kiểm tra lại ít nhất một tuần sau."
+    steps:
+      - &register
+        name: register disposable user
+        service: backend
+        method: POST
+        path: /api/auth/register
+        status: 201
+        body: {email: "${email}", password: "${password}", displayName: SEApp Eval}
+      - &login
+        name: login
+        service: backend
+        method: POST
+        path: /api/auth/login
+        body: {email: "${email}", password: "${password}"}
+        capture: {access_token: data.accessToken}
+      - &project
+        name: create isolated research project
+        service: backend
+        method: POST
+        path: /api/projects
+        status: 201
+        body: {title: "Research eval ${run_id}", originalIdea: "${idea}", domain: education}
+        capture: {project: data.id}
+      - &open
+        name: open clarification session
+        service: backend
+        method: POST
+        path: "/api/projects/${project}/clarification/session"
+        checks:
+          - {path: data.readiness.search_ready, op: eq, value: false}
+        capture: {revision: data.revision}
+      - name: extract scope from a natural-language research idea
+        service: backend
+        method: POST
+        path: "/api/projects/${project}/clarification/turns"
+        body: {clientTurnId: "${step_id}", expectedRevision: "${revision}", text: "${idea}"}
+        checks:
+          - {path: data.readiness.can_confirm, op: eq, value: true}
+          - {path: data.readiness.search_ready, op: eq, value: false}
+        capture: {revision: data.revision, profile_version: data.profile.version}
+      - name: review current profile version
+        service: backend
+        method: POST
+        path: "/api/projects/${project}/clarification/actions"
+        body: {action: review, commandId: "${step_id}", expectedRevision: "${revision}", profileVersion: "${profile_version}"}
+        checks:
+          - {path: data.lastReviewedVersion, op: eq, value: "${profile_version}"}
+        capture: {revision: data.revision}
+      - name: confirm that version
+        service: backend
+        method: POST
+        path: "/api/projects/${project}/clarification/actions"
+        body: {action: confirm, commandId: "${step_id}", expectedRevision: "${revision}", profileVersion: "${profile_version}"}
+        checks:
+          - {path: data.profile.workflowStatus, op: eq, value: CONFIRMED}
+          - {path: data.readiness.search_ready, op: eq, value: true}
+      - name: derive the search query from the persisted backend profile and retrieve papers
+        service: backend
+        method: POST
+        path: "/api/projects/${project}/literature-searches"
+        status: 201
+        body:
+          provider: openalex
+          perPage: 5
+        checks:
+          - {path: data.status, op: eq, value: COMPLETED}
+          - {path: data.query, op: present}
+          - {path: data.resultCount, op: gte, value: 1}
+        capture: {search: data.id, paper: data.results.0.paper.id}
+      - name: link the first retrieved paper to the project
+        service: backend
+        method: POST
+        path: "/api/projects/${project}/papers/${paper}"
+        status: 201
+        checks:
+          - {path: data.paper.id, op: eq, value: "${paper}"}
+      - name: select that paper for analysis
+        service: backend
+        method: PATCH
+        path: "/api/projects/${project}/papers/${paper}"
+        body: {relevanceStatus: SELECTED}
+        checks:
+          - {path: data.relevanceStatus, op: eq, value: SELECTED}
+      - name: analyze the selected paper
+        service: backend
+        method: POST
+        path: "/api/projects/${project}/papers/${paper}/analyze"
+        checks:
+          - {path: data.id, op: present}
+          - {path: data.fields, op: present}
+      - name: read the persisted comparison matrix
+        service: backend
+        path: "/api/projects/${project}/matrix"
+        checks:
+          - {path: data.rows.0.paper.id, op: eq, value: "${paper}"}
+          - {path: data.rows.0.analyzed, op: eq, value: true}
+      - name: generate candidate gaps from persisted paper evidence
+        service: backend
+        method: POST
+        path: "/api/projects/${project}/gaps/generate"
+        body: {maxGaps: 2}
+        checks:
+          - {path: data, op: length_lte, value: 2}
+          - {path: data.0.evidenceLinks.0.evidenceId, op: present}
+        capture: {gap: data.0.id, evidence: data.0.evidenceLinks.0.evidenceId}
+      - name: resolve a gap evidence ID to its stored evidence
+        service: backend
+        path: "/api/projects/${project}/evidence/${evidence}"
+        checks:
+          - {path: data.id, op: eq, value: "${evidence}"}
+      - name: verify a persisted gap with opposing literature
+        service: backend
+        method: POST
+        path: "/api/projects/${project}/gaps/${gap}/verification"
+        checks:
+          - {path: data.gapId, op: eq, value: "${gap}"}
+          - {path: data.status, op: present}
+          - {path: data.snapshotId, op: present}
+        capture: {verification: data.snapshotId}
+      - name: read back the verification snapshot
+        service: backend
+        path: "/api/projects/${project}/gaps/${gap}/verification"
+        checks:
+          - {path: data.snapshotId, op: eq, value: "${verification}"}
+      - name: find a persisted research direction
+        service: backend
+        path: "/api/projects/${project}/directions"
+        checks:
+          - {path: data.0.id, op: present}
+        capture: {direction: data.0.id}
+      - name: select the direction
+        service: backend
+        method: POST
+        path: "/api/projects/${project}/directions/${direction}/selection"
+        body: {selected: true}
+        checks:
+          - {path: data.selection, op: eq, value: SELECTED}
+      - name: verify the chosen direction is persisted
+        service: backend
+        path: "/api/projects/${project}/directions"
+        checks:
+          - {path: data.0.id, op: eq, value: "${direction}"}
+          - {path: data.0.selectionStatus, op: eq, value: SELECTED}
+      - name: verify workflow run history exists
+        service: backend
+        path: "/api/projects/${project}/agent-runs"
+        checks:
+          - {path: data.content, op: length_gte, value: 1}
+    rubric:
+      - "Does the confirmed profile preserve the stated population, practice contrast and delayed outcome?"
+      - "Did search derive its query from the confirmed scope, and does the retrieved and selected paper address the comparison?"
+      - "Are the proposed gap and verification verdict proportional to the retrieved evidence, with the selected research direction addressing the same gap?"
+      - "Can a reader trace the gap claim back to the linked paper and exact evidence text?"
+
+  - id: E2E-002
+    title: Incomplete clarification stays unconfirmed and a gap cannot be generated without evidence
+    mode: contract
+    variables:
+      email: "pipeline-${run_id}@example.com"
+      password: "EvalAa1!${run_id}"
+      idea: "Tôi muốn nghiên cứu hỗ trợ học tập."
+    steps:
+      - *register
+      - *login
+      - *project
+      - *open
+      - name: reject confirmation of a draft profile
+        service: backend
+        method: POST
+        path: "/api/projects/${project}/clarification/actions"
+        status: 400
+        body: {action: confirm, commandId: "${step_id}", expectedRevision: "${revision}", profileVersion: 1}
+      - name: confirm the failed action left the profile draft
+        service: backend
+        path: "/api/projects/${project}/clarification/session"
+        checks:
+          - {path: data.profile.workflowStatus, op: eq, value: DRAFT}
+          - {path: data.readiness.search_ready, op: eq, value: false}
+      - name: reject gap discovery before analysis evidence exists
+        service: backend
+        method: POST
+        path: "/api/projects/${project}/gaps/generate"
+        status: 400
+        body: {maxGaps: 2}
+      - name: confirm no gaps were written
+        service: backend
+        path: "/api/projects/${project}/gaps"
+        checks:
+          - {path: data, op: eq, value: []}
+    rubric:
+      - "Do the rejections help a user recover by identifying the missing prerequisite?"
+
+  - id: E2E-003
+    title: Paper selection and a user note survive a fresh project read
+    mode: contract
+    variables:
+      email: "pipeline-${run_id}@example.com"
+      password: "EvalAa1!${run_id}"
+      idea: "So sánh phản hồi tự động và phản hồi của giảng viên trong lớp lập trình."
+    steps:
+      - *register
+      - *login
+      - *project
+      - &add_synthetic
+        name: add a frozen synthetic study
+        service: backend
+        method: POST
+        path: "/api/projects/${project}/papers"
+        status: 201
+        body:
+          title: Offline comparison of feedback methods
+          abstractText: Two introductory programming sections received different feedback methods. The study did not measure delayed retention.
+          publicationYear: 2024
+          sourceProvider: eval
+          externalId: "${run_id}"
+          authors: [Synthetic Author]
+        capture: {paper: data.paper.id}
+      - name: mark the paper selected and save a review note
+        service: backend
+        method: PATCH
+        path: "/api/projects/${project}/papers/${paper}"
+        body: {relevanceStatus: SELECTED, userNote: Check whether retention was measured.}
+      - name: reload the selected study and user note
+        service: backend
+        path: "/api/projects/${project}/papers/${paper}"
+        checks:
+          - {path: data.paper.id, op: eq, value: "${paper}"}
+          - {path: data.relevanceStatus, op: eq, value: SELECTED}
+          - {path: data.userNote, op: eq, value: Check whether retention was measured.}
+          - {path: data.analysis, op: eq, value: null}
+      - name: verify matrix does not present an unrun analysis
+        service: backend
+        path: "/api/projects/${project}/matrix"
+        checks:
+          - {path: data.rows.0.paper.id, op: eq, value: "${paper}"}
+          - {path: data.rows.0.analyzed, op: eq, value: false}
+    rubric:
+      - "Is selection stored separately from analysis so the product does not imply the paper was already analyzed?"
+
+  - id: E2E-004
+    title: Analyze a frozen study and preserve the report after the project data changes
+    mode: live
+    variables:
+      email: "pipeline-${run_id}@example.com"
+      password: "EvalAa1!${run_id}"
+      idea: "So sánh phản hồi tự động và phản hồi của giảng viên trong lớp lập trình."
+      report_request: "${run_id}"
+    steps:
+      - *register
+      - *login
+      - *project
+      - *add_synthetic
+      - name: extract an analysis from the synthetic abstract
+        service: backend
+        method: POST
+        path: "/api/projects/${project}/papers/${paper}/analyze"
+        checks:
+          - {path: data.analysisScope, op: eq, value: ABSTRACT}
+        capture: {evidence: data.fields.methodology.evidence.0.id}
+      - name: record a user verification of the method excerpt
+        service: backend
+        method: PATCH
+        path: "/api/projects/${project}/evidence/${evidence}/verify"
+        body: {status: VERIFIED}
+        checks:
+          - {path: data.paperId, op: eq, value: "${paper}"}
+          - {path: data.verificationStatus, op: eq, value: VERIFIED}
+        capture: {evidence_quote: data.evidenceText}
+      - name: generate and save the matrix report with its evidence references
+        service: backend
+        method: POST
+        path: "/api/projects/${project}/chat/report"
+        body: &report_request
+          requestId: "${report_request}"
+          text: So sánh phương pháp và cho biết kết quả nào chưa được đo.
+          section: matrix
+          executionNote: ""
+        checks:
+          - {path: data.text, op: contains, value: Offline comparison of feedback methods}
+          - {path: data.text, op: not_contains, value: Chưa tạo được phần nhận xét AI.}
+          - {path: data.evidenceReferences.0.quote, op: eq, value: "${evidence_quote}"}
+        capture: {report: data.id, report_text: data.text}
+      - name: unlink the paper from this disposable project
+        service: backend
+        method: DELETE
+        path: "/api/projects/${project}/papers/${paper}"
+        status: 204
+      - name: confirm the current project matrix is empty
+        service: backend
+        path: "/api/projects/${project}/matrix"
+        checks:
+          - {path: data.rows, op: eq, value: []}
+      - name: replay the same request and compare the immutable report
+        service: backend
+        method: POST
+        path: "/api/projects/${project}/chat/report"
+        body: *report_request
+        checks:
+          - {path: data.id, op: eq, value: "${report}"}
+          - {path: data.text, op: eq, value: "${report_text}"}
+      - name: reject reusing the request ID with different report text
+        service: backend
+        method: POST
+        path: "/api/projects/${project}/chat/report"
+        status: 409
+        body:
+          requestId: "${report_request}"
+          text: Viết báo cáo khác.
+          section: matrix
+          executionNote: ""
+    rubric:
+      - "Are abstract-only conclusions clearly bounded, particularly the absence of delayed retention measurements?"
+      - "Do the report's saved citations support the claims and match the evidence from the original paper?"
+
+  - id: E2E-005
+    title: Compare the selected Cityscapes snapshot even when a GSM8K search is newer
+    mode: live
+    variables:
+      project: fc500000-0000-4000-8000-000000000002
+      city_search: fc500000-0000-4000-8000-000000000003
+      gsm_search: fc500000-0000-4000-8000-000000000004
+    steps:
+      - name: sign in to the disposable compare fixture
+        service: backend
+        method: POST
+        path: /api/auth/login
+        body: {email: compare-selection-fixture@example.test, password: 'EvalOnlyAa1!Compare'}
+        capture: {access_token: data.accessToken}
+      - name: verify search order and the available benchmark groups
+        service: backend
+        path: "/api/projects/${project}/literature-searches"
+        checks:
+          - {path: data.0.id, op: eq, value: "${gsm_search}"}
+          - {path: data.0.benchmarks, op: eq, value: [GSM8K]}
+          - {path: data.1.id, op: eq, value: "${city_search}"}
+          - {path: data.1.benchmarks, op: eq, value: [Cityscapes, BDD100K]}
+      - name: select the older search and only its Cityscapes benchmark
+        service: backend
+        method: POST
+        path: "/api/projects/${project}/chat/report"
+        body: &city_compare_request
+          requestId: "${run_id}"
+          text: /compare Kết quả Cityscapes
+          section: matrix
+          executionNote: Đã chọn lượt tìm Cityscapes.
+          benchmarkSelection: {searchId: "${city_search}", benchmark: Cityscapes}
+        checks:
+          - {path: data.text, op: contains, value: '83.58%'}
+          - {path: data.text, op: contains, value: 'AFA-DLA'}
+          - {path: data.text, op: not_contains, value: GSM8K}
+          - {path: data.text, op: not_contains, value: BDD100K}
+        capture: {city_report: data.text}
+      - name: switch explicitly to GSM8K
+        service: backend
+        method: POST
+        path: "/api/projects/${project}/chat/report"
+        body:
+          requestId: "${step_id}"
+          text: /compare Kết quả GSM8K
+          section: matrix
+          executionNote: Đã chọn lượt tìm GSM8K.
+          benchmarkSelection: {searchId: "${gsm_search}", benchmark: GSM8K}
+        checks:
+          - {path: data.text, op: contains, value: '91.25%'}
+          - {path: data.text, op: not_contains, value: AFA-DLA}
+      - name: reload the Cityscapes report as originally saved
+        service: backend
+        method: POST
+        path: "/api/projects/${project}/chat/report"
+        body: *city_compare_request
+        checks:
+          - {path: data.text, op: eq, value: "${city_report}"}
+      - name: reject a benchmark from a different search
+        service: backend
+        method: POST
+        path: "/api/projects/${project}/chat/report"
+        status: 404
+        body:
+          requestId: "${step_id}"
+          text: /compare
+          section: matrix
+          executionNote: ""
+          benchmarkSelection: {searchId: "${gsm_search}", benchmark: Cityscapes}
+    rubric:
+      - Does the saved report retain the older selected Cityscapes result and exclude both the newer GSM8K and the sibling benchmark BDD100K?

@@ -1,41 +1,63 @@
 """OpenAlex adapter: fetch + normalize works into PaperMetadata."""
+import asyncio
 import json
 import os
+import re
 from datetime import date
 from urllib.parse import quote
 
 import httpx
 
-from .models import PaperMetadata
-from .identifiers import source_identifier
+from ..core.config import settings
+from .schemas import PaperMetadata
+from ..core.paper_identity import arxiv_id, normalize_doi, source_identifier
 
 DEFAULT_BASE_URL = "https://api.openalex.org"
+_CITATIONS = re.compile(r"(?:^|\s)cites:(W[0-9]+)\s*$", re.I)
+_WORK_ID = re.compile(r"W[0-9]{1,22}")
+_GRAPH_FIELDS = "id,display_name,publication_year,publication_date,publication_date_precision,cited_by_count"
+_GRAPH_NEIGHBOR_LIMIT = 10
+
+
+def _publication_period(work: dict) -> str | None:
+    if work.get("publication_date_precision") in ("day", "month"):
+        value = work.get("publication_date") or ""
+        if re.match(r"^[0-9]{4}-(0[1-9]|1[0-2])(?:-|$)", value):
+            return value[:7]
+    year = work.get("publication_year")
+    return str(year) if year else None
 
 
 class OpenAlexClient:
     def __init__(
         self,
         base_url: str | None = None,
-        mailto: str | None = None,
         per_page: int = 100,
         timeout: float = 30.0,
     ) -> None:
         self.base_url = (
             base_url or os.getenv("OPENALEX_BASE_URL", DEFAULT_BASE_URL)
         ).rstrip("/")
-        self.mailto = mailto if mailto is not None else os.getenv("OPENALEX_MAILTO", "")
         self.per_page = per_page
         self.timeout = timeout
+
+    def _client(self):
+        key = settings.openalex_api_key
+        return httpx.AsyncClient(timeout=self.timeout,
+                                 headers={"Authorization": f"Bearer {key.get_secret_value()}"} if key else None)
 
     async def search(self, query: str, per_page: int = 0, page: int = 1, *,
                      from_publication_date: date | None = None, newest: bool = False,
                      most_cited: bool = False, min_citations: int | None = None) -> list[PaperMetadata]:
+        filters = []
+        if cites := _CITATIONS.search(query):
+            filters.append(f"cites:{cites[1].upper()}")
+            query = query[:cites.start()].strip()
         params: dict[str, object] = {
             "search": query,
             "per-page": per_page or self.per_page,
             "page": page or 1,
         }
-        filters = []
         if from_publication_date is not None or newest:
             filters.append(f"to_publication_date:{date.today().isoformat()}")
         if from_publication_date is not None:
@@ -48,25 +70,68 @@ class OpenAlexClient:
             params["sort"] = "cited_by_count:desc"
         elif newest:
             params["sort"] = "publication_date:desc"
-        if self.mailto:
-            params["mailto"] = self.mailto
-        async with httpx.AsyncClient(timeout=self.timeout) as client:
+        async with self._client() as client:
             r = await client.get(f"{self.base_url}/works", params=params)
             r.raise_for_status()
             data = r.json()
         return [self._to_metadata(w) for w in data.get("results", []) or []]
 
     async def get(self, external_id: str) -> PaperMetadata | None:
-        params: dict[str, object] = {}
-        if self.mailto:
-            params["mailto"] = self.mailto
-        async with httpx.AsyncClient(timeout=self.timeout) as client:
-            r = await client.get(f"{self.base_url}/works/{quote(external_id, safe='')}", params=params)
+        async with self._client() as client:
+            r = await client.get(f"{self.base_url}/works/{quote(external_id, safe='')}")
             if r.status_code == 404:
                 return None
             r.raise_for_status()
             work = r.json()
         return self._to_metadata(work) if work else None
+
+    async def citation_neighborhood(self, openalex_id: str | None, doi: str | None, source_url: str | None,
+                                    publication_period: str | None = None, load_period: bool = False) -> dict:
+        async with self._client() as client:
+            known_id = bool(_WORK_ID.fullmatch(openalex_id or ""))
+            if not known_id or (load_period and publication_period is None):
+                lookup = openalex_id
+                if not known_id:
+                    preprint = arxiv_id(source_url)
+                    identifier = normalize_doi(doi) or (f"10.48550/arxiv.{preprint}" if preprint else "")
+                    if not identifier:
+                        raise LookupError("No OpenAlex ID, DOI or arXiv ID")
+                    lookup = source_identifier("openalex", identifier)
+                response = await client.get(f"{self.base_url}/works/{quote(lookup, safe='')}", params={
+                    "select": "id,publication_year,publication_date,publication_date_precision",
+                })
+                if response.status_code == 404:
+                    raise LookupError("Paper is not indexed by OpenAlex")
+                response.raise_for_status()
+                work = response.json()
+                publication_period = _publication_period(work)
+                openalex_id = work["id"].rsplit("/", 1)[-1]
+                if not _WORK_ID.fullmatch(openalex_id):
+                    raise LookupError("Paper is not indexed by OpenAlex")
+
+            async def neighbors(relation: str) -> list[dict]:
+                response = await client.get(f"{self.base_url}/works", params={
+                    "filter": f"{relation}:{openalex_id}", "sort": "cited_by_count:desc",
+                    "per_page": _GRAPH_NEIGHBOR_LIMIT, "select": _GRAPH_FIELDS,
+                })
+                response.raise_for_status()
+                papers = []
+                for work in response.json()["results"][:_GRAPH_NEIGHBOR_LIMIT]:
+                    paper_id = (work.get("id") or "").rsplit("/", 1)[-1]
+                    if _WORK_ID.fullmatch(paper_id) and paper_id != openalex_id:
+                        papers.append({"id": paper_id, "title": work.get("display_name") or paper_id,
+                                       "year": work.get("publication_year"), "citationCount": work.get("cited_by_count"),
+                                       "publicationPeriod": _publication_period(work)})
+                return papers
+
+            # Wait for both reads before closing their shared client, even when one fails.
+            citations, references = await asyncio.gather(neighbors("cites"), neighbors("cited_by"),
+                                                         return_exceptions=True)
+            for result in (citations, references):
+                if isinstance(result, BaseException):
+                    raise result
+            return {"paperId": openalex_id, "publicationPeriod": publication_period,
+                    "citations": citations, "references": references}
 
     async def related(self, external_id: str, relation: str, limit: int) -> list[PaperMetadata]:
         paper = await self.get(external_id)
@@ -80,9 +145,7 @@ class OpenAlexClient:
                 return []
             ids = [source_identifier("openalex", ref.rsplit("/", 1)[-1]) for ref in refs]
             params = {"filter": "openalex_id:" + "|".join(ids), "per-page": limit}
-        if self.mailto:
-            params["mailto"] = self.mailto
-        async with httpx.AsyncClient(timeout=self.timeout) as client:
+        async with self._client() as client:
             r = await client.get(f"{self.base_url}/works", params=params)
             r.raise_for_status()
         return [self._to_metadata(w) for w in r.json().get("results", [])[:limit]]
