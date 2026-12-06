@@ -39,7 +39,7 @@ function savePinned(ids: string[]) {
 
 /** Signed-in frame: sidebar (logo, project search, navigation, account), a small top bar on narrow screens, and the routed page. */
 export function Workspace() {
-  const { user, signOut } = useAuth()
+  const { user, isSample, signOut } = useAuth()
   const navigate = useNavigate()
   const { pathname } = useLocation()
   const [projects, setProjects] = useState<ProjectSummary[] | null>(null)
@@ -142,7 +142,7 @@ export function Workspace() {
             <p className="sidebar-label mx-3 mb-1 flex items-center justify-between gap-2 rounded-full bg-white/15 py-0.5 pl-3 pr-1 text-xs font-medium text-white"
               title="Everything here is made up and lives in memory. Nothing is saved.">
               Sample data
-              <button type="button" onClick={() => { setDemo(false); window.location.assign('/projects') }}
+              <button type="button" onClick={() => { setDemo(false); window.location.assign(isSample ? '/' : '/projects') }}
                 className="rounded-full px-2 py-0.5 text-[0.7rem] text-white/85 transition-colors hover:bg-white/20 hover:text-white">Exit</button>
             </p>
           )}

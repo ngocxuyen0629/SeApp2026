@@ -1,5 +1,5 @@
+import { useEffect, useState } from 'react'
 import { BrowserRouter, Link, Navigate, Route, Routes } from 'react-router-dom'
-import { setDemo } from '@/api/demo'
 import { Compass } from 'lucide-react'
 import { AuthProvider, useAuth } from '@/store/auth'
 import { ToastProvider } from '@/components/Toast'
@@ -48,9 +48,12 @@ export default function App() {
   )
 }
 
+/** Turns on sample mode, then opens the workspace once the sample user counts as signed in. */
 function DemoEntry() {
-  setDemo(true)
-  return <Navigate to="/projects" replace />
+  const { enterSample } = useAuth()
+  const [entered, setEntered] = useState(false)
+  useEffect(() => { enterSample(); setEntered(true) }, [enterSample])
+  return entered ? <Navigate to="/projects" replace /> : null
 }
 
 function NotFound() {

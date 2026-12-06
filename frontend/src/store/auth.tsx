@@ -52,9 +52,13 @@ export const MIN_PASSWORD = 6
 
 interface AuthApi {
   user: User | null
+  /** True when `user` is only the sample-mode user, not a real account. */
+  isSample: boolean
   signIn: (email: string, password: string) => Promise<string | null>
   register: (name: string, email: string, password: string) => Promise<string | null>
   signOut: () => void
+  /** Turns on sample mode now, so the sample user counts as signed in without a reload. */
+  enterSample: () => void
 }
 
 const Ctx = createContext<AuthApi | null>(null)
@@ -78,6 +82,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const next = { token: res.accessToken, refreshToken: res.refreshToken ?? undefined, email: res.user.email, name: res.user.displayName ?? res.user.email }
       write(next)
       setSession(next)
+      // A real account replaces sample mode, so its own data is shown from now on.
+      setDemo(false); setSample(false)
       return null
     } catch (e) {
       return e instanceof ApiError ? e.message : 'Something went wrong. Please try again.'
@@ -94,6 +100,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (refreshToken) void authRequest('/auth/logout', { refreshToken }).catch(() => undefined)
     write(null); setDemo(false); setSample(false); setSession(null)
   }, [session])
+
+  const enterSample = useCallback(() => { setDemo(true); setSample(true) }, [])
 
   // Keep the shown name and email in step with the account (it may have changed since sign-in).
   const signedIn = !!session?.token
@@ -114,7 +122,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   // Sample mode has no backend to sign in to, so it brings its own user
   const user = useMemo<User | null>(() => (session ? { name: session.name, email: session.email } : sample ? DEMO_USER : null), [session, sample])
-  const api = useMemo(() => ({ user, signIn, register, signOut }), [user, signIn, register, signOut])
+  const isSample = !session && sample
+  const api = useMemo(() => ({ user, isSample, signIn, register, signOut, enterSample }), [user, isSample, signIn, register, signOut, enterSample])
   return <Ctx.Provider value={api}>{children}</Ctx.Provider>
 }
 

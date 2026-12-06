@@ -28,7 +28,7 @@ const TEST_ACCOUNTS = [
 
 export function LoginPage() {
   useDocumentTitle('Sign in — Scholia')
-  const { user, signIn } = useAuth()
+  const { user, isSample, signIn } = useAuth()
   const location = useLocation()
   const from = (location.state as { from?: Location } | null)?.from
   const dest = from ? `${from.pathname}${from.search}${from.hash}` : '/projects'
@@ -45,7 +45,7 @@ export function LoginPage() {
   // After a failed submit, move focus to the error summary so keyboard and screen-reader users land on it.
   useEffect(() => { if (attempt > 0) summary.current?.focus() }, [attempt])
 
-  if (user) return <Navigate to={dest} replace />
+  if (user && !isSample) return <Navigate to={dest} replace />
 
   const attemptSignIn = async (em: string, pw: string) => {
     setBusy(true)
