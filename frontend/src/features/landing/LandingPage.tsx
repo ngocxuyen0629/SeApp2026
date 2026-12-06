@@ -35,7 +35,7 @@ const SECTIONS = [
 const H2 = 'font-display text-[clamp(2.4rem,5vw,4rem)] leading-[1.02] tracking-[-0.02em] text-balance'
 
 export function LandingPage() {
-  useDocumentTitle('SEApp — From research idea to direction')
+  useDocumentTitle('Scholia — From research idea to direction')
   const { user, isSample } = useAuth()
   const cta = user && !isSample ? { to: '/projects', label: 'Open your workspace' } : { to: '/login', label: 'Sign in to start' }
 
@@ -87,7 +87,7 @@ export function LandingPage() {
       </section>
 
       <footer className="on-dark border-t border-white/10 px-4 py-6 text-center text-xs text-white/50" style={{ background: HERO_BG }}>
-        SEApp · Research Discovery Platform. AI output can be wrong — check the quotes before you rely on it.
+        Scholia · Research Discovery Platform. AI output can be wrong — check the quotes before you rely on it.
       </footer>
     </main>
   )

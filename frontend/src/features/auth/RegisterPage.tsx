@@ -22,7 +22,7 @@ function validate(name: string, email: string, password: string, confirm: string
 }
 
 export function RegisterPage() {
-  useDocumentTitle('Create account — SEApp')
+  useDocumentTitle('Create account — Scholia')
   const { user, isSample, register } = useAuth()
   const location = useLocation()
   const from = (location.state as { from?: Location } | null)?.from

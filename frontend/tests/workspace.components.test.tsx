@@ -95,7 +95,12 @@ describe('JourneyBar', () => {
     set(bundle({ journey: blocked }))
     const { rerender } = render(<JourneyBar />)
     expect(screen.queryByRole('button', { name: 'Mark “Clarify idea” done' })).toBeNull()
-    set(bundle({ journey: { ...blocked, steps: [step('clarify', 'in_progress', { canComplete: true })] } }))
+    const permitted = { ...blocked, steps: [step('clarify', 'in_progress', { canComplete: true })] }
+    // The server permits completion but the research profile is still empty: no finish action yet.
+    set(bundle({ journey: permitted }))
+    rerender(<JourneyBar />)
+    expect(screen.queryByRole('button', { name: 'Mark “Clarify idea” done' })).toBeNull()
+    set(bundle({ journey: permitted, profile: [{ key: 'domain', label: 'Field', hint: 'The research field.', value: 'Education', status: 'tentative', source: 'ai' }] }))
     rerender(<JourneyBar />)
     expect(screen.getByRole('button', { name: 'Mark “Clarify idea” done' })).toBeVisible()
   })

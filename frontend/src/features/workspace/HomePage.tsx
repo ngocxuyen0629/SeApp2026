@@ -28,7 +28,7 @@ const pill = (finished: boolean) => clsx('rounded-md px-2 py-0.5 text-[0.7rem] f
 
 /** The first screen after sign-in: start something new, see how the work is going, pick a project up again. */
 export function HomePage() {
-  useDocumentTitle('Your projects — SEApp')
+  useDocumentTitle('Your projects — Scholia')
   const { user } = useAuth()
   const { projects, refresh, query } = useOutletContext<WorkspaceContext>()
   const navigate = useNavigate()
@@ -242,7 +242,7 @@ export function HomePage() {
       )}
 
       <footer className="mt-12 flex flex-wrap items-center justify-between gap-x-6 gap-y-1 border-t border-line pt-5 text-xs text-ink-faint">
-        <span>SEApp · Research Discovery Platform</span>
+        <span>Scholia · Research Discovery Platform</span>
         <span>Gaps and extracted values keep the quotes they rest on.</span>
       </footer>
     </div>

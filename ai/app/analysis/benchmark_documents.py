@@ -38,7 +38,7 @@ async def _pinned_request(url):
     address = next((addr for addr in addresses if addr.version == 4), addresses[0])
     return httpx.Request('GET', url.copy_with(host=str(address)),
                          headers={'Host': url.netloc.decode('ascii'), 'Accept-Encoding': 'identity',
-                                  'User-Agent': 'SEApp research evidence reader'},
+                                  'User-Agent': 'Scholia research evidence reader'},
                          extensions={'sni_hostname': url.raw_host.decode('ascii')})
 
 

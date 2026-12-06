@@ -71,7 +71,7 @@ export function Hero() {
           </h1>
 
           <p className="mt-7 max-w-md text-base leading-relaxed text-white/70 sm:text-lg">
-            SEApp helps you clarify an idea, find and compare papers, and work out research gaps and directions — with the source quotes kept beside the answers.
+            Scholia helps you clarify an idea, find and compare papers, and work out research gaps and directions — with the source quotes kept beside the answers.
           </p>
 
           <form className="mt-7 max-w-md" onSubmit={start}>
@@ -95,7 +95,7 @@ export function Hero() {
           </form>
 
           <p className="mt-6 text-sm text-white/65">
-            {isSample ? 'You’re trying SEApp with sample data. ' : 'Just looking? '}
+            {isSample ? 'You’re trying Scholia with sample data. ' : 'Just looking? '}
             <Link to="/demo" className="font-medium text-white underline underline-offset-4 hover:text-peach">{isSample ? 'Back to sample data' : 'Explore with sample data'}</Link>
             {!isSample && ' — no sign-in, nothing saved.'}
           </p>
