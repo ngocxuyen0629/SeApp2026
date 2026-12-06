@@ -19,8 +19,9 @@ from langgraph.graph import END, START, StateGraph
 
 from ..core.config import settings
 from ..core.llm.factory import create_chat_model
-from ..papers.models import PaperMetadata
-from ..papers.openalex import OpenAlexClient
+from ..core.llm.structured import tool_arguments
+from ..papers.openalex_client import OpenAlexClient
+from ..papers.schemas import PaperMetadata
 from .prompts import (
     GAP_VERIFY_SYSTEM,
     classification_prompt,
@@ -113,7 +114,9 @@ async def _tool_call(model_factory, name: str, schema: dict, prompt: str) -> dic
                 continue
             raise VerificationError(502, "M6_PROVIDER_UNAVAILABLE", "LLM gateway unavailable") from error
         truncated = (getattr(message, "response_metadata", {}) or {}).get("finish_reason") == "length"
-        if truncated or not message.tool_calls:
+        # Some gateway models ignore the forced tool_choice and write the JSON object as text.
+        args = None if truncated else tool_arguments(message, name)
+        if args is None:
             reason = "Truncated LLM response" if truncated else "Missing structured tool call"
             logger.warning("M6 tool=%s attempt=%s code=M6_INVALID_OUTPUT: %s", name, attempt + 1, reason)
             if attempt == 1:
@@ -125,7 +128,6 @@ async def _tool_call(model_factory, name: str, schema: dict, prompt: str) -> dic
                 max_tokens = max(max_tokens, min(8192, max_tokens * 2))
             continue
         try:
-            args = message.tool_calls[0].get("args")
             _validate(args, schema)
             return args
         except VerificationError as error:
@@ -226,7 +228,10 @@ async def _synthesize(model_factory, req: VerifyGapRequest, papers: list[FoundPa
         "impact": SCORE_SCHEMA,
         "known_limitations": {"type": "array", "items": {"type": "string"}},
     }, ["verdict", "reasoning_summary"])
-    prompt = synthesis_prompt(f"{req.gap.title}\n{req.gap.description}", items)
+    project_evidence = "\n".join(
+        f"- {item.paper_title or 'Source title unavailable'}: {item.text}" for item in req.gap_evidence
+    )
+    prompt = synthesis_prompt(f"{req.gap.title}\n{req.gap.description}", items, project_evidence)
     raw = await _tool_call(model_factory, "synthesize_verification", schema, prompt)
     raw.setdefault("known_limitations", [])
     return raw

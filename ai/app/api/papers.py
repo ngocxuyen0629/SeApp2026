@@ -1,20 +1,27 @@
 """HTTP endpoints for scholarly-paper discovery."""
 import os
+import logging
+from datetime import date
+from hmac import compare_digest
 
 import httpx
-from fastapi import APIRouter, HTTPException, Query
-from pydantic import BaseModel
+from fastapi import APIRouter, Header, HTTPException, Query
+from pydantic import BaseModel, Field
 
-from ..papers.models import PaperMetadata
-from ..papers.openalex import OpenAlexClient
-from ..papers.semanticscholar import SemanticScholarClient
+from ..core.config import settings
+from ..papers.openalex_client import OpenAlexClient
+from ..papers.schemas import PaperMetadata, ProfileBenchmarkRequest, ProfileBenchmarkSuggestion, ProfileSearchRequest
+from ..papers.semantic_scholar_client import SemanticScholarBusy, SemanticScholarClient
+from ..papers.services import UpstreamFailure
+from ..papers.workflow import benchmarks_configured, search_profile, suggest_benchmarks
 
 router = APIRouter(tags=["papers"])
+log = logging.getLogger(__name__)
 
 OPENALEX_BASE_URL = os.getenv("OPENALEX_BASE_URL", "https://api.openalex.org")
-OPENALEX_MAILTO = os.getenv("OPENALEX_MAILTO", "")
 
 _openalex = OpenAlexClient()
+_citation_openalex = OpenAlexClient(timeout=10)
 _semantic_scholar = SemanticScholarClient()
 
 
@@ -31,14 +38,89 @@ async def papers_search(
     provider: str = Query("openalex"),
     per_page: int = Query(100, ge=1, le=200),
     page: int = Query(1, ge=1),
+    from_publication_date: date | None = None,
+    newest: bool = False,
+    most_cited: bool = False,
+    min_citations: int | None = Query(None, ge=0),
 ):
     """Search papers and return normalized metadata."""
     try:
-        return await pick_client(provider).search(q, per_page, page)
+        client = pick_client(provider)
+        if from_publication_date is not None or newest or most_cited or min_citations is not None:
+            if from_publication_date is not None and from_publication_date > date.today():
+                raise HTTPException(422, "Ngày bắt đầu không được nằm trong tương lai.")
+            return await client.search(q, per_page, page, from_publication_date=from_publication_date,
+                                       newest=newest, most_cited=most_cited, min_citations=min_citations)
+        return await client.search(q, per_page, page)
+    except SemanticScholarBusy as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
     except HTTPException:
         raise
     except Exception as exc:  # upstream/network failure
         raise HTTPException(status_code=502, detail=f"scholarly search failed: {exc}") from exc
+
+
+@router.post("/api/v1/papers/profile-search", response_model=list[PaperMetadata])
+async def papers_profile_search(request: ProfileSearchRequest,
+                                x_service_key: str = Header(default='')):
+    _require_service_key(x_service_key)
+    try:
+        return await search_profile(request)
+    except SemanticScholarBusy as exc:
+        raise HTTPException(503, 'Semantic Scholar is rate limited') from exc
+    except httpx.HTTPError as exc:
+        log.warning('Semantic Scholar profile search failed: %s', type(exc).__name__)
+        raise HTTPException(502, 'Semantic Scholar search unavailable') from exc
+
+
+def _require_service_key(x_service_key: str):
+    expected = settings.clarification_service_key
+    if not expected or not expected.get_secret_value():
+        raise HTTPException(503, 'Scholarly service key is not configured')
+    if not compare_digest(x_service_key.encode(), expected.get_secret_value().encode()):
+        raise HTTPException(401, 'Invalid service key')
+
+
+@router.post('/api/v1/papers/profile-benchmark-suggestions',
+             response_model=list[ProfileBenchmarkSuggestion])
+async def papers_profile_benchmark_suggestions(
+    request: ProfileBenchmarkRequest,
+    x_service_key: str = Header(default=''),
+):
+    _require_service_key(x_service_key)
+    if (profile := request.confirmed_profile()) is None:
+        raise HTTPException(422, 'A confirmed research task is required')
+    if not benchmarks_configured():
+        raise HTTPException(503, 'Profile benchmark suggestions are not configured')
+    try:
+        return await suggest_benchmarks(profile)
+    except TimeoutError as exc:
+        raise HTTPException(504, 'Profile benchmark suggestion timed out') from exc
+    except UpstreamFailure as exc:
+        log.warning('Profile benchmark suggestions failed: %s', exc)
+        raise HTTPException(502, str(exc)) from exc
+
+
+class CitationGraphSeed(BaseModel):
+    openalexId: str | None = Field(None, pattern=r"^W[0-9]{1,22}$")
+    doi: str | None = Field(None, max_length=255)
+    sourceUrl: str | None = Field(None, max_length=2048)
+    publicationPeriod: str | None = Field(None, pattern=r"^[0-9]{4}(?:-(?:0[1-9]|1[0-2]))?$")
+    loadPeriod: bool = False
+
+
+@router.post("/api/v1/papers/citation-graph")
+async def paper_citation_graph(seed: CitationGraphSeed, x_service_key: str = Header(default="")):
+    _require_service_key(x_service_key)
+    try:
+        return await _citation_openalex.citation_neighborhood(
+            seed.openalexId, seed.doi, seed.sourceUrl, seed.publicationPeriod, seed.loadPeriod
+        )
+    except (LookupError, ValueError) as exc:
+        raise HTTPException(404, "Paper could not be identified in OpenAlex") from exc
+    except httpx.HTTPError as exc:
+        log.warning("OpenAlex citation graph failed: %s", type(exc).__name__)
+        raise HTTPException(502, "OpenAlex citation data unavailable") from exc
 
 
 @router.get("/api/v1/papers/{provider}/{external_id}", response_model=PaperMetadata)
@@ -46,6 +128,8 @@ async def paper_detail(provider: str, external_id: str):
     """Fetch a single normalized paper by provider + external id."""
     try:
         result = await pick_client(provider).get(external_id)
+    except SemanticScholarBusy as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
     except HTTPException:
         raise
     except Exception as exc:  # upstream/network failure
@@ -66,8 +150,6 @@ class SearchResult(BaseModel):
 async def search(q: str = Query(min_length=1), per_page: int = 10):
     """Thin OpenAlex proxy kept for the simple search clients."""
     params = {"search": q, "per-page": per_page}
-    if OPENALEX_MAILTO:
-        params["mailto"] = OPENALEX_MAILTO
     async with httpx.AsyncClient(timeout=20) as client:
         response = await client.get(f"{OPENALEX_BASE_URL}/works", params=params)
         response.raise_for_status()

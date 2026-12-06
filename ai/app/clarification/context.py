@@ -1,23 +1,47 @@
 """Bound serialized model input, retaining mandatory facts and exact source quotes."""
 
 import json
+import re
 from importlib.resources import files
+from itertools import chain
 from typing import Literal
 
 from .intents import requested_suggestion_count
-from .models import Analysis, Composition, LlmContext, Profile, Session
+from .models import Analysis, Composition, LlmContext, Profile, QuestionTarget, Session, WebRefinement
 from .profile_guidance import clarification_reason, open_questions
 from .rules import evaluate_readiness, source_ids, unresolved_required_fields
+from .search import keywords_current
 
-SCHEMAS = {"analyze": Analysis.model_json_schema(), "compose": Composition.model_json_schema()}
+SCHEMAS = {phase: model.model_json_schema() for phase, model in (
+    ("analyze", Analysis), ("refine", WebRefinement), ("compose", Composition),
+)}
+M2_CHAT_MARKDOWN = (
+    "Use Markdown for user-facing prose. Choose paragraphs, short headings, lists, or bold "
+    "emphasis where helpful. A short reply can be a single paragraph. In longer replies, "
+    "separate what is understood from the next question with a blank line. "
+    "Use $...$ for inline formulas and put $$ on separate opening and closing lines for "
+    "display formulas. Use formulas only when needed and keep them outside code blocks. "
+    "Do not use HTML."
+)
 PROMPTS = {
     phase: files(f"{__package__}.prompts").joinpath(f"{phase}.txt").read_text(encoding="utf-8")
+    .replace("{chat_markdown}", M2_CHAT_MARKDOWN)
     for phase in SCHEMAS
 }
 
 
+MAX_CONTEXT_CHARS = 24000
+
+
+def target_suffix(phase, target):
+    if phase != "compose":
+        return ""
+    return "\nengine_target=" + (target.model_dump_json() if target else "null")
+
+
 def build_context(
-    session: Session, *, phase: Literal["analyze", "compose"], candidate: Profile | None = None
+    session: Session, *, phase: Literal["analyze", "refine", "compose"], candidate: Profile | None = None,
+    target: QuestionTarget | None = None, history=(), focus=None, web_history=(),
 ) -> LlmContext:
     profile = candidate or session.current_profile
     current = session.recent_messages[-1:]
@@ -49,7 +73,7 @@ def build_context(
     }
     if phase == "compose":
         mandatory["generate_keywords"] = (
-            profile.profile_data.keyword_state != "CURRENT"
+            not keywords_current(profile)
             and evaluate_readiness(profile).can_confirm
         )
         analysis = session.pending_turn.analysis if session.pending_turn else None
@@ -60,38 +84,117 @@ def build_context(
             mandatory.update(
                 response_mode="SUGGESTIONS", suggestion_count=count, generate_keywords=False
             )
+    elif phase == "refine":
+        analysis = session.pending_turn.analysis
+        mandatory["clarification_focus"] = focus.question
+        exchanges = []
+        first_args = analysis.model_dump(mode="json", exclude={"web_lookup", "web_call_id", "web_refinement"})
+        source_id = 1
+        for call_id, lookup, status, web_sources in web_history:
+            args = ({} if exchanges else first_args) | {"lookup": lookup}
+            exchanges.append((
+                {"id": call_id, "name": "web_search", "args": args},
+                {"status": status, "sources": [
+                    {"id": index, **source.model_dump()} for index, source in enumerate(web_sources, source_id)
+                ]},
+            ))
+            source_id += len(web_sources)
+        mandatory["web_tool_exchanges"] = exchanges
+
+    # Keep the meaning of an ordinal reply even when the long suggestion turn drops out.
+    if current and len(session.recent_messages) >= 2:
+        previous = session.recent_messages[-2]
+        choice = re.fullmatch(r"(?:hướng|phương án|lựa chọn|option)?\s*([1-3])(?:\s+đi)?[.!]?", current[0].text.strip(), re.I)
+        if choice and previous.role == "ASSISTANT" and previous.reply and previous.reply.options:
+            index = int(choice.group(1)) - 1
+            if index < len(previous.reply.options):
+                mandatory["referenced_option"] = {
+                    "number": index + 1, "text": previous.reply.options[index],
+                    "suggestion_message_id": str(previous.id),
+                }
+
+    memory = []
 
     def encode(messages):
+        # Recent messages already carry their IDs and exact text. Send older sources once.
+        ids = {message.id for message in messages}
+        excerpts = [entry for _, entry, source in memory if source.id not in ids]
+        memory_payload = {"history_excerpts": excerpts} if excerpts else {}
         return json.dumps(
-            mandatory
-            | {
-                "messages": [m.model_dump(mode="json") for m in messages],
+            mandatory | memory_payload | {
+                "messages": [message.model_dump(mode="json") for message in messages],
                 "source_index": {
                     str(key): value.model_dump(mode="json") for key, value in sources.items()
+                    if key not in ids
                 },
-            },
-            ensure_ascii=False,
-            separators=(",", ":"),
+            }, ensure_ascii=False, separators=(",", ":"),
         )
 
     selected = current[:]
-    prompt = PROMPTS[phase]
-    if len(encode(selected)) + len(prompt) > 24000:
-        raise ValueError("Mandatory context exceeds 24000 characters; use local edits/export")
+    if phase == "analyze" and session.reply_language is None:
+        language_instruction = (
+            "Identify the language of the latest user message as a whole. "
+            "Return reply_language='en' for English or 'vi' for Vietnamese. "
+            "Names, quotes, and technical terms may be in a different language. "
+            "If the language is unclear, return null. Write user-facing prose in the selected "
+            "language, or Vietnamese when the selection is null."
+        )
+    else:
+        language = "English" if session.reply_language == "en" else "Vietnamese"
+        language_instruction = f"Write all user-facing prose in {language}."
+        if phase == "analyze":
+            language_instruction += " The session language is set. Return reply_language=null."
+    title_instruction = ""
+    if phase == "analyze":
+        if session.suggested_title is None:
+            title_instruction = (
+                " Also return suggested_title: a concise 3-8 word title capturing the user's "
+                "research topic in the same language as the user (no quotes, no prefix like "
+                "'Topic:' or 'Đề tài:', no trailing period), or null if no clear topic is stated yet."
+            )
+        else:
+            title_instruction = " The project title is already set. Return suggested_title=null."
+    prompt = (
+        f"{PROMPTS[phase]}\n{language_instruction}{title_instruction}"
+        " Preserve exact source quotes, user-provided values, and schema keys."
+    )
+    budget = MAX_CONTEXT_CHARS - len(prompt) - len(target_suffix(phase, target))
+    payload = encode(selected)
+    if len(payload) > budget:
+        raise ValueError("Mandatory context exceeds 24000 characters")
+    # Preserve a bounded extractive memory independently of the six-turn verbatim window.
+    # Quotes are historical evidence. The current profile remains authoritative.
+    if current:
+        terms = set(re.findall(r"\w{3,}", current[0].text.casefold()))
+        ranked = []
+        for message in chain(history, session.recent_messages[:-1]):
+            if message.id in sources or message.kind == "CANCEL":
+                continue
+            passages = re.split(r"(?<=[.!?])\s+|\n+", message.text.strip())
+            def relevance(passage):
+                return len(terms.intersection(re.findall(r"\w{3,}", passage.casefold())))
+            if message.reply:
+                passages.extend(message.reply.options)
+            passage = max(passages, key=relevance)
+            # Keep contiguous verbatim spans, including the end of a long decision.
+            spans = [passage] if len(passage) <= 480 else [passage[:320], passage[-160:]]
+            entry = {"message_id": str(message.id), "role": message.role, "quotes": spans}
+            ranked.append((relevance(passage), message.role == "USER", message.sequence, entry, message))
+
+        allowance = min(3600, (budget - len(payload)) // 3)
+        for _, _, sequence, entry, message in sorted(ranked, key=lambda item: item[:3], reverse=True):
+            memory.append((sequence, entry, message))
+            if len(encode(selected)) - len(payload) > allowance:
+                memory.pop()
+        memory.sort(key=lambda item: item[0])
+        payload = encode(selected)
     for message in reversed(session.recent_messages[:-1]):
         trial = [message] + selected
-        if len(trial) <= 6 and len(encode(trial)) + len(prompt) <= 24000:
-            selected = trial
-    # Optional history may be cited only when it was actually sent.
-    sources.update({m.id: m for m in selected})
-    payload = encode(selected)
-    while len(payload) + len(prompt) > 24000 and len(selected) > 1:
-        removed = selected.pop(0)
-        if removed.id not in required_ids:
-            sources.pop(removed.id, None)
-        payload = encode(selected)
-    if len(payload) + len(prompt) > 24000:
-        raise ValueError("Mandatory context exceeds 24000 characters")
+        trial_payload = encode(trial)
+        if len(trial_payload) <= budget:
+            selected, payload = trial, trial_payload
+    sources.update({message.id: message for message in selected})
+    sources.update({message.id: message for _, _, message in memory})
     return LlmContext(
         messages=selected,
         source_index=sources,

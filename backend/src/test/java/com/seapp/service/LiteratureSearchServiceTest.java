@@ -6,14 +6,19 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.time.LocalDate;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
@@ -25,13 +30,17 @@ import com.seapp.dto.LiteratureSearchResponse;
 import com.seapp.dto.LiteratureSearchSummary;
 import com.seapp.dto.PaperMetadata;
 import com.seapp.entity.ResearchProject;
+import com.seapp.entity.ProblemProfile;
 import com.seapp.entity.User;
+import com.seapp.enums.ClarificationStatus;
+import com.seapp.enums.JourneyStage;
 import com.seapp.enums.SearchStatus;
 import com.seapp.enums.UserRole;
 import com.seapp.exception.ResourceNotFoundException;
 import com.seapp.repository.LiteratureSearchRepository;
 import com.seapp.repository.LiteratureSearchResultRepository;
 import com.seapp.repository.PaperRepository;
+import com.seapp.repository.ProblemProfileRepository;
 import com.seapp.repository.ResearchProjectRepository;
 import com.seapp.repository.UserRepository;
 
@@ -59,10 +68,19 @@ class LiteratureSearchServiceTest {
     private PaperRepository paperRepository;
 
     @Autowired
+    private PaperService paperService;
+
+    @Autowired
     private ResearchProjectRepository projectRepository;
 
     @Autowired
     private UserRepository userRepository;
+
+    @Autowired
+    private ProblemProfileRepository profiles;
+
+    @Autowired
+    private jakarta.persistence.EntityManager entityManager;
 
     private User owner;
     private User stranger;
@@ -95,6 +113,154 @@ class LiteratureSearchServiceTest {
                         "10.1000/one", "https://example.org/1", "Tóm tắt 1", 5, "{\"cited_by_count\":5}"),
                 new PaperMetadata("openalex", "W2", "Paper thứ hai", List.of("B"), 2024, "NeurIPS",
                         "10.1000/two", "https://example.org/2", "Tóm tắt 2", 9, "{\"cited_by_count\":9}")));
+    }
+
+    private ProblemProfile confirmedProfile(String query, String constraint) {
+        return profiles.saveAndFlush(ProblemProfile.builder().project(project).version(1)
+                .clarificationStatus(ClarificationStatus.CLARIFIED)
+                .profileData(Map.of("keywords", query, "fields", Map.of("constraints", List.of(
+                        Map.of("value", constraint, "status", "CONFIRMED", "deferred", false),
+                        Map.of("value", "Papers published from 2024 onward", "status", "CONFIRMED", "deferred", true)))))
+                .build());
+    }
+
+    @Test
+    void automaticSearchUsesConfirmedQueryAndReusesResultsOnRetry() {
+        project.setCurrentStage(JourneyStage.LITERATURE_DISCOVERY);
+        projectRepository.saveAndFlush(project);
+        String query = "(sleep OR rest) AND memory";
+        var confirmed = profiles.saveAndFlush(ProblemProfile.builder().project(project).version(1)
+                .clarificationStatus(ClarificationStatus.CLARIFIED).profileData(java.util.Map.of("keywords", query)).build());
+        assertThatThrownBy(() -> literatureSearchService.searchAfterClarification(owner.getId(), project.getId()))
+                .isInstanceOf(com.seapp.exception.ApiException.class);
+        project.setAutomaticLiteratureProfileId(confirmed.getId());
+        projectRepository.saveAndFlush(project);
+        mockProviderReturnsTwoPapers();
+
+        var first = literatureSearchService.searchAfterClarification(owner.getId(), project.getId());
+        var replay = literatureSearchService.searchAfterClarification(owner.getId(), project.getId());
+
+        assertThat(first.query()).isEqualTo(query);
+        assertThat(replay.id()).isEqualTo(first.id());
+        assertThat(replay.results()).hasSize(2);
+        verify(aiScholarClient).search("semanticscholar", query, 20, 1);
+        assertThat(searchRepository.findByProjectIdOrderByCreatedAtDesc(project.getId())).hasSize(1);
+    }
+
+    @Test
+    void automaticSearchUsesConfirmedPublicationYearAndPersistsOnlyInScopeResults() {
+        project.setCurrentStage(JourneyStage.LITERATURE_DISCOVERY);
+        String query = "(sleep OR rest) AND memory";
+        var confirmed = confirmedProfile(query,
+                "Nghiên cứu bằng tiếng Anh, đã qua bình duyệt, có tóm tắt truy cập công khai và được xuất bản từ năm 2019 trở đi");
+        project.setAutomaticLiteratureProfileId(confirmed.getId());
+        projectRepository.saveAndFlush(project);
+        var cutoff = LocalDate.of(2019, 1, 1);
+        when(aiScholarClient.searchProfile(eq(query), anyString(), any(), eq(cutoff), eq(20))).thenReturn(List.of(
+                new PaperMetadata("openalex", "W1", "Older", List.of(), 2018, null, null, null, null, 1, null),
+                new PaperMetadata("openalex", "W2", "In scope", List.of(), 2019, null, null, null, null, 2, null),
+                new PaperMetadata("openalex", "W3", "Unknown year", List.of(), null, null, null, null, null, 3, null)));
+
+        var result = literatureSearchService.searchAfterClarification(owner.getId(), project.getId());
+        var replay = literatureSearchService.searchAfterClarification(owner.getId(), project.getId());
+
+        verify(aiScholarClient).searchProfile(eq(query), anyString(), any(), eq(cutoff), eq(20));
+        assertThat(replay.id()).isEqualTo(result.id());
+        assertThat(replay.results()).singleElement().satisfies(item -> {
+            assertThat(item.paper().title()).isEqualTo("In scope");
+            assertThat(item.paper().publicationYear()).isEqualTo(2019);
+            assertThat(item.rankPosition()).isEqualTo(1);
+        });
+        assertThat(paperService.list(owner.getId(), project.getId())).singleElement()
+                .satisfies(item -> assertThat(item.paper().title()).isEqualTo("In scope"));
+    }
+
+    @Test
+    void selectedBenchmarkSearchPersistsMetadataWithoutIncludingPapers() {
+        var query = "\"GSM8K\"~14~\"evaluate\" cites:W1";
+        var paper = new PaperMetadata("openalex", "W2", "Evaluated paper", List.of(),
+                2026, null, null, null, null, 1, null);
+        when(aiScholarClient.search("openalex", query, 5, 1)).thenReturn(List.of(paper));
+        var request = new LiteratureSearchRequest(query, null, 5, 1, "openalex", null, false, false, null, "GSM8K");
+        var search = literatureSearchService.search(owner.getId(), project.getId(), request);
+        entityManager.flush();
+        entityManager.clear();
+        var reloaded = literatureSearchService.getById(owner.getId(), search.id(), LiteratureSearchService.View.RANKED);
+
+        assertThat(reloaded.status()).isEqualTo(SearchStatus.COMPLETED);
+        assertThat(reloaded.results()).singleElement().satisfies(item -> {
+            assertThat(item.paper().title()).isEqualTo("Evaluated paper");
+            assertThat(item.pdfEvidence()).isNull();
+        });
+        assertThat(paperService.list(owner.getId(), project.getId())).isEmpty();
+        assertThat(literatureSearchService.listByProject(owner.getId(), project.getId()).getFirst().benchmarks())
+                .containsExactly("GSM8K");
+        assertThatThrownBy(() -> literatureSearchService.getById(stranger.getId(), search.id()))
+                .isInstanceOf(ResourceNotFoundException.class);
+    }
+
+    @Test
+    void explicitSearchCombinesConfirmedAndRequestedCutoffsWithoutChangingQueryOrRanking() {
+        confirmedProfile("profile query", "Include only papers published from 2019 onward; "
+                + "exclude papers published after 2020; datasets from 2024 are preferred.");
+        var profileCutoff = LocalDate.of(2019, 1, 1);
+        var laterCutoff = LocalDate.of(2021, 6, 1);
+
+        literatureSearchService.search(owner.getId(), project.getId(),
+                new LiteratureSearchRequest("explicit query", null, 5, 2, "openalex", LocalDate.of(2018, 1, 1), false, true, 20));
+        literatureSearchService.search(owner.getId(), project.getId(),
+                new LiteratureSearchRequest("explicit query", null, 5, 2, "openalex", laterCutoff, true, false, null));
+
+        verify(aiScholarClient).search("openalex", "explicit query", 5, 2, profileCutoff, false, true, 20);
+        verify(aiScholarClient).search("openalex", "explicit query", 5, 2, laterCutoff, true, false, null);
+    }
+
+    @Test
+    void vagueAndNonPublicationDatesDoNotCreateACutoff() {
+        confirmedProfile("profile query", "Ưu tiên nghiên cứu mới; dữ liệu thu thập từ năm 2019 trở đi.");
+
+        literatureSearchService.search(owner.getId(), project.getId(),
+                new LiteratureSearchRequest("my query", null, 5, 1, "openalex"));
+
+        verify(aiScholarClient).search("openalex", "my query", 5, 1);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "Exclude papers published after 2020",
+            "Do not include papers published after 2020",
+            "Papers must not be published after 2020",
+            "Papers published after 2020 are excluded",
+            "Không lấy các bài báo xuất bản sau năm 2020",
+            "Loại trừ các bài báo xuất bản sau năm 2020"
+    })
+    void excludedPublicationDatesDoNotCreateALowerCutoff(String constraint) {
+        confirmedProfile("profile query", constraint);
+
+        literatureSearchService.search(owner.getId(), project.getId(),
+                new LiteratureSearchRequest("my query", null, 5, 1, "openalex"));
+
+        verify(aiScholarClient).search("openalex", "my query", 5, 1);
+    }
+
+    @Test
+    void keepsProviderRankAndCitationCountsEvenWithOlderPaperMetadata() {
+        paperRepository.save(com.seapp.entity.Paper.builder().title("Existing paper").doi("10.1000/one")
+                .authors("[]").citationCount(1).build());
+        var cutoff = java.time.LocalDate.of(2023, 11, 23);
+        when(aiScholarClient.search("openalex", "sleep", 5, 1, cutoff, false, true, 20)).thenReturn(List.of(
+                new PaperMetadata("openalex", "W1", "Existing paper", List.of(), 2025, "Journal",
+                        "10.1000/one", null, null, 80, null),
+                new PaperMetadata("openalex", "W2", "New paper", List.of(), 2024, "Journal",
+                        "10.1000/two", null, null, 20, null)));
+
+        var request = new LiteratureSearchRequest("sleep", null, 5, 1, "openalex", cutoff, false, true, 20);
+        var search = literatureSearchService.search(owner.getId(), project.getId(), request);
+        var reloaded = literatureSearchService.getById(owner.getId(), search.id());
+
+        assertThat(reloaded.results()).extracting(com.seapp.dto.SearchResultItem::citationCount).containsExactly(80, 20);
+        assertThat(reloaded.results()).extracting(com.seapp.dto.SearchResultItem::rankPosition).containsExactly(1, 2);
+        assertThat(reloaded.results().getFirst().paper().citationCount()).isEqualTo(1);
     }
 
     @Test

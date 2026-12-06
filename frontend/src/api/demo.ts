@@ -63,7 +63,7 @@ function build(): Map<string, ProjectBundle> {
   const broad: ProjectBundle = {
     ...clone(demoBundle), project: broadSummary, papers: [], analyses: [], evidence: [], gaps: [], directions: [],
     messages: [
-      { id: 'b1', role: 'user', text: 'AI trong giáo dục' },
+      { id: 'b1', role: 'user', text: 'AI in education' },
       { id: 'b2', role: 'agent', text: 'That topic is wide. Which part of education do you want to look at?', options: ['Teaching programming', 'Assessment and feedback', 'Student motivation', 'I don’t know yet'], explain: 'A narrower question gives better papers.' },
     ],
     profile: demoBundle.profile.map((f) => (f.key === 'topic' ? { ...f, value: 'AI in education', status: 'inferred' as const, source: 'ai' as const }
@@ -85,7 +85,7 @@ function build(): Map<string, ProjectBundle> {
     id: 'secondary', title: 'Generative AI among secondary-school coders', originalIdea: 'How do secondary-school learners use generative AI when coding?',
     domain: 'Computing education', currentStage: 'understand', updatedAt: '2026-10-08T09:10:00Z', paperCount: 2, gapCount: 0,
     stages: stages([done, done, going, idle, idle, idle]),
-  }, { gaps: [], directions: [], history: demoBundle.history.filter((h) => ['idea', 'clarify', 'literature'].includes(h.stage)) })
+  }, { gaps: [], directions: [], history: demoBundle.history.filter((h) => !!h.stage && ['idea', 'clarify', 'literature'].includes(h.stage)) })
 
   const map = new Map<string, ProjectBundle>()
   for (const b of [full, broad, lit, replication, pilot]) {
@@ -127,6 +127,7 @@ function clarificationOf(b: ProjectBundle): Clarification {
   const core = topic ? topic.split(/[;,]| and /).map((t) => t.trim()).filter(Boolean).slice(0, 3) : []
   return {
     pending: meta.status === 'CLARIFIED' || !field ? null : { field, reason },
+    pendingTurn: null,
     searchQuery: core.length ? core.map((t) => `"${t}"`).join(' AND ') : null,
     keywords: { core, synonyms: core.length ? ['learning support', 'novice programmers'] : [], optional: core.length ? ['retention'] : [] },
   }
@@ -170,6 +171,27 @@ function view(b: ProjectBundle): ProjectBundle {
 // ---- the calls the UI makes -----------------------------------------------------------------
 
 export const demo = {
+  researchReport: async (id: string, question: string, section: 'matrix' | 'gaps' | 'directions', note: string) => {
+    const b = find(id)!
+    const cell = (value: string | null | undefined) => (value || 'Not reported').replace(/\\/g, '\\\\').replace(/\|/g, '\\|').replace(/[\r\n]+/g, ' / ')
+    let table: string
+    if (section === 'matrix') {
+      table = '| Paper | Method | Findings | Limitations |\n| --- | --- | --- | --- |\n'
+        + b.analyses.map((a) => `| ${cell(b.papers.find((p) => p.id === a.paperId)?.title)} | ${cell(a.cells.methodology?.value)} | ${cell(a.cells.findings?.value)} | ${cell(a.cells.limitations?.value)} |`).join('\n')
+    } else if (section === 'gaps') {
+      table = '| Gap | Type | Status | Rationale |\n| --- | --- | --- | --- |\n'
+        + b.gaps.map((g) => `| ${cell(g.title)} | ${cell(g.type)} | ${cell(g.status)} | ${cell(g.reasoning)} |`).join('\n')
+    } else {
+      table = '| Research direction | Question | Method |\n| --- | --- | --- |\n'
+        + b.directions.map((d) => `| ${cell(d.title)} | ${cell(d.researchQuestion)} | ${cell(d.method)} |`).join('\n')
+    }
+    const createdAt = new Date().toISOString()
+    const turn = { id: crypto.randomUUID(), userText: question, section, createdAt,
+      text: `This is **sample data**, not live AI commentary.\n\n${table}\n\n${note}` }
+    b.messages.push({ id: `${turn.id}-user`, role: 'user', text: question, timestamp: createdAt },
+      { id: turn.id, role: 'agent', text: turn.text, resultTab: section, timestamp: createdAt })
+    return turn
+  },
   listProjects: async (): Promise<ProjectSummary[]> =>
     pause([...store().values()].map((b) => view(b).project).sort((a, c) => c.updatedAt.localeCompare(a.updatedAt))),
 
@@ -226,11 +248,16 @@ export const demo = {
     return pause(undefined, 100)
   },
   reviewProfile: async (id: string) => { reviewed.add(id); return pause(undefined, 100) },
-  confirmProfile: async (id: string) => {
+  confirmProfile: async (id: string, findPapers = false) => {
     const b = find(id)
     if (b) {
       const clarify = b.project.stages.find((s) => s.id === 'clarify')
-      if (clarify && clarify.status !== 'completed') { clarify.status = 'completed'; const next = b.project.stages.find((s) => s.id === 'literature'); if (next && next.status === 'not_started') next.status = 'in_progress' }
+      if (clarify && clarify.status !== 'completed') {
+        clarify.status = 'completed'
+        const next = b.project.stages.find((s) => s.id === 'literature')
+        if (next && next.status === 'not_started') next.status = 'in_progress'
+        if (findPapers) b.automaticSearchRequested = true
+      }
     }
     return pause(undefined, 100)
   },
@@ -254,15 +281,14 @@ export const demo = {
         if (target && !target.value) { target.value = 'University undergraduates'; target.status = 'tentative'; target.source = 'ai' }
         reviewed.delete(b.project.id)
       }
-      return pause({ message: msg('Sample mode: I noted that as a tentative answer. What would count as “working better” for you?', ['Exam scores', 'Retention over time', 'I don’t know yet']), reload: true })
+      return pause({ message: msg('Sample data: your answer is kept until the page is reloaded. What would show you that learning improved?', ['Test scores', 'Retention over time', 'I don’t know yet']), reload: true })
     }
     switch (intent) {
-      case 'papers': return pause({ message: msg('Sample mode: this is where I would search OpenAlex. These papers are made-up examples.'), tab: 'papers' })
-      case 'compare': return pause({ message: msg('Sample mode: these papers are already compared. Empty cells mean the paper does not say.'), tab: 'matrix' })
-      case 'gaps': return pause({ message: msg('Sample mode: these candidate gaps are made-up examples. Check the quotes behind each one.'), tab: 'gaps' })
-      case 'directions': return pause({ message: msg('Sample mode: here are the sample directions. They are not scored.'), tab: 'directions' })
-      default: return pause({ message: msg('I can find papers, compare them, look for research gaps, or propose directions. What would you like?', ['Find papers', 'Compare methods', 'Show research gaps', 'Suggest directions']) })
+      case 'papers': return pause({ message: msg('Sample data: this is where papers are searched on OpenAlex. The papers shown are fictional examples.'), tab: 'papers' })
+      case 'compare': return pause({ message: msg('Sample data: the papers have been compared. An empty cell means the paper does not report that information.'), tab: 'matrix' })
+      case 'gaps': return pause({ message: msg('Sample data: these potential gaps are fictional examples. Check the supporting quotes for each gap.'), tab: 'gaps' })
+      case 'directions': return pause({ message: msg('Sample data: these are example research directions and have not been scored.'), tab: 'directions' })
+      default: return pause({ message: msg('Sample data: I can find papers, compare them, find research gaps or suggest research directions. What would you like to do next?', ['Find papers', 'Compare methods', 'Show research gaps', 'Suggest directions']) })
     }
   },
 }
-

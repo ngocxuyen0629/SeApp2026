@@ -20,5 +20,7 @@ public record EvidenceDto(
         UUID paperId,
         String paperTitle,
         String sourceUrl,
-        String doi) {
+        String doi,
+        String claim,
+        String quote) {
 }

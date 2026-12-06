@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ChatMessage, ProfileField, ProfileMeta, ProjectBundle } from '../src/types'
 
@@ -11,12 +10,11 @@ const client = vi.hoisted(() => ({
 }))
 vi.mock('../src/api/client', () => client)
 
-const store = vi.hoisted(() => ({ bundle: null as unknown, thinking: false, refresh: vi.fn() }))
-vi.mock('../src/store/project', () => ({ useProject: () => ({ status: 'ready', bundle: store.bundle, thinking: store.thinking, refresh: store.refresh }) }))
+const store = vi.hoisted(() => ({ bundle: null as unknown, thinking: false, refresh: vi.fn(), retryClarification: vi.fn(), cancelClarification: vi.fn() }))
+vi.mock('../src/store/project', () => ({ useProject: () => ({ status: 'ready', bundle: store.bundle, thinking: store.thinking, ...store }) }))
 
 import { toClarification } from '../src/api/mappers'
 import { ChatPanel } from '../src/features/workspace/ChatPanel'
-import { ClarifyAgent, splitConversation } from '../src/features/workspace/ClarifyAgent'
 import { ProfilePanel } from '../src/features/workspace/ProfilePanel'
 
 const user = (id: string, text: string): ChatMessage => ({ id, role: 'user', text })
@@ -35,26 +33,6 @@ const set = (b: ProjectBundle, thinking = false) => { store.bundle = b; store.th
 
 beforeEach(() => { vi.clearAllMocks(); localStorage.clear(); Element.prototype.scrollIntoView = () => undefined })
 
-describe('splitConversation', () => {
-  it('separates the starting idea, answered questions and the open one', () => {
-    const r = splitConversation([user('u0', 'idea'), agent('a1', 'Q1'), user('u1', 'A1'), agent('a2', 'Q2'), user('u2', 'A2'), agent('a3', 'Q3')])
-    expect(r.seed?.text).toBe('idea')
-    expect(r.answered.map((x) => [x.question.text, x.answer.text])).toEqual([['Q1', 'A1'], ['Q2', 'A2']])
-    expect(r.open?.text).toBe('Q3')
-  })
-
-  it('has no open question when the last one was answered', () => {
-    const r = splitConversation([user('u0', 'idea'), agent('a1', 'Q1'), user('u1', 'A1')])
-    expect(r.open).toBeNull()
-    expect(r.answered).toHaveLength(1)
-  })
-
-  it('copes with an empty conversation and one that does not start with the user', () => {
-    expect(splitConversation([])).toEqual({ seed: null, answered: [], open: null })
-    expect(splitConversation([agent('a1', 'Hello')]).open?.text).toBe('Hello')
-  })
-})
-
 describe('toClarification', () => {
   it('reads the open question and the search terms from a session', () => {
     const view = {
@@ -63,8 +41,10 @@ describe('toClarification', () => {
       profile: { version: 1, clarificationStatus: 'IN_PROGRESS', profileData: { search_keywords: { core_terms: ['AI tutoring', { term: 'retention' }], synonyms: [{ value: 'learning gains' }], optional_terms: [] } } },
     }
     expect(toClarification(view)).toEqual({
+      revision: 1,
       pending: { field: 'research_problem', reason: 'MISSING' }, searchQuery: '"AI tutoring" AND retention',
       keywords: { core: ['AI tutoring', 'retention'], synonyms: ['learning gains'], optional: [] },
+      pendingTurn: null,
     })
   })
 
@@ -74,7 +54,7 @@ describe('toClarification', () => {
   })
 })
 
-describe('ClarifyAgent', () => {
+describe('Clarification in the shared chat', () => {
   const convo = [
     user('u0', 'Does AI tutoring help?'),
     agent('a1', 'Which group of students do you want to focus on? This changes which papers matter.'),
@@ -82,27 +62,27 @@ describe('ClarifyAgent', () => {
     agent('a2', 'What would count as working better?', { options: ['Exam scores', 'Retention', 'I don’t know yet'], explain: 'I will not assume a measure for you.' }),
   ]
 
-  it('shows the starting idea, the answered question collapsed and the open one with its reason and quick replies', async () => {
+  it('shows every message chronologically without clarification cards, steps or field labels', () => {
     set(bundle({ messages: convo, clarification: { pending: { field: 'outcome_measure', reason: 'MISSING' }, searchQuery: null, keywords: { core: [], synonyms: [], optional: [] } } }))
-    render(<ClarifyAgent onSend={vi.fn()} />)
-    expect(within(screen.getByRole('region', { name: 'Starting idea' })).getByText('Does AI tutoring help?')).toBeInTheDocument()
-
-    const answered = screen.getByText(/Question 1/).closest('details')!
-    expect(answered).not.toHaveAttribute('open')
-    expect(within(answered).getByText('University undergraduates')).toBeInTheDocument()
-
-    const open = screen.getByRole('article', { name: 'Open question' })
-    expect(within(open).getByText('Question 2')).toBeInTheDocument()
-    expect(within(open).getByText('What would count as working better?')).toBeInTheDocument()
-    expect(within(open).getByText('Missing · Measure')).toBeInTheDocument()
-    expect(within(open).getByText('I will not assume a measure for you.')).toBeInTheDocument()
-    expect(within(open).getAllByRole('button').map((b) => b.textContent)).toEqual(['Exam scores', 'Retention', 'I don’t know yet'])
+    const { container } = render(<ChatPanel onSend={vi.fn()} />)
+    expect([...container.querySelectorAll('.agent-turn')].map((turn) => turn.querySelector('.agent-markdown')?.textContent ?? turn.textContent)).toEqual([
+      ...convo.slice(0, -1).map((m) => m.text),
+      'I will not assume a measure for you.\nWhat would count as working better?',
+    ])
+    expect(screen.getByText('University undergraduates')).toBeVisible()
+    expect(screen.getByText('I will not assume a measure for you.')).toBeVisible()
+    expect(screen.queryByRole('region', { name: 'Starting idea' })).toBeNull()
+    expect(screen.queryByRole('list', { name: 'Clarifying steps' })).toBeNull()
+    expect(screen.queryByText('Missing · Measure')).toBeNull()
+    expect(screen.getAllByRole('button').map((b) => b.textContent)).toEqual(['Exam scores', 'Retention', 'I don’t know yet', ''])
+    expect(screen.getByLabelText('Message')).toHaveAttribute('rows', '1')
+    expect(screen.queryByRole('button', { name: 'Save draft' })).toBeNull()
   })
 
   it('sends a quick reply as the answer', async () => {
     set(bundle({ messages: convo }))
     const onSend = vi.fn()
-    render(<ClarifyAgent onSend={onSend} />)
+    render(<ChatPanel onSend={onSend} />)
     await userEvent.click(screen.getByRole('button', { name: 'I don’t know yet' }))
     expect(onSend).toHaveBeenCalledWith('I don’t know yet')
   })
@@ -110,12 +90,11 @@ describe('ClarifyAgent', () => {
   it('sends a typed answer, clears the box and forgets the saved draft', async () => {
     set(bundle({ messages: convo }))
     const onSend = vi.fn()
-    render(<ClarifyAgent onSend={onSend} />)
-    const box = screen.getByLabelText('Your answer')
+    render(<ChatPanel onSend={onSend} />)
+    const box = screen.getByLabelText('Message')
     await userEvent.type(box, 'Final exam scores')
-    await userEvent.click(screen.getByRole('button', { name: 'Save draft' }))
     expect(localStorage.getItem('seapp.draft.p1')).toBe('Final exam scores')
-    await userEvent.click(screen.getByRole('button', { name: /Send answer/ }))
+    await userEvent.click(screen.getByRole('button', { name: 'Send', exact: true }))
     expect(onSend).toHaveBeenCalledWith('Final exam scores')
     expect(box).toHaveValue('')
     expect(localStorage.getItem('seapp.draft.p1')).toBeNull()
@@ -124,56 +103,130 @@ describe('ClarifyAgent', () => {
   it('brings back a saved draft, and does not send while the AI is busy or the box is empty', async () => {
     localStorage.setItem('seapp.draft.p1', 'half an answer')
     set(bundle({ messages: convo }), true)
-    render(<ClarifyAgent onSend={vi.fn()} />)
-    expect(screen.getByLabelText('Your answer')).toHaveValue('half an answer')
-    expect(screen.getByRole('button', { name: /Send answer/ })).toBeDisabled()
+    render(<ChatPanel onSend={vi.fn()} />)
+    expect(screen.getByLabelText('Message')).toHaveValue('half an answer')
+    expect(screen.getByRole('button', { name: 'Send', exact: true })).toBeDisabled()
     expect(screen.getByRole('status', { name: 'The AI is thinking' })).toBeInTheDocument()
-    expect(screen.queryByRole('article', { name: 'Open question' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Exam scores' })).toBeNull()
   })
 
-  it('disables sending and saving for an empty answer', () => {
+  it('blocks new answers and lets the user retry or cancel a pending turn', async () => {
+    set(bundle({ messages: convo, clarification: {
+      pending: null, searchQuery: null, keywords: { core: [], synonyms: [], optional: [] },
+      pendingTurn: { clientTurnId: 'turn-1', phase: 'ANALYZE' },
+    } }))
+    const onSend = vi.fn()
+    render(<ChatPanel onSend={onSend} />)
+
+    expect(screen.getByLabelText('Message')).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Exam scores' })).toBeDisabled()
+    await userEvent.click(screen.getByRole('button', { name: 'Exam scores' }))
+    expect(onSend).not.toHaveBeenCalled()
+    await userEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    expect(store.retryClarification).toHaveBeenCalledWith('turn-1')
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel turn' }))
+    expect(store.cancelClarification).toHaveBeenCalled()
+  })
+
+  it('disables sending for an empty answer', () => {
     set(bundle({ messages: convo }))
-    render(<ClarifyAgent onSend={vi.fn()} />)
-    expect(screen.getByRole('button', { name: /Send answer/ })).toBeDisabled()
-    expect(screen.getByRole('button', { name: 'Save draft' })).toBeDisabled()
+    render(<ChatPanel onSend={vi.fn()} />)
+    expect(screen.getByRole('button', { name: 'Send', exact: true })).toBeDisabled()
   })
 
   it('offers to start with the idea when nothing has been asked yet', async () => {
     set(bundle({ messages: [] }))
     const onSend = vi.fn()
-    render(<ClarifyAgent onSend={onSend} />)
+    render(<ChatPanel onSend={onSend} />)
     await userEvent.click(screen.getByRole('button', { name: 'Start with my idea' }))
     expect(onSend).toHaveBeenCalledWith('Does AI tutoring help?')
   })
 
-  it('says what to do when every question is answered', () => {
+  it('points to the profile beside the chat when every question is answered', () => {
     set(bundle({ messages: [user('u0', 'idea'), agent('a1', 'Q1'), user('u1', 'A1')] }))
-    render(<ClarifyAgent onSend={vi.fn()} />)
-    expect(screen.getByText(/No question is open/)).toBeInTheDocument()
+    render(<ChatPanel onSend={vi.fn()} />)
+    expect(screen.getByText(/Your research profile shows what still needs clarifying/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /^Open (Clarify|Understand)$/ })).toBeNull()
   })
 
-  it('shows where the user is among the three steps', () => {
+  it('keeps expired structured options readable without adding historical reply buttons', () => {
+    set(bundle({ messages: [
+      agent('a1', 'Which outcome?', { options: ['Correctness'] }),
+      user('u1', 'Correctness'),
+      agent('a2', 'Which group?'),
+    ] }))
+    render(<ChatPanel onSend={vi.fn()} />)
+    expect(screen.getByRole('listitem')).toHaveTextContent('Correctness')
+    expect(screen.queryByRole('button', { name: 'Correctness' })).toBeNull()
+  })
+
+  it('restores an automatically saved draft after remount without sharing it with another project', async () => {
     set(bundle({ messages: convo }))
-    render(<ClarifyAgent onSend={vi.fn()} />)
-    const steps = screen.getAllByRole('listitem').filter((li) => li.closest('ol')?.getAttribute('aria-label') === 'Clarifying steps')
-    expect(steps).toHaveLength(3)
-    expect(steps[1]).toHaveAttribute('aria-current', 'step')
-    expect(steps[1]).toHaveTextContent('1 answered')
+    const first = render(<ChatPanel onSend={vi.fn()} />)
+    await userEvent.type(screen.getByLabelText('Message'), 'Unsaved answer')
+    first.unmount()
+    const second = render(<ChatPanel onSend={vi.fn()} />)
+    expect(screen.getByLabelText('Message')).toHaveValue('Unsaved answer')
+    second.unmount()
+    set(bundle({ project: { ...bundle().project, id: 'p2' }, messages: convo }))
+    render(<ChatPanel onSend={vi.fn()} />)
+    expect(screen.getByLabelText('Message')).toHaveValue('')
+  })
+
+  it('shows recovery failures without unlocking the pending turn', async () => {
+    store.retryClarification.mockRejectedValueOnce(new Error('Retry failed'))
+    set(bundle({ messages: convo, clarification: {
+      pending: null, searchQuery: null, keywords: { core: [], synonyms: [], optional: [] },
+      pendingTurn: { clientTurnId: 'turn-1', phase: 'ANALYZE' },
+    } }))
+    render(<ChatPanel onSend={vi.fn()} />)
+    await userEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    expect(screen.getByRole('alert')).toHaveTextContent('Retry failed')
+    expect(screen.getByLabelText('Message')).toBeDisabled()
+  })
+
+  it('prompts for confirmation when ready and keeps the conversation readable once the profile is confirmed', async () => {
+    const ready = bundle({ messages: convo, profileMeta: { version: 1, status: 'IN_PROGRESS', searchReady: true, canReview: true, canConfirm: true, blocking: [], lastReviewedVersion: 1 } })
+    set(ready)
+    const { rerender } = render(<ChatPanel onSend={vi.fn()} />)
+    expect(screen.getByText(/Your research profile has enough detail now/)).toBeVisible()
+    set({ ...ready, project: { ...ready.project, stages: [{ id: 'clarify', status: 'completed' }] } })
+    rerender(<ChatPanel onSend={vi.fn()} />)
+    expect(screen.queryByText(/Your research profile has enough detail now/)).toBeNull()
+    expect(screen.getByText(convo[1].text)).toBeInTheDocument()
+    expect(screen.queryByLabelText('Message')).toBeNull()
+    expect(screen.getByText(/The next steps run in their own tabs/)).toBeInTheDocument()
+  })
+
+  it('leaves workflow requests and saved reports out of the clarifying chat', () => {
+    set(bundle({ messages: [
+      ...convo,
+      { ...user('w1', 'Find papers'), clarification: false },
+      agent('r1', 'Report table', { resultTab: 'papers', clarification: false }),
+      user('w2', 'Compare methods'),
+    ] }, true), true)
+    render(<ChatPanel onSend={vi.fn()} />)
+    expect(screen.getByText(convo[1].text)).toBeInTheDocument()
+    expect(screen.queryByText('Find papers')).toBeNull()
+    expect(screen.queryByText('Report table')).toBeNull()
+    expect(screen.queryByText('Compare methods')).toBeNull()
+    expect(screen.queryByRole('status', { name: 'The AI is thinking' })).toBeNull()
   })
 })
 
-describe('ChatPanel picks the right view', () => {
-  it('shows the question-and-answer view while the idea is being clarified', () => {
+describe('ChatPanel keeps the same view across stages', () => {
+  it('shows the shared chat while the idea is being clarified', () => {
     set(bundle({ messages: [agent('a1', 'Who are the students?')] }))
-    render(<MemoryRouter><ChatPanel onSend={vi.fn()} /></MemoryRouter>)
-    expect(screen.getByRole('region', { name: 'AI clarification agent' })).toBeInTheDocument()
-  })
-
-  it('goes back to the open conversation once the profile is confirmed', () => {
-    set(bundle({ messages: [agent('a1', 'Anything else?')] }, true))
-    render(<MemoryRouter><ChatPanel onSend={vi.fn()} /></MemoryRouter>)
+    render(<ChatPanel onSend={vi.fn()} />)
     expect(screen.queryByRole('region', { name: 'AI clarification agent' })).toBeNull()
     expect(screen.getByLabelText('Message')).toBeInTheDocument()
+  })
+
+  it('keeps the conversation without a message box once the profile is confirmed', () => {
+    set(bundle({ messages: [agent('a1', 'Anything else?')] }, true))
+    render(<ChatPanel onSend={vi.fn()} />)
+    expect(screen.getByText('Anything else?')).toBeInTheDocument()
+    expect(screen.queryByLabelText('Message')).toBeNull()
   })
 })
 

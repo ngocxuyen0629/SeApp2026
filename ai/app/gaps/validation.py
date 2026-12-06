@@ -83,10 +83,6 @@ def validate_comparison(output: ComparisonOutput, candidates: list[Candidate], r
     used = set()
     for retained in output.retained_candidates:
         sources = set(retained.source_candidate_ids)
-        if retained.action == "KEEP" and len(sources) == 1 and sources <= initial:
-            original = next(c for c in candidates if c.candidate_id in sources)
-            if retained.candidate.model_dump() != original.model_dump(exclude={"candidate_id", "counter_evidence_ids", "comparison_summary"}):
-                raise GapValidationError("KEEP_CHANGED_CANDIDATE", fatal=True)
         if not sources <= initial or len(sources) != len(retained.source_candidate_ids):
             raise GapValidationError("UNKNOWN_OR_DUPLICATE_CANDIDATE_SOURCE", fatal=True)
         if retained.action == "SYNTHESIZED":

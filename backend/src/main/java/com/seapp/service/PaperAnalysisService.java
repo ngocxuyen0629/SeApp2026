@@ -28,6 +28,7 @@ import com.seapp.exception.AiServiceException;
 import com.seapp.exception.ResourceNotFoundException;
 import com.seapp.repository.EvidenceRepository;
 import com.seapp.repository.PaperAnalysisRepository;
+import com.seapp.repository.ProjectPaperPdfRepository;
 import com.seapp.repository.ProjectPaperRepository;
 
 import lombok.RequiredArgsConstructor;
@@ -45,6 +46,7 @@ public class PaperAnalysisService {
 
     private final ProjectAccessService projectAccess;
     private final ProjectPaperRepository projectPaperRepository;
+    private final ProjectPaperPdfRepository uploadedPdfs;
     private final PaperAnalysisRepository analysisRepository;
     private final EvidenceRepository evidenceRepository;
     private final AiServiceClient aiClient;
@@ -52,25 +54,35 @@ public class PaperAnalysisService {
     private final TransactionTemplate tx;
     private final WorkflowEngineService workflow;
 
+    private record AnalysisInput(AiPaperAnalysis.Request request, String sourcePdfSha256) {}
+
     /**
      * Runs the AI extraction for a paper in the project and stores it as a new analysis version.
      * The AI call happens outside any DB transaction because it can be slow.
      */
     public PaperAnalysisDto analyze(UUID userId, UUID projectId, UUID paperId) {
-        AiPaperAnalysis.Request request = tx.execute(status -> {
+        AnalysisInput input = tx.execute(status -> {
             projectAccess.requireOwned(userId, projectId);
             Paper paper = requirePaperInProject(projectId, paperId);
+            var upload = uploadedPdfs
+                    .findFirstByProjectIdAndPaperIdAndConfirmedAtIsNotNullOrderByConfirmedAtDescIdDesc(
+                            projectId, paperId, ProjectPaperPdfRepository.Reading.class);
+            String fullText = upload.map(ProjectPaperPdfRepository.Reading::getFullText)
+                    .filter(text -> !text.isBlank()).orElse(null);
+            byte[] pdf = fullText == null ? upload.map(ProjectPaperPdfRepository.Reading::getPdf).orElse(null) : null;
             boolean hasAbstract = paper.getAbstractText() != null && !paper.getAbstractText().isBlank();
-            return new AiPaperAnalysis.Request(paper.getId(), paper.getTitle(), paper.getAbstractText(),
+            AnalysisScope scope = fullText != null ? AnalysisScope.FULL_TEXT
+                    : hasAbstract ? AnalysisScope.ABSTRACT : AnalysisScope.METADATA;
+            var request = new AiPaperAnalysis.Request(paper.getId(), paper.getTitle(), paper.getAbstractText(),
                     mapper.readStringList(paper.getAuthors()), paper.getPublicationYear(),
-                    paper.getPublicationVenue(), paper.getDoi(), null,
-                    paper.getSourceUrl(), true,
-                    (hasAbstract ? AnalysisScope.ABSTRACT : AnalysisScope.METADATA).name());
+                    paper.getPublicationVenue(), paper.getDoi(), fullText, paper.getSourceUrl(), upload.isEmpty(),
+                    scope.name(), pdf);
+            return new AnalysisInput(request, upload.map(ProjectPaperPdfRepository.Reading::getSha256).orElse(null));
         });
 
         AiPaperAnalysis.Response response;
         try {
-            response = aiClient.analyzePaper(request);
+            response = aiClient.analyzePaper(input.request());
         } catch (RestClientException ex) {
             throw new AiServiceException("AI service không phân tích được bài báo: " + ex.getMessage(), ex);
         }
@@ -78,10 +90,10 @@ public class PaperAnalysisService {
             throw new AiServiceException("AI service trả về kết quả rỗng", null);
         }
 
-        return tx.execute(status -> save(userId, projectId, paperId, request, response));
+        return tx.execute(status -> save(userId, projectId, paperId, input, response));
     }
 
-    private PaperAnalysisDto save(UUID userId, UUID projectId, UUID paperId, AiPaperAnalysis.Request request,
+    private PaperAnalysisDto save(UUID userId, UUID projectId, UUID paperId, AnalysisInput input,
             AiPaperAnalysis.Response response) {
         ResearchProject project = projectAccess.requireOwned(userId, projectId);
         Paper paper = requirePaperInProject(projectId, paperId);
@@ -91,6 +103,7 @@ public class PaperAnalysisService {
                 .project(project)
                 .paper(paper)
                 .version(analysisRepository.maxVersion(projectId, paperId) + 1)
+                .sourcePdfSha256(input.sourcePdfSha256())
                 .researchProblem(text(ai.get("research_problem")))
                 .researchObjective(text(ai.get("research_objective")))
                 .targetContext(text(ai.get("target_context")))
@@ -100,7 +113,7 @@ public class PaperAnalysisService {
                 .mainFindings(text(ai.get("main_findings")))
                 .limitations(text(ai.get("limitations")))
                 .futureWork(text(ai.get("future_work")))
-                .analysisScope(scope(response, request))
+                .analysisScope(scope(response, input.request()))
                 .extractionStatus(ExtractionStatus.COMPLETED)
                 .confidenceScore(score(response.confidence()))
                 .build();

@@ -28,6 +28,10 @@ public class ResearchProject {
     @Column(name = "title", nullable = false, length = 255)
     private String title;
 
+    @Builder.Default
+    @Column(name = "title_locked", nullable = false)
+    private boolean titleLocked = false;
+
     @Column(name = "original_idea", nullable = false, columnDefinition = "TEXT")
     private String originalIdea;
 
@@ -38,6 +42,9 @@ public class ResearchProject {
     @Enumerated(EnumType.STRING)
     @Column(name = "current_stage", length = 30)
     private JourneyStage currentStage;
+
+    @Column(name = "automatic_literature_profile_id")
+    private UUID automaticLiteratureProfileId;
 
     @Builder.Default
     @JdbcTypeCode(SqlTypes.NAMED_ENUM)

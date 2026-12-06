@@ -9,6 +9,7 @@ import time
 from contextlib import contextmanager
 from functools import wraps
 from pathlib import Path
+from typing import Literal
 from uuid import UUID, uuid4
 
 from filelock import FileLock
@@ -16,15 +17,21 @@ from filelock import FileLock
 from .models import (
     Analysis,
     Attempt,
+    Issue,
     Message,
+    PendingDecision,
     PendingTurn,
     Profile,
     Reply,
     Session,
     TurnResult,
+    WebSource,
+    WebSearchCall,
     now,
 )
-from .rules import _validate_source, canonical_payload, source_ids, unresolved_required_fields
+from .intents import decision_answer, is_regenerate_keywords
+from .rendering import decision_question
+from .rules import _validate_source, canonical_payload, chat_budget_exhausted, issue_fingerprint, source_ids
 
 SCHEMA = """
 CREATE TABLE sessions(id TEXT PRIMARY KEY, revision INTEGER NOT NULL, metadata TEXT NOT NULL,
@@ -244,6 +251,15 @@ class SqliteSessionStore:
             for r in reversed(self.connection.execute(sql, (after_sequence, limit)).fetchall())
         ]
 
+    def history_before(self, sequence):
+        """Read earlier active turns in this session, including pre-compaction databases."""
+        rows = self.connection.execute(
+            "SELECT m.payload FROM messages m LEFT JOIN turns t ON t.id=m.turn_id "
+            "WHERE m.sequence < ? AND (t.status IS NULL OR t.status != 'CANCELLED') "
+            "ORDER BY m.sequence", (sequence,),
+        )
+        return (Message.model_validate_json(row[0]) for row in rows)
+
     def get_messages(self, ids):
         result = []
         for source_id in set(ids):
@@ -301,12 +317,15 @@ class SqliteSessionStore:
             if existing["status"] == "CANCELLED":
                 raise ValueError("Cancelled turn cannot be retried")
             return self._view()
-        if session.pending_turn or (
-            session.user_message_count >= 20
-            and not unresolved_required_fields(session.current_profile)
-        ):
+        if session.pending_turn or chat_budget_exhausted(session, text):
             raise ValueError("Pending turn or message budget exhausted")
-        message = Message(sequence=self.next_sequence(), role="USER", text=text)
+        decision = session.pending_decision
+        answer = decision_answer(text)
+        reply_to = (
+            decision.assistant_message_id
+            if decision and answer and answer[1] == decision.profile_version else None
+        )
+        message = Message(sequence=self.next_sequence(), role="USER", text=text, reply_to=reply_to)
         updated = session.model_copy(deep=True)
         updated.pending_turn = PendingTurn(
             client_turn_id=turn_id,
@@ -314,7 +333,8 @@ class SqliteSessionStore:
             base_profile_id=session.current_profile.id,
             base_profile_version=session.current_profile.version,
         )
-        updated.user_message_count += 1
+        if not is_regenerate_keywords(text):
+            updated.user_message_count += 1
         if not updated.original_idea:
             updated.original_idea = text
         updated.run_status = "PROCESSING"
@@ -371,6 +391,13 @@ class SqliteSessionStore:
         analysis = Analysis.model_validate_json(analysis.model_dump_json())
         with self._transaction():
             self._revision(session, expected_revision)
+            updates = {}
+            if session.reply_language is None and analysis.reply_language is not None:
+                updates["reply_language"] = analysis.reply_language
+            if session.suggested_title is None and analysis.suggested_title is not None:
+                updates["suggested_title"] = analysis.suggested_title
+            if updates:
+                self._save_metadata(session.model_copy(update=updates))
             if outcome:
                 self._outcome(session, outcome)
             self._write(
@@ -384,12 +411,66 @@ class SqliteSessionStore:
             )
         return self._view()
 
+    def legacy_web_lookup(self, session):
+        if not self.connection.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='web_lookups'"
+        ).fetchone():
+            return None
+        row = self.connection.execute(
+            "SELECT status,sources FROM web_lookups WHERE turn_id=?", (str(session.pending_turn.client_turn_id),),
+        ).fetchone()
+        if not row:
+            return None
+        status = "interrupted" if row["status"] == "started" else row["status"]
+        return status, [WebSource.model_validate(source) for source in json.loads(row["sources"] or "[]")]
+
+    def reserve_web_call(self, session, call: WebSearchCall):
+        with self._transaction():
+            self.connection.execute(
+                "CREATE TABLE IF NOT EXISTS web_tool_calls("
+                "turn_id TEXT NOT NULL REFERENCES turns(id), call_id TEXT NOT NULL, "
+                "lookup TEXT NOT NULL, status TEXT NOT NULL, sources TEXT, elapsed_ms REAL, "
+                "PRIMARY KEY(turn_id,call_id))"
+            )
+            return bool(self._write(
+                "INSERT INTO web_tool_calls(turn_id,call_id,lookup,status) VALUES(?,?,?,'started') "
+                "ON CONFLICT(turn_id,call_id) DO NOTHING",
+                (str(session.pending_turn.client_turn_id), call.id, call.lookup.model_dump_json()),
+            ).rowcount)
+
+    def finish_web_call(self, session, call_id, sources, *, status, elapsed_ms):
+        with self._transaction():
+            self._write(
+                "UPDATE web_tool_calls SET status=?,sources=?,elapsed_ms=? "
+                "WHERE turn_id=? AND call_id=? AND status='started'",
+                (status, json.dumps([source.model_dump() for source in sources], ensure_ascii=False),
+                 elapsed_ms, str(session.pending_turn.client_turn_id), call_id),
+            )
+
+    def web_call_history(self, session):
+        if not self.connection.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='web_tool_calls'"
+        ).fetchone():
+            return []
+        return [
+            (row["call_id"], json.loads(row["lookup"]),
+             "interrupted" if row["status"] == "started" else row["status"],
+             [WebSource.model_validate(source) for source in json.loads(row["sources"] or "[]")])
+            for row in self.connection.execute(
+                "SELECT * FROM web_tool_calls WHERE turn_id=? ORDER BY rowid",
+                (str(session.pending_turn.client_turn_id),),
+            )
+        ]
+
     def validate_profile(self, profile, extra_messages=()):
         sources = {m.id: m for m in self.get_messages(source_ids(profile)) + list(extra_messages)}
         for value in profile.profile_data.fields.__dict__.values():
             for field in value if isinstance(value, list) else [value]:
                 _validate_source(field, sources)
         for issue in profile.profile_data.conflicts + profile.profile_data.scope_issues:
+            proposal = issue.proposed_value
+            for value in proposal if isinstance(proposal, list) else ([proposal] if proposal else []):
+                _validate_source(value, sources)
             for source_id in issue.evidence_source_ids + issue.resolution_source_ids:
                 if source_id not in sources or sources[source_id].role != "USER":
                     raise ValueError("Invalid issue provenance")
@@ -402,7 +483,15 @@ class SqliteSessionStore:
             or candidate.project_id != session.project_id
         ):
             raise ValueError("Candidate does not match base profile")
-        if canonical_payload(candidate) == canonical_payload(session.current_profile):
+        if (
+            candidate.profile_data.keyword_state == "CURRENT"
+            and candidate.profile_data.keyword_version != candidate.version
+        ):
+            candidate.profile_data.keyword_state = "STALE"
+        if (
+            canonical_payload(candidate) == canonical_payload(session.current_profile)
+            and candidate.profile_data.keyword_version == session.current_profile.profile_data.keyword_version
+        ):
             return session.current_profile
         candidate.id = uuid4()
         candidate.version += 1
@@ -429,6 +518,8 @@ class SqliteSessionStore:
         expected_revision,
         outcome=None,
         reply_data: Reply | None = None,
+        decision: Issue | Literal["CONFIRM"] | None = None,
+        preserve_decision: bool = False,
     ):
         turn_id = session.pending_turn.client_turn_id
         existing = self.completed_result(session, turn_id)
@@ -443,23 +534,23 @@ class SqliteSessionStore:
             if outcome:
                 self._outcome(session, outcome)
             updated.current_profile = self._snapshot(session, candidate)
-            reply = reply.replace(
-                f"Hồ sơ {candidate.id} — version {candidate.version} — {candidate.status}",
-                f"Hồ sơ {updated.current_profile.id} — version {updated.current_profile.version}"
-                f" — {updated.current_profile.status}",
-                1,
-            )
             if next_question and (
                 not session.pending_question
                 or next_question.question_id != session.pending_question.question_id
             ):
-                if session.question_count >= 8 and not unresolved_required_fields(candidate):
-                    raise ValueError("Question budget exhausted")
                 updated.question_count += 1
                 updated.asked_questions.append(next_question)
             updated.pending_question = next_question
             if updated.current_profile.id != session.current_profile.id:
                 updated.last_reviewed_version = None
+            if not preserve_decision or updated.current_profile.id != session.current_profile.id:
+                updated.pending_decision = None
+            if decision:
+                reply += "\n\n" + decision_question(
+                    updated.current_profile.version, decision, language=updated.reply_language
+                )
+                if len(reply.encode()) > 32768:
+                    raise ValueError("Reply exceeds 32 KiB")
             message = Message(
                 sequence=self.next_sequence(),
                 role="ASSISTANT",
@@ -467,6 +558,17 @@ class SqliteSessionStore:
                 related_profile_id=updated.current_profile.id,
                 reply=reply_data,
             )
+            if decision:
+                issue = decision if isinstance(decision, Issue) else None
+                updated.pending_decision = PendingDecision(
+                    profile_version=updated.current_profile.version,
+                    assistant_message_id=message.id,
+                    issue_id=issue.id if issue else None,
+                    issue_fingerprint=issue_fingerprint(updated.current_profile, issue.affected_fields)
+                    if issue else None,
+                )
+                if issue is None:
+                    updated.last_reviewed_version = updated.current_profile.version
             self._insert_message(message, turn_id)
             self._write(
                 "UPDATE turns SET status='COMPLETED',candidate=NULL,analysis=NULL,last_error=NULL,"
@@ -571,13 +673,15 @@ class SqliteSessionStore:
             updated.current_profile = self._snapshot(session, candidate)
             if updated.current_profile.id != session.current_profile.id:
                 updated.last_reviewed_version = None
+                updated.pending_decision = None
             if reviewed:
                 updated.last_reviewed_version = updated.current_profile.version
-            if command.name == "skip":
+            if command.name in {"skip", "resolve"}:
                 updated.pending_question = next_question
-            if next_question:
-                if updated.question_count >= 8 and not unresolved_required_fields(candidate):
-                    raise ValueError("Question budget exhausted")
+            if next_question and (
+                not session.pending_question
+                or next_question.question_id != session.pending_question.question_id
+            ):
                 updated.question_count += 1
                 updated.asked_questions.append(next_question)
                 updated.pending_question = next_question

@@ -22,7 +22,8 @@ public record DirectionReportDto(
         String feasibilityRationale,
         Integer impact,
         String impactRationale,
-        String selection) {
+        String selection,
+        Boolean verificationProposal) {
 
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final TypeReference<List<String>> LIST = new TypeReference<>() { };
@@ -36,7 +37,8 @@ public record DirectionReportDto(
                 score(d.getNoveltyScore()), rationale(d.getScoreMethod(), "novelty"),
                 score(d.getFeasibilityScore()), rationale(d.getScoreMethod(), "feasibility"),
                 score(d.getImpactScore()), rationale(d.getScoreMethod(), "impact"),
-                d.getSelectionStatus() == null ? "PROPOSED" : d.getSelectionStatus().name());
+                d.getSelectionStatus() == null ? "PROPOSED" : d.getSelectionStatus().name(),
+                d.getScoreMethod() != null);
     }
 
     private static List<String> list(String json) {

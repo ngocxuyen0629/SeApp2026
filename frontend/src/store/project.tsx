@@ -1,29 +1,51 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useReducer, useRef, type ReactNode } from 'react'
-import { askAgent, getProject, patchPaper, reviewGap as reviewGapApi, selectDirection, persistDirection,
-  verifyGap as verifyGapApi, type ResultsTab } from '@/api/client'
+import { createContext, useCallback, useContext, useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from 'react'
+import {
+  askAgent, cancelClarification as cancelClarificationApi, confirmProfile, describeError, getProject, patchPaper, persistDirection,
+  retryClarification as retryClarificationApi, reviewGap as reviewGapApi, selectDirection,
+  searchAfterClarification, type AgentUpdate, type BenchmarkSelection, type ResultsTab,
+} from '@/api/client'
 import type { GAP_VERDICT } from '@/api/mappers'
 import type { ChatMessage, Direction, Paper, ProjectBundle } from '@/types'
 
+/** Window event (detail: project id) sent after a project is renamed outside its own page. */
+export const PROJECT_RENAMED_EVENT = 'seapp:project-renamed'
+
 type Action =
   | { type: 'loading' }
+  | { type: 'load-failed' }
   | { type: 'loaded'; bundle: ProjectBundle | null }
   /** Fresh server data, but the conversation on screen stays (it already includes the newest turn). */
   | { type: 'refreshed'; bundle: ProjectBundle | null }
   | { type: 'paper'; id: string; patch: Partial<Pick<Paper, 'selection' | 'readStatus'>> }
   | { type: 'direction'; id: string; selection: Direction['selection'] }
   | { type: 'message'; message: ChatMessage }
+  | { type: 'discard-message'; id: string }
+  | { type: 'tag-message'; id: string; clarification: boolean }
   | { type: 'thinking'; value: boolean }
+  | { type: 'agent-update'; update: AgentUpdate }
+
+interface LiveReply { scope?: 'clarification'; status: string; steps: string[]; text: string }
 
 interface State {
-  status: 'loading' | 'ready' | 'missing'
+  status: 'loading' | 'ready' | 'missing' | 'error'
   bundle: ProjectBundle | null
   thinking: boolean
+  liveReply?: LiveReply
 }
 
 function reducer(state: State, a: Action): State {
   if (a.type === 'loading') return { status: 'loading', bundle: null, thinking: false }
+  if (a.type === 'load-failed') return { status: 'error', bundle: null, thinking: false }
   if (a.type === 'loaded') return { status: a.bundle ? 'ready' : 'missing', bundle: a.bundle, thinking: false }
-  if (a.type === 'thinking') return { ...state, thinking: a.value }
+  if (a.type === 'thinking') return { ...state, thinking: a.value, liveReply: undefined }
+  if (a.type === 'agent-update') {
+    const previous = state.liveReply ?? { status: '', steps: [], text: '' }
+    if (a.update.type === 'status' && previous.status === a.update.text && previous.scope === a.update.scope) return state
+    const liveReply = a.update.type === 'status'
+      ? { ...previous, scope: a.update.scope, status: a.update.text, steps: [...previous.steps.slice(-7), a.update.text] }
+      : { ...previous, text: a.update.type === 'reset' ? '' : previous.text + a.update.delta }
+    return { ...state, liveReply }
+  }
   const b = state.bundle
   if (a.type === 'refreshed') {
     if (!a.bundle) return state
@@ -34,26 +56,50 @@ function reducer(state: State, a: Action): State {
     case 'paper':
       return { ...state, bundle: { ...b, papers: b.papers.map((p) => (p.id === a.id ? { ...p, ...a.patch } : p)) } }
     case 'direction':
-      return { ...state, bundle: { ...b, directions: b.directions.map((d) => (d.id === a.id ? { ...d, selection: a.selection } : d)) } }
+      return { ...state, bundle: { ...b, directions: b.directions.map((d) => {
+        if (d.id === a.id) return { ...d, selection: a.selection }
+        return a.selection === 'selected' && d.selection === 'selected' ? { ...d, selection: 'proposed' } : d
+      }) } }
     case 'message':
-      return { ...state, bundle: { ...b, messages: [...b.messages, a.message] } }
+      return { ...state, liveReply: undefined, bundle: { ...b, messages: [...b.messages, a.message] } }
+    case 'discard-message':
+      return { ...state, bundle: { ...b, messages: b.messages.filter((message) => message.id !== a.id) } }
+    case 'tag-message':
+      return { ...state, bundle: { ...b, messages: b.messages.map((message) => message.id === a.id ? { ...message, clarification: a.clarification } : message) } }
   }
 }
 
 interface ProjectApi {
   status: State['status']
+  /** Why the first load failed (status 'error'); a failed load is not a missing project. */
+  loadError?: string
+  /** Tries the first load again after it failed. */
+  reload: () => void
   bundle: ProjectBundle | null
   thinking: boolean
+  liveReply?: LiveReply
   updatePaper: (id: string, patch: Partial<Pick<Paper, 'selection' | 'readStatus'>>) => void
-  setDirection: (id: string, selection: Direction['selection']) => void
-  verifyGap: (id: string) => Promise<void>
+  setDirection: (id: string, selection: Direction['selection']) => Promise<void>
   /** Re-reads the project from the server, keeping the conversation on screen. Call after any change made outside the store. */
   refresh: () => Promise<void>
   /** Records the user's verdict on a gap and refreshes the project (stage progress changes with it). */
   reviewGap: (id: string, verdict: keyof typeof GAP_VERDICT) => Promise<void>
-  /** Adds the user's message, waits for the agent, and says which results tab the answer belongs to. */
-  sendMessage: (text: string, verificationGapId?: string) => Promise<ResultsTab | undefined>
+  retryClarification: (clientTurnId: string) => Promise<void>
+  cancelClarification: () => Promise<void>
+  confirmProfileAndSearch: (version: number, onSearchStart: () => void) => Promise<void>
+  automaticSearchError?: string
+  retryAutomaticSearch: () => Promise<void>
+  benchmarkSelection?: BenchmarkSelection
+  setBenchmarkSelection: (selection?: BenchmarkSelection) => void
+  /**
+   * Sends a clarification answer or runs a workflow step. Resolves with the reply and the tab its results belong to;
+   * the request and reply are tagged so only clarification turns show in the chat.
+   */
+  sendMessage: (text: string, verificationGapId?: string, initialIdea?: boolean, activeGapId?: string,
+    onSearchStart?: () => void) => Promise<SentReply | undefined>
 }
+
+export interface SentReply { message: ChatMessage; tab?: ResultsTab }
 
 const Ctx = createContext<ProjectApi | null>(null)
 
@@ -61,18 +107,84 @@ export function ProjectProvider({ projectId, children }: { projectId: string; ch
   const [state, dispatch] = useReducer(reducer, { status: 'loading', bundle: null, thinking: false })
   const bundleRef = useRef<ProjectBundle | null>(null)
   bundleRef.current = state.bundle
+  const automaticSearchInProgress = useRef(false)
+  const confirmationInProgress = useRef(false)
+  const [automaticSearchError, setAutomaticSearchError] = useState<string>()
+  const [benchmarkSelection, setBenchmarkSelection] = useState<BenchmarkSelection>()
+
+  const [loadError, setLoadError] = useState<string>()
+  const [attempt, setAttempt] = useState(0)
+  const reload = useCallback(() => setAttempt((n) => n + 1), [])
 
   useEffect(() => {
     let live = true
     dispatch({ type: 'loading' })
+    setLoadError(undefined)
     getProject(projectId).then((bundle) => live && dispatch({ type: 'loaded', bundle }))
+      .catch((error) => { if (live) { setLoadError(describeError(error)); dispatch({ type: 'load-failed' }) } })
     return () => { live = false }
-  }, [projectId])
+  }, [projectId, attempt])
   const { status } = state
 
-  const refresh = useCallback(async () => {
-    try { dispatch({ type: 'refreshed', bundle: await getProject(projectId) }) } catch { /* keep what is on screen */ }
+  const refreshBundle = useCallback(async () => {
+    try {
+      const bundle = await getProject(projectId)
+      dispatch({ type: 'refreshed', bundle })
+      return bundle
+    } catch { /* keep what is on screen */ }
   }, [projectId])
+  const refresh = useCallback(async () => { await refreshBundle() }, [refreshBundle])
+  // A rename from the sidebar menu: reload so the open page shows the new title.
+  useEffect(() => {
+    const onRenamed = (e: Event) => { if ((e as CustomEvent<string>).detail === projectId) void refresh() }
+    window.addEventListener(PROJECT_RENAMED_EVENT, onRenamed)
+    return () => window.removeEventListener(PROJECT_RENAMED_EVENT, onRenamed)
+  }, [projectId, refresh])
+
+  const runAutomaticSearch = useCallback(async (bundle: ProjectBundle) => {
+    if (automaticSearchInProgress.current) return
+    automaticSearchInProgress.current = true
+    setAutomaticSearchError(undefined)
+    dispatch({ type: 'thinking', value: true })
+    try {
+      const message = await searchAfterClarification(bundle, (update) => dispatch({ type: 'agent-update', update }))
+      if (!bundleRef.current?.messages.some(item => item.id === message.id)) dispatch({ type: 'message', message })
+      await refresh()
+    } catch (error) {
+      setAutomaticSearchError(describeError(error))
+    } finally {
+      automaticSearchInProgress.current = false
+      dispatch({ type: 'thinking', value: false })
+    }
+  }, [refresh])
+
+  const confirmProfileAndSearch = useCallback<ProjectApi['confirmProfileAndSearch']>(async (version, onSearchStart) => {
+    const before = bundleRef.current
+    if (!before || confirmationInProgress.current) return
+    confirmationInProgress.current = true
+    dispatch({ type: 'thinking', value: true })
+    try {
+      await confirmProfile(projectId, version, true)
+      const latest = await getProject(projectId)
+      if (!latest) return
+      dispatch({ type: 'refreshed', bundle: latest })
+      if (latest.automaticSearchRequested && !latest.messages.some(message => message.automaticPaperReport)) {
+        onSearchStart()
+        await runAutomaticSearch(latest)
+      }
+    } finally {
+      confirmationInProgress.current = false
+      dispatch({ type: 'thinking', value: false })
+    }
+  }, [projectId, runAutomaticSearch])
+
+  const retryAutomaticSearch = useCallback(async () => {
+    if (bundleRef.current) await runAutomaticSearch(bundleRef.current)
+  }, [runAutomaticSearch])
+
+  const automaticSearchNotice = automaticSearchError ?? (!state.thinking && state.bundle?.automaticSearchRequested
+    && !state.bundle.loadErrors?.chat && !state.bundle.messages.some(message => message.automaticPaperReport)
+    ? 'The automatic paper search did not finish.' : undefined)
 
   const updatePaper = useCallback<ProjectApi['updatePaper']>((id, patch) => {
     const before = bundleRef.current?.papers.find((p) => p.id === id)
@@ -83,26 +195,12 @@ export function ProjectProvider({ projectId, children }: { projectId: string; ch
     })
   }, [projectId, refresh])
 
-  const setDirection = useCallback<ProjectApi['setDirection']>((id, selection) => {
-    const before = bundleRef.current?.directions.find((d) => d.id === id)
+  const setDirection = useCallback<ProjectApi['setDirection']>(async (id, selection) => {
+    const direction = bundleRef.current?.directions.find((d) => d.id === id)
+    if (direction?.source === 'verification') await persistDirection(projectId, id, selection === 'selected')
+    else await selectDirection(projectId, id, selection)
     dispatch({ type: 'direction', id, selection })
-    // Choosing one direction un-chooses another on the server, so take the server's view afterwards.
-    const save = before?.source === 'verification'
-      ? persistDirection(projectId, id, selection === 'selected')
-      : selectDirection(projectId, id, selection)
-    save.then(refresh, () => {
-      if (before) dispatch({ type: 'direction', id, selection: before.selection })
-    })
-  }, [projectId, refresh])
-
-  const verifyGap = useCallback<ProjectApi['verifyGap']>(async (id) => {
-    dispatch({ type: 'thinking', value: true })
-    try {
-      const result = await verifyGapApi(projectId, id)
-      dispatch({ type: 'message', message: { id: `m6-${Date.now()}`, role: 'agent',
-        text: `Verified “${result.gap.title}” against ${result.paperCount} sources. The saved report is available in Gaps.` } })
-      await refresh()
-    } finally { dispatch({ type: 'thinking', value: false }) }
+    await refresh()
   }, [projectId, refresh])
 
   const reviewGap = useCallback<ProjectApi['reviewGap']>(async (id, verdict) => {
@@ -110,25 +208,72 @@ export function ProjectProvider({ projectId, children }: { projectId: string; ch
     await refresh()
   }, [projectId, refresh])
 
-  const sendMessage = useCallback<ProjectApi['sendMessage']>(async (text, verificationGapId) => {
+  const reloadClarification = useCallback(async () => {
+    dispatch({ type: 'loaded', bundle: await getProject(projectId) })
+  }, [projectId])
+
+  const retryClarification = useCallback<ProjectApi['retryClarification']>(async (clientTurnId) => {
+    dispatch({ type: 'thinking', value: true })
+    try {
+      dispatch({ type: 'agent-update', update: { type: 'status', scope: 'clarification', text: 'Resuming the previous clarification turn…' } })
+      await retryClarificationApi(projectId, clientTurnId, undefined, (update) => dispatch({ type: 'agent-update', update }))
+      await reloadClarification()
+    } catch (error) {
+      await reloadClarification().catch(() => {})
+      throw error
+    } finally {
+      dispatch({ type: 'thinking', value: false })
+    }
+  }, [projectId, reloadClarification])
+
+  const cancelClarification = useCallback<ProjectApi['cancelClarification']>(async () => {
+    dispatch({ type: 'thinking', value: true })
+    try {
+      dispatch({ type: 'agent-update', update: { type: 'status', text: 'Cancelling the previous clarification turn…' } })
+      await cancelClarificationApi(projectId)
+      await reloadClarification()
+    } finally {
+      dispatch({ type: 'thinking', value: false })
+    }
+  }, [projectId, reloadClarification])
+
+  const sendMessage = useCallback<ProjectApi['sendMessage']>(async (text, verificationGapId, initialIdea, activeGapId, onSearchStart) => {
     const b = bundleRef.current
     if (!b) return undefined
     const user: ChatMessage = { id: `u${Date.now()}`, role: 'user', text }
     dispatch({ type: 'message', message: user })
     dispatch({ type: 'thinking', value: true })
     try {
-      const reply = await askAgent(b, text, verificationGapId)
-      dispatch({ type: 'message', message: reply.message })
-      if (reply.reload) await refresh()
-      return reply.tab
+      const reply = await askAgent(b, text, verificationGapId, (update) => dispatch({ type: 'agent-update', update }), initialIdea, activeGapId, benchmarkSelection)
+      const clarification = !!reply.message.clarification
+      dispatch({ type: 'tag-message', id: user.id, clarification })
+      dispatch({ type: 'message', message: { ...reply.message, clarification } })
+      if (reply.reload) {
+        const latest = await refreshBundle()
+        if (clarification && !b.automaticSearchRequested && latest?.automaticSearchRequested
+            && !latest.messages.some(message => message.automaticPaperReport)) {
+          onSearchStart?.()
+          await runAutomaticSearch(latest)
+        }
+      }
+      return { message: reply.message, tab: reply.message.resultTab ?? reply.tab }
+    } catch (error) {
+      // Clarification answers report failures as replies; a thrown error belongs to a workflow step.
+      if (!initialIdea) dispatch({ type: 'tag-message', id: user.id, clarification: false })
+      if (initialIdea) {
+        dispatch({ type: 'discard-message', id: user.id })
+        const latest = await getProject(projectId).catch(() => null)
+        if (latest) dispatch({ type: 'loaded', bundle: latest })
+      }
+      throw error
     } finally {
       dispatch({ type: 'thinking', value: false })
     }
-  }, [refresh])
+  }, [projectId, refreshBundle, benchmarkSelection, runAutomaticSearch])
 
   const api = useMemo<ProjectApi>(
-    () => ({ status, bundle: state.bundle, thinking: state.thinking, refresh, updatePaper, setDirection, verifyGap, reviewGap, sendMessage }),
-    [status, state.bundle, state.thinking, refresh, updatePaper, setDirection, verifyGap, reviewGap, sendMessage],
+    () => ({ status, loadError, reload, bundle: state.bundle, thinking: state.thinking, liveReply: state.liveReply, refresh, updatePaper, setDirection, reviewGap, retryClarification, cancelClarification, sendMessage, confirmProfileAndSearch, automaticSearchError: automaticSearchNotice, retryAutomaticSearch, benchmarkSelection, setBenchmarkSelection }),
+    [status, loadError, reload, state.bundle, state.thinking, state.liveReply, refresh, updatePaper, setDirection, reviewGap, retryClarification, cancelClarification, sendMessage, confirmProfileAndSearch, automaticSearchNotice, retryAutomaticSearch, benchmarkSelection],
   )
   return <Ctx.Provider value={api}>{children}</Ctx.Provider>
 }

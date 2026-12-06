@@ -15,6 +15,40 @@ async function load(): Promise<Client> {
 beforeEach(() => { localStorage.clear(); window.history.replaceState({}, '', '/') })
 
 describe('sample mode switch', () => {
+  it('still lets a sample-mode visitor reach the sign-in form', async () => {
+    vi.resetModules()
+    localStorage.setItem('seapp.demo', '1')
+    window.history.replaceState({}, '', '/login')
+    const { default: App } = await import('../src/App')
+    render(<App />)
+    expect(await screen.findByRole('heading', { name: 'Sign in' })).toBeTruthy()
+    expect(window.location.pathname).toBe('/login')
+  })
+
+  it('does not treat the sample user as signed in on the landing page', async () => {
+    vi.resetModules()
+    localStorage.setItem('seapp.demo', '1')
+    window.history.replaceState({}, '', '/')
+    // jsdom has no media queries or intersection observer; the landing page's motion needs both.
+    vi.stubGlobal('matchMedia', (query: string) => ({ matches: false, media: query, addEventListener() {}, removeEventListener() {} }))
+    vi.stubGlobal('IntersectionObserver', class { observe() {} unobserve() {} disconnect() {} takeRecords() { return [] } })
+    const { default: App } = await import('../src/App')
+    render(<App />)
+    expect(await screen.findByRole('link', { name: 'Sign in to start' })).toBeTruthy()
+    expect(screen.queryByRole('link', { name: /Open your workspace/ })).toBeNull()
+    expect(screen.getAllByRole('link', { name: 'Back to sample data' }).length).toBeGreaterThan(0)
+    vi.unstubAllGlobals()
+  })
+
+  it('opens the workspace from /demo without a reload or a sign-in', async () => {
+    vi.resetModules()
+    window.history.replaceState({}, '', '/demo')
+    const { default: App } = await import('../src/App')
+    render(<App />)
+    await vi.waitFor(() => expect(window.location.pathname).toBe('/projects'))
+    expect(localStorage.getItem('seapp.demo')).toBe('1')
+  })
+
   it('is off by default and on after /demo or ?demo=1', async () => {
     vi.resetModules()
     const demo = await import('../src/api/demo')
@@ -183,7 +217,7 @@ describe('changes made on screen in sample mode', () => {
     for (const [text, tab] of [['Find papers', 'papers'], ['Compare methods', 'matrix'], ['Show research gaps', 'gaps'], ['Suggest directions', 'directions']] as const) {
       const r = await c.askAgent(b, text)
       expect(r.tab).toBe(tab)
-      expect(r.message.text).toMatch(/Sample mode/)
+      expect(r.message.text).toMatch(/Sample data/)
     }
     const fresh = await c.createProject('Another idea')
     const reply = await c.askAgent((await get(c, fresh.id)), 'University students')

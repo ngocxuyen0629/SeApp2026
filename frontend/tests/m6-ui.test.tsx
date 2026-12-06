@@ -2,14 +2,13 @@
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, expect, it, vi } from 'vitest'
-const store = vi.hoisted(() => ({ bundle: null as unknown, thinking: false, refresh: vi.fn(), verifyGap: vi.fn(), setDirection: vi.fn() }))
+const store = vi.hoisted(() => ({ bundle: null as unknown, thinking: false, refresh: vi.fn(), setDirection: vi.fn() }))
 vi.mock('../src/store/project', () => ({ useProject: () => store }))
 import { DirectionsPanel } from '../src/features/workspace/DirectionsPanel'
 import { GapsPanel } from '../src/features/workspace/GapsPanel'
 
 beforeEach(() => {
   vi.clearAllMocks()
-  store.verifyGap.mockResolvedValue(undefined)
   store.bundle = {
     evidence: [], papers: [], directions: [{ id: 'direction', gapId: 'gap', title: 'Replication', rank: 1,
       selection: 'proposed', researchQuestion: 'Does it generalise?', rationale: '', method: '', uncertainties: [],
@@ -38,9 +37,9 @@ it('renders M6 source titles, links, real quotes and the evidence limitation', (
 })
 
 it('verifies the open gap and shows an actionable failure on that gap', async () => {
-  store.verifyGap.mockRejectedValueOnce(new Error('Gateway unavailable'))
-  render(<GapsPanel wide={true} onAsk={vi.fn()} />)
-  await userEvent.click(screen.getByRole('button', { name: 'Verify this gap' }))
-  expect(store.verifyGap).toHaveBeenCalledWith('gap')
+  const onAsk = vi.fn().mockRejectedValueOnce(new Error('Gateway unavailable'))
+  render(<GapsPanel wide={true} onAsk={onAsk} />)
+  await userEvent.click(screen.getByRole('button', { name: 'Validate this gap' }))
+  expect(onAsk).toHaveBeenCalledWith('Verify “Candidate gap”', 'gap')
   expect(await screen.findByRole('alert')).toBeVisible()
 })

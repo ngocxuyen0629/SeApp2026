@@ -100,6 +100,6 @@ public class ProjectController {
             @AuthenticationPrincipal CustomUserDetails user,
             @PathVariable UUID id) {
         projectService.deleteProject(user.getId(), id);
-        return ApiResponse.success(null, "Xóa dự án thành công");
+        return ApiResponse.success(null, "Project deleted.");
     }
 }

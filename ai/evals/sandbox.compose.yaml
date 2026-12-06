@@ -1,0 +1,54 @@
+name: seapp-eval
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_DB: seapp_eval
+      POSTGRES_USER: seapp_eval
+      POSTGRES_HOST_AUTH_METHOD: trust
+    volumes:
+      - eval-postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "seapp_eval", "-d", "seapp_eval"]
+      interval: 2s
+      retries: 20
+
+  ai:
+    image: seapp-eval-ai:local
+    build: ..
+    pull_policy: never
+    env_file: ../../.env
+    environment:
+      LLM_BASE_URL: ${DOCKER_LLM_BASE_URL:-${LLM_BASE_URL}}
+      CLARIFICATION_DATA_DIR: /var/lib/clarification
+      FULLTEXT_CACHE_PATH: /var/lib/paper-cache/fulltext.sqlite
+    ports:
+      - "127.0.0.1:${SEAPP_EVAL_AI_PORT:-18000}:8000"
+    volumes:
+      - eval-clarification:/var/lib/clarification
+      - eval-paper-cache:/var/lib/paper-cache
+
+  backend:
+    image: seapp-eval-backend:local
+    build: ../../backend
+    pull_policy: never
+    env_file: ../../.env
+    environment:
+      SERVER_PORT: 8080
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/seapp_eval
+      SPRING_DATASOURCE_USERNAME: seapp_eval
+      SPRING_DATASOURCE_PASSWORD: ""
+      AI_SERVICE_URL: http://ai:8000
+    depends_on:
+      postgres:
+        condition: service_healthy
+      ai:
+        condition: service_started
+    ports:
+      - "127.0.0.1:${SEAPP_EVAL_BACKEND_PORT:-18081}:8080"
+
+volumes:
+  eval-postgres:
+  eval-clarification:
+  eval-paper-cache:

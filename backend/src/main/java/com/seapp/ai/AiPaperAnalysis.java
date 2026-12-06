@@ -18,7 +18,7 @@ public final class AiPaperAnalysis {
 
     public record Request(UUID paperId, String title, String abstractText, List<String> authors,
             Integer year, String venue, String doi, String fullText, String sourceUrl, boolean allowFullText,
-            String scope) {
+            String scope, byte[] pdfBase64) {
     }
 
     /** {@code scope} is what the AI service really used (METADATA / ABSTRACT / FULL_TEXT). */

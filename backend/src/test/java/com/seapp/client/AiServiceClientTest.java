@@ -31,7 +31,7 @@ class AiServiceClientTest {
         server.start();
         try {
             AiServiceClient client = new AiServiceClient(
-                    "http://localhost:" + server.getAddress().getPort(), 10, 10);
+                    "http://localhost:" + server.getAddress().getPort(), 10, 10, 10);
             client.verifyGap(new AiGapVerification.Request(
                     new AiGapVerification.GapInput("Gap", "Description", "OTHER"),
                     List.of(), "profile", 3, 8));

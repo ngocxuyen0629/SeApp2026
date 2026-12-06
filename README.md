@@ -207,7 +207,7 @@ Toàn bộ biến môi trường được mô tả trong [`.env.example`](.env.e
 - **PostgreSQL**: `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_PORT`
 - **Backend**: `BACKEND_PORT`, `JWT_SECRET` (≥ 32 ký tự), `JWT_EXPIRATION_MINUTES`, `AI_SERVICE_URL`
 - **Workflow**: `WORKFLOW_MAX_ITERATIONS`, `WORKFLOW_MAX_SEARCHES_PER_GAP`
-- **Nguồn học thuật**: `OPENALEX_BASE_URL`, `OPENALEX_MAILTO`, `SEMANTIC_SCHOLAR_API_KEY`
+- **Nguồn học thuật**: `OPENALEX_BASE_URL`, `OPENALEX_API_KEY`, `SEMANTIC_SCHOLAR_API_KEY`
 - **AI service**: `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL`, `LLM_MAX_TOKENS`, `LLM_TIMEOUT_SECONDS`
 - **Clarification**: `CLARIFICATION_SERVICE_KEY`, `CLARIFICATION_DATA_DIR`, `CLARIFICATION_OFFLINE`, `CLARIFICATION_TIMEOUT_SECONDS`, `CLARIFICATION_COMPOSE_QUESTIONS`. Chạy trong service AI; Compose cố định data dir `/var/lib/clarification` cho volume, chạy local dùng `CLARIFICATION_DATA_DIR` trong `.env` root hoặc `ai/.env`.
 - **Frontend**: `FRONTEND_PORT`, `VITE_API_BASE_URL`

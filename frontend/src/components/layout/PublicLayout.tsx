@@ -12,7 +12,7 @@ const LINKS = [
 
 /** Header for signed-out pages. On the landing page it is dark so it melts into the hero. */
 export function PublicLayout() {
-  const { user } = useAuth()
+  const { user, isSample } = useAuth()
   const landing = useLocation().pathname === '/'
 
   return (
@@ -38,9 +38,9 @@ export function PublicLayout() {
             </nav>
           )}
           <div className="ml-auto flex items-center gap-2">
-            {user ? (
+            {user && !isSample ? (
               <Link to="/projects" className="inline-flex h-9 items-center rounded-full bg-peach px-5 text-sm font-semibold text-night no-underline transition-colors duration-200 hover:bg-pink">
-                Open workspace
+                Your projects
               </Link>
             ) : (
               <Link to="/login"

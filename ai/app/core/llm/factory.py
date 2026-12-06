@@ -11,6 +11,8 @@ def create_chat_model(
     api_key: str | None = None,
     model: str | None = None,
     timeout: float | None = None,
+    http_client=None,
+    http_async_client=None,
 ):
     """Return a non-retrying ChatOpenAI client backed by the configured gateway.
 
@@ -27,6 +29,11 @@ def create_chat_model(
         raise ValueError("LLM_BASE_URL is required for live LLM operations")
     if not api_key:
         raise ValueError("LLM_API_KEY is required for live LLM operations")
+    client_options = (
+        {"http_client": http_client, "http_async_client": http_async_client}
+        if http_client is not None or http_async_client is not None
+        else {}
+    )
     return ChatOpenAI(
         base_url=base_url,
         api_key=api_key,
@@ -34,4 +41,5 @@ def create_chat_model(
         timeout=timeout,
         max_retries=0,
         max_tokens=max_tokens or config.llm_max_tokens,
+        **client_options,
     )

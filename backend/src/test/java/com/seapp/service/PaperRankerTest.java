@@ -32,7 +32,7 @@ class PaperRankerTest {
 
     private EvidenceDto evidence(EvidenceVerificationStatus status) {
         return new EvidenceDto(UUID.randomUUID(), "methodology", "x", null, null, null, status, null, null, null,
-                null, null);
+                null, null, null, null);
     }
 
     /** Analysis where the first {@code reported} of 9 fields are reported, each backed by one evidence. */

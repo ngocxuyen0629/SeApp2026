@@ -3,6 +3,7 @@ package com.seapp.dto;
 import com.seapp.enums.SearchStatus;
 
 import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
 
 /**
@@ -21,5 +22,9 @@ public record LiteratureSearchSummary(
         String errorMessage,
         Instant startedAt,
         Instant completedAt,
-        Instant createdAt
+        Instant createdAt,
+        boolean benchmarkSearch,
+        boolean afterClarification,
+        List<String> benchmarks,
+        boolean pdfScreened
 ) {}

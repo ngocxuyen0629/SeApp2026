@@ -56,6 +56,7 @@ public class ProjectMapper {
                 paperCount,
                 gapCount,
                 toStageResponses(stages),
+                p.getAutomaticLiteratureProfileId() != null,
                 p.getCreatedAt(),
                 p.getUpdatedAt()
         );

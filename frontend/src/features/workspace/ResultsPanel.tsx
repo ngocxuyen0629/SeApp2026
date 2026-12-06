@@ -1,6 +1,6 @@
 import clsx from 'clsx'
 import { useEffect, useRef } from 'react'
-import { ChevronDown, ChevronLeft, ChevronRight, ClipboardList, FileText, History, Lightbulb, Maximize2, Minimize2, PanelRightClose, Search, Table2, Telescope } from 'lucide-react'
+import { CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, CircleAlert, ClipboardList, FileText, History, Lightbulb, Maximize2, Minimize2, PanelRightClose, Search, Sparkles, Table2, Telescope } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import type { ResultsTab } from '@/api/client'
 import { useProject } from '@/store/project'
@@ -124,8 +124,8 @@ export function ResultsPanel({ tab, onTab, onAsk, wide = false, onToggleWide, on
 /** How much each results tab holds; the sidebar shows the same numbers. */
 export function countsOf(bundle: ProjectBundle): Record<ResultsTab, number> {
   return {
-    profile: bundle.profile.filter((f) => f.value).length, papers: bundle.papers.length, matrix: bundle.analyses.length,
-    gaps: bundle.gaps.length, directions: bundle.directions.length, activity: bundle.history.length,
+    overview: 0, profile: bundle.profile.filter((f) => f.value).length, papers: bundle.papers.length, matrix: bundle.analyses.length,
+    gaps: bundle.gaps.length, directions: bundle.directions.length, evidence: bundle.evidence.length, activity: bundle.history.length,
   }
 }
 
@@ -135,10 +135,10 @@ function ProfileStats() {
   const filled = fields.filter((f) => f.value).length
   return (
     <StatRow>
-      <Stat label="Details filled in" value={`${filled}/${fields.length}`} />
-      <Stat label="Confirmed" value={fields.filter((f) => f.status === 'confirmed').length} tone="ok" hint="By you" />
-      <Stat label="Suggested by AI" value={fields.filter((f) => f.status === 'inferred' || f.status === 'tentative').length} tone="warn" hint="Check these" />
-      <Stat label="Missing" value={fields.length - filled} tone="bad" />
+      <Stat icon={ClipboardList} tone="brand" label="Details filled in" value={`${filled}/${fields.length}`} />
+      <Stat icon={CheckCircle2} label="Confirmed" value={fields.filter((f) => f.status === 'confirmed').length} tone="ok" hint="By you" />
+      <Stat icon={Sparkles} label="Suggested by AI" value={fields.filter((f) => f.status === 'inferred' || f.status === 'tentative').length} tone="warn" hint="Check these" />
+      <Stat icon={CircleAlert} label="Missing" value={fields.length - filled} tone="bad" />
     </StatRow>
   )
 }

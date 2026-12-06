@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Link, Navigate, useLocation, type Location } from 'react-router-dom'
-import clsx from 'clsx'
 import { CircleAlert, Eye, EyeOff, LoaderCircle } from 'lucide-react'
 import { EMAIL_RE, MIN_PASSWORD, useAuth } from '@/store/auth'
 import { Button } from '@/components/ui'
 import { AuthShell, Field, inputCls } from './AuthShell'
+import { PasswordInput } from './PasswordInput'
+import { useDocumentTitle } from '@/lib/useDocumentTitle'
 
 type Errors = { email?: string; password?: string }
 
@@ -13,7 +14,7 @@ function validate(email: string, password: string): Errors {
   if (!email.trim()) e.email = 'Enter your email address.'
   else if (!EMAIL_RE.test(email.trim())) e.email = 'Enter an email like name@university.edu.'
   if (!password) e.password = 'Enter your password.'
-  else if (password.length < MIN_PASSWORD) e.password = `Use at least ${MIN_PASSWORD} characters.`
+  else if (password.length < MIN_PASSWORD) e.password = 'That password is too short.'
   return e
 }
 
@@ -26,7 +27,8 @@ const TEST_ACCOUNTS = [
 ]
 
 export function LoginPage() {
-  const { user, signIn } = useAuth()
+  useDocumentTitle('Sign in — SEApp')
+  const { user, isSample, signIn } = useAuth()
   const location = useLocation()
   const from = (location.state as { from?: Location } | null)?.from
   const dest = from ? `${from.pathname}${from.search}${from.hash}` : '/projects'
@@ -43,7 +45,7 @@ export function LoginPage() {
   // After a failed submit, move focus to the error summary so keyboard and screen-reader users land on it.
   useEffect(() => { if (attempt > 0) summary.current?.focus() }, [attempt])
 
-  if (user) return <Navigate to={dest} replace />
+  if (user && !isSample) return <Navigate to={dest} replace />
 
   const attemptSignIn = async (em: string, pw: string) => {
     setBusy(true)
@@ -107,10 +109,10 @@ export function LoginPage() {
         </Field>
         <Field id="password" label="Password" error={errors.password}>
           <div className="relative">
-            <input id="password" type={show ? 'text' : 'password'} autoComplete="current-password" value={password}
+            <PasswordInput id="password" type={show ? 'text' : 'password'} autoComplete="current-password" value={password} withReveal
               onChange={(e) => change('password', e.target.value)}
               aria-invalid={!!errors.password} aria-describedby={errors.password ? 'password-error' : undefined}
-              className={clsx(inputCls(!!errors.password), 'pr-11')} />
+              className={inputCls(!!errors.password)} />
             <button type="button" onClick={() => setShow((s) => !s)} aria-pressed={show}
               aria-label={show ? 'Hide password' : 'Show password'}
               className="absolute right-0.5 top-0.5 flex size-10 items-center justify-center rounded-md text-ink-soft hover:bg-sunken hover:text-ink">

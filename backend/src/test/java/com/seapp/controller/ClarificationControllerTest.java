@@ -148,6 +148,45 @@ class ClarificationControllerTest {
                 .isEqualTo(ClarificationStatus.CLARIFIED);
         assertThat(stage("IDEA_CLARIFICATION")).isEqualTo("COMPLETED");
         assertThat(stage("LITERATURE_DISCOVERY")).isEqualTo("IN_PROGRESS");
+        mvc.perform(get("/api/projects/{p}", projectId).header("Authorization", "Bearer " + token))
+                 .andExpect(jsonPath("$.data.automaticSearchRequested").value(true));
+    }
+
+    @Test
+    void onlyExplicitConfirmationRecordsAutomaticSearchIntent() throws Exception {
+        when(client.getSession(project, project)).thenReturn(view(4, 1, "IN_PROGRESS"));
+        when(client.post(eq(project), eq(project), eq("actions"), any())).thenReturn(view(5, 2, "CLARIFIED"));
+
+        mvc.perform(post("/api/projects/{p}/clarification/actions", projectId).header("Authorization", "Bearer " + token)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"action\":\"confirm\",\"profileVersion\":1,\"findPapers\":true}"))
+                .andExpect(status().isOk());
+
+        assertThat(stage("LITERATURE_DISCOVERY")).isEqualTo("IN_PROGRESS");
+        mvc.perform(get("/api/projects/{p}", projectId).header("Authorization", "Bearer " + token))
+                .andExpect(jsonPath("$.data.automaticSearchRequested").value(true));
+        ArgumentCaptor<JsonNode> forwarded = ArgumentCaptor.forClass(JsonNode.class);
+        verify(client).post(eq(project), eq(project), eq("actions"), forwarded.capture());
+        assertThat(forwarded.getValue().has("findPapers")).isFalse();
+    }
+
+    @Test
+    void confirmationAfterManualAdvanceDoesNotRequestAutomaticSearch() throws Exception {
+        when(client.createSession(eq(project), any())).thenReturn(view(1, 1, "DRAFT"));
+        when(client.getSession(project, project)).thenReturn(view(1, 1, "DRAFT"));
+        when(client.post(eq(project), eq(project), eq("actions"), any())).thenReturn(view(2, 2, "CLARIFIED"));
+
+        mvc.perform(post("/api/projects/{p}/clarification/session", projectId).header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk());
+        mvc.perform(post("/api/projects/{p}/journey/advance", projectId).header("Authorization", "Bearer " + token)
+                .contentType(MediaType.APPLICATION_JSON).content("{\"stage\":\"IDEA_CLARIFICATION\"}"))
+                .andExpect(status().isOk());
+        mvc.perform(post("/api/projects/{p}/clarification/actions", projectId).header("Authorization", "Bearer " + token)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"action\":\"confirm\",\"profileVersion\":1,\"findPapers\":true}"))
+                .andExpect(status().isOk());
+        mvc.perform(get("/api/projects/{p}", projectId).header("Authorization", "Bearer " + token))
+                .andExpect(jsonPath("$.data.automaticSearchRequested").value(false));
     }
 
     @Test

@@ -40,7 +40,10 @@ beforeEach(() => { vi.mocked(apiRequest).mockReset() })
 
 it('preserves unknown M6 scores and their rationale after verify', async () => {
   vi.mocked(apiRequest).mockResolvedValue(report())
-  const result = await verifyGap('post', 'gap')
+  const update = vi.fn()
+  const result = await verifyGap('post', 'gap', update)
+  expect(update).toHaveBeenCalledWith({ type: 'status', text: 'Finding sources and checking evidence for the gap…' })
+  expect(apiRequest).toHaveBeenCalledTimes(1)
   expect(result.directions[0].novelty).toEqual({ value: null, rationale: 'Unknown novelty' })
   expect(result.directions[0].impact.value).toBeNull()
   expect(result.directions[0].feasibility.value).toBe(4)
@@ -77,4 +80,16 @@ it('keeps M5 directions on a verified gap and deduplicates current M6 directions
   const directions = (await getProject('reload'))!.directions
   expect(directions.map((d) => d.id)).toEqual(['gap-direction', 'm5-direction'])
   expect(directions[1].assessed).toBe(false)
+})
+
+
+it('does not relabel a preserved gap discovery direction as a verification proposal', async () => {
+  const saved = report()
+  vi.mocked(apiRequest).mockResolvedValue({
+    ...saved,
+    directions: [...saved.directions, { ...saved.directions[0], id: 'draft', verificationProposal: false }],
+  })
+  const result = await verifyGap('p', 'gap')
+  expect(result.directions[0].source).toBe('verification')
+  expect(result.directions[1].source).toBeUndefined()
 })

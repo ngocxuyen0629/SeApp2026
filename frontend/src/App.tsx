@@ -1,5 +1,5 @@
+import { useEffect, useState } from 'react'
 import { BrowserRouter, Link, Navigate, Route, Routes } from 'react-router-dom'
-import { setDemo } from '@/api/demo'
 import { Compass } from 'lucide-react'
 import { AuthProvider, useAuth } from '@/store/auth'
 import { ToastProvider } from '@/components/Toast'
@@ -14,6 +14,7 @@ import { RegisterPage } from '@/features/auth/RegisterPage'
 import { HomePage } from '@/features/workspace/HomePage'
 import { ProjectPage } from '@/features/workspace/ProjectPage'
 import { EvidencePage } from '@/features/workspace/EvidencePage'
+import { useDocumentTitle } from '@/lib/useDocumentTitle'
 
 export default function App() {
   return (
@@ -47,12 +48,16 @@ export default function App() {
   )
 }
 
+/** Turns on sample mode, then opens the workspace once the sample user counts as signed in. */
 function DemoEntry() {
-  setDemo(true)
-  return <Navigate to="/projects" replace />
+  const { enterSample } = useAuth()
+  const [entered, setEntered] = useState(false)
+  useEffect(() => { enterSample(); setEntered(true) }, [enterSample])
+  return entered ? <Navigate to="/projects" replace /> : null
 }
 
 function NotFound() {
+  useDocumentTitle('Page not found — SEApp')
   const { user } = useAuth()
   return (
     <main id="main" className="mx-auto w-full max-w-xl px-4 py-16">

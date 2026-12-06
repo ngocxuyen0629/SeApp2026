@@ -1,12 +1,13 @@
-import { lazy, Suspense, useEffect, useRef, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { lazy, Suspense, useEffect, useRef, useState, type FormEvent } from 'react'
+import { Link, useNavigate } from 'react-router-dom'
 import clsx from 'clsx'
-import { ArrowDown, ArrowRight, Hand, Quote, SearchCheck, ShieldCheck } from 'lucide-react'
+import { ArrowDown, ArrowRight, Hand } from 'lucide-react'
 import { useAuth } from '@/store/auth'
 import { Aurora } from '@/components/motion/Aurora'
 import { Magnetic } from '@/components/motion/Magnetic'
 import { SplitText } from '@/components/motion/SplitText'
 import { canHover } from '@/components/motion/env'
+import { readStartIdea, saveStartIdea } from '@/lib/startIdea'
 import { HERO_BG } from './constants'
 
 // three.js is large; keep it out of the main bundle and load it only for the hero.
@@ -19,18 +20,26 @@ function hasWebGL() {
   } catch { return false }
 }
 
-const POINTS = [
-  { icon: Quote, text: 'Every extracted value links to the sentence it came from', color: 'text-periwinkle' },
-  { icon: SearchCheck, text: 'Gaps are checked against counter-evidence before you see them', color: 'text-lilac' },
-  { icon: ShieldCheck, text: 'Unknowns stay marked unknown — nothing is guessed', color: 'text-pink' },
-]
-
 export function Hero() {
-  const { user } = useAuth()
+  const { user, isSample } = useAuth()
+  const signedIn = !!user && !isSample
+  const navigate = useNavigate()
+  const [idea, setIdea] = useState(readStartIdea)
+  const [draftError, setDraftError] = useState(false)
   const root = useRef<HTMLElement>(null)
   const [webgl] = useState(hasWebGL)
   const [ready, setReady] = useState(false)
   const [touched, setTouched] = useState(false)
+
+  const start = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    const text = idea.trim()
+    if (!text) return
+    if (!saveStartIdea(text)) { setDraftError(true); return }
+    // In sample mode the workspace would open with sample data, so ask for a real sign-in first.
+    if (isSample) navigate('/login', { state: { from: { pathname: '/projects', search: '?start=idea', hash: '' } } })
+    else navigate('/projects?start=idea')
+  }
 
   // A pool of light that follows the pointer across the whole hero.
   const follow = (e: React.PointerEvent) => {
@@ -49,7 +58,7 @@ export function Hero() {
       <div aria-hidden className="pointer-events-none absolute inset-0"
         style={{ background: 'radial-gradient(520px circle at var(--gx) var(--gy), rgb(198 136 235 / 0.16), transparent 65%)' }} />
 
-      <div className="relative mx-auto grid w-full max-w-6xl items-center gap-4 px-4 pb-16 pt-10 lg:grid-cols-[minmax(0,1.05fr)_minmax(0,1fr)] lg:gap-6 lg:py-10">
+      <div className="relative mx-auto grid w-full max-w-6xl items-center gap-4 px-4 pb-16 pt-10 lg:grid-cols-[minmax(0,1.05fr)_minmax(0,1fr)] lg:gap-6 lg:pb-32 lg:pt-10">
         <div className="hero-stagger relative z-10 py-4">
           <p className="inline-flex items-center gap-2.5 rounded-full border border-white/15 bg-white/5 px-3.5 py-1.5 font-mono text-xs tracking-wide text-white/80 backdrop-blur">
             <span aria-hidden className="size-2 rounded-full bg-pink [animation:pulse-ring_1.6s_ease-out_infinite]" />
@@ -57,37 +66,39 @@ export function Hero() {
           </p>
 
           <h1 id="hero-title" className="mt-7 font-display text-[clamp(2.9rem,5vw,5rem)] leading-[0.98] tracking-[-0.02em] text-white">
-            <SplitText className="block" text="Read papers *faster.*" emClassName="text-aurora italic" delay={250} />
-            <SplitText className="block" text="Trust every *claim.*" emClassName="text-aurora italic" delay={700} />
+            <SplitText className="block" text="From a rough *idea*" emClassName="text-aurora italic" delay={250} />
+            <SplitText className="block" text="to a *defensible* direction." emClassName="text-aurora italic" delay={700} />
           </h1>
 
           <p className="mt-7 max-w-md text-base leading-relaxed text-white/70 sm:text-lg">
-            SEApp reads papers with you, lines them up in a comparison matrix and surfaces research gaps — with the quote behind every answer.
+            SEApp helps you clarify an idea, find and compare papers, and work out research gaps and directions — with the source quotes kept beside the answers.
           </p>
 
-          <div className="mt-9 flex flex-wrap items-center gap-4">
-            <Magnetic>
-              <Link to={user ? '/projects' : '/login'}
-                className="group inline-flex h-13 items-center gap-2.5 rounded-full bg-peach px-7 text-[0.95rem] font-semibold text-night no-underline shadow-[0_10px_40px_-10px_rgb(255_196_164/0.7)] transition-[background-color,box-shadow] duration-300 hover:bg-pink hover:shadow-[0_14px_50px_-8px_rgb(251_162_208/0.8)] active:scale-[0.97]">
-                {user ? 'Open your workspace' : 'Sign in to start'}
-                <ArrowRight aria-hidden size={17} className="transition-transform duration-300 group-hover:translate-x-1" />
-              </Link>
-            </Magnetic>
-            <Magnetic strength={0.2}>
-              <a href="#journey"
-                className="inline-flex h-13 items-center gap-2 rounded-full border border-white/25 px-6 text-[0.95rem] font-medium text-white no-underline transition-colors duration-300 hover:border-white/60 hover:bg-white/10">
-                <ArrowDown aria-hidden size={16} /> See how it works
-              </a>
-            </Magnetic>
-          </div>
+          <form className="mt-7 max-w-md" onSubmit={start}>
+            <label htmlFor="landing-idea" className="text-sm font-medium text-white">Your research idea</label>
+            <textarea id="landing-idea" rows={2} required maxLength={8000} value={idea}
+              onChange={(event) => { setIdea(event.target.value); setDraftError(false) }}
+              placeholder="What would you like to investigate?"
+              className="mt-2 block w-full resize-y rounded-xl border border-white/30 bg-white/10 px-4 py-3 text-base text-white placeholder:text-white/65 focus-visible:outline-2 focus-visible:outline-peach" />
+            {draftError && <p role="alert" className="mt-2 text-sm text-pink">Could not save the idea in this tab. Sign in to start from your workspace.</p>}
+            <div className="mt-4 flex flex-wrap items-center gap-3">
+              <button type="submit"
+                className="inline-flex h-12 items-center gap-2 rounded-full bg-peach px-6 text-sm font-semibold text-night hover:bg-pink">
+                {signedIn ? 'Start research' : 'Sign in and continue'} <ArrowRight aria-hidden size={17} />
+              </button>
+              <Magnetic strength={0.2}>
+                <a href="#journey" className="inline-flex h-12 items-center gap-2 rounded-full border border-white/25 px-5 text-sm font-medium text-white no-underline hover:bg-white/10">
+                  <ArrowDown aria-hidden size={16} /> See how it works
+                </a>
+              </Magnetic>
+            </div>
+          </form>
 
-          <ul className="mt-12 space-y-3">
-            {POINTS.map(({ icon: Icon, text, color }) => (
-              <li key={text} className="flex items-start gap-3 text-sm text-white/65">
-                <Icon aria-hidden size={16} className={clsx('mt-0.5 shrink-0', color)} />{text}
-              </li>
-            ))}
-          </ul>
+          <p className="mt-6 text-sm text-white/65">
+            {isSample ? 'You’re trying SEApp with sample data. ' : 'Just looking? '}
+            <Link to="/demo" className="font-medium text-white underline underline-offset-4 hover:text-peach">{isSample ? 'Back to sample data' : 'Explore with sample data'}</Link>
+            {!isSample && ' — no sign-in, nothing saved.'}
+          </p>
         </div>
 
         <div className="relative -mx-4 h-[360px] sm:h-[440px] lg:mx-0 lg:h-[620px]" onPointerDown={() => setTouched(true)}>
@@ -109,7 +120,7 @@ export function Hero() {
         </div>
       </div>
 
-      <div aria-hidden className="pointer-events-none absolute bottom-5 left-1/2 hidden -translate-x-1/2 flex-col items-center gap-2 font-mono text-[10px] uppercase tracking-[0.2em] text-white/45 xl:flex">
+      <div aria-hidden className="pointer-events-none absolute bottom-20 left-1/2 hidden -translate-x-1/2 flex-col items-center gap-2 font-mono text-[10px] uppercase tracking-[0.2em] text-white/45 xl:flex">
         Scroll
         <span className="h-10 w-px bg-white/40 [animation:scroll-cue_2.2s_var(--ease-out)_infinite]" />
       </div>
@@ -121,7 +132,7 @@ export function Hero() {
 function FloatingChips({ visible }: { visible: boolean }) {
   const chips = [
     { text: 'Verified quote', dot: 'bg-sky', pos: 'left-0 top-[14%] lg:-left-2', delay: '0s' },
-    { text: 'Gap refuted', dot: 'bg-pink', pos: 'right-0 top-[30%] lg:-right-1', delay: '-1.6s' },
+    { text: 'Gap not supported', dot: 'bg-pink', pos: 'right-0 top-[30%] lg:-right-1', delay: '-1.6s' },
     { text: 'Novelty 4 / 5', dot: 'bg-peach', pos: 'left-[6%] bottom-[22%] lg:left-[2%]', delay: '-3.1s' },
   ]
   return (

@@ -31,10 +31,14 @@ def classification_prompt(gap: str, paper: str) -> str:
     )
 
 
-def synthesis_prompt(gap: str, items: str) -> str:
+def synthesis_prompt(gap: str, items: str, project_evidence: str) -> str:
     return (
         f"Research gap:\n{gap}\n\n"
-        f"Classified evidence found during verification:\n{items}\n\n"
+        f"Evidence already saved by the project (original context):\n{project_evidence or '(none)'}\n\n"
+        f"Classified evidence found during verification:\n{items or '(none)'}\n\n"
+        "Keep the original project evidence separate from the new search results. Do not call "
+        "an original source unavailable when its excerpt is provided; specify whether it was "
+        "retrieved in the new search. Original excerpts alone do not establish independent corroboration. "
         "Synthesize the verification result: set verdict to EVIDENCE_SUPPORTED, UNSUPPORTED, "
         "CONTRADICTED or NEEDS_REVIEW. Set insufficient_evidence=true when almost nothing relevant "
         "was found and the verdict would rest on abstracts alone. Rate the gap itself on "

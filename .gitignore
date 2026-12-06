@@ -51,6 +51,7 @@ ai/htmlcov/
 
 # ---------- Data / uploads ----------
 data/
+!/ai/evals/data/
 uploads/
 storage/
 *.sqlite
@@ -63,6 +64,7 @@ docker-compose.override.yml
 .superpowers/
 ai/.venv-m5/
 ai/.temp-m5/
+_run/
 
 # Local notes, repair reports and plans
 /docs/

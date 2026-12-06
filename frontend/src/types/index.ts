@@ -22,6 +22,8 @@ export interface ProjectSummary {
 }
 
 export interface ProfileField {
+  deferred?: boolean
+  notApplicable?: boolean
   key: string
   label: string
   hint: string
@@ -30,13 +32,34 @@ export interface ProfileField {
   source: Provenance
 }
 
+export interface EvidenceReference {
+  label: string
+  title: string
+  claim?: string | null
+  quote?: string | null
+  protocolQuote?: string | null
+  url?: string | null
+}
+
 export interface ChatMessage {
   id: string
   role: 'agent' | 'user'
   text: string
   /** Quick-reply suggestions, always including an explicit "I don't know yet". */
   options?: string[]
+  gapOptions?: { id: string; title: string }[]
+  gapReferences?: ChatMessage['gapOptions']
+  evidenceReferences?: EvidenceReference[]
+  automaticPaperReport?: boolean
   explain?: string
+  timestamp?: string
+  resultTab?: 'papers' | 'matrix' | 'gaps' | 'directions'
+  /**
+   * true: a turn of the clarifying conversation, shown in the Clarify chat. false: a workflow step's request or
+   * reply (search, compare, gaps, directions), whose results show in that step's own tab instead of the chat.
+   * Unset while a request is still pending.
+   */
+  clarification?: boolean
 }
 
 export type ExtractionLevel = 'full_text' | 'abstract_only' | 'metadata_only'
@@ -57,6 +80,7 @@ export interface Paper {
   doi: string | null
   url: string
   citations: number
+  citationsKnown?: boolean
   relevance: number // 0–100, used to sort, never to hide
   abstract: string
   level: ExtractionLevel
@@ -84,9 +108,12 @@ export interface Evidence {
   id: string
   paperId: string
   quote: string
+  claim?: string
   /** Only set when the source gave us a real location. */
   location?: string
-  kind: 'limitation' | 'finding' | 'method' | 'future_work' | 'context'
+  kind: 'limitation' | 'finding' | 'method' | 'future_work' | 'context' | 'supporting' | 'counter'
+  /** Set when the quote comes from a paper outside the project (a literature check), not from one of its papers. */
+  external?: { title: string; provider: string; year?: number; venue?: string; doi?: string; url?: string; abstractOnly: boolean }
   verification: 'verified' | 'unchecked' | 'unverifiable' | 'rejected' | 'needs_review'
 }
 
@@ -98,7 +125,7 @@ export interface PaperAnalysis {
 
 export type GapType =
   | 'Population' | 'Context' | 'Methodological' | 'Evaluation / Outcome'
-  | 'Dataset' | 'Replication' | 'Extension' | 'Theoretical' | 'Application' | 'Other'
+  | 'Dataset' | 'Replication' | 'Theoretical' | 'Application' | 'Other'
 export type GapStatus = 'candidate' | 'needs_verification' | 'evidence_supported' | 'refuted'
 
 export interface GapEvidenceLink {
@@ -186,7 +213,8 @@ export interface HistoryEvent {
   actor: 'user' | 'system' | 'ai'
   title: string
   detail?: string
-  stage: StageId
+  /** The journey step the event belongs to; absent when the server did not record one. */
+  stage?: StageId
 }
 
 /** One step of the research journey as the server sees it, with what is stopping the user from finishing it. */
@@ -210,18 +238,24 @@ export interface ProfileMeta {
   canConfirm: boolean
   blocking: string[]
   lastReviewedVersion: number | null
+  openQuestions?: string[]
+  issues?: { id: string; description: string; fingerprint: string }[]
 }
 
 /** What the clarifying agent is waiting for, and the search terms the profile has produced so far. */
 export interface Clarification {
+  revision?: number
   /** The detail the open question is about, and why it is being asked (e.g. MISSING). */
   pending: { field: string; reason: string } | null
+  pendingTurn: { clientTurnId: string; phase: string } | null
   searchQuery: string | null
+  keywordState?: 'MISSING' | 'CURRENT' | 'STALE'
   keywords: { core: string[]; synonyms: string[]; optional: string[] }
 }
 
 export interface ProjectBundle {
-  loadErrors?: { matrix?: boolean; gaps?: boolean; verification?: boolean }
+  automaticSearchRequested?: boolean
+  loadErrors?: { matrix?: boolean; gaps?: boolean; gapsReason?: string; verification?: boolean; chat?: boolean }
   project: ProjectSummary
   profile: ProfileField[]
   profileMeta: ProfileMeta | null

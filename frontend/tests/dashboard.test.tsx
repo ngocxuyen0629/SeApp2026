@@ -65,17 +65,17 @@ describe('StageStepper', () => {
     const steps = screen.getAllByRole('listitem')
     expect(steps).toHaveLength(6)
     expect(steps[0]).toHaveTextContent(/Clarify.*Done/)
-    expect(steps[2]).toHaveTextContent(/Understand.*In progress/)
+    expect(steps[2]).toHaveTextContent(/Compare papers.*In progress/)
     expect(steps[2]).toHaveAttribute('aria-current', 'step')
-    expect(steps[5]).toHaveTextContent(/Directions.*Waiting/)
+    expect(steps[5]).toHaveTextContent(/Choose direction.*Not started/)
   })
 
   it('becomes a set of buttons when a handler is given, naming each step and its state', async () => {
     const onSelect = vi.fn()
     render(<StageStepper items={items} currentId="understand" onSelect={onSelect} />)
-    await userEvent.click(screen.getByRole('button', { name: 'Find papers: done' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Find papers, done' }))
     expect(onSelect).toHaveBeenCalledWith('literature')
-    expect(screen.getByRole('button', { name: 'Gaps: waiting' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Find gaps, not started' })).toBeInTheDocument()
   })
 
   it('is not interactive without a handler', () => {
@@ -91,11 +91,13 @@ describe('HomePage', () => {
     project('p3', 'Pair programming', 6, { updatedAt: '2026-11-01T10:00:00Z', paperCount: 31, gapCount: 5 }),
   ]
 
-  it('with no projects it is just the idea box', () => {
+  it('with no projects it still shows the overview, with zeros, and the new-idea card', () => {
     renderHome([])
     expect(screen.getByLabelText('Your research idea')).toBeInTheDocument()
-    expect(screen.queryByText('Your projects')).toBeNull()
-    expect(screen.queryByText('Papers found')).toBeNull()
+    expect(screen.getByText('Your projects')).toBeInTheDocument()
+    expect(screen.getByText('Papers found').closest('div')!.parentElement!).toHaveTextContent('0')
+    expect(screen.getByRole('button', { name: /New project/ })).toBeInTheDocument()
+    expect(screen.queryByText('No projects match this filter.')).toBeNull()
   })
 
   it('adds up the real numbers across projects', () => {
@@ -113,8 +115,8 @@ describe('HomePage', () => {
     renderHome(projects)
     const featured = screen.getByRole('region', { name: 'Continue where you left off' })
     expect(within(featured).getByText('AI tutoring')).toBeInTheDocument()
-    expect(within(featured).getByText(/Step 3 of 6 · Understand/)).toBeInTheDocument()
-    expect(within(featured).getByRole('link', { name: /Open workspace/ })).toHaveAttribute('href', '/projects/p2')
+    expect(within(featured).getByText(/Step 3 of 6 · Compare papers/)).toBeInTheDocument()
+    expect(within(featured).getByRole('link', { name: /Open project/ })).toHaveAttribute('href', '/projects/p2')
   })
 
   it('lists every project newest first and filters by finished or not', async () => {
@@ -142,7 +144,7 @@ describe('HomePage', () => {
     const refresh = renderHome(projects)
     await userEvent.type(screen.getByLabelText('Your research idea'), 'Does sleep help memory?')
     await userEvent.click(screen.getByRole('button', { name: 'Start' }))
-    expect(client.createProject).toHaveBeenCalledWith('Does sleep help memory?')
+    expect(client.createProject).toHaveBeenCalledWith('Does sleep help memory?', true)
     expect(await screen.findByText('Project page')).toBeInTheDocument()
     expect(refresh).toHaveBeenCalled()
   })

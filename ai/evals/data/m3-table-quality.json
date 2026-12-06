@@ -1,0 +1,338 @@
+{
+  "notes": [
+    "Page numbers are one-based physical PDF positions for the linked PDF.",
+    "Gold scores are point estimates; percentage values use the table scale and uncertainty is omitted.",
+    "CountQA and Xiaomi-TabLDM include empirical rows for baseline models evaluated by the paper authors. CountQA's second gold row starts on page 24 without repeating the model name.",
+    "DeiT-B refers to the distilled row identified with the alembic glyph in Table 5."
+  ],
+  "cases": [
+    {
+      "id": "afa-dla-cityscapes",
+      "group": "pdf",
+      "arxiv": "2111.00770",
+      "title": "Dense Prediction with Attentive Feature Aggregation",
+      "benchmark": "Cityscapes",
+      "task": "Semantic segmentation",
+      "metrics": [
+        "mIoU",
+        "mean IoU"
+      ],
+      "pdf_url": "https://openaccess.thecvf.com/content/WACV2023/papers/Yang_Dense_Prediction_With_Attentive_Feature_Aggregation_WACV_2023_paper.pdf",
+      "source": "https://openaccess.thecvf.com/content/WACV2023/papers/Yang_Dense_Prediction_With_Attentive_Feature_Aggregation_WACV_2023_paper.pdf#page=6",
+      "gold": [
+        {
+          "model": "AFA-DLA",
+          "score": "85.14",
+          "split": "validation",
+          "mode": null,
+          "table": "Table 1",
+          "page": 6,
+          "model_aliases": [
+            "AFA-DLA (Ours)"
+          ]
+        },
+        {
+          "model": "AFA-DLA",
+          "score": "83.58",
+          "split": "test",
+          "mode": null,
+          "table": "Table 1",
+          "page": 6,
+          "model_aliases": [
+            "AFA-DLA (Ours)"
+          ]
+        }
+      ],
+      "gold_continuation_pages": []
+    },
+    {
+      "id": "deepseekmath-gsm8k",
+      "group": "html",
+      "arxiv": "2402.03300v3",
+      "title": "DeepSeekMath: Pushing the Limits of Mathematical Reasoning in Open Language Models",
+      "benchmark": "GSM8K",
+      "task": "Mathematical reasoning",
+      "metrics": [
+        "accuracy",
+        "exact match"
+      ],
+      "pdf_url": "https://arxiv.org/pdf/2402.03300v3",
+      "source": "https://arxiv.org/html/2402.03300v3#S3.T5",
+      "gold": [
+        {
+          "model": "DeepSeekMath-RL 7B",
+          "score": "88.2",
+          "split": null,
+          "mode": "cot",
+          "table": "Table 5",
+          "page": 12,
+          "model_aliases": [
+            "DeepSeekMath-RL"
+          ]
+        },
+        {
+          "model": "DeepSeekMath-RL 7B",
+          "score": "86.7",
+          "split": null,
+          "mode": "tool",
+          "table": "Table 5",
+          "page": 12,
+          "model_aliases": [
+            "DeepSeekMath-RL"
+          ]
+        }
+      ],
+      "gold_continuation_pages": []
+    },
+    {
+      "id": "dinov2-imagenet",
+      "group": "pdf",
+      "arxiv": "2304.07193",
+      "title": "DINOv2: Learning Robust Visual Features without Supervision",
+      "benchmark": "ImageNet-1k",
+      "task": "Image classification with a linear probe on frozen features",
+      "metrics": [
+        "top-1 accuracy",
+        "accuracy"
+      ],
+      "pdf_url": "https://arxiv.org/pdf/2304.07193",
+      "source": "https://arxiv.org/pdf/2304.07193#page=12",
+      "gold": [
+        {
+          "model": "DINOv2 ViT-g/14",
+          "score": "86.5",
+          "split": "validation",
+          "mode": null,
+          "table": "Table 4",
+          "page": 12,
+          "model_aliases": [
+            "ViT-g/14"
+          ],
+          "row_contains": "LVD-142M",
+          "column_contains": "linear"
+        }
+      ],
+      "gold_continuation_pages": []
+    },
+    {
+      "id": "segformer-cityscapes",
+      "group": "pdf",
+      "arxiv": "2105.15203",
+      "title": "SegFormer: Simple and Efficient Design for Semantic Segmentation with Transformers",
+      "benchmark": "Cityscapes",
+      "task": "Semantic segmentation with ImageNet-1K and Mapillary Vistas pre-training",
+      "metrics": [
+        "mIoU",
+        "mean IoU"
+      ],
+      "pdf_url": "https://arxiv.org/pdf/2105.15203",
+      "source": "https://arxiv.org/pdf/2105.15203#page=8",
+      "gold": [
+        {
+          "model": "SegFormer MiT-B5",
+          "score": "83.1",
+          "split": "test",
+          "mode": null,
+          "table": "Table 3",
+          "page": 8,
+          "model_aliases": [
+            "SegFormer"
+          ]
+        }
+      ],
+      "gold_continuation_pages": []
+    },
+    {
+      "id": "vit-imagenet",
+      "group": "pdf",
+      "arxiv": "2010.11929",
+      "title": "An Image is Worth 16x16 Words: Transformers for Image Recognition at Scale",
+      "benchmark": "ImageNet",
+      "task": "Image classification",
+      "metrics": [
+        "top-1 accuracy",
+        "accuracy"
+      ],
+      "pdf_url": "https://arxiv.org/pdf/2010.11929",
+      "source": "https://arxiv.org/pdf/2010.11929#page=6",
+      "gold": [
+        {
+          "model": "ViT-H/14",
+          "score": "88.55",
+          "protocol_quote": "ImageNet on the original validation labels",
+          "split": "validation",
+          "mode": null,
+          "table": "Table 2",
+          "page": 6
+        }
+      ],
+      "gold_continuation_pages": []
+    },
+    {
+      "id": "deit-imagenet",
+      "group": "pdf",
+      "arxiv": "2012.12877",
+      "title": "Training data-efficient image transformers & distillation through attention",
+      "benchmark": "ImageNet",
+      "task": "Image classification with distilled models at 224 by 224 resolution",
+      "metrics": [
+        "top-1 accuracy",
+        "accuracy"
+      ],
+      "pdf_url": "https://arxiv.org/pdf/2012.12877",
+      "source": "https://arxiv.org/pdf/2012.12877#page=12",
+      "gold": [
+        {
+          "model": "DeiT-B",
+          "score": "83.4",
+          "protocol_quote": "that have a test set distinct from the ImageNet validation",
+          "split": "validation",
+          "mode": null,
+          "table": "Table 5",
+          "page": 12,
+          "model_aliases": [
+            "DeiT-B⚗"
+          ],
+          "row_contains": "87M",
+          "column_contains": "ImNet"
+        }
+      ],
+      "gold_continuation_pages": [],
+      "dataset_aliases": [
+        "ImNet"
+      ]
+    },
+    {
+      "id": "qwen2-mmlu",
+      "group": "pdf",
+      "arxiv": "2407.10671",
+      "title": "Qwen2 Technical Report",
+      "benchmark": "MMLU",
+      "task": "Five-shot multitask question answering with base models",
+      "metrics": [
+        "accuracy"
+      ],
+      "pdf_url": "https://arxiv.org/pdf/2407.10671",
+      "source": "https://arxiv.org/pdf/2407.10671#page=9",
+      "gold": [
+        {
+          "model": "Qwen2-72B",
+          "score": "84.2",
+          "split": null,
+          "mode": null,
+          "table": "Table 2",
+          "page": 9
+        }
+      ],
+      "gold_continuation_pages": []
+    },
+    {
+      "id": "whisper-librispeech",
+      "group": "pdf",
+      "arxiv": "2212.04356",
+      "title": "Robust Speech Recognition via Large-Scale Weak Supervision",
+      "benchmark": "LibriSpeech",
+      "task": "English automatic speech recognition with greedy decoding",
+      "metrics": [
+        "WER",
+        "word error rate"
+      ],
+      "pdf_url": "https://cdn.openai.com/papers/whisper.pdf",
+      "source": "https://cdn.openai.com/papers/whisper.pdf#page=22",
+      "gold": [
+        {
+          "model": "Whisper large",
+          "score": "2.7",
+          "split": "test-clean",
+          "mode": null,
+          "table": "Table 8",
+          "page": 22
+        },
+        {
+          "model": "Whisper large",
+          "score": "5.6",
+          "split": "test-other",
+          "mode": null,
+          "table": "Table 8",
+          "page": 22
+        }
+      ],
+      "gold_continuation_pages": []
+    },
+    {
+      "id": "countqa-cross-page",
+      "group": "multipage",
+      "arxiv": "2508.06585",
+      "title": "CountQA: How Well Do MLLMs Count in the Wild?",
+      "benchmark": "CountQA",
+      "task": "Visual object counting on the Focused and Cluttered image subsets",
+      "metrics": [
+        "EM",
+        "exact match"
+      ],
+      "pdf_url": "https://arxiv.org/pdf/2508.06585",
+      "source": "https://arxiv.org/pdf/2508.06585#page=23",
+      "gold": [
+        {
+          "model": "Gemini 2.5 Flash",
+          "score": "31.91",
+          "split": null,
+          "mode": "focused",
+          "table": "Table 4",
+          "page": 23,
+          "column_contains": "EM"
+        },
+        {
+          "model": "Gemini 2.5 Flash",
+          "score": "33.14",
+          "split": null,
+          "mode": "cluttered",
+          "table": "Table 4",
+          "page": 24,
+          "column_contains": "EM"
+        }
+      ],
+      "gold_continuation_pages": [
+        23,
+        24
+      ]
+    },
+    {
+      "id": "xiaomi-tabldm-cross-page",
+      "group": "multipage",
+      "arxiv": "2609.03880",
+      "title": "Xiaomi-TabLDM: A Tabular Foundation Model Technical Report",
+      "benchmark": "TabArena",
+      "task": "Tabular prediction across the full TabArena suite",
+      "metrics": [
+        "Elo"
+      ],
+      "pdf_url": "https://arxiv.org/pdf/2609.03880",
+      "source": "https://arxiv.org/pdf/2609.03880#page=27",
+      "gold": [
+        {
+          "model": "Xiaomi-TabLDM (D)",
+          "score": "1659",
+          "split": null,
+          "mode": null,
+          "table": "Table 11",
+          "page": 27,
+          "column_contains": "Elo"
+        },
+        {
+          "model": "SAP-RPT-OSS (D)",
+          "score": "1272",
+          "split": null,
+          "mode": null,
+          "table": "Table 11",
+          "page": 28,
+          "column_contains": "Elo"
+        }
+      ],
+      "gold_continuation_pages": [
+        27,
+        28
+      ]
+    }
+  ]
+}

@@ -38,6 +38,15 @@ public class LiteratureSearchResult {
     @Column(name = "rank_position")
     private Integer rankPosition;
 
+    @Column(name = "screened_position")
+    private Integer screenedPosition;
+
+    @Column(name = "verified_position")
+    private Integer verifiedPosition;
+
+    @Column(name = "citation_count")
+    private Integer citationCount;
+
     @JdbcTypeCode(SqlTypes.JSON)
     @Column(name = "raw_result", columnDefinition = "jsonb")
     private String rawResult;

@@ -29,7 +29,15 @@ export interface DirectionDto {
 export interface ClarificationReply { kind?: string; question?: string | null; options?: string[]; explanation?: string | null }
 export interface ClarificationView {
   sessionId: string; revision: number; runStatus: string
-  profile?: { version: number; clarificationStatus: string; profileData?: { fields?: Record<string, ProfileFieldDto>; search_keywords?: KeywordsDto } } | null
+  profile?: { version: number; clarificationStatus: string; profileData?: {
+    fields?: Record<string, ProfileFieldDto>
+    search_keywords?: KeywordsDto
+    keyword_state?: Clarification['keywordState']
+    keyword_version?: number | null
+    unresolved_questions?: string[]
+    conflicts?: NonNullable<ProfileMeta['issues']>
+    scope_issues?: NonNullable<ProfileMeta['issues']>
+  } } | null
   pendingQuestion?: { questionId?: string; field: string; reason: string } | null
   initialSearchQuery?: string | null
   readiness?: { search_ready?: boolean; can_review?: boolean; can_confirm?: boolean; blocking_reasons?: string[] }
@@ -39,7 +47,7 @@ export interface ClarificationView {
   displayText?: string | null
 }
 export interface KeywordsDto { core_terms?: unknown[]; synonyms?: unknown[]; optional_terms?: unknown[] }
-export interface ProfileFieldDto { value: unknown; status?: string; origin?: string }
+export interface ProfileFieldDto { value: unknown; status?: string; origin?: string; deferred?: boolean; not_applicable?: boolean }
 export interface ClarificationMessageDto {
   id: string; sequence: number; role: string; text: string | null; reply?: ClarificationReply | null; timestamp: string
 }
@@ -51,13 +59,19 @@ export interface HistoryEventDto {
 
 // ---- gaps -----------------------------------------------------------------------------------
 
-const GAP_TYPE: Record<string, GapType> = {
+/** Backend `GapType` enum name -> UI label. Single source for every gap mapper. */
+export const GAP_TYPE: Record<string, GapType> = {
   POPULATION: 'Population', CONTEXT: 'Context', METHODOLOGICAL: 'Methodological', EVALUATION: 'Evaluation / Outcome',
   DATASET: 'Dataset', REPRODUCIBILITY: 'Replication', THEORETICAL: 'Theoretical', APPLICATION: 'Application', OTHER: 'Other',
 }
-const GAP_STATUS: Record<string, GapStatus> = {
+/** Backend `GapVerificationStatus` enum name -> UI status. */
+export const GAP_STATUS: Record<string, GapStatus> = {
   PROPOSED: 'candidate', UNDER_VERIFICATION: 'needs_verification', NEEDS_REVIEW: 'needs_verification',
   EVIDENCE_SUPPORTED: 'evidence_supported', UNSUPPORTED: 'refuted', CONTRADICTED: 'refuted',
+}
+/** Unknown or missing backend gap types fall back to 'Other'. */
+export function toGapType(raw: string | null | undefined): GapType {
+  return (raw && GAP_TYPE[raw]) || 'Other'
 }
 const RELATION: Record<string, GapEvidenceLink['relation']> = {
   SUPPORTING: 'supporting', CONTRADICTING: 'contradicting', CONTEXTUAL: 'contextual',
@@ -74,7 +88,7 @@ export function toGap(d: GapDto, evidence: Evidence[]): Gap {
   }))
   const related = [...new Set(links.map((l) => paperOf.get(l.evidenceId)).filter((p): p is string => !!p))]
   return {
-    id: d.id, title: d.title, description: d.description, type: GAP_TYPE[d.gapType] ?? 'Other',
+    id: d.id, title: d.title, description: d.description, type: toGapType(d.gapType),
     status: GAP_STATUS[d.verificationStatus] ?? 'candidate', reasoning: d.reasoningSummary ?? '', links, relatedPaperIds: related,
     claimOrigin: claimKind, verificationBrief: d.verificationBrief,
     // The engine lists what should be checked; nothing has been checked yet, so every item stays "pending".
@@ -113,16 +127,27 @@ export function toDirection(d: DirectionDto, rank: number): Direction {
 
 // ---- clarification --------------------------------------------------------------------------
 
-/** One chat bubble from a stored conversation message; assistant options come from its structured reply. */
-export function toChatMessage(m: ClarificationMessageDto, isLast: boolean): ChatMessage {
+/** One chat bubble from a stored conversation message. */
+export function toChatMessage(m: ClarificationMessageDto): ChatMessage {
   const agent = m.role !== 'USER'
-  const text = (m.reply?.question ?? m.text ?? '').trim()
+  const content = clarificationContent(m.text, m.reply)
   return {
-    id: m.id, role: agent ? 'agent' : 'user', text: agent ? stripOfflineBanner(m.text ?? text) : (m.text ?? ''),
-    // Quick replies only make sense on the newest question
-    options: agent && isLast && m.reply?.options?.length ? m.reply.options : undefined,
-    explain: agent ? m.reply?.explanation ?? undefined : undefined,
+    id: m.id, role: agent ? 'agent' : 'user', text: agent ? content.text : (m.text ?? ''),
+    options: agent ? content.options : undefined,
+    explain: agent ? content.explain : undefined,
   }
+}
+
+function clarificationContent(displayText: string | null | undefined, reply: ClarificationReply | null | undefined) {
+  const text = stripOfflineBanner(displayText?.trim() || reply?.question?.trim() || '')
+  const explanation = reply?.explanation?.trim()
+  const options = [...new Set(reply?.options?.filter((option) => option.trim()))]
+  // The clarification renderer can add this choice only to the numbered text.
+  // Matched against the AI's own wording, which is Vietnamese or English depending on the conversation language.
+  for (const unknown of ['Chưa biết — hãy gợi ý thêm theo hồ sơ hiện có', 'I\'m not sure — suggest more based on the current profile']) {
+    if (reply && text.includes(unknown) && !options.includes(unknown)) options.push(unknown)
+  }
+  return { text, options: options.length ? options : undefined, explain: explanation && !text.includes(explanation) ? explanation : undefined }
 }
 
 /** Offline mode prefixes replies with a rehearsal notice; the notice belongs in the log, not the chat. */
@@ -132,11 +157,9 @@ function stripOfflineBanner(text: string): string {
 
 /** The agent's answer to the turn that was just sent. */
 export function replyFromView(view: ClarificationView, id: string): ChatMessage {
-  const r = view.reply
-  const text = (view.displayText ?? r?.question ?? '').trim()
+  const content = clarificationContent(view.displayText, view.reply)
   return {
-    id, role: 'agent', text: stripOfflineBanner(text) || 'I updated the problem profile.',
-    options: r?.options?.length ? r.options : undefined, explain: r?.explanation ?? undefined,
+    id, role: 'agent', ...content, text: content.text || 'I updated the problem profile.',
   }
 }
 
@@ -157,7 +180,8 @@ export function toProfile(view: ClarificationView | null): ProfileField[] {
     const [label, hint] = FIELD_LABELS[key] ?? [key, '']
     const value = Array.isArray(f.value) ? f.value.map((v) => (typeof v === 'object' && v ? (v as { value?: string }).value ?? '' : String(v))).join('; ') : f.value == null ? '' : String(f.value)
     const source: Provenance = f.origin === 'USER' ? 'user' : 'ai'
-    return { key, label, hint, value, status: FIELD_STATUS[f.status ?? 'MISSING'] ?? 'missing', source }
+    return { key, label, hint, value, status: FIELD_STATUS[f.status ?? 'MISSING'] ?? 'missing', source,
+      deferred: f.deferred, notApplicable: f.not_applicable }
   })
 }
 
@@ -169,10 +193,10 @@ const STAGE_BY_JOURNEY: Record<string, StageId> = {
 }
 
 const STAGE_NAME: Record<string, string> = {
-  IDEA_CLARIFICATION: 'Clarify idea', LITERATURE_DISCOVERY: 'Find papers', PAPER_ANALYSIS: 'Understand papers',
+  IDEA_CLARIFICATION: 'Clarify idea', LITERATURE_DISCOVERY: 'Find papers', PAPER_ANALYSIS: 'Compare papers',
   GAP_DISCOVERY: 'Find gaps', GAP_VERIFICATION: 'Validate gaps', DIRECTION_SELECTION: 'Choose direction',
 }
-const WORKFLOW_NAME: Record<string, string> = { GAP_DISCOVERY: 'Gap search' }
+const WORKFLOW_NAME: Record<string, string> = { GAP_DISCOVERY: 'Gap search', GAP_VERIFICATION: 'Gap validation' }
 const after = (text: string, sep = ': ') => (text.includes(sep) ? text.slice(text.indexOf(sep) + sep.length) : text)
 const words = (code: string) => code.toLowerCase().replaceAll('_', ' ')
 
@@ -203,11 +227,13 @@ export function toHistory(e: HistoryEventDto): HistoryEvent {
     const done = m.status === 'COMPLETED'
     title = done ? `Finished: ${stageName}` : `Started: ${stageName}`
     // A completion note written by the user is theirs and is kept; the generated default is not
-    detail = done && e.detail && !e.detail.startsWith('Hoàn thành chặng') ? e.detail : undefined
+    // The generated default is "Finished: <step>" (older rows: Vietnamese "Hoàn thành chặng X" or a translation ending in the raw stage enum)
+    const generated = e.detail?.startsWith('Finished: ') || e.detail?.startsWith('Hoàn thành chặng') || (typeof m.stage === 'string' && e.detail?.trim().endsWith(m.stage))
+    detail = done && e.detail && !generated ? e.detail : undefined
   }
   return {
     id: e.id, at: e.timestamp, actor: actor === 'user' || actor === 'ai' ? actor : 'system', title, detail,
-    stage: (e.stage && STAGE_BY_JOURNEY[e.stage]) || 'idea',
+    stage: (e.stage && STAGE_BY_JOURNEY[e.stage]) || undefined,
   }
 }
 
@@ -216,9 +242,14 @@ export function toHistory(e: HistoryEventDto): HistoryEvent {
 export function toProfileMeta(view: ClarificationView | null): ProfileMeta | null {
   if (!view?.profile) return null
   const r = view.readiness ?? {}
+  const data = view.profile.profileData
+  const issues = [...(data?.conflicts ?? []), ...(data?.scope_issues ?? [])]
   return {
     version: view.profile.version, status: view.profile.clarificationStatus, searchReady: !!r.search_ready,
     canReview: !!r.can_review, canConfirm: !!r.can_confirm, blocking: r.blocking_reasons ?? [],
+    openQuestions: (data?.unresolved_questions ?? []).map((question) =>
+      question.replace(/^\[[a-z_]+\]\s*/, '')),
+    issues,
     lastReviewedVersion: view.lastReviewedVersion ?? null,
   }
 }
@@ -262,10 +293,16 @@ const terms = (list: unknown[] | undefined): string[] => (list ?? []).map(termTe
 
 export function toClarification(view: ClarificationView | null): Clarification | null {
   if (!view) return null
-  const k = view.profile?.profileData?.search_keywords
+  const data = view.profile?.profileData
+  const keywordState = data?.keyword_state === 'CURRENT' && data.keyword_version !== view.profile?.version
+    ? 'STALE' : data?.keyword_state
+  const k = keywordState === 'STALE' || keywordState === 'MISSING' ? undefined : data?.search_keywords
   return {
+    revision: view.revision,
     pending: view.pendingQuestion ? { field: view.pendingQuestion.field, reason: view.pendingQuestion.reason } : null,
+    pendingTurn: view.pendingTurn ?? null,
     searchQuery: view.initialSearchQuery ?? null,
+    keywordState,
     keywords: { core: terms(k?.core_terms), synonyms: terms(k?.synonyms), optional: terms(k?.optional_terms) },
   }
 }

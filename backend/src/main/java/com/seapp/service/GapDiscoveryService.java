@@ -113,11 +113,11 @@ public class GapDiscoveryService {
             throw failRun(prepared.runId(), toFailure(ex));
         } catch (RestClientException ex) {
             tx.executeWithoutResult(s -> markFailed(prepared.runId(), "GAP_AI_UNREACHABLE", ex.getMessage(), List.of()));
-            throw new AiServiceException("AI service không tạo được khoảng trống nghiên cứu: " + ex.getMessage(), ex);
+            throw new AiServiceException("The AI service could not generate research gaps: " + ex.getMessage(), ex);
         }
         if (response == null || response.gaps() == null) {
             tx.executeWithoutResult(s -> markFailed(prepared.runId(), "GAP_AI_EMPTY", "Empty response", List.of()));
-            throw new AiServiceException("AI service trả về kết quả rỗng", null);
+            throw new AiServiceException("The AI service returned an empty result.", null);
         }
         return tx.execute(status -> save(projectId, prepared, response));
     }
@@ -136,7 +136,7 @@ public class GapDiscoveryService {
         return tx.execute(status -> {
             projectAccess.requireOwned(userId, projectId);
             ResearchGap gap = gapRepository.findByIdAndProjectId(gapId, projectId)
-                    .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy khoảng trống: " + gapId));
+                    .orElseThrow(() -> new ResourceNotFoundException("Gap not found: " + gapId));
             gap.setVerificationStatus(verdict);
             gap.setReviewedAt(Instant.now());
             gapRepository.save(gap);
@@ -157,7 +157,7 @@ public class GapDiscoveryService {
         return tx.execute(status -> {
             projectAccess.requireOwned(userId, projectId);
             ResearchDirection direction = directionRepository.findByIdAndProjectId(directionId, projectId)
-                    .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy hướng nghiên cứu: " + directionId));
+                    .orElseThrow(() -> new ResourceNotFoundException("Direction not found: " + directionId));
             if (newStatus == DirectionStatus.SELECTED) {
                 for (ResearchDirection other : directionRepository.findByProjectIdAndSelectionStatus(projectId, DirectionStatus.SELECTED)) {
                     if (!other.getId().equals(directionId)) {
@@ -220,7 +220,7 @@ public class GapDiscoveryService {
         }
         if (papers.isEmpty()) {
             throw new ApiException(ErrorCode.INVALID_REQUEST,
-                    "Chưa có bài báo nào được phân tích kèm bằng chứng. Hãy phân tích ít nhất một bài báo trước khi tìm khoảng trống.");
+                    "No paper has been analysed with evidence yet. Analyse at least one paper in Compare papers before you Find gaps.");
         }
 
         ProblemProfile profile = profileRepository.findByProjectIdOrderByVersionDesc(projectId).stream().findFirst().orElse(null);
@@ -386,7 +386,7 @@ public class GapDiscoveryService {
             default -> HttpStatus.BAD_GATEWAY;
         };
         return new ApiException(ErrorCode.INTERNAL_ERROR,
-                "Không tạo được khoảng trống nghiên cứu (" + failure.errorCode() + ")", status);
+                "Could not generate research gaps (" + failure.errorCode() + ")", status);
     }
 
     private void markFailed(UUID runId, String errorCode, String message, List<AiGapGeneration.TraceEntry> trace) {
@@ -412,7 +412,7 @@ public class GapDiscoveryService {
         Map<UUID, List<ResearchDirection>> directions = group(directionRepository.findByGapIdIn(ids), d -> d.getGap().getId());
         return gaps.stream().map(g -> new GapDto(g.getId(), g.getTitle(), g.getDescription(), g.getGapType(),
                 g.getClaimOrigin(), g.getVerificationStatus(), g.getReasoningSummary(),
-                mapper.readStringList(g.getKnownLimitations()), parseJson(g.getVerificationBrief()),
+                mapper.readStringListLenient(g.getKnownLimitations()), parseJson(g.getVerificationBrief()),
                 links.getOrDefault(g.getId(), List.of()).stream()
                         .map(l -> new GapDto.EvidenceLinkDto(l.getEvidence().getId(), l.getRelationshipType(), l.getExplanation())).toList(),
                 questions.getOrDefault(g.getId(), List.of()).stream()

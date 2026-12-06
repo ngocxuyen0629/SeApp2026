@@ -1,8 +1,48 @@
 import json
+import re
 
-from .models import Profile, QuestionTarget, Reply
+from .models import FieldValue, Issue, Profile, QuestionTarget, Reply, WebSource
 from .profile_guidance import QUESTIONS, clarification_reason, open_questions
-from .rules import REQUIRED_FIELDS, evaluate_readiness, unresolved_required_fields
+from .rules import REQUIRED_FIELDS, evaluate_readiness, issue_values
+
+_WEB_CITATION = re.compile(r"\[\[([1-9][0-9]{0,3})\|([^\[\]\\\r\n]+)\]\]")
+
+
+def render_web_citations(
+    question: str, sources: dict[int, WebSource], lookup_term: str = "",
+) -> tuple[str, list[WebSource]]:
+    linked: set[int] = set()
+    pattern = _WEB_CITATION
+    term_source_id = None
+    if lookup_term and not any(char in lookup_term for char in "[]\\`$"):
+        term_pattern = rf"(?<!\w){re.escape(lookup_term)}(?!\w)"
+        already_linked = any(
+            match[2].casefold() == lookup_term.casefold() and int(match[1]) in sources
+            for match in _WEB_CITATION.finditer(question)
+        )
+        if not already_linked:
+            term_source_id = next((
+                source_id for source_id, source in sources.items()
+                if re.search(term_pattern, source.title, re.IGNORECASE)
+            ), None)
+        if term_source_id is not None:
+            pattern = re.compile(rf"{_WEB_CITATION.pattern}|(?P<term>(?i:{term_pattern}))")
+
+    def replace(match: re.Match[str]) -> str:
+        nonlocal term_source_id
+        if match.lastgroup == "term":
+            source_id, label = term_source_id, match[0]
+            term_source_id = None
+        else:
+            source_id, label = int(match[1]), match[2]
+        source = sources.get(source_id)
+        if source is None or not label.strip():
+            return label
+        linked.add(source_id)
+        return f"[{label}](<{source.url}>)"
+
+    question = pattern.sub(replace, question)
+    return question, [source for source_id, source in sources.items() if source_id not in linked]
 
 GUIDANCE = {
     "research_problem": (
@@ -50,7 +90,48 @@ GUIDANCE = {
 }
 
 
-def local_reply(target: QuestionTarget | None, profile: Profile) -> Reply:
+ENGLISH_QUESTIONS = {
+    "domain": ("What field would you like to focus on?", "The application area", "The technology or method", "The intersection of both"),
+    "topic": ("What specific topic would you like to focus on?", "An activity", "A use of technology", "A behavior or phenomenon"),
+    "research_problem": ("What specific problem or open question would you like to investigate?", "A difficulty people face", "An unknown cause or effect", "A difference to measure or compare"),
+    "target": ("Who or what would you like to study?", "Learners", "Instructors", "Another specific group"),
+    "context": ("In what setting or activity does the problem arise?", "The application setting", "A specific task", "The conditions of use"),
+    "expected_outcome": ("What outcome would help answer your research question?", "Task performance", "Independent performance", "A specific behavior or experience"),
+    "outcome_measure": ("How could you observe or assess that outcome?", "Accuracy or quality", "Time or completion rate", "Observations or interviews"),
+    "research_objective": ("What would you like the study to accomplish?", "Describe the phenomenon", "Investigate causes or relationships", "Compare conditions"),
+    "comparison": ("Which conditions would you like to compare?", "Current practice", "A different group or condition", "Explore without a comparison"),
+    "phenomenon_or_intervention": ("What would you like to observe or change?", "A use of technology", "A behavior", "An activity"),
+    "constraints": ("Which constraints affect the scope of your study?",),
+}
+
+
+def local_reply(target: QuestionTarget | None, profile: Profile, *, language=None) -> Reply:
+    if language == "en" and target:
+        question, *options = ENGLISH_QUESTIONS[target.field]
+        fields = profile.profile_data.fields if profile else None
+        value = getattr(getattr(fields, target.field, None), "value", None)
+        if target.reason in {"CONFLICT", "SCOPE"}:
+            question, options = "Which scope would you like to keep or change?", []
+        elif target.reason == "UNCERTAIN":
+            detail = f"“{value}”" if value else "this part of the scope"
+            question = f"Would you like to confirm or revise {detail}?"
+            options = (
+                ["Keep it as written", "Revise it", "Suggest another option"]
+                if target.field in REQUIRED_FIELDS else []
+            )
+        elif target.reason == "REFINE" and value:
+            question = f"You mentioned “{value}”. {question}"
+        elif fields and (target.reason == "EXPLORE" or target.field in REQUIRED_FIELDS):
+            anchor = (
+                fields.expected_outcome.value if target.field == "outcome_measure"
+                else fields.context.value if target.field == "target"
+                else None
+            ) or fields.phenomenon_or_intervention.value or fields.topic.value or (
+                fields.research_problem.value or fields.context.value or fields.domain.value
+            )
+            if anchor:
+                question = f"For your study on “{anchor}”, {question[0].lower() + question[1:]}"
+        return Reply(kind="QUESTION", question=question, options=options)
     options = list(GUIDANCE.get(target.field, ())) if target else []
     if target and target.reason in {"CONFLICT", "SCOPE", "UNCERTAIN"}:
         options = (
@@ -65,30 +146,67 @@ def local_reply(target: QuestionTarget | None, profile: Profile) -> Reply:
     )
 
 
-def render_suggestions(options: list[str], *, include_unknown: bool = True) -> str:
-    lines = ["Gợi ý để cân nhắc (chưa phải dữ kiện):"]
+def render_suggestions(options: list[str], *, include_unknown: bool = True, language=None) -> str:
+    english = language == "en"
+    heading = "Suggestions to consider:" if english else "Gợi ý để cân nhắc (chưa phải dữ kiện):"
+    lines = [f"**{heading}**", ""]
     lines.extend(f"{index}. {option}" for index, option in enumerate(options, 1))
     if include_unknown:
-        lines.append(f"{len(options) + 1}. Chưa biết — hãy gợi ý thêm theo hồ sơ hiện có")
+        unknown = (
+            "I'm not sure — suggest more based on the current profile"
+            if english else "Chưa biết — hãy gợi ý thêm theo hồ sơ hiện có"
+        )
+        lines.append(f"{len(options) + 1}. {unknown}")
     return "\n".join(lines)
 
 
+def render_research_suggestions(options: list[str]) -> str:
+    sections = []
+    for index, option in enumerate(options, 1):
+        intro, *details = (part.strip() for part in option.split("•"))
+        title, separator, summary = intro.partition(" — ")
+        if not separator and not details:
+            sections.append(f"{index}. {intro}")
+            continue
+        blocks = [f"### {index}. {title}"]
+        if summary:
+            blocks.append(summary)
+        bullets = "\n".join(f"- {detail}" for detail in details if detail)
+        if bullets:
+            blocks.append(bullets)
+        sections.append("\n\n".join(blocks))
+    return "\n\n".join(sections)
+
+
 def question_text(
-    target: QuestionTarget | None, profile: Profile | None = None, *, option_limit: int = 3
+    target: QuestionTarget | None, profile: Profile | None = None, *, option_limit: int = 3,
+    language=None,
 ) -> str:
+    if language == "en":
+        if target is None:
+            return "Use /review to see the profile, or /set or /resolve to clarify the remaining details."
+        reply = local_reply(target, profile, language=language)
+        options = reply.options[:option_limit]
+        return reply.question + ("\n\n" + render_suggestions(options, language=language) if options else "")
     if target is None:
         return "Dùng /review để xem hồ sơ; /set hoặc /resolve để làm rõ phần còn thiếu."
     if target.reason in {"CONFLICT", "SCOPE"}:
-        return f"Bạn muốn làm rõ {target.field} như thế nào để xử lý {target.reason}? (chưa biết)"
+        issues = profile.profile_data.conflicts + profile.profile_data.scope_issues if profile else []
+        descriptions = dict.fromkeys(
+            issue.description for issue in issues
+            if issue.kind == target.reason and issue.status == "OPEN"
+            and target.field in issue.affected_fields and issue.description
+        )
+        return "\n".join([*descriptions, "Bạn muốn giữ hay điều chỉnh phạm vi nào?"])
     if target.reason == "REFINE" and profile:
         value = getattr(profile.profile_data.fields, target.field)
         return (
             f"Đã ghi nhận “{value.value}”. {clarification_reason(target.field, value)}\n"
             + QUESTIONS[target.field]
-            + "\n"
+            + "\n\n"
             + render_suggestions(list(GUIDANCE.get(target.field, ()))[:option_limit])
             + (
-                "\nCó thể /skip để làm rõ sau khi đọc tài liệu."
+                "\n\nCó thể /skip để làm rõ sau khi đọc tài liệu."
                 if target.field not in REQUIRED_FIELDS
                 else ""
             )
@@ -98,13 +216,13 @@ def question_text(
         value = getattr(fields, target.field)
         if target.reason == "UNCERTAIN":
             return (
-                f"Bạn muốn xác nhận hay điều chỉnh “{value.value}” cho {target.field}?\n"
+                f"Bạn muốn xác nhận hay điều chỉnh “{value.value}” cho {target.field}?\n\n"
                 + render_suggestions(
                     ["Giữ nội dung này", "Sửa nội dung cụ thể", "Nhờ gợi ý phương án khác"][
                         :option_limit
                     ]
                 )
-                + "\nTrường này cần được chốt trước khi xác nhận hồ sơ."
+                + "\n\nTrường này cần được chốt trước khi xác nhận hồ sơ."
             )
         anchor = (
             fields.phenomenon_or_intervention.value
@@ -138,7 +256,7 @@ def question_text(
                 "nhóm nào gặp vấn đề, xảy ra trong bối cảnh nào, và bạn muốn đo hoặc so sánh "
                 "điều gì. Tên công nghệ hay giải pháp chưa thay thế được vấn đề nghiên cứu."
             )
-        return question.strip() + "\n" + meaning + "\n" + render_suggestions(hints[:option_limit])
+        return question.strip() + "\n" + meaning + "\n\n" + render_suggestions(hints[:option_limit])
     if target.reason == "EXPLORE" and profile:
         fields = profile.profile_data.fields
         anchor = fields.research_problem.value or fields.topic.value or fields.context.value
@@ -161,9 +279,9 @@ def question_text(
             question = f"Với hướng “{anchor}”: {QUESTIONS[target.field]}"
         return (
             question
-            + "\n"
+            + "\n\n"
             + render_suggestions(list(GUIDANCE[target.field])[:option_limit])
-            + "\nBạn có thể nêu cách khác, nhờ gợi ý thêm hoặc /skip "
+            + "\n\nBạn có thể nêu cách khác, nhờ gợi ý thêm hoặc /skip "
             "để làm rõ sau khi đọc tài liệu."
         )
     if target.reason == "UNCERTAIN":
@@ -172,62 +290,167 @@ def question_text(
         return f"Bạn muốn xác nhận hay điều chỉnh{detail}? (chưa biết)"
     hint = GUIDANCE.get(target.field)
     return QUESTIONS[target.field] + (
-        "\n" + render_suggestions(list(hint)[:option_limit]) if hint else " (chưa biết)"
+        "\n\n" + render_suggestions(list(hint)[:option_limit]) if hint else " (chưa biết)"
     )
 
 
-def render_review(profile: Profile) -> str:
-    lines = [f"Hồ sơ {profile.id} — version {profile.version} — {profile.status}"]
-    for name, value in profile.profile_data.fields.__dict__.items():
-        items = value if isinstance(value, list) else [value]
-        lines.append(
-            f"{name}: "
-            + "; ".join(
-                f"{v.value or 'chưa có'} [{v.status}/{v.origin}]"
-                + (" [để sau]" if v.deferred else "")
-                + (" [không áp dụng]" if v.not_applicable else "")
-                for v in items
-            )
+ENGLISH_PROFILE_LABELS = {
+    "topic": "Topic",
+    "domain": "Domain",
+    "research_problem": "Research problem",
+    "research_objective": "Objective",
+    "target": "Target",
+    "context": "Context",
+    "phenomenon_or_intervention": "Phenomenon or intervention",
+    "expected_outcome": "Expected outcome",
+    "outcome_measure": "Measure",
+    "comparison": "Comparison",
+    "constraints": "Constraints",
+}
+
+
+def render_problem_profile(profile: Profile, *, language=None) -> str:
+    english = language == "en"
+    fields = profile.profile_data.fields
+    labels = ENGLISH_PROFILE_LABELS if english else {
+        "topic": "Chủ đề",
+        "domain": "Lĩnh vực",
+        "research_problem": "Vấn đề nghiên cứu",
+        "research_objective": "Mục tiêu",
+        "target": "Đối tượng",
+        "context": "Bối cảnh",
+        "phenomenon_or_intervention": "Hiện tượng hoặc can thiệp",
+        "expected_outcome": "Kết quả quan tâm",
+        "outcome_measure": "Thước đo",
+        "comparison": "Điều kiện so sánh",
+        "constraints": "Ràng buộc",
+    }
+    if english:
+        status_line = (
+            "Problem Profile saved. You can move on to finding papers."
+            if profile.status == "CONFIRMED"
+            else "There is enough information to review and confirm the literature search scope."
+            if evaluate_readiness(profile).can_confirm
+            else "This is a draft based on the information so far."
         )
-    for issue in profile.profile_data.conflicts + profile.profile_data.scope_issues:
-        lines.append(
-            f"Issue {issue.id} [{issue.kind}/{issue.status}] "
-            f"{issue.affected_fields}: {issue.description}"
-        )
-    ready = evaluate_readiness(profile)
-    lines.append(
-        f"can_review={ready.can_review}; can_confirm={ready.can_confirm}; "
-        f"search_ready={ready.search_ready}"
-    )
-    lines.extend(ready.blocking_reasons)
-    required = unresolved_required_fields(profile)
-    if required:
-        lines.append("Các trường bắt buộc chưa chốt: " + ", ".join(required))
-    lines.append("CONFIRMED ghi nhận ý người dùng đã chọn; chưa xác minh bằng tài liệu.")
-    if ready.can_confirm:
-        lines.append(
-            "Đủ thông tin để tìm tài liệu khám phá. Research gap và research question "
-            "cần đối chiếu bằng chứng; các chi tiết bên dưới có thể làm rõ sau."
-        )
-    questions = open_questions(profile)
-    if questions:
-        lines.append("Các điểm còn mở để tìm tài liệu và làm rõ phạm vi:")
-        lines.extend(f"- {question}" for question in questions)
-    keywords = profile.profile_data.search_keywords.limited()
-    labels = {"core_terms": "cốt lõi", "synonyms": "đồng nghĩa", "optional_terms": "bổ sung"}
-    terms = [(labels[group], term) for group in labels for term in getattr(keywords, group)]
-    if profile.profile_data.keyword_state == "STALE":
-        lines.append("Từ khóa đề xuất: cần tạo lại sau khi hồ sơ thay đổi.")
-    elif terms:
-        lines.append("Từ khóa đề xuất (tối đa 5, tạo theo hồ sơ hiện tại, chưa được duyệt):")
-        lines.extend(f"{index}. [{label}] {term}" for index, (label, term) in enumerate(terms, 1))
+        deferred_text, unconfirmed_text = "Later", "(not confirmed)"
+        measure_line = "- **Measure** — Can be chosen after reading the literature"
     else:
-        lines.append("Từ khóa đề xuất: chưa có.")
+        status_line = (
+            "Đã lưu Problem Profile. Bạn có thể chuyển sang bước tìm tài liệu."
+            if profile.status == "CONFIRMED"
+            else "Đủ thông tin để xem lại và xác nhận phạm vi tìm tài liệu."
+            if evaluate_readiness(profile).can_confirm
+            else "Đây là bản nháp theo thông tin hiện có."
+        )
+        deferred_text, unconfirmed_text = "Để sau", "(chưa xác nhận)"
+        measure_line = "- **Thước đo** — Có thể chọn sau khi đọc tài liệu"
+    lines = [status_line, "", "**Problem Profile**", ""]
+    for name, label in labels.items():
+        field = getattr(fields, name)
+        values = field if isinstance(field, list) else [field]
+        confirmed = [
+            value.value for value in values
+            if value.status == "CONFIRMED" and value.value
+            and not value.deferred and not value.not_applicable
+        ]
+        if confirmed:
+            lines.append(f"- **{label}** — {', '.join(confirmed)}")
+        elif any(value.deferred for value in values):
+            lines.append(f"- **{label}** — {deferred_text}")
+        else:
+            pending = [value.value for value in values if value.value and not value.not_applicable]
+            if pending:
+                lines.append(f"- **{label}** — {', '.join(pending)} {unconfirmed_text}")
+    if not fields.outcome_measure.value and not fields.outcome_measure.deferred and not fields.outcome_measure.not_applicable:
+        lines.append(measure_line)
     return "\n".join(lines)
+
+
+def render_issue(profile: Profile, issue: Issue, *, language=None) -> str:
+    english = language == "en"
+    existing = [v.value for v in issue_values(profile, issue) if v.value]
+    proposal = issue.proposed_value
+    proposed = (
+        [v.value for v in proposal if v.value] if isinstance(proposal, list)
+        else [proposal.value] if isinstance(proposal, FieldValue) and proposal.value else []
+    )
+    heading = "**Scope to clarify**" if english else "**Phạm vi cần làm rõ**"
+    lines = [render_problem_profile(profile, language=language), "", heading, ""]
+    if existing:
+        lines.append(f"- {'Currently saved' if english else 'Đang lưu'}: {'; '.join(existing)}")
+    if proposed:
+        lines.append(f"- {'Proposed change' if english else 'Đề xuất thay đổi'}: {'; '.join(proposed)}")
+    if issue.description and issue.description != "Cần làm rõ thay thế hay bổ sung giá trị đã xác nhận.":
+        lines.append(f"- {'Point to clarify' if english else 'Điểm cần làm rõ'}: {issue.description}")
+    return "\n".join(lines)
+
+
+def decision_question(version: int, decision: Issue | str, *, language=None) -> str:
+    if language == "en":
+        if isinstance(decision, Issue):
+            alternative = (
+                f", **Use proposal version {version}** to switch to the content above"
+                if decision.proposed_value is not None else ""
+            )
+            return (
+                f"Would you like to keep or change the scope? Reply **Keep scope version {version}**"
+                f"{alternative}, or describe the scope you want to change."
+            )
+        return (
+            "Open **Clarify** to review the Problem Profile. To move on to finding papers, "
+            "use the confirm button in the profile or reply **Confirm**. You can also describe what you want to change."
+        )
+    if isinstance(decision, Issue):
+        alternative = (
+            f", **Chọn đề xuất bản {version}** để đổi sang nội dung trên"
+            if decision.proposed_value is not None else ""
+        )
+        return (
+            f"Bạn muốn giữ hay điều chỉnh phạm vi? Hãy trả lời **Giữ phạm vi bản {version}**"
+            f"{alternative}, hoặc nêu phạm vi bạn muốn sửa."
+        )
+    return (
+        "Mở **Clarify** để xem lại Problem Profile. Để chuyển sang bước tìm tài liệu, "
+        "bấm **Xác nhận hồ sơ và tìm bài** hoặc trả lời **Xác nhận**. Bạn cũng có thể nêu phần muốn sửa."
+    )
+
+
+def limit_main_reply(text: str, *, limit: int = 31000, language=None) -> tuple[str, bool]:
+    encoded = text.encode("utf-8")
+    if len(encoded) <= limit:
+        return text, False
+    preview = encoded[:limit].decode("utf-8", errors="ignore").rsplit("\n", 1)[0]
+    notice = (
+        "\n\nThe profile is longer than what the chat shows. "
+        "Open the Problem Profile to see it in full before confirming."
+        if language == "en" else
+        "\n\nHồ sơ dài hơn phần hiển thị trong chat. "
+        "Mở Problem Profile để xem đầy đủ trước khi xác nhận."
+    )
+    return preview + notice, True
+
+
+def render_review(profile: Profile, *, language=None) -> str:
+    readiness = evaluate_readiness(profile)
+    if language == "en":
+        if readiness.search_ready:
+            return "The Problem Profile is confirmed. You can move on to finding papers."
+        if readiness.can_confirm:
+            return "The profile has enough information to confirm the literature search scope."
+        return "Open **Clarify** to see the Problem Profile and the points that still need clarification."
+    if readiness.search_ready:
+        return "Đã xác nhận Problem Profile. Bạn có thể chuyển sang bước tìm tài liệu."
+    if readiness.can_confirm:
+        return "Hồ sơ đã đủ thông tin để xác nhận phạm vi tìm tài liệu."
+    return "Mở **Clarify** để xem Problem Profile và những điểm còn cần làm rõ."
 
 
 def render_export(profile: Profile) -> str:
     payload = profile.model_dump(mode="json")
+    for collection in ("conflicts", "scope_issues"):
+        for issue in payload["profile_data"][collection]:
+            issue.pop("proposed_value", None)
     payload["profile_data"]["search_keywords"] = (
         profile.profile_data.search_keywords.limited().model_dump()
     )

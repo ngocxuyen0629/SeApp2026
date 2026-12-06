@@ -6,6 +6,7 @@ from .models import FieldValue, Profile, QuestionTarget, Session
 from .profile_guidance import EXPLORATION_FIELDS, clarification_reason
 from .rules import (
     REQUIRED_GROUPS,
+    evaluate_readiness,
     issue_fingerprint,
     unresolved_required_fields,
 )
@@ -45,8 +46,10 @@ def normalize_question_history(session: Session, candidate: Profile | None = Non
 
 def choose_question(session: Session, candidate: Profile) -> QuestionTarget | None:
     required = unresolved_required_fields(candidate)
-    if session.question_count >= 8 and not required:
-        return None
+    needs_scope = any(
+        reason.endswith(":target|context")
+        for reason in evaluate_readiness(candidate).blocking_reasons
+    )
     targets = []
     legacy_contexts = {}
     for issue in candidate.profile_data.conflicts + candidate.profile_data.scope_issues:
@@ -56,9 +59,12 @@ def choose_question(session: Session, candidate: Profile) -> QuestionTarget | No
                 + str(issue.id)
                 + ",".join(sorted(str(source) for source in issue.evidence_source_ids))
             )
-            targets.append(
-                (issue.affected_fields[0], issue.kind, hashlib.sha256(context.encode()).hexdigest())
-            )
+            field, reason = issue.affected_fields[0], issue.kind
+            fingerprint = hashlib.sha256(context.encode()).hexdigest()
+            pending = session.pending_question
+            if pending and (pending.field, pending.reason, pending.context_revision) == (field, reason, fingerprint):
+                return pending
+            return QuestionTarget(field=field, reason=reason, context_revision=fingerprint)
     fields = candidate.profile_data.fields
     intervention = fields.phenomenon_or_intervention
     for name in required:
@@ -73,8 +79,8 @@ def choose_question(session: Session, candidate: Profile) -> QuestionTarget | No
             else "MISSING"
         )
         targets.append((name, reason, _question_context(value)))
-    # Search eligibility does not mean the outcome and scope have been clarified.
-    for name in EXPLORATION_FIELDS:
+    # Ask for enough scope to search. Keep other details open in the review.
+    for name in EXPLORATION_FIELDS[:2] if needs_scope else ():
         value = getattr(fields, name)
         refine = clarification_reason(name, value)
         if value.deferred or value.not_applicable or (value.status == "CONFIRMED" and not refine):

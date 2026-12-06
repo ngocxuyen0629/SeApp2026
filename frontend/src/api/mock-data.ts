@@ -356,14 +356,14 @@ export const directions: Direction[] = [
 export const projectSummaries: ProjectSummary[] = [
   {
     id: 'demo', title: 'AI support for students learning programming',
-    originalIdea: 'Tìm hiểu cách sử dụng AI để hỗ trợ sinh viên học lập trình.',
+    originalIdea: 'Explore how AI can help university students learn programming.',
     domain: 'Computing education', currentStage: 'validate', updatedAt: '2026-10-12T10:48:00Z',
     paperCount: 8, gapCount: 4,
     stages: stages(['completed', 'completed', 'completed', 'needs_review', 'completed', 'in_progress', 'not_started']),
   },
   {
     id: 'broad', title: 'AI in education',
-    originalIdea: 'AI trong giáo dục', domain: 'Education', currentStage: 'clarify',
+    originalIdea: 'AI in education', domain: 'Education', currentStage: 'clarify',
     updatedAt: '2026-10-10T08:05:00Z', paperCount: 0, gapCount: 0,
     stages: stages(['completed', 'in_progress', 'not_started', 'not_started', 'not_started', 'not_started', 'not_started']),
   },
@@ -386,7 +386,7 @@ export const demoBundle: ProjectBundle = {
     { key: 'keywords', label: 'Search keywords', hint: 'Terms used to look for papers.', value: 'LLM tutor; programming education; novice programmers; learning outcomes; retention', status: 'inferred', source: 'ai' },
   ],
   messages: [
-    { id: 'm1', role: 'user', text: 'Tìm hiểu cách sử dụng AI để hỗ trợ sinh viên học lập trình.' },
+    { id: 'm1', role: 'user', text: 'Explore how AI can help university students learn programming.' },
     { id: 'm2', role: 'agent', text: 'Thanks, that is a good starting point. “Students” can mean very different groups. Which group are you most interested in?', options: ['University undergraduates', 'Secondary-school students', 'Self-taught adult learners', 'I don’t know yet'], explain: 'Why I ask: the population strongly changes which papers are relevant and which methods apply.' },
     { id: 'm3', role: 'user', text: 'University undergraduates in introductory courses.' },
     { id: 'm4', role: 'agent', text: 'Got it. How would the AI be used in your idea?', options: ['A chat tutor that answers questions', 'Automatic hints on errors', 'A code-generation assistant', 'I don’t know yet'], explain: 'Different forms of AI support have been evaluated in different ways.' },

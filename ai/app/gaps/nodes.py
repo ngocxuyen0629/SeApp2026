@@ -5,6 +5,7 @@ import time
 from typing import TYPE_CHECKING
 
 from ..core.llm.factory import create_chat_model
+from ..core.llm.structured import tool_arguments
 from ..core.config import settings
 from .runtime import ProviderFailure, provider_call
 from .schemas import (Candidate, CandidateGeneration, ComparisonOutput, ComparisonResult, BriefAnnotationsOutput)
@@ -31,7 +32,7 @@ Store brief business reasons and observable criteria, not private reasoning or v
 
 NODE_INSTRUCTIONS = {
     "generate_candidates": "Generate at most min(2*maxGaps,20) candidates from the entire snapshot. Each needs a concrete scoped claim, evidence-backed premises, assumptions and relevance to the idea. Python assigns candidate IDs; do not assign them.",
-    "compare_candidates": "Compare every initial candidate against ALL supplied papers, even when there are zero initial candidates. Return one KEEP/DROP/NARROW/MERGE decision per candidate with reasons and supporting/counter evidence IDs. DROP resolved claims; NARROW partially answered scope. Retain at most maxGaps candidates. Retained KEEP/NARROW names one sourceCandidateId, MERGE names at least two real IDs and all source decisions are MERGE; SYNTHESIZED names no prior IDs. Include retained counterEvidenceIds and comparisonSummary, especially for synthesized candidates with no source decision. Do not retain DROP candidates. Python assigns new retained IDs. Empty retainedCandidates requires noGapReason.",
+    "compare_candidates": "Compare every initial candidate against ALL supplied papers, even when there are zero initial candidates. Return one KEEP/DROP/NARROW/MERGE decision per candidate with reasons and supporting/counter evidence IDs. DROP resolved claims; NARROW partially answered scope. Retain at most maxGaps candidates. Retained KEEP/NARROW names one sourceCandidateId, MERGE names at least two real IDs and all source decisions are MERGE; SYNTHESIZED names no prior IDs. Omit candidate for KEEP; Python reuses the original draft. Include candidate for NARROW, MERGE and SYNTHESIZED. Include retained counterEvidenceIds and comparisonSummary, especially for synthesized candidates with no source decision. Do not retain DROP candidates. Python assigns new retained IDs. Empty retainedCandidates requires noGapReason.",
     "build_verification_brief": "Return annotations ONLY; never return claim, scope, premises, assumptions or provenance: Python preserves those. Build gaps ONLY for the retained candidates, with their exact candidateId, claim, claimOrigin and scope. Never restore DROP candidates or broaden narrowed claims. Every premise must link evidence, at least one SUPPORTING premise link. Preserve relevant counterevidence with CONTRADICTING links. Include a CLAIM question (targetId null) and an observable refutation criterion for every question; every assumption needs its own targeted question. Distinguish refuting a factual premise, an assumption, and the claim. Use local unique IDs, and zero-based questionIndex for draft directions. ComparedPaperIds must cover all input papers. Missing scope dimensions remain null. Premise/source coverage determines provenance, not citation counts.",
     "repair_output": "Repair ONLY structural omissions and invalid local references listed in validationErrors. Preserve retained exact claims, scope, source references, and comparison decisions; do not create new candidates, sources, quotes or substantive claims. This is the only repair attempt.",
 }
@@ -79,10 +80,9 @@ async def _call_tool(node: str, schema, state: "GapWorkflowState", previous: dic
         raise NodeFailure(exc.error_code) from exc
     if message.response_metadata.get("finish_reason") == "length":
         raise NodeFailure("GAP_AI_INVALID_OUTPUT")
-    blocks = [b for b in message.tool_calls if b["name"] == node]
-    if len(blocks) != 1 or not isinstance(blocks[0]["args"], dict):
+    raw = tool_arguments(message, node)
+    if raw is None:
         raise NodeFailure("GAP_AI_INVALID_OUTPUT")
-    raw = blocks[0]["args"]
     validate_source_references(raw, state["request"])
     return raw
 
@@ -104,6 +104,7 @@ async def compare_candidates(state: "GapWorkflowState") -> dict:
     parsed = ComparisonOutput.model_validate(raw)
     validate_comparison(parsed, state["candidates"], state["request"])
     decisions = {d.candidate_id: d for d in parsed.decisions}
+    originals = {c.candidate_id: c for c in state["candidates"]}
     candidates = []
     for i, retained in enumerate(parsed.retained_candidates):
         related_decisions = [decisions[source] for source in retained.source_candidate_ids]
@@ -111,8 +112,11 @@ async def compare_candidates(state: "GapWorkflowState") -> dict:
         for decision in related_decisions:
             counters.update(decision.counter_evidence_ids)
         summary = retained.comparison_summary or " ".join(d.reason for d in related_decisions)
-        candidates.append(Candidate(**retained.candidate.model_dump(), candidate_id=f"k{i + 1}",
-                                    counter_evidence_ids=sorted(counters, key=str), comparison_summary=summary))
+        draft = originals[retained.source_candidate_ids[0]] if retained.action == "KEEP" else retained.candidate
+        candidates.append(Candidate.model_validate({
+            **draft.model_dump(), "candidate_id": f"k{i + 1}",
+            "counter_evidence_ids": sorted(counters, key=str), "comparison_summary": summary,
+        }))
     for candidate in candidates:
         validate_candidate(candidate, state["request"])
     result = ComparisonResult(**parsed.model_dump(), candidates=candidates)

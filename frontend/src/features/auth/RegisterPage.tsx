@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Link, Navigate, useLocation, type Location } from 'react-router-dom'
-import clsx from 'clsx'
 import { Eye, EyeOff, LoaderCircle } from 'lucide-react'
 import { EMAIL_RE, MIN_PASSWORD, useAuth } from '@/store/auth'
 import { Button } from '@/components/ui'
 import { AuthShell, Field, inputCls } from './AuthShell'
+import { PasswordInput } from './PasswordInput'
+import { useDocumentTitle } from '@/lib/useDocumentTitle'
 
 type Errors = { name?: string; email?: string; password?: string; confirm?: string }
 
@@ -15,12 +16,14 @@ function validate(name: string, email: string, password: string, confirm: string
   else if (!EMAIL_RE.test(email.trim())) e.email = 'Enter an email like name@university.edu.'
   if (!password) e.password = 'Choose a password.'
   else if (password.length < MIN_PASSWORD) e.password = `Use at least ${MIN_PASSWORD} characters.`
-  if (confirm !== password) e.confirm = 'Passwords do not match.'
+  if (password && !confirm) e.confirm = 'Enter the password again.'
+  else if (confirm !== password) e.confirm = 'Passwords do not match.'
   return e
 }
 
 export function RegisterPage() {
-  const { user, register } = useAuth()
+  useDocumentTitle('Create account — SEApp')
+  const { user, isSample, register } = useAuth()
   const location = useLocation()
   const from = (location.state as { from?: Location } | null)?.from
   const dest = from ? `${from.pathname}${from.search}${from.hash}` : '/projects'
@@ -35,7 +38,7 @@ export function RegisterPage() {
 
   useEffect(() => { if (attempt > 0) summary.current?.focus() }, [attempt])
 
-  if (user) return <Navigate to={dest} replace />
+  if (user && !isSample) return <Navigate to={dest} replace />
 
   const change = (field: keyof Errors, value: string) => {
     const next = { ...form, [field]: value }
@@ -62,11 +65,20 @@ export function RegisterPage() {
     ...(Object.entries(errors).filter(([, m]) => m) as [string, string][]),
   ]
 
-  const input = (id: keyof Errors, props: React.InputHTMLAttributes<HTMLInputElement>) => (
-    <input id={id} value={form[id]} onChange={(e) => change(id, e.target.value)}
-      aria-invalid={!!errors[id]} aria-describedby={errors[id] ? `${id}-error` : undefined}
-      className={inputCls(!!errors[id])} {...props} />
-  )
+  const input = (id: keyof Errors, props: React.InputHTMLAttributes<HTMLInputElement>) => {
+    const control = {
+      ...props,
+      id,
+      value: form[id],
+      onChange: (event: React.ChangeEvent<HTMLInputElement>) => change(id, event.target.value),
+      'aria-invalid': !!errors[id],
+      'aria-describedby': errors[id] ? `${id}-error` : undefined,
+      className: inputCls(!!errors[id]),
+    }
+    return id === 'password' || id === 'confirm'
+      ? <PasswordInput {...control} withReveal={id === 'password'} />
+      : <input {...control} />
+  }
 
   return (
     <AuthShell headline={<>Start your next literature review <em className="text-aurora">here.</em></>}>
@@ -101,7 +113,7 @@ export function RegisterPage() {
         </Field>
         <Field id="password" label="Password" error={errors.password}>
           <div className="relative">
-            {input('password', { type: show ? 'text' : 'password', autoComplete: 'new-password', className: clsx(inputCls(!!errors.password), 'pr-11') })}
+            {input('password', { type: show ? 'text' : 'password', autoComplete: 'new-password' })}
             <button type="button" onClick={() => setShow((s) => !s)} aria-pressed={show}
               aria-label={show ? 'Hide password' : 'Show password'}
               className="absolute right-0.5 top-0.5 flex size-10 items-center justify-center rounded-md text-ink-soft hover:bg-sunken hover:text-ink">

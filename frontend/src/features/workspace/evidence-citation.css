@@ -1,0 +1,68 @@
+.evidence-citation {
+  display: inline-block;
+  padding: 0 0.25em;
+  border-radius: 0.25em;
+  background: var(--color-brand-soft);
+  color: var(--color-brand);
+  font: inherit;
+  font-size: 0.875em;
+  font-weight: 650;
+  line-height: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.evidence-citation:hover,
+.evidence-citation[aria-expanded="true"] {
+  text-decoration: underline;
+  text-underline-offset: 0.15em;
+}
+
+.evidence-citation:focus-visible,
+.evidence-citation-card :focus-visible,
+.evidence-citation-card:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+}
+
+.evidence-citation-card {
+  position: fixed;
+  inset: auto;
+  z-index: 20;
+  margin: 0;
+  width: min(24rem, calc(100vw - 16px));
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 0.85rem 1rem;
+  border: 1px solid var(--color-line-strong);
+  border-radius: 0.75rem;
+  background: var(--color-surface);
+  box-shadow: 0 0.5rem 1.5rem rgb(22 20 42 / 16%);
+  color: var(--color-ink-soft);
+  font-size: 0.875rem;
+  line-height: 1.5;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.evidence-citation-title {
+  display: block;
+  font-size: 0.95rem;
+}
+
+.evidence-citation-section {
+  display: grid;
+  gap: 0.15rem;
+  margin: 0.55rem 0;
+}
+
+.evidence-citation-section > span {
+  white-space: pre-wrap;
+}
+
+@media (pointer: coarse) {
+  .evidence-citation {
+    min-height: 28px;
+    padding-inline: 0.4em;
+  }
+}

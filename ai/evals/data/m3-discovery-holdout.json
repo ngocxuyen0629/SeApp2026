@@ -1,0 +1,405 @@
+{
+  "version": 1,
+  "description": "Independent held-out ideas for blind benchmark discovery. Gold is a curated exact-fit reference set. Empty gold requires an unpublished local protocol. Unlisted candidates are unjudged until manual review.",
+  "cases": [
+    {
+      "id": "M3H-01",
+      "group": "standard",
+      "profile": {
+        "query": "Three-way inference over human-written caption pairs",
+        "originalIdea": "Given a photograph caption and a crowd-written second sentence, compare classifiers that predict whether the second sentence follows from, is independent of, or contradicts the first.",
+        "fields": {
+          "topic": "Three-way inference over human-written caption pairs",
+          "domain": "Sentence-pair classification",
+          "research_problem": "Given a photograph caption and a crowd-written second sentence, compare classifiers that predict whether the second sentence follows from, is independent of, or contradicts the first.",
+          "research_objective": "Identify a reusable public benchmark matching the evaluation requirements.",
+          "target": "Roughly 570,000 English sentence pairs with premises drawn from photograph captions and hypotheses written by annotators",
+          "outcome_measure": "Three-way accuracy on the official held-out split",
+          "constraints": [
+            "Use the human-annotated original caption-grounded split with ambiguous gold labels excluded."
+          ]
+        }
+      },
+      "gold": [
+        {
+          "name": "SNLI",
+          "aliases": [
+            "Stanford Natural Language Inference",
+            "Stanford Natural Language Inference Corpus",
+            "SNLI 1.0"
+          ],
+          "source": "https://aclanthology.org/D15-1075/"
+        }
+      ],
+      "negative_names": [
+        "MultiNLI",
+        "XNLI",
+        "ANLI",
+        "SciTail"
+      ]
+    },
+    {
+      "id": "M3H-02",
+      "group": "standard",
+      "profile": {
+        "query": "Dense semantic labeling for indoor and outdoor photographs",
+        "originalIdea": "Compare pixel classifiers on photographs from many scene types, using an established 150-category evaluation spanning stuff and objects.",
+        "fields": {
+          "topic": "Dense semantic labeling for indoor and outdoor photographs",
+          "domain": "Computer vision",
+          "research_problem": "Compare pixel classifiers on photographs from many scene types, using an established 150-category evaluation spanning stuff and objects.",
+          "research_objective": "Identify a reusable public benchmark matching the evaluation requirements.",
+          "target": "Indoor and outdoor natural images with semantic segmentation masks",
+          "outcome_measure": "Mean intersection over union on 150 categories",
+          "constraints": [
+            "Use the released scene-parsing challenge split and category map."
+          ]
+        }
+      },
+      "gold": [
+        {
+          "name": "ADE20K",
+          "aliases": [
+            "ADE20K Dataset",
+            "ADE20K Scene Parsing"
+          ],
+          "source": "https://arxiv.org/abs/1608.05442"
+        }
+      ],
+      "negative_names": [
+        "SUN RGB-D",
+        "PASCAL Context",
+        "COCO-Stuff"
+      ]
+    },
+    {
+      "id": "M3H-03",
+      "group": "standard",
+      "profile": {
+        "query": "Tracking the masks of multiple objects across video frames",
+        "originalIdea": "Compare how accurately different algorithms propagate several independent object masks through short videos, starting with the annotated first frame and no later interaction.",
+        "fields": {
+          "topic": "Tracking the masks of multiple objects across video frames",
+          "domain": "Video object segmentation",
+          "research_problem": "Compare how accurately different algorithms propagate several independent object masks through short videos, starting with the annotated first frame and no later interaction.",
+          "research_objective": "Identify a reusable public benchmark matching the evaluation requirements.",
+          "target": "Several objects in each labeled video, with one initial mask per object",
+          "outcome_measure": "Joint region similarity and contour accuracy on the held-out set",
+          "constraints": [
+            "Use a multi-object split with first-frame masks, and report the region J and boundary F average."
+          ]
+        }
+      },
+      "gold": [
+        {
+          "name": "DAVIS 2017",
+          "aliases": [
+            "DAVIS-2017",
+            "DAVIS17"
+          ],
+          "source": "https://davischallenge.org/challenge2017/rulesdates.html"
+        }
+      ],
+      "negative_names": [
+        "DAVIS 2016",
+        "YouTube-VOS",
+        "MOSE"
+      ]
+    },
+    {
+      "id": "M3H-04",
+      "group": "standard",
+      "profile": {
+        "query": "Estimating metric depth from single RGB views of indoor rooms",
+        "originalIdea": "Evaluate a model that sees one color frame and estimates metric depth against time-aligned depths recorded by a first-generation room-scale game-console sensor.",
+        "fields": {
+          "topic": "Estimating metric depth from single RGB views of indoor rooms",
+          "domain": "Monocular depth estimation",
+          "research_problem": "Evaluate a model that sees one color frame and estimates metric depth against time-aligned depths recorded by a first-generation room-scale game-console sensor.",
+          "research_objective": "Identify a reusable public benchmark matching the evaluation requirements.",
+          "target": "Indoor RGB and depth pairs from furnished rooms, with the canonical held-out labeled subset",
+          "outcome_measure": "RMSE in metres and fraction within the 1.25 depth ratio threshold",
+          "constraints": [
+            "Use the standard indoor test split of 654 labeled frames."
+          ]
+        }
+      },
+      "gold": [
+        {
+          "name": "NYU Depth V2",
+          "aliases": [
+            "NYU Depth Dataset V2",
+            "NYUv2",
+            "NYU-Depth V2",
+            "NYU Depth v2 Dataset"
+          ],
+          "source": "https://cs.nyu.edu/~fergus/datasets/nyu_depth_v2.html"
+        }
+      ],
+      "negative_names": [
+        "NYU Depth V1",
+        "ScanNet",
+        "Matterport3D",
+        "DIODE"
+      ]
+    },
+    {
+      "id": "M3H-05",
+      "group": "standard",
+      "profile": {
+        "query": "Graded similarity between pairs of English sentences",
+        "originalIdea": "Compare sentence embeddings against human judgments on pairs from captions, news and online forums. We need the established split and graded similarity scores so we can compare correlation.",
+        "fields": {
+          "topic": "Graded similarity between pairs of English sentences",
+          "domain": "Sentence embeddings",
+          "research_problem": "Compare sentence embeddings against human judgments on pairs from captions, news and online forums. We need the established split and graded similarity scores so we can compare correlation.",
+          "research_objective": "Identify a reusable public benchmark matching the evaluation requirements.",
+          "target": "Pairs of English sentences with human similarity ratings from zero to five",
+          "outcome_measure": "Pearson and Spearman correlation with human judgments",
+          "constraints": [
+            "Use a shared train, development and test split with all three source genres."
+          ]
+        }
+      },
+      "gold": [
+        {
+          "name": "STS Benchmark",
+          "aliases": [
+            "STS-B",
+            "STSB",
+            "Semantic Textual Similarity Benchmark",
+            "STSbenchmark"
+          ],
+          "source": "https://arxiv.org/abs/1708.00055"
+        }
+      ],
+      "negative_names": [
+        "SICK-R",
+        "MRPC",
+        "PAWS",
+        "STS 2012"
+      ]
+    },
+    {
+      "id": "M3H-06",
+      "group": "niche",
+      "profile": {
+        "query": "Ten-class land cover prediction from multispectral satellite tiles",
+        "originalIdea": "Evaluate land-use classification for georeferenced 64 by 64 satellite tiles in Europe, with an established ten-class taxonomy and the full 13 satellite bands.",
+        "fields": {
+          "topic": "Ten-class land cover prediction from multispectral satellite tiles",
+          "domain": "Remote sensing",
+          "research_problem": "Evaluate land-use classification for georeferenced 64 by 64 satellite tiles in Europe, with an established ten-class taxonomy and the full 13 satellite bands.",
+          "research_objective": "Identify a reusable public benchmark matching the evaluation requirements.",
+          "target": "Roughly 27,000 small Sentinel-2 tiles labeled with one land-use or cover class",
+          "outcome_measure": "Top-1 accuracy over the ten classes",
+          "constraints": [
+            "Use all sensor bands and a documented shared split."
+          ]
+        }
+      },
+      "gold": [
+        {
+          "name": "EuroSAT",
+          "aliases": [
+            "EuroSAT Dataset",
+            "EuroSAT Multispectral",
+            "EuroSAT-MS"
+          ],
+          "source": "https://arxiv.org/abs/1709.00029"
+        }
+      ],
+      "negative_names": [
+        "BigEarthNet",
+        "So2Sat LCZ42",
+        "RESISC45",
+        "UC Merced Land Use"
+      ]
+    },
+    {
+      "id": "M3H-07",
+      "group": "niche",
+      "profile": {
+        "query": "Testing word-order sensitivity in text-to-image matching",
+        "originalIdea": "Test whether the vision-language model matches both members of an image pair to captions that contain the same words in a different order, so object recognition alone cannot solve the pair.",
+        "fields": {
+          "topic": "Testing word-order sensitivity in text-to-image matching",
+          "domain": "Vision-language evaluation",
+          "research_problem": "Test whether the vision-language model matches both members of an image pair to captions that contain the same words in a different order, so object recognition alone cannot solve the pair.",
+          "research_objective": "Identify a reusable public benchmark matching the evaluation requirements.",
+          "target": "Groups of two natural images and two captions with identical words but different arrangements",
+          "outcome_measure": "Group accuracy requiring correct image-to-text and text-to-image choices",
+          "constraints": [
+            "Evaluate the original paired groups with the compositional distractor active in both directions."
+          ]
+        }
+      },
+      "gold": [
+        {
+          "name": "Winoground",
+          "aliases": [
+            "Winoground Benchmark",
+            "Winoground Dataset"
+          ],
+          "source": "https://arxiv.org/abs/2204.03162"
+        }
+      ],
+      "negative_names": [
+        "SugarCrepe",
+        "ARO",
+        "VL-CheckList",
+        "VALSE"
+      ]
+    },
+    {
+      "id": "M3H-08",
+      "group": "niche",
+      "profile": {
+        "query": "Retrieving and labeling scientific evidence for expert-written claims",
+        "originalIdea": "Given a scientific assertion, rank candidate research abstracts and identify the sentences that support or refute it. Evaluate evidence and stance jointly on expert-written claims.",
+        "fields": {
+          "topic": "Retrieving and labeling scientific evidence for expert-written claims",
+          "domain": "Scientific claim verification",
+          "research_problem": "Given a scientific assertion, rank candidate research abstracts and identify the sentences that support or refute it. Evaluate evidence and stance jointly on expert-written claims.",
+          "research_objective": "Identify a reusable public benchmark matching the evaluation requirements.",
+          "target": "Curated scientific assertions paired with potentially relevant research abstracts",
+          "outcome_measure": "Abstract and sentence evidence F1 with entailment labels",
+          "constraints": [
+            "Use the original roughly 1.4k expert-written claims and gold rationale sentences."
+          ]
+        }
+      },
+      "gold": [
+        {
+          "name": "SciFact",
+          "aliases": [
+            "SciFact Dataset",
+            "SciFact Benchmark"
+          ],
+          "source": "https://aclanthology.org/2020.emnlp-main.609/"
+        }
+      ],
+      "negative_names": [
+        "SciFact-Open",
+        "SciFact Open",
+        "FEVER",
+        "Climate-FEVER",
+        "PubHealth",
+        "SciVerify"
+      ]
+    },
+    {
+      "id": "M3H-09",
+      "group": "niche",
+      "profile": {
+        "query": "Cross-language summarization of step-by-step tutorials",
+        "originalIdea": "Summarize Spanish procedural articles into English using pairs of aligned community-authored how-to articles and their short human-written step descriptions.",
+        "fields": {
+          "topic": "Cross-language summarization of step-by-step tutorials",
+          "domain": "Cross-lingual summarization",
+          "research_problem": "Summarize Spanish procedural articles into English using pairs of aligned community-authored how-to articles and their short human-written step descriptions.",
+          "research_objective": "Identify a reusable public benchmark matching the evaluation requirements.",
+          "target": "Spanish source articles and aligned English summaries of tutorial steps",
+          "outcome_measure": "ROUGE on the Spanish-to-English evaluation direction",
+          "constraints": [
+            "Use a multilingual tutorial benchmark with aligned instructions and short summaries, with English as the target."
+          ]
+        }
+      },
+      "gold": [
+        {
+          "name": "WikiLingua",
+          "aliases": [
+            "Wiki Lingua",
+            "WikiLingua Dataset"
+          ],
+          "source": "https://aclanthology.org/2020.findings-emnlp.360/"
+        }
+      ],
+      "negative_names": [
+        "WikiHow Summarization",
+        "XL-Sum",
+        "CrossSum",
+        "MLSUM",
+        "XWikis"
+      ]
+    },
+    {
+      "id": "M3H-10",
+      "group": "no_exact",
+      "profile": {
+        "query": "Detecting defects from a lab's proprietary tactile film",
+        "originalIdea": "Compare one-shot detection models using a self-built prototype touch sensor plus reference photos from our private manufacturing bench, under our three calibration curves.",
+        "fields": {
+          "topic": "Detecting defects from a lab's proprietary tactile film",
+          "domain": "Multimodal defect detection",
+          "research_problem": "Compare one-shot detection models using a self-built prototype touch sensor plus reference photos from our private manufacturing bench, under our three calibration curves.",
+          "research_objective": "Identify a reusable public benchmark matching the evaluation requirements.",
+          "target": "Unreleased grayscale pressure maps and photos of scratched hand-fired ceramic tiles collected on the lab's own sensor",
+          "outcome_measure": "Worst-case defect sensitivity at 1% false alarms under the exact private calibration curves",
+          "constraints": [
+            "Require the same private sensor output, three calibration curves, and tile-level held-outs."
+          ]
+        }
+      },
+      "gold": [],
+      "negative_names": [
+        "MVTec AD",
+        "VisA",
+        "BTAD",
+        "MVTec LOCO AD"
+      ]
+    },
+    {
+      "id": "M3H-11",
+      "group": "no_exact",
+      "profile": {
+        "query": "Prioritizing rescheduling options from a private operations calendar",
+        "originalIdea": "Evaluate ranked makeup slots for our apprentice programme using actual missed appointments and preferred commute windows. The coordinator's loss formula and past acceptances are internal.",
+        "fields": {
+          "topic": "Prioritizing rescheduling options from a private operations calendar",
+          "domain": "Calendar recommendation",
+          "research_problem": "Evaluate ranked makeup slots for our apprentice programme using actual missed appointments and preferred commute windows. The coordinator's loss formula and past acceptances are internal.",
+          "research_objective": "Identify a reusable public benchmark matching the evaluation requirements.",
+          "target": "Private availability histories and accepted make-up slots tied to one apprenticeship programme",
+          "outcome_measure": "Mean weighted timetable cost using the coordinator's unpublished commute and late-notice penalty schedule",
+          "constraints": [
+            "Ground truth requires programme-specific past acceptances and the internal loss weights."
+          ]
+        }
+      },
+      "gold": [],
+      "negative_names": [
+        "CalBench",
+        "OfficeBench",
+        "INRC-II"
+      ]
+    },
+    {
+      "id": "M3H-12",
+      "group": "no_exact",
+      "profile": {
+        "query": "Timing three custom onset classes in private handpan recordings",
+        "originalIdea": "Build a model that detects fingertip brushes, muted taps and edge slides in unreleased sessions from one custom-built handpan. Each class has its own tolerance agreed with the players.",
+        "fields": {
+          "topic": "Timing three custom onset classes in private handpan recordings",
+          "domain": "Music information retrieval",
+          "research_problem": "Build a model that detects fingertip brushes, muted taps and edge slides in unreleased sessions from one custom-built handpan. Each class has its own tolerance agreed with the players.",
+          "research_objective": "Identify a reusable public benchmark matching the evaluation requirements.",
+          "target": "Private session recordings labeled by the players on a custom-made handpan",
+          "outcome_measure": "Macro onset F1 under the programme's 12, 31 and 53 millisecond class tolerances",
+          "constraints": [
+            "Require the same instruments, recording sessions, exact gesture classes and annotator tolerance convention."
+          ]
+        }
+      },
+      "gold": [],
+      "negative_names": [
+        "MAESTRO",
+        "MusicNet",
+        "GuitarSet",
+        "ENST-Drums"
+      ]
+    }
+  ]
+}
