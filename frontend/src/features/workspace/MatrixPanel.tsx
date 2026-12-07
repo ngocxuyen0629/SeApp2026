@@ -1,15 +1,16 @@
-import { useId, useState } from 'react'
+import { useCallback, useId, useLayoutEffect, useRef, useState } from 'react'
 import clsx from 'clsx'
-import { ArrowRight, CheckCircle2, FileText, Quote, X } from 'lucide-react'
-import { describeError, verifyEvidence } from '@/api/client'
-import { VerificationBadge } from '@/components/badges'
+import { ArrowRight, ArrowUpRight, CheckCircle2, Quote, X } from 'lucide-react'
 import { DEFAULT_MATRIX_FIELDS, FIELDS, authorsShort } from '@/lib/labels'
 import { useProject } from '@/store/project'
 import type { Evidence, MatrixFieldKey, Paper } from '@/types'
+import { AgentText } from './AgentText'
+import { evidenceSourceUrl } from './EvidenceCitation'
 import { NextStep } from './GapsPanel'
 import { AskButton, BusyNotice, RankBadge, SECTION, Toolbar, byRank } from './shared'
 
-interface Picked { paperId: string; field: MatrixFieldKey }
+interface Picked { paperId: string; field: MatrixFieldKey; evidenceId: string; trigger: HTMLButtonElement }
+interface CellQuote { evidence: Evidence; label?: string; url?: string | null }
 
 /** The columns the user chose for a project's matrix, kept in this browser; the key columns when none were saved. */
 const columnsKey = (projectId: string) => `seapp.matrix-columns.${projectId}`
@@ -24,12 +25,7 @@ function saveColumns(projectId: string, columns: MatrixFieldKey[]) {
   try { localStorage.setItem(columnsKey(projectId), JSON.stringify(columns)) } catch { /* Storage may be unavailable. */ }
 }
 
-/**
- * The comparison table. A cell that came with a quote is a button; picking it opens the quote, where it came from and
- * the user's own check of it, beside the table when there is room and under it otherwise.
- */
-export function MatrixPanel({ wide, onAsk, onNext, compact = false }: {
-  wide: boolean
+export function MatrixPanel({ onAsk, onNext, compact = false }: {
   onAsk: (text: string) => void
   /** The hand-off to Gaps: runs the gap search ('Show research gaps') when no gaps exist yet, otherwise only opens Gaps. */
   onNext?: () => void
@@ -38,7 +34,10 @@ export function MatrixPanel({ wide, onAsk, onNext, compact = false }: {
   const { bundle, thinking, refresh } = useProject()
   const b = bundle!
   const compareReasonId = useId()
+  const findingsId = useId()
+  const quoteId = useId()
   const [picked, setPicked] = useState<Picked | null>(null)
+  const closeQuote = useCallback(() => setPicked(null), [])
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState('all')
   const projectId = b.project.id
@@ -51,6 +50,8 @@ export function MatrixPanel({ wide, onAsk, onNext, compact = false }: {
   }
   const fields = FIELDS.filter((f) => columns.includes(f.key))
   const quotes = new Map(b.evidence.map((e) => [e.id, e]))
+  const comparison = b.messages?.slice().reverse().find((message) => message.resultTab === 'matrix' && message.keyFindings)
+  const references = new Map(comparison?.evidenceReferences?.map((reference) => [reference.evidenceId, reference]))
   const allRows = b.analyses.map((a) => ({ a, paper: b.papers.find((p) => p.id === a.paperId)! })).filter((r) => r.paper)
     .sort((x, y) => byRank(x.paper, y.paper))
   const rows = allRows.filter(({ paper, a }) =>
@@ -73,15 +74,9 @@ export function MatrixPanel({ wide, onAsk, onNext, compact = false }: {
   const emptyCells = (
     <details className="mt-2 text-xs text-ink-soft">
       <summary className="inline-block cursor-pointer rounded font-medium text-brand">About empty cells</summary>
-      <p className="mt-1">{reported} of {cells.length} cells reported · {cells.length - reported} not reported. Empty cells mean the paper does not say.</p>
+      <p className="mt-1">{reported} of {cells.length} fields extracted. The table shows extracted values with a source quote.</p>
     </details>
   )
-
-  const current = picked && columns.includes(picked.field) ? rows.find((r) => r.a.paperId === picked.paperId) : undefined
-  const evidence = current && picked ? quotes.get(current.a.cells[picked.field]?.evidenceId ?? '') : undefined
-  const panel = current && picked
-    ? <EvidencePanel key={`${current.paper.id}-${picked.field}`} evidence={evidence} value={current.a.cells[picked.field]?.value ?? ''} paper={current.paper} field={picked.field} onClose={() => setPicked(null)} />
-    : null
 
   return (
     <>
@@ -147,10 +142,9 @@ export function MatrixPanel({ wide, onAsk, onNext, compact = false }: {
         {allRows.length === 0 ? 'No papers compared yet. Include papers in the Papers tab, then use “Compare included papers”.' : <>No compared paper matches these filters. <button type="button" onClick={() => { setQuery(''); setFilter('all') }} className="font-medium text-brand underline">Clear filters</button></>}
       </div>}
 
-      <div className={clsx('min-w-0', wide ? 'xl:flex xl:items-start xl:gap-4' : 'space-y-3')}>
-        <div role="region" aria-label="Scrollable research matrix" tabIndex={0} className="card-in max-h-[70vh] min-w-0 flex-1 overflow-auto rounded-2xl bg-surface shadow-[var(--shadow-card)] focus-visible:outline-2 focus-visible:outline-brand">
+      <div role="region" aria-label="Scrollable research matrix" tabIndex={0} className="card-in max-h-[70vh] min-w-0 overflow-auto rounded-2xl bg-surface shadow-[var(--shadow-card)] focus-visible:outline-2 focus-visible:outline-brand">
           <table className="w-max min-w-full border-collapse text-left text-sm">
-            <caption className="sr-only">Papers compared across research fields. “Not reported” means the paper does not say.</caption>
+            <caption className="sr-only">Papers compared across research fields, with citations when supported by the source.</caption>
             <thead className="sticky top-0 z-20 shadow-[0_1px_0_var(--color-line)]">
               <tr className="border-b-2 border-brand/25 bg-brand-soft font-mono text-[0.68rem] uppercase tracking-[0.07em] text-brand">
                 <th scope="col" className="sticky left-0 z-30 w-60 min-w-60 max-w-60 border-r border-line bg-brand-soft px-4 py-3 font-semibold">Paper</th>
@@ -168,31 +162,56 @@ export function MatrixPanel({ wide, onAsk, onNext, compact = false }: {
                     </span>
                     <span className="block text-[13px] font-semibold leading-snug text-brand">{paper.title}</span>
                     <span className="mt-1.5 block text-xs font-normal text-ink-soft">{authorsShort(paper.authors)}, {paper.year}</span>
+                    {a.scope && <span className="mt-1 block text-xs font-medium text-ink-soft">
+                      {{ FULL_TEXT: 'Full text', ABSTRACT: 'Abstract only', METADATA: 'Metadata only' }[a.scope]}
+                    </span>}
                     {paper.doi && <span className="mt-1 block truncate font-mono text-[0.68rem] font-normal text-ink-faint">DOI: {paper.doi}</span>}
                   </th>
                   {fields.map((f) => {
                     const cell = a.cells[f.key]
                     const v = cell?.value
                     const ev = cell?.evidenceId ? quotes.get(cell.evidenceId) : undefined
-                    const on = picked?.paperId === a.paperId && picked.field === f.key
+                    const evidenceIds = new Set([cell?.evidenceId, ...(cell?.evidenceIds ?? [])])
+                    const citations = [...evidenceIds].flatMap((id) => {
+                      const evidence = id ? quotes.get(id) : undefined
+                      if (!evidence) return []
+                      const reference = references.get(evidence.id)
+                      return [{ evidence, label: reference ? `[${reference.label}]` : undefined, url: reference?.url }]
+                    })
+                    const empty = v ? 'No source quote' : a.scope === 'ABSTRACT' ? 'Not found in abstract' : 'Not reported'
+                    const opened = picked?.paperId === a.paperId && picked.field === f.key ? picked : undefined
+                    const selected = citations.find(({ evidence }) => evidence.id === opened?.evidenceId) ?? citations[0]
+                    const openQuote = (trigger: HTMLButtonElement, evidenceId: string) => {
+                      if (opened?.trigger === trigger) closeQuote()
+                      else setPicked({ paperId: a.paperId, field: f.key, evidenceId, trigger })
+                    }
                     return (
-                      <td key={f.key} className={clsx('px-3 py-3 text-[13px] leading-6 text-ink', on && 'bg-brand-soft')}>
-                        {!v ? <span className="inline-block rounded-md border border-dashed border-line-strong px-2 py-0.5 text-[11px] leading-5 text-ink-faint">Not reported</span> : (
-                          <button type="button" aria-pressed={on} aria-label={`${v} (${ev ? 'show source quote' : 'show extracted detail'})`}
-                            onClick={() => setPicked(on ? null : { paperId: a.paperId, field: f.key })}
-                            className={clsx('group/cell -mx-1.5 flex w-full items-start gap-2 rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-brand-soft focus-visible:bg-brand-soft', on && 'ring-2 ring-brand/50')}>
-                            <span className="min-w-0 flex-1">
-                              <span className="line-clamp-6 block">{v}</span>
-                              {ev && (
-                                <span className="mt-1.5 flex flex-wrap items-center gap-1.5">
-                                  {ev.location && <span className="inline-flex items-center gap-1 rounded bg-brand-soft px-1.5 py-0.5 font-mono text-[0.68rem] text-brand"><FileText aria-hidden size={11} />{ev.location}</span>}
-                                  {ev.verification === 'verified' && <span className="rounded bg-ok-bg px-1.5 py-0.5 font-mono text-[0.68rem] text-ok">Verified</span>}
-                                </span>
-                              )}
-                            </span>
-                            <Quote aria-hidden size={14} className={clsx('mt-1 shrink-0 transition-colors', ev?.verification === 'verified' ? 'text-ok' : ev?.verification === 'rejected' ? 'text-bad' : 'text-ink-faint group-hover/cell:text-brand')} />
+                      <td key={f.key} className={clsx('px-3 py-3 text-[13px] leading-6 text-ink motion-safe:transition-colors', opened && 'bg-brand-soft')}
+                        onKeyDown={(event) => {
+                          if (!opened || event.key !== 'Escape') return
+                          event.preventDefault()
+                          opened.trigger.focus({ preventScroll: true })
+                          closeQuote()
+                        }}
+                        onBlur={(event) => {
+                          if (opened && event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) closeQuote()
+                        }}>
+                        {!v || !ev ? <span className="inline-block rounded-md border border-dashed border-line-strong px-2 py-0.5 text-[11px] leading-5 text-ink-faint">{empty}</span> : (
+                          <button type="button" aria-expanded={!!opened} aria-controls={opened ? quoteId : undefined} aria-label={`${v} (show source quote)`}
+                            onClick={(event) => openQuote(event.currentTarget, ev.id)}
+                            className="group/cell -mx-1.5 flex w-full items-start gap-2 rounded-md px-2 py-1.5 text-left hover:bg-brand-soft focus-visible:outline-2 focus-visible:outline-brand">
+                            <span className="line-clamp-6 block min-w-0 flex-1">{v}</span>
+                            <Quote aria-hidden size={14} className={clsx('mt-1 shrink-0', ev.verification === 'verified' ? 'text-ok' : ev.verification === 'rejected' ? 'text-bad' : 'text-ink-faint group-hover/cell:text-brand')} />
                           </button>
                         )}
+                        {v && ev && citations.some(({ label }) => label) && <div className="mt-1 flex flex-wrap gap-1.5">
+                          {citations.map(({ evidence, label }) => label && <button key={evidence.id} type="button" className="evidence-citation"
+                            aria-expanded={opened?.evidenceId === evidence.id} aria-controls={opened ? quoteId : undefined}
+                            onClick={(event) => openQuote(event.currentTarget, evidence.id)}>{label}</button>)}
+                        </div>}
+                        {opened && v && ev && selected && <CellQuotePopover id={quoteId} cellQuote={selected} citations={citations} paper={paper} field={f.label}
+                          value={v} trigger={opened.trigger} onClose={closeQuote}
+                          onSelect={(evidenceId) => setPicked({ ...opened, evidenceId })} />}
                       </td>
                     )
                   })}
@@ -200,9 +219,12 @@ export function MatrixPanel({ wide, onAsk, onNext, compact = false }: {
               ))}
             </tbody>
           </table>
-        </div>
-        {panel && <div className={clsx('mt-3 min-w-0', wide && 'xl:sticky xl:top-0 xl:mt-0 xl:w-80 xl:shrink-0')}>{panel}</div>}
       </div>
+      {comparison?.keyFindings && <section aria-labelledby={findingsId} className="mt-4 rounded-xl border border-line bg-surface p-4">
+        <h2 id={findingsId} className="font-sans text-lg font-semibold text-ink">Key findings</h2>
+        <p className="mb-2 text-xs text-ink-soft">From the last saved comparison.</p>
+        <AgentText text={comparison.keyFindings} evidenceReferences={comparison.evidenceReferences} />
+      </section>}
       {onNext && (hasGaps
         ? <NextStep label={<>Go to Gaps <ArrowRight aria-hidden size={15} /></>} onClick={onNext} />
         : <NextStep label="Find gaps" onClick={allRows.length === 0 || thinking ? undefined : onNext}
@@ -211,54 +233,104 @@ export function MatrixPanel({ wide, onAsk, onNext, compact = false }: {
   )
 }
 
-/** The source quote behind a matrix cell, with the user's own check of it. */
-function EvidencePanel({ evidence, value, paper, field, onClose }: { evidence?: Evidence; value: string; paper: Paper; field: MatrixFieldKey; onClose: () => void }) {
-  const { bundle, refresh } = useProject()
-  const [busy, setBusy] = useState(false)
-  const [feedback, setFeedback] = useState<{ error: boolean; text: string } | null>(null)
-  const set = async (status: 'verified' | 'rejected' | 'unchecked') => {
-    if (!evidence) return
-    setBusy(true)
-    setFeedback(null)
-    try { await verifyEvidence(bundle!.project.id, evidence.id, status); await refresh(); setFeedback({ error: false, text: 'Quote review saved.' }) }
-    catch (e) { setFeedback({ error: true, text: describeError(e) }) } finally { setBusy(false) }
+function positionCellQuote(cell: HTMLElement, card: HTMLElement) {
+  const anchor = cell.getBoundingClientRect()
+  const { clientWidth: width, clientHeight: height } = document.documentElement
+  const gap = 8
+  const right = anchor.right + gap
+  const left = anchor.left - card.offsetWidth - gap
+  const fitsRight = right + card.offsetWidth <= width - gap
+  const fitsLeft = left >= gap
+  const above = Math.max(gap, anchor.top - gap)
+  const below = Math.min(height - gap, anchor.bottom + gap)
+  const openAbove = above > height - below
+  const beside = fitsRight || fitsLeft
+  card.style.maxHeight = `${Math.max(0, (beside ? height - gap : openAbove ? above : height - below) - gap)}px`
+  const top = beside ? anchor.top : openAbove ? above - card.offsetHeight : below
+  const x = fitsRight ? right : fitsLeft ? left : anchor.left
+  card.style.top = `${Math.max(gap, Math.min(top, height - card.offsetHeight - gap))}px`
+  card.style.left = `${Math.max(gap, Math.min(x, width - card.offsetWidth - gap))}px`
+}
+
+function CellQuotePopover({ id, cellQuote, citations, value, paper, field, trigger, onClose, onSelect }: {
+  id: string; cellQuote: CellQuote; citations: CellQuote[]; value: string; paper: Paper; field: string
+  trigger: HTMLButtonElement; onClose: () => void; onSelect: (id: string) => void
+}) {
+  const { evidence } = cellQuote
+  const panel = useRef<HTMLElement>(null)
+  const url = evidenceSourceUrl(cellQuote.url || paper.url, evidence.location)
+
+  useLayoutEffect(() => {
+    const card = panel.current
+    const cell = card?.parentElement
+    if (!card || !cell) return
+    card.showPopover?.()
+    const position = (event?: Event) => {
+      if (event?.target !== card) positionCellQuote(cell, card)
+    }
+    position()
+    card.focus({ preventScroll: true })
+    const dismissOutside = (event: PointerEvent) => {
+      if (event.target instanceof Node && !cell.contains(event.target)) onClose()
+    }
+    const resize = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => position()) : undefined
+    resize?.observe(card)
+    resize?.observe(cell)
+    const visibility = typeof IntersectionObserver !== 'undefined' ? new IntersectionObserver(([entry]) => {
+      if (entry && !entry.isIntersecting) onClose()
+    }) : undefined
+    visibility?.observe(cell)
+    window.addEventListener('scroll', position, true)
+    window.addEventListener('resize', position)
+    document.addEventListener('pointerdown', dismissOutside)
+    return () => {
+      resize?.disconnect()
+      visibility?.disconnect()
+      window.removeEventListener('scroll', position, true)
+      window.removeEventListener('resize', position)
+      document.removeEventListener('pointerdown', dismissOutside)
+      card.hidePopover?.()
+    }
+  }, [onClose])
+
+  function dismiss() {
+    trigger.focus({ preventScroll: true })
+    onClose()
   }
-  const label = FIELDS.find((f) => f.key === field)?.label
+
   return (
-    <aside aria-label="Source quote" className="card-in rounded-2xl border border-brand/30 bg-surface p-4 shadow-pop">
-      <div className="flex items-start gap-2">
+    <aside ref={panel} id={id} popover="manual" tabIndex={-1} aria-label="Source quote" className="evidence-citation-card matrix-quote-card font-sans">
+      <header className="flex items-start gap-3 px-4 pt-4 pb-3">
         <div className="min-w-0 flex-1">
-          <p className={SECTION}>Source quote · {label}</p>
-          <div className="mt-2 rounded-lg border border-brand/20 bg-brand-soft px-3 py-2">
-            <p className="font-mono text-[0.65rem] uppercase tracking-[0.08em] text-ink-faint">Paper in focus</p>
-            <p className="mt-0.5 text-sm font-semibold leading-snug text-ink">{paper.title}</p>
-            <p className="text-xs text-ink-soft">{authorsShort(paper.authors)}, {paper.year}</p>
+          <h3 className="font-sans text-base leading-snug font-semibold tracking-normal text-ink">{field}</h3>
+          <p className="mt-1 text-xs leading-snug text-ink-soft">{paper.title}</p>
+        </div>
+        <button type="button" onClick={dismiss} aria-label="Close quote" className="-mt-1 -mr-1 inline-flex size-8 shrink-0 items-center justify-center rounded-md text-ink-soft hover:bg-sunken hover:text-ink">
+          <X aria-hidden size={16} />
+        </button>
+      </header>
+      <div className="px-4 pb-3">
+        <div className="mb-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+          <p className="text-xs font-semibold text-ink-soft">Source excerpt</p>
+          {citations.length > 1 && <div role="group" aria-label="Source excerpts" className="flex flex-wrap gap-0.5">
+            {citations.map(({ evidence: item, label }, index) => <button key={item.id} type="button"
+              aria-pressed={evidence.id === item.id} onClick={() => onSelect(item.id)}
+              className="min-h-7 rounded-md px-2 text-xs font-semibold text-ink-soft hover:bg-canvas aria-pressed:bg-brand-soft aria-pressed:text-brand-hover">{label ?? `Quote ${index + 1}`}</button>)}
+          </div>}
+        </div>
+        <div key={evidence.id} className="matrix-quote-excerpt">
+          {evidence.claim && <p className="mb-2 text-sm text-ink-soft"><strong>Supports:</strong> {evidence.claim}</p>}
+          <blockquote className="rounded-lg bg-canvas px-3 py-2.5 text-base leading-relaxed text-ink sm:text-sm"><q>{evidence.quote}</q></blockquote>
+          <div className="mt-2 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 text-xs leading-relaxed">
+            <span>{evidence.location ? `Location: ${evidence.location}` : 'No location was reported for this quote.'}</span>
+            {url && <a href={url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-0.5 font-medium text-brand underline decoration-brand/40 underline-offset-2 hover:decoration-brand">Open source<ArrowUpRight aria-hidden size={12} /></a>}
           </div>
         </div>
-        <button type="button" onClick={onClose} aria-label="Close quote" className="inline-flex size-8 items-center justify-center rounded-full text-ink-faint hover:bg-sunken hover:text-ink">
-          <X aria-hidden size={15} />
-        </button>
+        <details className="mt-2 text-xs text-ink-soft">
+          <summary className="w-fit leading-6 hover:text-ink">Full cell text</summary>
+          <p className="mt-1 text-sm leading-relaxed text-ink">{value}</p>
+        </details>
       </div>
-      <p className="mt-3 text-sm text-ink">{value}</p>
-      {!evidence ? <p className="mt-3 text-sm text-warn">No source quote is attached to this value. Check the original paper before relying on it.</p> : <>
-      <p className="mt-3 font-mono text-[0.65rem] uppercase tracking-[0.08em] text-ink-faint">Exact quote from the paper</p>
-      <blockquote className="mt-1 rounded-lg border border-line border-l-[3px] border-l-brand bg-canvas px-3 py-2.5 font-serif text-sm italic leading-relaxed text-ink">“{evidence.quote}”</blockquote>
-      <p className="mt-2 text-xs text-ink-faint">{evidence.location ? `Location: ${evidence.location}` : 'No location was reported for this quote.'}</p>
-      <div className="mt-3 flex flex-wrap items-center gap-1.5">
-        <VerificationBadge status={evidence.verification} />
-        <button type="button" disabled={busy} onClick={() => set(evidence.verification === 'verified' ? 'unchecked' : 'verified')} aria-pressed={evidence.verification === 'verified'}
-          className="h-7 rounded-full border border-line-strong px-3 text-xs font-medium text-ink-soft hover:border-brand hover:text-brand disabled:opacity-50">
-          {evidence.verification === 'verified' ? 'Undo' : 'It matches'}
-        </button>
-        {evidence.verification !== 'rejected' && (
-          <button type="button" disabled={busy} onClick={() => set('rejected')}
-            className="h-7 rounded-full border border-line-strong px-3 text-xs font-medium text-ink-soft hover:border-bad hover:text-bad disabled:opacity-50">
-            It does not match
-          </button>
-        )}
-      </div>
-      </>}
-      {feedback && <p role={feedback.error ? 'alert' : 'status'} className={clsx('mt-3 text-sm', feedback.error ? 'text-bad' : 'text-ok')}>{feedback.text}</p>}
     </aside>
   )
 }

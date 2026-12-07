@@ -7,7 +7,7 @@ import type { Evidence, Journey, Paper, ProfileField, ProfileMeta, ProjectBundle
 
 const client = vi.hoisted(() => ({
   advanceStage: vi.fn(), setProfileField: vi.fn(), reviewProfile: vi.fn(), confirmProfile: vi.fn(),
-  verifyEvidence: vi.fn(), saveNote: vi.fn(), removePaper: vi.fn(), renameProject: vi.fn(), deleteProject: vi.fn(),
+  saveNote: vi.fn(), removePaper: vi.fn(), renameProject: vi.fn(), deleteProject: vi.fn(),
   listAgentRuns: vi.fn(), listSearches: vi.fn(), addPaperManually: vi.fn(), getAgentSteps: vi.fn(),
   searchOpenAlexPapers: vi.fn(), getSearchStage: vi.fn(),
   toSearchPaper: (paper: Paper) => paper,
@@ -299,7 +299,7 @@ describe('ResultsPanel', () => {
     expect(screen.getAllByRole('tab').map((t) => t.textContent?.replace(/\d+$/, ''))).toEqual(['Profile', 'Papers', 'Compare', 'Gaps', 'Directions', 'Activity'])
   })
 
-  it('opens the quote behind a matrix cell and lets the user mark it verified', async () => {
+  it('opens the quote behind a matrix cell without review controls', async () => {
     set(withMatrix())
     renderTab('matrix')
     expect(screen.queryByRole('complementary', { name: 'Source quote' })).toBeNull()
@@ -308,18 +308,8 @@ describe('ResultsPanel', () => {
     expect(within(panel).getByText(/Follow-up lasted two weeks/)).toBeInTheDocument()
     expect(within(panel).getByText('Location: Abstract')).toBeInTheDocument()
     expect(within(panel).getByText('Tutoring study')).toBeInTheDocument()
-    expect(within(panel).getByText('Not checked')).toBeInTheDocument()
-    await userEvent.click(within(panel).getByRole('button', { name: 'It matches' }))
-    expect(client.verifyEvidence).toHaveBeenCalledWith('p1', 'e1', 'verified')
-    await waitFor(() => expect(store.refresh).toHaveBeenCalled())
-  })
-
-  it('can reject a quote that does not match the source', async () => {
-    set(withMatrix())
-    renderTab('matrix')
-    await userEvent.click(screen.getByRole('button', { name: /Two-week follow-up/ }))
-    await userEvent.click(screen.getByRole('button', { name: 'It does not match' }))
-    expect(client.verifyEvidence).toHaveBeenCalledWith('p1', 'e1', 'rejected')
+    expect(within(panel).queryByText('Not checked')).not.toBeInTheDocument()
+    expect(within(panel).queryByRole('button', { name: /It (?:matches|does not match)/ })).not.toBeInTheDocument()
   })
 
   it('does not show a quote link for an empty cell', () => {
@@ -360,10 +350,11 @@ describe('ResultsPanel', () => {
     renderTab('matrix')
     expect(screen.getByLabelText('Comparison summary')).toHaveTextContent('10% fields reported')
     await userEvent.click(screen.getByText('About empty cells'))
-    expect(screen.getByText(/1 of 10 cells reported · 9 not reported/)).toBeVisible()
+    expect(screen.getByText(/1 of 10 fields extracted/)).toBeVisible()
     await userEvent.click(screen.getByRole('button', { name: /Two-week follow-up/ }))
     await userEvent.click(screen.getByRole('button', { name: 'Close quote' }))
     expect(screen.queryByRole('complementary', { name: 'Source quote' })).toBeNull()
+    expect(screen.getByRole('button', { name: /Two-week follow-up/ })).toHaveFocus()
   })
 
   it('says when a quote has no location instead of inventing one', async () => {
@@ -395,25 +386,49 @@ describe('ResultsPanel', () => {
     expect(screen.getByRole('columnheader', { name: 'Limitations' })).toBeInTheDocument()
   })
 
-  it('shows extracted values without attached quotes without inventing evidence', async () => {
+  it('keeps ungrounded values out of the comparison table', () => {
     const b = withMatrix()
     b.analyses[0].cells.limitations.evidenceId = undefined
     set(b)
     renderTab('matrix')
-    await userEvent.click(screen.getByRole('button', { name: /show extracted detail/ }))
-    expect(screen.getByText(/No source quote is attached/)).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'It matches' })).toBeNull()
+    expect(screen.getByText('No source quote')).toBeInTheDocument()
+    expect(screen.queryByText('Two-week follow-up')).toBeNull()
   })
 
-  it('reports failed evidence writes and allows retry', async () => {
-    client.verifyEvidence.mockRejectedValueOnce(new Error('Could not save quote'))
-    set(withMatrix())
+  it('shows saved key findings below the table with the same navigable citations', async () => {
+    const b = withMatrix()
+    b.analyses[0].scope = 'ABSTRACT'
+    const other = { ...quote, id: 'e2', quote: 'Two participants were lost to follow-up.', location: 'PDF p. 4' }
+    b.evidence.push(other)
+    b.analyses[0].cells.limitations.evidenceIds = [quote.id, other.id]
+    b.messages = [{ id: 'report', role: 'agent' as const, text: 'Saved comparison', resultTab: 'matrix',
+      keyFindings: '[E1]: #report-evidence-E1\n\n- The study had a short follow-up [E1].',
+      evidenceReferences: [
+        { label: 'E1', title: paper.title, quote: quote.quote, location: quote.location, evidenceId: quote.id },
+        { label: 'E2', title: paper.title, quote: other.quote, location: other.location, evidenceId: other.id, url: 'https://example.org/paper.pdf' },
+      ] }]
+    set(b)
     renderTab('matrix')
-    await userEvent.click(screen.getByRole('button', { name: /Two-week follow-up/ }))
-    await userEvent.click(screen.getByRole('button', { name: 'It matches' }))
-    expect(await screen.findByRole('alert')).toHaveTextContent('Could not save quote')
-    await userEvent.click(screen.getByRole('button', { name: 'It matches' }))
-    expect(await screen.findByText('Quote review saved.')).toBeInTheDocument()
+    const table = screen.getByRole('table')
+    const findings = screen.getByRole('region', { name: 'Key findings' })
+    expect(table.compareDocumentPosition(findings) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(within(table).getByText('Abstract only')).toBeVisible()
+    expect(within(table).getAllByText('Not found in abstract')).toHaveLength(3)
+    const citation = within(table).getByRole('button', { name: '[E2]' })
+    await userEvent.click(citation)
+    const popover = within(table).getByRole('complementary', { name: 'Source quote' })
+    expect(popover).toHaveAttribute('popover')
+    expect(within(popover).getByText(other.quote)).toBeVisible()
+    expect(within(popover).getByRole('link', { name: 'Open source' })).toHaveAttribute('href', 'https://example.org/paper.pdf#page=4')
+    await userEvent.click(within(popover).getByRole('button', { name: '[E1]' }))
+    expect(within(popover).getByText(quote.quote)).toBeVisible()
+    expect(within(popover).queryByText(other.quote)).toBeNull()
+    await userEvent.keyboard('{Escape}')
+    expect(popover).not.toBeInTheDocument()
+    expect(citation).toHaveFocus()
+    await userEvent.click(within(findings).getByRole('button', { name: '[E1]' }))
+    expect(within(findings).getByText('Location: Abstract')).toBeVisible()
+    expect(within(findings).getByText(quote.quote)).toBeVisible()
   })
 
   it('keeps the analysis action available before the first analysis and navigates without running M5', async () => {

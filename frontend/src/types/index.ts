@@ -38,6 +38,8 @@ export interface EvidenceReference {
   claim?: string | null
   quote?: string | null
   protocolQuote?: string | null
+  location?: string | null
+  evidenceId?: string | null
   url?: string | null
 }
 
@@ -50,6 +52,7 @@ export interface ChatMessage {
   gapOptions?: { id: string; title: string }[]
   gapReferences?: ChatMessage['gapOptions']
   evidenceReferences?: EvidenceReference[]
+  keyFindings?: string
   automaticPaperReport?: boolean
   explain?: string
   timestamp?: string
@@ -102,6 +105,7 @@ export interface MatrixCell {
   value: string | null
   origin: 'extracted' | 'user_edited'
   evidenceId?: string
+  evidenceIds?: string[]
 }
 
 export interface Evidence {
@@ -121,6 +125,7 @@ export interface PaperAnalysis {
   paperId: string
   cells: Record<MatrixFieldKey, MatrixCell>
   extractedAt: string
+  scope?: 'FULL_TEXT' | 'ABSTRACT' | 'METADATA'
 }
 
 export type GapType =

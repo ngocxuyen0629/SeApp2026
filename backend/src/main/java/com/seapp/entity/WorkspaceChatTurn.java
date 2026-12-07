@@ -28,6 +28,8 @@ public class WorkspaceChatTurn {
     private String section;
     @Column(name = "response_text", nullable = false, columnDefinition = "TEXT")
     private String responseText;
+    @Column(name = "key_findings", columnDefinition = "TEXT")
+    private String keyFindings;
     @JdbcTypeCode(SqlTypes.JSON)
     @Column(name = "gap_references", columnDefinition = "jsonb")
     private List<GapReference> gapReferences;

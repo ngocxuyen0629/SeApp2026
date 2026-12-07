@@ -110,7 +110,7 @@ export function ResultsPanel({ tab, onTab, onAsk, wide = false, onToggleWide, on
           <div key={tab}>
             {tab === 'profile' && <><ProfileStats /><ProfilePanel onAsk={onAsk} /></>}
             {tab === 'papers' && <PapersPanel onAsk={onAsk} />}
-            {tab === 'matrix' && <MatrixPanel wide={wide} onAsk={onAsk} onNext={() => onTab('gaps')} />}
+            {tab === 'matrix' && <MatrixPanel onAsk={onAsk} onNext={() => onTab('gaps')} />}
             {tab === 'gaps' && <GapsPanel wide={wide} onAsk={onAsk} />}
             {tab === 'directions' && <DirectionsPanel />}
             {tab === 'activity' && <><ActivityStats /><ActivityPanel /></>}

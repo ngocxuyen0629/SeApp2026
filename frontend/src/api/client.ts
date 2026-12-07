@@ -33,11 +33,12 @@ export interface AgentReply { message: ChatMessage; tab?: ResultsTab; reload?: b
 export type AgentUpdate = { type: 'status'; text: string; scope?: 'clarification' } | { type: 'text'; delta: string } | { type: 'reset' }
 type UpdateAgent = (update: AgentUpdate) => void
 type LiveAgent = { question: string; update: UpdateAgent }
-interface WorkspaceTurnDto { id: string; userText: string; text: string; section: 'papers' | 'matrix' | 'gaps' | 'directions'; createdAt: string; gapReferences?: ChatMessage['gapOptions'] | null; evidenceReferences?: ChatMessage['evidenceReferences'] | null }
+interface WorkspaceTurnDto { id: string; userText: string; text: string; section: 'papers' | 'matrix' | 'gaps' | 'directions'; createdAt: string; gapReferences?: ChatMessage['gapOptions'] | null; evidenceReferences?: ChatMessage['evidenceReferences'] | null; keyFindings?: string | null }
 
 function reportMessage(turn: WorkspaceTurnDto): ChatMessage {
   return { id: turn.id, role: 'agent', text: turn.text, resultTab: turn.section, timestamp: turn.createdAt,
     gapReferences: turn.gapReferences ?? undefined, evidenceReferences: turn.evidenceReferences ?? undefined,
+    keyFindings: turn.keyFindings ?? undefined,
     ...(turn.section === 'papers' && !turn.userText ? { automaticPaperReport: true } : {}) }
 }
 
@@ -63,7 +64,7 @@ interface EvidenceDto {
   verificationStatus: string; paperId: string
 }
 interface FieldDto { value: string; reported: boolean; evidence: EvidenceDto[] }
-interface AnalysisDto { createdAt: string; fields: Record<string, FieldDto> }
+interface AnalysisDto { createdAt: string; fields: Record<string, FieldDto>; analysisScope?: PaperAnalysis['scope'] }
 interface PaperDetailDto {
   paper: PaperDto; relevanceStatus: string; readingStatus: string; userNote: string | null; analysis: AnalysisDto | null
 }
@@ -155,7 +156,8 @@ function toAnalysis(paperId: string, a: AnalysisDto, evidence: Evidence[]): Pape
   for (const [name, f] of Object.entries(a.fields)) {
     const key = FIELD_KEYS[name]
     if (!key) continue
-    cells[key] = { value: f.reported ? f.value : null, origin: 'extracted', evidenceId: f.evidence?.[0]?.id }
+    cells[key] = { value: f.reported ? f.value : null, origin: 'extracted',
+      evidenceId: f.evidence?.[0]?.id, evidenceIds: f.evidence?.map((source) => source.id) }
     for (const e of f.evidence ?? []) {
       evidence.push({
         id: e.id, paperId, quote: e.text, location: e.location ?? undefined,
@@ -163,7 +165,7 @@ function toAnalysis(paperId: string, a: AnalysisDto, evidence: Evidence[]): Pape
       })
     }
   }
-  return { paperId, cells, extractedAt: a.createdAt }
+  return { paperId, cells, extractedAt: a.createdAt, scope: a.analysisScope }
 }
 
 // ---- projects -------------------------------------------------------------------------------

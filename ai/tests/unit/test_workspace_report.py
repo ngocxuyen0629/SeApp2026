@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 from langchain_core.messages import AIMessage
 from app.core.errors import ApiProblem
-from app.workspace_report import ReportRequest, write_report
+from app.workspace_report import NO_KEY_FINDINGS, ReportRequest, stream_research_report, write_report
 
 
 def request():
@@ -62,3 +62,33 @@ def test_reports_accept_only_aliases_from_the_stored_evidence_context(section):
     model.ainvoke.return_value = AIMessage(content='{"analysis":"Theo [E998] và [E999]."}')
     with pytest.raises(ApiProblem):
         asyncio.run(write_report(req, model))
+
+
+@pytest.mark.parametrize("analysis, valid", [
+    ("- The study used two cohorts [E1].", True),
+    ("- The study used two cohorts [E2].", False),
+    ("- The study used two cohorts.", False),
+    ("## Summary\n- The study used two cohorts [E1].", False),
+])
+def test_comparison_only_emits_short_findings_with_usable_citations(analysis, valid):
+    req = request().model_copy(update={
+        "key_findings": True,
+        "context": json.dumps({"evidence": {
+            "E1": {"quote": "We evaluated two cohorts.", "status": "UNVERIFIED"},
+            "E2": {"quote": "Unrelated", "status": "REJECTED"},
+        }}),
+    })
+    model = Mock(ainvoke=AsyncMock(return_value=AIMessage(content=json.dumps({"analysis": analysis}))))
+
+    async def collect():
+        return [json.loads(event) async for event in stream_research_report(req, model)]
+
+    events = asyncio.run(collect())
+    assert events == ([{"type": "text", "delta": analysis}, {"type": "done"}] if valid else [])
+
+
+def test_comparison_without_citable_evidence_skips_the_model():
+    model = Mock(ainvoke=AsyncMock())
+    req = request().model_copy(update={"key_findings": True})
+    assert asyncio.run(write_report(req, model)).analysis == NO_KEY_FINDINGS
+    model.ainvoke.assert_not_called()

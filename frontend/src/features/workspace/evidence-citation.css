@@ -45,6 +45,45 @@
   overflow-wrap: anywhere;
 }
 
+.matrix-quote-card {
+  width: min(23rem, calc(100vw - 16px));
+  padding: 0;
+  border-color: var(--color-line);
+  box-shadow: 0 2px 8px rgb(22 20 42 / 8%), 0 10px 24px rgb(22 20 42 / 12%);
+}
+
+@keyframes matrix-quote-open {
+  from { opacity: 0; transform: translateY(5px) scale(0.97); }
+  to { opacity: 1; transform: none; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .matrix-quote-card:popover-open {
+    animation: matrix-quote-open 220ms var(--ease-out);
+  }
+
+  .matrix-quote-excerpt,
+  .matrix-quote-card details[open] > p {
+    animation: seapp-fade 180ms var(--ease-out);
+  }
+
+  .matrix-quote-card button {
+    transition: background-color 140ms, color 140ms, transform 140ms var(--ease-out);
+  }
+
+  .matrix-quote-card button:active:not(:disabled) {
+    transform: scale(0.96);
+  }
+
+  .matrix-quote-card a svg {
+    transition: transform 140ms var(--ease-out);
+  }
+
+  .matrix-quote-card a:is(:hover, :focus-visible) svg {
+    transform: translate(2px, -2px);
+  }
+}
+
 .evidence-citation-title {
   display: block;
   font-size: 0.95rem;

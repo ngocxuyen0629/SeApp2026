@@ -120,15 +120,16 @@ class WorkspaceReportServiceTest {
                 .mainFindings("Original result").extractionStatus(ExtractionStatus.COMPLETED).build());
         var quote = evidence.save(Evidence.builder().project(p).paper(paper).paperAnalysis(analysis).evidenceText("Original quote")
                 .sourceLocation("{\"field\":\"methodology\",\"location\":\"Methods p.2\"}").build());
-        when(ai.report(eq(project), any())).thenReturn(json.valueToTree(java.util.Map.of("analysis", "Nhận xét về RCT [E1].")));
+        when(ai.report(eq(project), any())).thenReturn(json.valueToTree(java.util.Map.of("analysis", "- Nhận xét về RCT [E1].")));
         var response = service.reply(user, project, UUID.randomUUID(), "/compare methods", "matrix", "Already analyzed");
         assertThat(response.text()).contains("A \\| paper", "RCT [E1]", "Nhận xét về RCT [E1].",
-                        "[E1]: #report-evidence-E1", "Original result", "abstract\\_only")
-                .doesNotContain("Trích dẫn đã lưu", quote.getId().toString(), "Original quote");
-        assertThat(json.valueToTree(response).path("evidenceReferences")).isEqualTo(json.readTree("""
-                [{"label":"E1","title":"A | paper","claim":"RCT","quote":"Original quote",
-                  "url":"https://doi.org/10.test/example"}]
-                """));
+                        "[E1]: #report-evidence-E1", "No source quote", "ABSTRACT")
+                .doesNotContain("Trích dẫn đã lưu", quote.getId().toString(), "Original quote", "Original result");
+        assertThat(response.text().indexOf("### Key findings")).isGreaterThan(response.text().indexOf("| Bài báo |"));
+        assertThat(response.keyFindings()).contains("[E1]: #report-evidence-E1", "- Nhận xét về RCT [E1].");
+        assertThat(response.evidenceReferences()).containsExactly(new com.seapp.dto.paper.ReportEvidenceReference(
+                "E1", "A | paper", "RCT", "Original quote", "https://doi.org/10.test/example",
+                null, "Methods p.2", quote.getId()));
         analysis.setMainFindings("Changed result"); analyses.saveAndFlush(analysis);
         quote.setEvidenceText("Changed quote"); evidence.saveAndFlush(quote);
         em.clear();
@@ -137,7 +138,8 @@ class WorkspaceReportServiceTest {
         verify(ai).report(eq(project), argThat(body -> body.path("question").asText().equals("/compare methods")
                 && body.path("context").asText().contains("Original quote")
                 && body.path("context").asText().contains("Methods p.2")
-                && body.path("context").asText().contains("Objective beyond the short table")));
+                && !body.path("context").asText().contains("Objective beyond the short table")
+                && body.path("key_findings").asBoolean()));
     }
 
     @Test void readsAndReplaysTheOriginalMarkdownFromAnOlderReport() {
@@ -149,6 +151,7 @@ class WorkspaceReportServiceTest {
         em.clear();
         var legacy = service.messages(user, project).getFirst();
         assertThat(legacy.text()).isEqualTo(original);
+        assertThat(legacy.keyFindings()).isNull();
         assertThat(json.valueToTree(legacy).path("evidenceReferences").isNull()
                 || json.valueToTree(legacy).path("evidenceReferences").isMissingNode()).isTrue();
         assertThat(service.reply(user, project, request, "/compare", "matrix", "").text()).isEqualTo(original);

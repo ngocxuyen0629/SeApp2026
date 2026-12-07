@@ -108,14 +108,15 @@ const savedCompare = { id: 'compare-evidence', userText: 'So sánh bài báo', t
   createdAt: '2026-11-24T05:00:00Z', evidenceReferences: savedEvidence }
 
 it('restores the evidence snapshot with the original saved report', async () => {
+  const keyFindings = '- A cited finding [E1].'
   vi.mocked(apiRequest).mockImplementation(async (_method, path) => {
     if (path === '/projects/p') return { id: 'p', title: 'Test', currentStage: 'GAP_DISCOVERY', stages: [] }
-    if (path.endsWith('/chat/messages')) return [savedCompare]
+    if (path.endsWith('/chat/messages')) return [{ ...savedCompare, keyFindings }]
     if (path.endsWith('/papers') || path.endsWith('/gaps') || path.endsWith('/directions')) return []
     return null
   })
   expect((await getProject('p'))?.messages.at(-1)).toMatchObject({
-    id: savedCompare.id, text: savedCompare.text, evidenceReferences: savedEvidence,
+    id: savedCompare.id, text: savedCompare.text, evidenceReferences: savedEvidence, keyFindings,
   })
 })
 
@@ -523,7 +524,8 @@ it('emits actual compare progress and streams the saved report without a second 
   vi.mocked(apiRequest).mockResolvedValue(undefined)
   vi.mocked(apiEventStream).mockImplementationOnce(async (_path, _body, receive) => {
     receive({ type: 'text', delta: 'Các phương pháp' })
-    receive({ type: 'done', turn: { id: 'matrix-turn', section: 'matrix', text: 'Bảng đã lưu', createdAt: '2026-11-19' } })
+    receive({ type: 'done', turn: { id: 'matrix-turn', section: 'matrix', text: 'Bảng đã lưu', createdAt: '2026-11-19',
+      keyFindings: '- Các phương pháp khác nhau [E1].' } })
   })
   const update = vi.fn()
   const result = await askAgent(selected, '/compare', undefined, update)
@@ -533,7 +535,7 @@ it('emits actual compare progress and streams the saved report without a second 
     { type: 'status', text: 'Preparing the table and writing the report…' },
     { type: 'text', delta: 'Các phương pháp' },
   ])
-  expect(result.message).toMatchObject({ id: 'matrix-turn', resultTab: 'matrix' })
+  expect(result.message).toMatchObject({ id: 'matrix-turn', resultTab: 'matrix', keyFindings: '- Các phương pháp khác nhau [E1].' })
   expect(apiRequest).toHaveBeenCalledTimes(2)
 })
 

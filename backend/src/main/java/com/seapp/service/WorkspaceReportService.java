@@ -49,11 +49,12 @@ public class WorkspaceReportService {
 
     public record Turn(UUID id, String userText, String text, String section, Instant createdAt,
                        List<GapReference> gapReferences,
-                       @JsonInclude(JsonInclude.Include.NON_NULL) List<ReportEvidenceReference> evidenceReferences) {
+                       @JsonInclude(JsonInclude.Include.NON_NULL) List<ReportEvidenceReference> evidenceReferences,
+                       @JsonInclude(JsonInclude.Include.NON_NULL) String keyFindings) {
         static Turn of(WorkspaceChatTurn t) {
             var references = t.getEvidenceReferences();
             return new Turn(t.getId(), t.getUserText(), t.getResponseText(), t.getSection(), t.getCreatedAt(),
-                    t.getGapReferences(), references == null ? null : List.copyOf(references));
+                    t.getGapReferences(), references == null ? null : List.copyOf(references), t.getKeyFindings());
         }
     }
     private record Snapshot(String table, String context, List<GapReference> gapReferences,
@@ -93,11 +94,13 @@ public class WorkspaceReportService {
                              String executionNote, Prepared prepared, Consumer<String> onText) {
         if (prepared.existing() != null) return prepared.existing();
         var snapshot = prepared.snapshot();
+        boolean comparison = section.equals("matrix");
         String analysis;
         try {
             // No database connection or row lock spans the model call.
-            var body = json.valueToTree(Map.of("question", text, "section", section,
-                    "snapshot", snapshot.table(), "context", snapshot.context(), "execution_note", executionNote));
+            var body = json.createObjectNode().put("question", text).put("section", section)
+                    .put("snapshot", snapshot.table()).put("context", snapshot.context()).put("execution_note", executionNote);
+            if (comparison) body.put("key_findings", true);
             if (onText == null) {
                 var response = ai.report(projectId, body);
                 analysis = response == null ? "" : response.path("analysis").asText("");
@@ -106,21 +109,25 @@ public class WorkspaceReportService {
             }
             if (analysis.isBlank()) throw new RestClientException("Empty report");
         } catch (RestClientException | tools.jackson.core.JacksonException e) {
-            analysis = "Chưa tạo được phần nhận xét AI. Bảng dưới đây là dữ liệu đã lưu; không tự chạy lại thao tác phân tích.";
+            analysis = comparison ? "Key findings could not be generated. The cited table is available above."
+                    : "Chưa tạo được phần nhận xét AI. Bảng dưới đây là dữ liệu đã lưu; không tự chạy lại thao tác phân tích.";
         }
         if (snapshot.evidenceReferences() != null) {
             analysis = analysis.replaceAll("(\\[E[1-9]\\d*\\])(?=\\[E[1-9]\\d*\\])", "$1 ");
         }
+        String links = citationLinks(snapshot.evidenceReferences());
         String content = "## " + switch (section) {
             case "matrix" -> "So sánh các bài báo";
             case "gaps" -> "Khoảng trống nghiên cứu";
             case "directions" -> "Hướng nghiên cứu";
             default -> throw new IllegalArgumentException("Unknown report section");
-        } + "\n\n" + citationLinks(snapshot.evidenceReferences()) + analysis + "\n\n" + snapshot.table()
+        } + "\n\n" + links + (comparison
+                ? snapshot.table() + "\n\n### Key findings\n\n" + analysis
+                : analysis + "\n\n" + snapshot.table())
                 + "\n\n> Bảng là ảnh chụp dữ liệu tại thời điểm trả lời. Nhận xét AI không thay thế việc kiểm tra nguồn."
                 + (executionNote.isBlank() ? "" : "\n\nKết quả thao tác: " + executionNote);
         return save(userId, projectId, requestId, text, section, content,
-                snapshot.gapReferences(), snapshot.evidenceReferences());
+                 snapshot.gapReferences(), snapshot.evidenceReferences(), comparison ? links + analysis : null);
     }
 
     public PaperReport preparePaperReport(UUID userId, UUID projectId, UUID requestId, String text, UUID searchId) {
@@ -174,7 +181,7 @@ public class WorkspaceReportService {
         }
         String title = text.isEmpty() ? AUTOMATIC_PAPER_SEARCH : "Kết quả tìm bài báo";
         String content = "## " + title + "\n\n" + summary + "\n\n" + report.table() + "\n\n" + cell(executionNote);
-        return save(userId, projectId, requestId, text, "papers", content, null, null);
+        return save(userId, projectId, requestId, text, "papers", content, null, null, null);
     }
 
     public Turn finishAutomaticPaperReport(UUID userId, UUID projectId, UUID searchId, String query, int count,
@@ -187,7 +194,7 @@ public class WorkspaceReportService {
     }
 
     private Turn save(UUID userId, UUID projectId, UUID requestId, String text, String section, String content,
-                      List<GapReference> gapReferences, List<ReportEvidenceReference> evidenceReferences) {
+                      List<GapReference> gapReferences, List<ReportEvidenceReference> evidenceReferences, String keyFindings) {
         return tx.execute(s -> {
             var project = access.requireOwned(userId, projectId);
             em.lock(project, LockModeType.PESSIMISTIC_WRITE);
@@ -195,7 +202,7 @@ public class WorkspaceReportService {
             if (existing.isPresent()) return replay(existing.get(), text, section);
             return Turn.of(turns.saveAndFlush(WorkspaceChatTurn.builder().project(project).requestId(requestId)
                     .userText(text).section(section).responseText(content).gapReferences(gapReferences)
-                    .evidenceReferences(evidenceReferences)
+                     .evidenceReferences(evidenceReferences).keyFindings(keyFindings)
                     .createdAt(Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MICROS)).build()));
         });
     }
@@ -232,18 +239,27 @@ public class WorkspaceReportService {
                 for (var row : rows.stream().limit(20).toList()) {
                     var fields = new LinkedHashMap<String, String>();
                     fields.put("paper", cell(row.paper().title()));
-                    row.cells().forEach((key, value) -> fields.put(key, cell(value.reported() ? value.value() : null)));
+                    String scope = row.analysisScope() == null ? row.paper().evidenceLevel() : row.analysisScope().name();
+                    fields.put("source_scope", cell(scope));
+                    row.cells().forEach((key, value) -> {
+                        if (value.reported() && value.evidence() != null && !value.evidence().isEmpty()) {
+                            fields.put(key, cell(value.value()));
+                        }
+                    });
                     context.add(fields);
                     String title = cell(row.paper().title());
                     String url = paperSourceUrl(row.paper().doi(), row.paper().sourceUrl());
                     table.append("| ").append(url == null ? title : "[" + title + "](<" + url + ">)")
-                            .append(" (").append(cell(row.paper().evidenceLevel())).append(") | ");
+                             .append(" (").append(cell(scope)).append(") | ");
                     for (String field : List.of("methodology", "dataset_or_sample", "main_findings", "limitations")) {
                         AnalysisFieldDto value = row.cells().get(field);
-                        table.append(cell(value != null && value.reported() ? value.value() : null));
-                        if (value != null && value.reported() && value.evidence() != null) {
+                        if (value != null && value.reported() && value.evidence() != null && !value.evidence().isEmpty()) {
+                            table.append(cell(value.value()));
                             value.evidence().forEach(e -> table.append(" [")
                                     .append(cite(sources, e, value.value()).label()).append("]"));
+                        } else {
+                            table.append(value != null && value.reported() ? "No source quote"
+                                    : "ABSTRACT".equals(scope) ? "Not found in abstract" : cell(null));
                         }
                         table.append(" | ");
                     }
@@ -408,7 +424,7 @@ public class WorkspaceReportService {
             String quote = evidence.claim() == null ? evidence.text() : evidence.quote();
             return new CitedEvidence(evidence, new ReportEvidenceReference(label, title,
                     claim == null || claim.isBlank() ? null : claim, quote,
-                    paperSourceUrl(evidence.doi(), evidence.sourceUrl())));
+                     paperSourceUrl(evidence.doi(), evidence.sourceUrl()), null, evidence.location(), evidence.id()));
         }).reference();
     }
 

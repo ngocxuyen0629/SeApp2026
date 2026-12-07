@@ -68,7 +68,7 @@ class WorkspaceChatServiceTest {
                 .relevanceStatus(com.seapp.enums.RelevanceStatus.REJECTED).build()));
         var dto=mock(com.seapp.dto.paper.PaperDto.class);
         when(dto.id()).thenReturn(id); when(dto.title()).thenReturn("Rejected seed");
-        when(paperService.matrix(user,project,null)).thenReturn(new ResearchMatrixDto(List.of(),List.of(new ResearchMatrixDto.Row(dto,false,null,java.util.Map.of()))));
+        when(paperService.matrix(user,project,null)).thenReturn(new ResearchMatrixDto(List.of(),List.of(new ResearchMatrixDto.Row(dto,false,null,java.util.Map.of(),null))));
         service.plan(user,project,"Recommend papers avoiding rejected ones",null,null);
         verify(client).plan(eq(project),argThat(body->body.path("papers").get(0).path("excluded").asBoolean()
                 && !body.path("papers").get(0).path("selected").asBoolean()));

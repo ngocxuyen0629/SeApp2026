@@ -179,7 +179,8 @@ public class PaperService {
         for (ProjectPaper l : links) {
             PaperAnalysisDto a = latest.get(l.getPaper().getId());
             rows.add(new ResearchMatrixDto.Row(mapper.toDto(l.getPaper()), a != null,
-                    ranks.get(l.getPaper().getId()), a != null ? a.fields() : emptyCells()));
+                    ranks.get(l.getPaper().getId()), a != null ? a.fields() : emptyCells(),
+                    a != null ? a.analysisScope() : null));
         }
         return new ResearchMatrixDto(PaperAnalysisService.FIELDS, rows);
     }

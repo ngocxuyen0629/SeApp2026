@@ -2,11 +2,14 @@ import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import type { EvidenceReference } from '@/types'
 import './evidence-citation.css'
 
-function sourceUrl(value: string | null | undefined) {
+export function evidenceSourceUrl(value: string | null | undefined, location?: string | null) {
   if (!value) return undefined
   try {
     const url = new URL(value)
-    return url.protocol === 'https:' || url.protocol === 'http:' ? url.href : undefined
+    if (url.protocol !== 'https:' && url.protocol !== 'http:') return undefined
+    const page = location?.match(/^PDF p\. ([1-9]\d*)$/)?.[1]
+    if (page && /\.pdf$/i.test(url.pathname)) url.hash = `page=${page}`
+    return url.href
   } catch {
     return undefined
   }
@@ -36,7 +39,7 @@ export function EvidenceCitation({ reference }: { reference: EvidenceReference }
   const closeTimer = useRef<number>(undefined)
   const id = useId()
   const open = mode !== null
-  const url = sourceUrl(reference.url)
+  const url = evidenceSourceUrl(reference.url, reference.location)
 
   useEffect(() => () => window.clearTimeout(closeTimer.current), [])
 
@@ -116,6 +119,7 @@ export function EvidenceCitation({ reference }: { reference: EvidenceReference }
           className="evidence-citation-card" onPointerEnter={() => window.clearTimeout(closeTimer.current)}>
           <strong className="evidence-citation-title">{reference.title}</strong>
           {url ? <a href={url} target="_blank" rel="noopener noreferrer">Open source</a> : <span>No link to the source yet.</span>}
+          {reference.location && <span>Location: {reference.location}</span>}
           {reference.claim?.trim() && (
             <span className="evidence-citation-section">
               <strong>AI assessment</strong>
