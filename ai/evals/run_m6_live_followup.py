@@ -55,6 +55,7 @@ def round_report(state, result, engine, targets, seconds):
         "references": score([match[2] for match in state.get("matches", [])], targets)["matches"],
         "verdict": result["verdict"],
         "reasoning": result["reasoning"],
+        "scope_check": result.get("scope_check"),
         "limitations": state.get("limitations", []),
         "seconds": round(seconds, 3),
     }

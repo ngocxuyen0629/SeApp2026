@@ -9,11 +9,13 @@ GAP_VERIFY_SYSTEM = (
 )
 
 
-def query_prompt(gap: str, evidence: str, profile: str, max_queries: int) -> str:
+def query_prompt(gap: str, evidence: str, profile: str, max_queries: int, follow_up: str = "") -> str:
+    follow_up_context = f"{follow_up}\n\n" if follow_up else ""
     return (
         f"Research gap to verify:\n{gap}\n\n"
         f"Evidence the project already has (may be incomplete):\n{evidence or '(none)'}\n\n"
         f"Project profile summary:\n{profile or '(none)'}\n\n"
+        f"{follow_up_context}"
         f"Design up to {max_queries} distinct scholarly search queries that would find papers "
         "likely to CHALLENGE this gap: papers that address the topic, solved it, or contradict its assumptions. "
         "Also consider queries that confirm the gap. For each query give its purpose in one short phrase. "
@@ -45,6 +47,27 @@ def synthesis_prompt(gap: str, items: str, project_evidence: str) -> str:
         "novelty (is pursuing it still new?), feasibility and impact, each 1-5 with a one-line "
         "rationale grounded in the evidence above. List the honest limitations of this check "
         "(abstract-only evidence, few papers, topic drift...)."
+    )
+
+
+def scope_prompt(gap: str, verdict: str, abstracts: str) -> str:
+    return (
+        f"Research gap:\n{gap}\n\n"
+        f"Proposed verdict to check: {verdict}\n\n"
+        f"Verbatim abstract text from the new search:\n{abstracts or '(none)'}\n\n"
+        "List the distinct conditions needed to establish this verdict separately, such as the task, method, population, "
+        "dataset, split, metric or evaluation setup if specified. Do not add a checklist item that restates the "
+        "whole claim or combines conditions already listed. Do not add criteria absent from the gap or turn an "
+        "undefined adjective into a new threshold. Accept equivalent wording for the same condition. "
+        "For an absence-of-prior-work claim, check whether a counterexample actually does the scoped work. "
+        "Pick the ID of the single abstract that comes closest to establishing the verdict, or null when none is relevant. "
+        "For each condition, mark MATCH only if that same abstract establishes it, MISMATCH if it states "
+        "an incompatible condition, or UNKNOWN if missing or ambiguous. For every MATCH, copy one contiguous "
+        "verbatim fragment that establishes that condition; use null when there is no evidence. Do not combine papers "
+        "or results from different setups within an abstract. Treat the proposed verdict as a hypothesis, not evidence. "
+        "A missing detail does not establish absence. Ignore titles as proof and do not rely on outside knowledge. "
+        "Set searchable true only if another public abstract search could resolve a missing or mismatched condition. "
+        "Set it false if resolving the claim requires a specific table, supplement, private source or exhaustive search."
     )
 
 

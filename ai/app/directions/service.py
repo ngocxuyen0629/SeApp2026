@@ -28,6 +28,7 @@ from .prompts import (
     classification_prompt,
     directions_prompt,
     query_prompt,
+    scope_prompt,
     synthesis_prompt,
 )
 from .schemas import (
@@ -169,10 +170,10 @@ def _gap_score(v) -> ScoreItem | None:
     return ScoreItem(**v) if v is not None else None
 
 
-async def _generate_queries(model_factory, req: VerifyGapRequest) -> list[QueryItem]:
+async def _generate_queries(model_factory, req: VerifyGapRequest, follow_up: str = "") -> list[QueryItem]:
     evidence = "\n".join(f"- {e.text}" for e in req.gap_evidence)
     prompt = query_prompt(
-        f"{req.gap.title}\n{req.gap.description}", evidence, req.profile_summary, req.max_queries
+        f"{req.gap.title}\n{req.gap.description}", evidence, req.profile_summary, req.max_queries, follow_up
     )
     schema = _schema(
         {"queries": {"type": "array", "items": {"type": "object", "properties": {
@@ -238,6 +239,36 @@ async def _synthesize(model_factory, req: VerifyGapRequest, papers: list[FoundPa
     return raw
 
 
+async def _check_scope(model_factory, req: VerifyGapRequest,
+                       papers: list[tuple[FoundPaper, str | None]], verdict: str) -> dict:
+    stance = "SUPPORTING" if verdict == "EVIDENCE_SUPPORTED" else "CONTRADICTING"
+    sources = {f"P{i}": abstract or paper.quote for i, (paper, abstract) in enumerate(papers, 1)
+               if paper.stance == stance and paper.quote}
+    condition = _schema({
+        "condition": {"type": "string"},
+        "status": {"type": "string", "enum": ["MATCH", "MISMATCH", "UNKNOWN"]},
+        "evidence": {"type": ["string", "null"]},
+    }, ["condition", "status", "evidence"])
+    schema = _schema({
+        "source_id": {"type": ["string", "null"]},
+        "conditions": {"type": "array", "items": condition},
+        "searchable": {"type": "boolean"},
+    }, ["source_id", "conditions", "searchable"])
+    prompt = scope_prompt(f"{req.gap.title}\n{req.gap.description}", verdict,
+                          "\n".join(f"- {source_id}: {text}" for source_id, text in sources.items()))
+    check = await _tool_call(model_factory, "check_verification_scope", schema, prompt)
+    source_text = _norm(sources.get(check["source_id"], ""))
+    conditions = check["conditions"]
+    for item in conditions:
+        evidence = _norm(item["evidence"] or "")
+        if item["status"] == "MATCH" and (not evidence or evidence not in source_text):
+            item["status"] = "UNKNOWN"
+    accepted = check["source_id"] in sources and bool(conditions) and all(
+        c["condition"].strip() and c["status"] == "MATCH" for c in conditions
+    )
+    return {**check, "accepted": accepted}
+
+
 async def _directions(model_factory, req: VerifyGapRequest, verdict: str, reasoning: str) -> list[DirectionItem]:
     direction = {"type": "object", "properties": {
         "title": {"type": "string"}, "research_question": {"type": "string"}, "rationale": {"type": "string"},
@@ -275,7 +306,8 @@ class GraphState(TypedDict, total=False):
     verdict: str
     reasoning: str
     insufficient: bool              # drives the response (hardened)
-    needs_more_search: bool         # the model itself called the evidence thin
+    needs_more_search: bool
+    scope_check: dict | None
     direction_list: list
     limitations: list[str]
 
@@ -288,7 +320,14 @@ class VerificationEngine:
         self.searcher = searcher
 
     async def plan(self, state: GraphState) -> dict:
-        queries = await _generate_queries(self.model_factory, state["req"])
+        scope = state.get("scope_check")
+        follow_up = ""
+        if scope and not scope["accepted"]:
+            focus = "; ".join(c["condition"] for c in scope["conditions"] if c["status"] != "MATCH")
+            earlier = "; ".join(q.query for q in state["queries"])
+            follow_up = (f"Previous queries (do not repeat): {earlier}\n"
+                         f"Find new evidence for these unresolved conditions: {focus or 'the exact gap'}")
+        queries = await _generate_queries(self.model_factory, state["req"], follow_up)
         return {"queries": state.get("queries", []) + queries, "round_queries": queries,
                 "rounds": state.get("rounds", 0) + 1}
 
@@ -360,11 +399,34 @@ class VerificationEngine:
         verdict = raw.get("verdict") if raw.get("verdict") in VERDICTS else "NEEDS_REVIEW"
         insufficient = bool(raw.get("insufficient_evidence")) or not any(
             p.stance in ("SUPPORTING", "CONTRADICTING") for p in papers)
+        needs_more_search = bool(raw.get("insufficient_evidence"))
+        reasoning = str(raw.get("reasoning_summary") or "")
+        scope = None
+        if not insufficient and verdict != "NEEDS_REVIEW":
+            try:
+                scope_papers = [(state["classified"][key], metadata.abstract_text if metadata else None)
+                                for key, _, metadata in state["matches"] if key in state["classified"]]
+                scope = await _check_scope(self.model_factory, req, scope_papers, verdict)
+                if scope["accepted"]:
+                    checked_paper, abstract = scope_papers[int(scope["source_id"][1:]) - 1]
+                    existing_quote = _norm(checked_paper.quote or "")
+                    if abstract and any(_norm(c["evidence"]) not in existing_quote for c in scope["conditions"]):
+                        checked_paper.quote = abstract.strip()
+                else:
+                    insufficient = True
+                    needs_more_search = scope["searchable"]
+                    missing = "; ".join(c["condition"] for c in scope["conditions"] if c["status"] != "MATCH")
+                    reasoning = "The cited evidence does not establish every condition of the gap."
+                    if missing:
+                        reasoning += f" Still to check: {missing}."
+            except VerificationError:
+                insufficient = True
+                reasoning = "The scope check could not be completed, so the verdict remains unverified."
+                raw["known_limitations"].append("The verification scope check was unavailable.")
         if insufficient:
             verdict = "NEEDS_REVIEW"
         return {"synthesis": raw, "verdict": verdict, "insufficient": insufficient,
-                "needs_more_search": bool(raw.get("insufficient_evidence")),
-                "reasoning": str(raw.get("reasoning_summary") or "")}
+                "needs_more_search": needs_more_search, "reasoning": reasoning, "scope_check": scope}
 
     def route_after_synthesize(self, state: GraphState):
         if state.get("needs_more_search") and state.get("rounds", 0) < MAX_SEARCH_ROUNDS:
