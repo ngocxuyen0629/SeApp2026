@@ -16,7 +16,7 @@ from ..core.fulltext_cache import CachedDocument, lookup_document, store_documen
 from ..core.llm.factory import create_chat_model
 from ..core.open_access import resolve_pdf_url
 from ..core.paper_identity import arxiv_id, benchmark_pattern
-from ..workspace_report import ReportRequest, write_report
+from .comparison_commentary import ReportRequest, write_report
 from . import benchmark_arxiv
 from .benchmark_documents import fetch, read_journal_html
 from .benchmark_text import document_read_budget

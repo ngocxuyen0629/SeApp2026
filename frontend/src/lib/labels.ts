@@ -17,21 +17,30 @@ export const FIELDS: { key: MatrixFieldKey; label: string; hint: string }[] = [
   { key: 'limitations', label: 'Limitations', hint: 'Limitations stated by the authors.' },
   { key: 'futureWork', label: 'Future work', hint: 'Future work the authors propose.' },
 ]
+/**
+ * Columns the comparison table shows by default: how each study was done, on what data, what it found and where it
+ * falls short (the last feeds the gap search). The other columns stay one tick away in "Visible columns".
+ */
+export const DEFAULT_MATRIX_FIELDS: MatrixFieldKey[] = ['methodology', 'dataset', 'findings', 'limitations']
 export const fieldLabel = (k: MatrixFieldKey) => FIELDS.find((f) => f.key === k)!.label
 
+/**
+ * The research journey: six numbered steps (everything after the legacy `idea` stage, which is part of Clarify).
+ * `label` is the step's name in the stepper, the journey summary and the home cards; the workspace tab that holds the
+ * step has its own shorter name (see `DOCK_LABELS`).
+ */
 export const STAGES: { id: StageId; label: string; path: string; hint: string }[] = [
-  { id: 'idea', label: 'Idea', path: '', hint: 'Your starting idea and project overview' },
-  { id: 'clarify', label: 'Clarify', path: 'clarify', hint: 'Turn the idea into a precise problem profile' },
-  { id: 'literature', label: 'Find papers', path: 'papers', hint: 'Screen search results and pick papers' },
-  { id: 'understand', label: 'Understand', path: 'matrix', hint: 'Read papers and compare them in a matrix' },
-  { id: 'gaps', label: 'Gaps', path: 'gaps', hint: 'Candidate research gaps backed by evidence' },
-  { id: 'validate', label: 'Validate', path: 'gaps?status=needs_verification', hint: 'Check gaps against counter-evidence' },
-  { id: 'direction', label: 'Directions', path: 'directions', hint: 'Ranked research directions to choose from' },
+  { id: 'idea', label: 'Clarify idea', path: '', hint: 'Describe your starting idea' },
+  { id: 'clarify', label: 'Clarify idea', path: 'clarify', hint: 'Answer a few questions and confirm your research profile' },
+  { id: 'literature', label: 'Find papers', path: 'papers', hint: 'Search for papers and include the ones you want to use' },
+  { id: 'understand', label: 'Compare papers', path: 'matrix', hint: 'Compare the included papers side by side in a matrix' },
+  { id: 'gaps', label: 'Find gaps', path: 'gaps', hint: 'Find candidate research gaps backed by evidence' },
+  { id: 'validate', label: 'Validate gaps', path: 'gaps?status=needs_verification', hint: 'Check each gap against its evidence and counter-evidence' },
+  { id: 'direction', label: 'Choose direction', path: 'directions', hint: 'Pick the research direction you want to pursue' },
 ]
 
 /** Workspace tabs. Free to open in any order; `validate` is just a filter on the gaps page. */
 export const SECTIONS: { id: StageId; label: string; path: string }[] = [
-  { id: 'idea', label: 'Overview', path: '' },
   { id: 'clarify', label: 'Clarify', path: 'clarify' },
   { id: 'literature', label: 'Papers', path: 'papers' },
   { id: 'understand', label: 'Compare', path: 'matrix' },
@@ -73,10 +82,10 @@ export const VERIFICATION: Record<Evidence['verification'], { label: string; ton
 }
 
 export const GAP_STATUS: Record<GapStatus, { label: string; tone: Tone; note: string }> = {
-  evidence_supported: { label: 'Evidence-supported', tone: 'ok', note: 'Passed verification checks.' },
+  evidence_supported: { label: 'Supported', tone: 'ok', note: 'You marked the evidence as supporting this gap.' },
   needs_verification: { label: 'Needs verification', tone: 'warn', note: 'Some checks warn or fail.' },
   candidate: { label: 'Candidate', tone: 'neutral', note: 'Not verified yet.' },
-  refuted: { label: 'Refuted', tone: 'bad', note: 'Counter-evidence found; claim withdrawn.' },
+  refuted: { label: 'Not supported', tone: 'bad', note: 'You marked this gap as not supported.' },
 }
 
 export const FIELD_STATUS: Record<FieldStatus, { label: string; tone: Tone }> = {

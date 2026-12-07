@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 from langchain_core.messages import AIMessage
 from app.core.errors import ApiProblem
-from app.workspace_report import ReportRequest, write_report
+from app.analysis.comparison_commentary import ReportRequest, write_report
 
 
 def request():

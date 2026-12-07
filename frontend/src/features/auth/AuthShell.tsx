@@ -5,11 +5,12 @@ import clsx from 'clsx'
 import { ArrowLeft, CircleAlert, Quote, SearchCheck, ShieldCheck } from 'lucide-react'
 import { HERO_BG } from '@/components/hero/constants'
 import { Aurora } from '@/components/motion/Aurora'
+import { JOURNEY, stageLabel } from '@/lib/progress'
 
 const POINTS = [
-  { icon: Quote, text: 'Every extracted value keeps the quote it came from' },
-  { icon: SearchCheck, text: 'Gaps are checked against counter-evidence' },
-  { icon: ShieldCheck, text: 'Unknowns stay marked unknown' },
+  { icon: Quote, text: 'Extracted values keep the quote they came from' },
+  { icon: SearchCheck, text: 'Gaps can be checked against counter-evidence' },
+  { icon: ShieldCheck, text: 'Unreported details stay marked “Not reported”' },
 ]
 
 /** Split-screen frame shared by the sign-in and sign-up pages. */
@@ -32,8 +33,8 @@ export function AuthShell({ headline, children }: { headline: ReactNode; childre
               </li>
             ))}
           </ul>
-          <ol className="mt-8 flex items-center gap-1.5" aria-label="The six steps">
-            {['Clarify', 'Papers', 'Compare', 'Gaps', 'Validate', 'Directions'].map((step, i) => (
+          <ol className="mt-8 flex flex-wrap items-center gap-1.5" aria-label="The six steps">
+            {JOURNEY.map(stageLabel).map((step, i) => (
               <li key={step} className="flex items-center gap-1.5">
                 {i > 0 && <span aria-hidden className="h-px w-3 bg-white/20" />}
                 <span className="rounded-full bg-white/8 px-2.5 py-1 font-mono text-[0.62rem] uppercase tracking-[0.06em] text-white/60">{step}</span>

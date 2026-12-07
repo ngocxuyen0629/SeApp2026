@@ -2,6 +2,7 @@ package com.seapp.client;
 
 import com.seapp.dto.PaperMetadata;
 import com.seapp.dto.paper.BenchmarkSuggestionDto.Candidate;
+import com.seapp.dto.paper.CitationNeighborhood;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
@@ -25,6 +26,7 @@ public class AiScholarClient {
     private final RestClient restClient;
     private final RestClient benchmarkClient;
     private final RestClient profileSuggestionsClient;
+    private final RestClient citationClient;
 
     public AiScholarClient(@Value("${seapp.ai.base-url:http://localhost:8000}") String baseUrl,
                            @Value("${seapp.ai.timeout-seconds:120}") int timeoutSeconds,
@@ -36,6 +38,7 @@ public class AiScholarClient {
         this.benchmarkClient = restClient.mutate().requestFactory(requestFactory(260))
                 .defaultHeader("X-Service-Key", serviceKey).build();
         this.profileSuggestionsClient = benchmarkClient.mutate().requestFactory(requestFactory(95)).build();
+        this.citationClient = benchmarkClient.mutate().requestFactory(requestFactory(25)).build();
     }
 
     private static SimpleClientHttpRequestFactory requestFactory(int readTimeoutSeconds) {
@@ -95,6 +98,11 @@ public class AiScholarClient {
                         .build(normalizeProvider(provider), externalId))
                 .retrieve()
                 .body(PaperMetadata.class);
+    }
+
+    public CitationNeighborhood citationNeighborhood(CitationNeighborhood.Seed seed) {
+        return citationClient.post().uri("/api/v1/papers/citation-graph")
+                .body(seed).retrieve().body(CitationNeighborhood.class);
     }
 
     private String normalizeProvider(String provider) {

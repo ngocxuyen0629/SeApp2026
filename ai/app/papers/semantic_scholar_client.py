@@ -150,39 +150,6 @@ class SemanticScholarClient:
             paper = r.json()
         return self._to_metadata(paper) if paper else None
 
-    async def related(self, external_id: str, relation: str, limit: int) -> list[PaperMetadata]:
-        field = "citingPaper" if relation == "citations" else "citedPaper"
-        async with httpx.AsyncClient(timeout=self.timeout) as client:
-            r = await self.request(client, "GET", f"/graph/v1/paper/{quote(external_id, safe='')}/{relation}",
-                                   params={"fields": FIELDS, "limit": limit})
-            if r.status_code == 404:
-                return []
-            r.raise_for_status()
-        return [self._to_metadata(row[field]) for row in r.json().get("data", [])[:limit]
-                if row.get(field) and row[field].get("paperId")]
-
-    async def recommend(self, positive_ids: list[str], negative_ids: list[str], limit: int) -> list[PaperMetadata]:
-        async with httpx.AsyncClient(timeout=self.timeout) as client:
-            # Recommendations requires native paper IDs; resolve cross-source DOI seeds in one batch.
-            identifiers = positive_ids + negative_ids
-            if any(identifier.startswith("DOI:") for identifier in identifiers):
-                r = await self.request(client, "POST", "/graph/v1/paper/batch", params={"fields": "paperId"},
-                                       body={"ids": identifiers})
-                r.raise_for_status()
-                resolved = r.json()
-                if len(resolved) != len(identifiers) or any(not p or not p.get("paperId") for p in resolved):
-                    raise LookupError("Recommendation seed not indexed")
-                ids = [p["paperId"] for p in resolved]
-                positive_ids, negative_ids = ids[:len(positive_ids)], ids[len(positive_ids):]
-                if set(positive_ids) & set(negative_ids):
-                    raise LookupError("Conflicting recommendation seeds")
-            r = await self.request(client, "POST", "/recommendations/v1/papers/",
-                                   params={"fields": FIELDS, "limit": limit},
-                                   body={"positivePaperIds": positive_ids, "negativePaperIds": negative_ids})
-            r.raise_for_status()
-        return [self._to_metadata(p) for p in r.json().get("recommendedPapers", [])[:limit]
-                if p.get("paperId")]
-
     def _to_metadata(self, p: dict) -> PaperMetadata:
         authors = [a.get("name") for a in (p.get("authors") or []) if a.get("name")]
         doi = (p.get("externalIds") or {}).get("DOI")

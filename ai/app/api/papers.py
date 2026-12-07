@@ -6,7 +6,7 @@ from hmac import compare_digest
 
 import httpx
 from fastapi import APIRouter, Header, HTTPException, Query
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from ..core.config import settings
 from ..papers.openalex_client import OpenAlexClient
@@ -21,6 +21,7 @@ log = logging.getLogger(__name__)
 OPENALEX_BASE_URL = os.getenv("OPENALEX_BASE_URL", "https://api.openalex.org")
 
 _openalex = OpenAlexClient()
+_citation_openalex = OpenAlexClient(timeout=10)
 _semantic_scholar = SemanticScholarClient()
 
 
@@ -98,6 +99,28 @@ async def papers_profile_benchmark_suggestions(
     except UpstreamFailure as exc:
         log.warning('Profile benchmark suggestions failed: %s', exc)
         raise HTTPException(502, str(exc)) from exc
+
+
+class CitationGraphSeed(BaseModel):
+    openalexId: str | None = Field(None, pattern=r"^W[0-9]{1,22}$")
+    doi: str | None = Field(None, max_length=255)
+    sourceUrl: str | None = Field(None, max_length=2048)
+    publicationPeriod: str | None = Field(None, pattern=r"^[0-9]{4}(?:-(?:0[1-9]|1[0-2]))?$")
+    loadPeriod: bool = False
+
+
+@router.post("/api/v1/papers/citation-graph")
+async def paper_citation_graph(seed: CitationGraphSeed, x_service_key: str = Header(default="")):
+    _require_benchmark_key(x_service_key)
+    try:
+        return await _citation_openalex.citation_neighborhood(
+            seed.openalexId, seed.doi, seed.sourceUrl, seed.publicationPeriod, seed.loadPeriod
+        )
+    except (LookupError, ValueError) as exc:
+        raise HTTPException(404, "Paper could not be identified in OpenAlex") from exc
+    except httpx.HTTPError as exc:
+        log.warning("OpenAlex citation graph failed: %s", type(exc).__name__)
+        raise HTTPException(502, "OpenAlex citation data unavailable") from exc
 
 
 @router.get("/api/v1/papers/{provider}/{external_id}", response_model=PaperMetadata)

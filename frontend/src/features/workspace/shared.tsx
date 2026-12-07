@@ -109,7 +109,7 @@ export function RankBadge({ rank }: { rank: NonNullable<Paper['rank']> }) {
   )
 }
 
-/** A row of choices that narrows a list, with optional counts. */
+/** A row of choices that narrows a list, with optional item counts. */
 export function Chips<T extends string>({ label, value, onChange, options }: {
   label: string; value: T; onChange: (v: T) => void; options: { id: T; label: string; count?: number }[]
 }) {
@@ -119,7 +119,7 @@ export function Chips<T extends string>({ label, value, onChange, options }: {
         <button key={o.id} type="button" aria-pressed={value === o.id} onClick={() => onChange(o.id)}
           className={clsx('h-8 rounded-full border px-3 text-xs font-medium transition-colors',
             value === o.id ? 'border-brand bg-brand text-white' : 'border-line-strong bg-surface text-ink-soft hover:border-brand hover:text-brand')}>
-           {o.label}{o.count !== undefined && <> <span className="tabular opacity-70">{o.count}</span></>}
+          {o.label}{o.count !== undefined && <> <span className="tabular opacity-70">{o.count}</span></>}
         </button>
       ))}
     </div>
@@ -127,9 +127,9 @@ export function Chips<T extends string>({ label, value, onChange, options }: {
 }
 
 /** Asks the assistant to do (or redo) the work of a tab. Disabled while it is already busy. */
-export function AskButton({ children, onClick, busy }: { children: ReactNode; onClick: () => void; busy: boolean }) {
+export function AskButton({ children, onClick, busy, disabled = false, describedBy }: { children: ReactNode; onClick: () => void; busy: boolean; disabled?: boolean; describedBy?: string }) {
   return (
-    <button type="button" onClick={onClick} disabled={busy}
+    <button type="button" onClick={onClick} disabled={busy || disabled} aria-describedby={describedBy}
       className="btn-aurora inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full px-4 text-sm font-semibold disabled:opacity-50">
       {busy ? <Loader2 aria-hidden size={14} className="animate-spin" /> : <Sparkles aria-hidden size={14} />}
       {children}
@@ -154,7 +154,7 @@ export function ProjectLoadError({ message, onRetry }: { message?: string; onRet
       <AlertTriangle aria-hidden size={32} className="text-bad" />
       <h1 className="mt-4 font-display text-2xl text-ink">Couldn't load this project</h1>
       {message && <p className="mt-2 text-sm text-ink-soft">{message}</p>}
-      <p className="mt-1 text-sm text-ink-soft">Your data is not lost. Check that the backend is running, then try again.</p>
+      <p className="mt-1 text-sm text-ink-soft">Your data is not lost. Check your connection and try again.</p>
       <button type="button" onClick={onRetry} className="btn-aurora mt-5 inline-flex h-11 items-center rounded-full px-6 text-sm font-semibold">Try again</button>
     </div>
   )

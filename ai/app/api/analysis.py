@@ -43,7 +43,7 @@ async def compare_code_mode(body: CompareRequest, request: Request, x_service_ke
     if not x_service_key or not secrets.compare_digest(x_service_key.encode(), secret.get_secret_value().encode()):
         raise HTTPException(401, "Invalid internal service key")
     try:
-        # Reserve time for the standard report fallback within the chat client's 90s budget.
+        # Keep benchmark comparison within the client request budget.
         async with asyncio.timeout(25):
             async with request.app.state.m4_code_mode_slots:
                 return await compare_cached_papers(body)

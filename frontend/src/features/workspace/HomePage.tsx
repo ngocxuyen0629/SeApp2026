@@ -8,7 +8,8 @@ import type { WorkspaceContext } from '@/components/layout/Workspace'
 import { StageStepper } from '@/components/StageStepper'
 import { useAuth } from '@/store/auth'
 import { formatDate } from '@/lib/labels'
-import { progressOf, stageLabel, stepperItems } from '@/lib/progress'
+import { progressOf, stageLabel, stepNumber, stepperItems } from '@/lib/progress'
+import { useDocumentTitle } from '@/lib/useDocumentTitle'
 import { clearStartIdea, readStartIdea } from '@/lib/startIdea'
 import { STEP_HINT } from './JourneyBar'
 import type { ProjectSummary } from '@/types'
@@ -27,6 +28,7 @@ const pill = (finished: boolean) => clsx('rounded-md px-2 py-0.5 text-[0.7rem] f
 
 /** The first screen after sign-in: start something new, see how the work is going, pick a project up again. */
 export function HomePage() {
+  useDocumentTitle('Your projects — SEApp')
   const { user } = useAuth()
   const { projects, refresh, query } = useOutletContext<WorkspaceContext>()
   const navigate = useNavigate()
@@ -112,7 +114,7 @@ export function HomePage() {
           <h1 className="mt-4 font-display text-[clamp(2rem,4vw,3rem)] leading-[1.05] tracking-[-0.02em] text-white">
             {user ? `Hi ${user.name}!` : 'Welcome!'} Ready to research?
           </h1>
-          <p className="mt-2 max-w-xl text-sm text-white/85">From a rough idea to a research direction you can explain: clarify, find papers, compare them, check the gaps.</p>
+          <p className="mt-2 max-w-xl text-sm text-white/85">From a rough idea to a research direction you can explain: clarify it, find papers, compare them, find and validate gaps, and choose a direction.</p>
         </div>
       </header>
 
@@ -126,7 +128,7 @@ export function HomePage() {
             <div className="min-w-0">
               <p className="flex items-center gap-1.5 text-[0.72rem] font-semibold uppercase tracking-[0.07em] text-ink-faint"><TrendingUp aria-hidden size={14} className="shrink-0 text-ok" />Average progress</p>
               <p className="tabular mt-1.5 text-sm font-semibold text-ink">{stats.average}%</p>
-              <p className="mt-1 text-xs text-ink-soft">{stats.finished} of {stats.projects} finished · of the six steps</p>
+              <p className="mt-1 text-xs text-ink-soft">Across all 6 steps · {stats.finished} of {stats.projects} finished</p>
             </div>
           </div>
         </section>
@@ -140,7 +142,7 @@ export function HomePage() {
       )}
 
       <section aria-labelledby="new-idea" className="mt-8">
-        <h2 id="new-idea" className="mb-2 font-sans text-sm font-semibold tracking-normal text-ink">Start a new idea</h2>
+        <h2 id="new-idea" className="mb-2 font-sans text-sm font-semibold tracking-normal text-ink">New project</h2>
         <form onSubmit={submit} className={clsx(card, 'p-3 transition-[border-color,box-shadow] duration-200 focus-within:border-brand focus-within:shadow-[0_0_0_4px_rgb(66_99_216/0.14)]')}>
           <label htmlFor="idea" className="sr-only">Your research idea</label>
           <textarea id="idea" ref={box} rows={2} value={idea} onChange={(e) => setIdea(e.target.value)}
@@ -212,8 +214,8 @@ export function HomePage() {
                     <button type="button" onClick={() => { box.current?.scrollIntoView({ behavior: 'smooth', block: 'center' }); box.current?.focus() }}
                       className="group flex h-full min-h-52 w-full flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-line-strong bg-canvas p-6 text-center transition-colors hover:border-brand/50 hover:bg-brand-soft">
                       <span aria-hidden className="flex size-11 items-center justify-center rounded-full bg-brand-soft text-brand transition-transform duration-300 group-hover:rotate-90"><Plus size={20} /></span>
-                      <span className="font-sans text-base font-semibold text-ink">Start a new idea</span>
-                      <span className="max-w-56 text-xs text-ink-soft">Begin with a research question or a hypothesis and let the copilot help you shape it.</span>
+                      <span className="font-sans text-base font-semibold text-ink">New project</span>
+                      <span className="max-w-56 text-xs text-ink-soft">Begin with a research question or a hypothesis and let the assistant help you clarify it.</span>
                     </button>
                   </li>
                 )}
@@ -240,8 +242,8 @@ export function HomePage() {
       )}
 
       <footer className="mt-12 flex flex-wrap items-center justify-between gap-x-6 gap-y-1 border-t border-line pt-5 text-xs text-ink-faint">
-        <span>SEApp · Research workspace and project management</span>
-        <span>Every gap and claim links back to its source paper.</span>
+        <span>SEApp · Research Discovery Platform</span>
+        <span>Gaps and extracted values keep the quotes they rest on.</span>
       </footer>
     </div>
   )
@@ -261,7 +263,7 @@ function FeaturedProject({ p }: { p: ProjectSummary }) {
               </span>
               {!pr.finished && pr.current && (
                 <span className="rounded-md bg-sunken px-2.5 py-0.5 font-mono text-[0.65rem] uppercase tracking-[0.06em] text-ink-soft">
-                  Step {pr.done + 1} of {pr.total} · {stageLabel(pr.current.id)}
+                  Step {stepNumber(pr.current.id)} of {pr.total} · {stageLabel(pr.current.id)}
                 </span>
               )}
             </p>
@@ -281,7 +283,7 @@ function FeaturedProject({ p }: { p: ProjectSummary }) {
             </Link>
             <Link to={`/projects/${p.id}`}
               className="btn-aurora group inline-flex h-10 items-center gap-2 rounded-lg px-5 text-sm font-semibold no-underline">
-              Open workspace <ArrowRight aria-hidden size={15} className="transition-transform duration-300 group-hover:translate-x-1" />
+              Open project <ArrowRight aria-hidden size={15} className="transition-transform duration-300 group-hover:translate-x-1" />
             </Link>
           </div>
         </div>
@@ -289,7 +291,7 @@ function FeaturedProject({ p }: { p: ProjectSummary }) {
 
       <div className="border-t border-line bg-canvas px-5 py-4 lg:px-6">
         <p className="mb-3 flex items-center justify-between font-mono text-[0.68rem] uppercase tracking-[0.1em] text-ink-faint">
-          <span>Research journey pipeline</span>
+          <span>Research journey</span>
           <span className="tabular text-brand">Overall progress: {pr.percent}%</span>
         </p>
         <div className="overflow-x-auto pb-1">

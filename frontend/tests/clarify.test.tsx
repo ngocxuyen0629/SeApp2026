@@ -142,13 +142,11 @@ describe('Clarification in the shared chat', () => {
     expect(onSend).toHaveBeenCalledWith('Does AI tutoring help?')
   })
 
-  it('says what to do when every question is answered and opens Understand on request', async () => {
+  it('points to the profile beside the chat when every question is answered', () => {
     set(bundle({ messages: [user('u0', 'idea'), agent('a1', 'Q1'), user('u1', 'A1')] }))
-    const onOpenTool = vi.fn()
-    render(<ChatPanel onSend={vi.fn()} onOpenTool={onOpenTool} />)
-    expect(screen.getByText(/Kiểm tra hồ sơ trong Understand/)).toBeInTheDocument()
-    await userEvent.click(screen.getByRole('button', { name: 'Mở Understand' }))
-    expect(onOpenTool).toHaveBeenCalledWith('profile')
+    render(<ChatPanel onSend={vi.fn()} />)
+    expect(screen.getByText(/Your research profile shows what still needs clarifying/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /^Open (Clarify|Understand)$/ })).toBeNull()
   })
 
   it('keeps expired structured options readable without adding historical reply buttons', () => {
@@ -187,16 +185,32 @@ describe('Clarification in the shared chat', () => {
     expect(screen.getByLabelText('Message')).toBeDisabled()
   })
 
-  it('prompts for confirmation when ready and retains the composer draft across stage completion', async () => {
+  it('prompts for confirmation when ready and keeps the conversation readable once the profile is confirmed', async () => {
     const ready = bundle({ messages: convo, profileMeta: { version: 1, status: 'IN_PROGRESS', searchReady: true, canReview: true, canConfirm: true, blocking: [], lastReviewedVersion: 1 } })
     set(ready)
     const { rerender } = render(<ChatPanel onSend={vi.fn()} />)
-    expect(screen.getByText(/Hồ sơ đã đủ thông tin/)).toBeVisible()
-    await userEvent.type(screen.getByLabelText('Message'), 'Keep this draft')
+    expect(screen.getByText(/Your research profile has enough detail now/)).toBeVisible()
     set({ ...ready, project: { ...ready.project, stages: [{ id: 'clarify', status: 'completed' }] } })
     rerender(<ChatPanel onSend={vi.fn()} />)
-    expect(screen.queryByText(/Hồ sơ đã đủ thông tin/)).toBeNull()
-    expect(screen.getByLabelText('Message')).toHaveValue('Keep this draft')
+    expect(screen.queryByText(/Your research profile has enough detail now/)).toBeNull()
+    expect(screen.getByText(convo[1].text)).toBeInTheDocument()
+    expect(screen.queryByLabelText('Message')).toBeNull()
+    expect(screen.getByText(/The next steps run in their own tabs/)).toBeInTheDocument()
+  })
+
+  it('leaves workflow requests and saved reports out of the clarifying chat', () => {
+    set(bundle({ messages: [
+      ...convo,
+      { ...user('w1', 'Find papers'), clarification: false },
+      agent('r1', 'Report table', { clarification: false }),
+      user('w2', 'Compare methods'),
+    ] }, true), true)
+    render(<ChatPanel onSend={vi.fn()} />)
+    expect(screen.getByText(convo[1].text)).toBeInTheDocument()
+    expect(screen.queryByText('Find papers')).toBeNull()
+    expect(screen.queryByText('Report table')).toBeNull()
+    expect(screen.queryByText('Compare methods')).toBeNull()
+    expect(screen.queryByRole('status', { name: 'The AI is thinking' })).toBeNull()
   })
 })
 
@@ -208,11 +222,11 @@ describe('ChatPanel keeps the same view across stages', () => {
     expect(screen.getByLabelText('Message')).toBeInTheDocument()
   })
 
-  it('goes back to the open conversation once the profile is confirmed', () => {
+  it('keeps the conversation without a message box once the profile is confirmed', () => {
     set(bundle({ messages: [agent('a1', 'Anything else?')] }, true))
     render(<ChatPanel onSend={vi.fn()} />)
-    expect(screen.queryByRole('region', { name: 'AI clarification agent' })).toBeNull()
-    expect(screen.getByLabelText('Message')).toBeInTheDocument()
+    expect(screen.getByText('Anything else?')).toBeInTheDocument()
+    expect(screen.queryByLabelText('Message')).toBeNull()
   })
 })
 

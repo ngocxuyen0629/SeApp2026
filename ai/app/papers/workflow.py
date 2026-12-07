@@ -7,7 +7,6 @@ from langsmith import tracing_context
 from ..core.config import settings
 from . import benchmark_nodes, search_nodes
 from .schemas import PaperMetadata, ProfileBenchmarkSuggestion, ProfileSearchRequest
-from .search_nodes import discover as discover
 
 _profile_search_graph = (
     StateGraph(search_nodes.ProfileSearchState)

@@ -110,25 +110,25 @@ export function EvidenceCitation({ reference }: { reference: EvidenceReference }
         [{reference.label}]
       </button>
       {open && (
-        <span ref={panel} id={id} popover="manual" role="region" aria-label={`Bằng chứng [${reference.label}]`}
+        <span ref={panel} id={id} popover="manual" role="region" aria-label={`Evidence [${reference.label}]`}
           data-evidence-pinned={mode === 'pinned' ? '' : undefined}
           tabIndex={url ? undefined : 0}
           className="evidence-citation-card" onPointerEnter={() => window.clearTimeout(closeTimer.current)}>
           <strong className="evidence-citation-title">{reference.title}</strong>
-          {url ? <a href={url} target="_blank" rel="noopener noreferrer">Mở nguồn</a> : <span>Chưa có liên kết nguồn.</span>}
+          {url ? <a href={url} target="_blank" rel="noopener noreferrer">Open source</a> : <span>No link to the source yet.</span>}
           {reference.claim?.trim() && (
             <span className="evidence-citation-section">
-              <strong>Nhận định của AI</strong>
+              <strong>AI assessment</strong>
               <span>{reference.claim}</span>
             </span>
           )}
           <span className="evidence-citation-section">
-            <strong>Trích đoạn nguyên văn</strong>
-            <span>{reference.quote?.trim() ? <q>{reference.quote}</q> : 'Chưa có trích đoạn nguyên văn.'}</span>
+            <strong>Exact quote</strong>
+            <span>{reference.quote?.trim() ? <q>{reference.quote}</q> : 'No exact quote saved yet.'}</span>
           </span>
           {reference.protocolQuote?.trim() && (
             <span className="evidence-citation-section">
-              <strong>Bằng chứng về protocol</strong>
+              <strong>Evaluation protocol quote</strong>
               <span><q>{reference.protocolQuote}</q></span>
             </span>
           )}

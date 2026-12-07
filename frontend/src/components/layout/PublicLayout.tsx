@@ -40,7 +40,7 @@ export function PublicLayout() {
           <div className="ml-auto flex items-center gap-2">
             {user ? (
               <Link to="/projects" className="inline-flex h-9 items-center rounded-full bg-peach px-5 text-sm font-semibold text-night no-underline transition-colors duration-200 hover:bg-pink">
-                Open workspace
+                Your projects
               </Link>
             ) : (
               <Link to="/login"

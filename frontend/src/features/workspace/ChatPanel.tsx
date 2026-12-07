@@ -1,11 +1,9 @@
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import clsx from 'clsx'
 import { Check, ChevronDown, Send, Sparkles } from 'lucide-react'
 import { useProject } from '@/store/project'
 import { describeError } from '@/api/client'
 import { AgentText } from './AgentText'
-import type { ResultsTab } from '@/api/client'
-import { useSlashCommands } from './SlashCommands'
 import { BusyNotice } from './shared'
 
 function Avatar() {
@@ -16,20 +14,29 @@ function Avatar() {
   )
 }
 
+/** What the AI was doing when a clarification turn was interrupted. */
+const PHASE: Record<string, string> = { ANALYZE: 'while reading your answer', COMPOSE: 'while writing its reply' }
+
 function loadDraft(projectId: string | undefined): string {
   try { return localStorage.getItem(`seapp.draft.${projectId}`) ?? '' } catch { return '' }
 }
 
-export function ChatPanel({ onSend, onOpenTool, onStartIdea, retryStart, children }: {
-  onSend: (text: string, gapId?: string) => void
-  onOpenTool?: (tab: ResultsTab, focusContent?: boolean) => void
+/**
+ * The clarifying conversation, shown beside the profile in the Clarify tab. Workflow steps (search, compare, gaps,
+ * directions) run from their own tabs: their requests and saved reports stay out of this chat.
+ */
+export function ChatPanel({ onSend, onStartIdea, retryStart }: {
+  onSend: (text: string) => void
   onStartIdea?: () => void
   retryStart?: boolean
-  children?: ReactNode
 }) {
-  const { bundle, thinking, liveReply, retryClarification, cancelClarification, automaticSearchError, retryAutomaticSearch } = useProject()
-  const messages = bundle?.messages ?? []
+  const { bundle, thinking: busy, liveReply, retryClarification, cancelClarification } = useProject()
   const clarifying = !!bundle && bundle.project.stages?.find((s) => s.id === 'clarify')?.status !== 'completed'
+  // Saved reports and tagged workflow turns stay out. An untagged request is still pending: once clarification is
+  // done, a request in flight is a workflow step, so it stays out too.
+  const messages = (bundle?.messages ?? []).filter((m) => m.clarification ?? !(busy && !clarifying && m.role === 'user'))
+  // Only clarification work shows as "thinking" here; a workflow step shows its progress above the tabs.
+  const thinking = busy && (clarifying || liveReply?.scope === 'clarification')
   const projectId = bundle?.project.id
   const pendingTurn = clarifying ? bundle?.clarification?.pendingTurn : null
   const [draft, setDraft] = useState(() => clarifying ? loadDraft(projectId) : '')
@@ -41,17 +48,11 @@ export function ChatPanel({ onSend, onOpenTool, onStartIdea, retryStart, childre
       else localStorage.removeItem(`seapp.draft.${projectId}`)
     } catch { /* Storage may be unavailable in private mode. */ }
   }, [draft, clarifying, projectId])
-  const commands = useSlashCommands({ value: draft, onChange: setDraft, onOpen: onOpenTool, disabled: thinking || !!pendingTurn })
   const end = useRef<HTMLDivElement>(null)
-  const hasResults = !!children
   useEffect(() => {
     const scroller = end.current?.closest<HTMLElement>('[data-chat-scroll]')
-    if (hasResults || !scroller) return
-    const reports = scroller.querySelectorAll<HTMLElement>('[data-report-turn]')
-    const report = messages.at(-1)?.resultTab ? reports.item(reports.length - 1) : null
-    if (report) scroller.scrollTop += report.getBoundingClientRect().top - scroller.getBoundingClientRect().top - 16
-    else scroller.scrollTop = scroller.scrollHeight
-  }, [messages, thinking, hasResults])
+    if (scroller) scroller.scrollTop = scroller.scrollHeight
+  }, [messages.length, thinking])
 
   useEffect(() => {
     const scroller = end.current?.closest<HTMLElement>('[data-chat-scroll]')
@@ -65,16 +66,14 @@ export function ChatPanel({ onSend, onOpenTool, onStartIdea, retryStart, childre
   const completed = paragraphEnd < 0 ? '' : liveText.slice(0, paragraphEnd)
   const writing = paragraphEnd < 0 ? liveText : liveText.slice(paragraphEnd + 2)
   const last = messages[messages.length - 1]
-  const latestGapReport = messages.slice().reverse().find((message) => message.resultTab === 'gaps')
   const reviewing = clarifying && !thinking && !pendingTurn && (bundle?.profileMeta?.canConfirm || (last?.role === 'user' && messages.some((m) => m.role === 'agent')))
-  const send = (text: string, gapId?: string) => {
-    if (text.trim() && !thinking && !pendingTurn) {
-      if (gapId) onSend(text, gapId)
-      else onSend(text)
+  const send = (text: string) => {
+    if (text.trim() && !busy && !pendingTurn) {
+      onSend(text)
       setDraft('')
     }
   }
-  const submit = (e: FormEvent) => { e.preventDefault(); if (!commands.submit()) send(draft.trim()) }
+  const submit = (e: FormEvent) => { e.preventDefault(); send(draft.trim()) }
   const recover = async (action: 'retry' | 'cancel') => {
     setRecoveryError('')
     try {
@@ -93,59 +92,38 @@ export function ChatPanel({ onSend, onOpenTool, onStartIdea, retryStart, childre
             <Avatar />
             <p className="mt-3 font-display text-2xl text-ink">Let’s sharpen your idea</p>
             <p className="mt-1.5 text-sm text-ink-soft">
-              I will ask a few short questions so I can find the right papers. You can answer “I don’t know yet” to any of them.
+              I will ask a few short questions so I can find the right papers. You can answer “I’m not sure” to any of them.
             </p>
             <button type="button" onClick={onStartIdea ?? (() => send(bundle?.project.originalIdea.trim() ?? ''))} disabled={!bundle?.project.originalIdea}
               className="btn-aurora mt-5 inline-flex h-11 items-center rounded-full px-6 text-sm font-semibold disabled:opacity-40">
-              {retryStart ? 'Thử lại lượt đầu' : 'Start with my idea'}
+              {retryStart ? 'Try again with my idea' : 'Start with my idea'}
             </button>
           </div>
         )}
         {messages.map((m) => (
-          <div key={m.id} data-report-turn={m.resultTab ? '' : undefined} className={clsx('agent-turn flex', m.role === 'user' && 'justify-end')}>
+          <div key={m.id} className={clsx('agent-turn flex', m.role === 'user' && 'justify-end')}>
             {m.role === 'agent' && <Avatar />}
             <div className={m.role === 'user' ? 'bg-brand max-w-[85%] whitespace-pre-wrap rounded-2xl rounded-br-md px-4 py-2.5 text-sm font-medium leading-relaxed text-white' : 'min-w-0 flex-1 py-1 text-base text-ink'}>
               {m.role === 'agent' ? <AgentText text={m.explain && !m.text.includes(m.explain) ? `${m.explain}\n\n${m.text}` : m.text}
                 options={m === last && !thinking ? undefined : m.options} evidenceReferences={m.evidenceReferences} /> : m.text}
               {m === last && m.role === 'agent' && !thinking && !!m.options?.length && (
-                <ul className="mt-3 flex flex-wrap gap-2" aria-label="Gợi ý trả lời">
+                <ul className="mt-3 flex flex-wrap gap-2" aria-label="Suggested replies">
                   {m.options.map((option) => <li key={option} className="max-w-full">
                     <button type="button" disabled={!!pendingTurn} onClick={() => send(option)}
                       className="min-h-10 whitespace-pre-wrap break-words rounded-lg border border-brand/30 bg-brand-soft px-3 py-1 text-left text-xs font-medium text-brand hover:underline disabled:opacity-50">{option}</button>
                   </li>)}
                 </ul>
               )}
-              {m === last && !!m.gapOptions?.length && <ul className="mt-3 flex flex-wrap gap-2" aria-label="Kiểm chứng gap">
-                {m.gapOptions.map((gap) => {
-                  const label = `Kiểm chứng: ${gap.title}`
-                  return <li key={gap.id}><button type="button" disabled={thinking || !!pendingTurn}
-                    onClick={() => send(label, gap.id)}
-                    className="min-h-10 rounded-lg border border-brand/30 bg-brand-soft px-3 py-1 text-left text-xs font-medium text-brand hover:underline disabled:opacity-50">{label}</button></li>
-                })}
-              </ul>}
-              {m.resultTab && onOpenTool && <div className="mt-3 flex flex-wrap gap-2">
-                <button type="button" onClick={() => onOpenTool(m.resultTab!, m.resultTab === 'gaps' || m.resultTab === 'directions')} className="min-h-10 rounded-lg border border-line px-3 text-xs text-brand hover:bg-sunken">
-                  {m.resultTab === 'gaps' ? 'Mở tab Gaps' : m.resultTab === 'papers' ? 'Mở danh sách bài báo'
-                    : m.resultTab === 'directions' ? 'Mở tab Directions' : 'Mở tab Compare'}
-                </button>
-                {m === latestGapReport && !!bundle?.directions?.length && <button type="button" onClick={() => onOpenTool('directions', true)}
-                  className="min-h-10 rounded-lg border border-line px-3 text-xs text-brand hover:bg-sunken">Mở tab Directions</button>}
-              </div>}
             </div>
           </div>
         ))}
-        {automaticSearchError && <div role="alert" className="rounded-lg border border-line bg-surface p-3 text-sm">
-          <p>{automaticSearchError}</p>
-          <button type="button" disabled={thinking} onClick={() => void retryAutomaticSearch()}
-            className="mt-2 min-h-10 rounded-lg border border-line px-3 text-brand">Retry paper search</button>
-        </div>}
         {thinking && liveReply && (
           <div className="flex items-start">
             <Avatar />
             <div className="min-w-0 flex-1 py-1">
               <div className="mb-2 rounded-xl border border-line bg-sunken px-3 py-2">
                 {liveReply.scope === 'clarification' && liveReply.steps.length > 1 && (
-                  <ol aria-label="Các bước đã chạy" className="mb-1 space-y-1 text-xs text-ink-soft">
+                  <ol aria-label="Steps completed" className="mb-1 space-y-1 text-xs text-ink-soft">
                     {liveReply.steps.slice(0, -1).map((step, index) => (
                       <li key={index} className="flex items-center gap-2">
                         <Check aria-hidden="true" className="size-2 shrink-0" />
@@ -162,7 +140,7 @@ export function ChatPanel({ onSend, onOpenTool, onStartIdea, retryStart, childre
                   <details className="group mt-1 text-xs text-ink-soft">
                     <summary className="inline-flex cursor-pointer items-center gap-1 rounded py-1">
                       <ChevronDown aria-hidden="true" size={12} className="group-open:rotate-180" />
-                      Các bước vừa chạy
+                      Steps so far
                     </summary>
                     <ol className="mt-1 list-disc space-y-1 pl-4">
                       {liveReply.steps.slice(0, -1).map((step, index) => <li key={index}>{step}</li>)}
@@ -171,7 +149,7 @@ export function ChatPanel({ onSend, onOpenTool, onStartIdea, retryStart, childre
                 )}
               </div>
               <div aria-live="off">
-                {liveText && <p className="mb-1 text-xs text-ink-soft">Bản nháp đang viết</p>}
+                {liveText && <p className="mb-1 text-xs text-ink-soft">Writing a reply…</p>}
                 {completed && <AgentText text={completed} />}
                 {writing && <p className="whitespace-pre-wrap break-words text-base leading-relaxed text-ink">{writing}</p>}
               </div>
@@ -189,7 +167,7 @@ export function ChatPanel({ onSend, onOpenTool, onStartIdea, retryStart, childre
         <BusyNotice active={thinking} after={12} />
         {pendingTurn && (
           <div className="rounded-xl border border-warn/30 bg-warn-bg px-3 py-3 text-sm text-ink" role="alert">
-            <p>Lượt trả lời trước bị gián đoạn ở bước {pendingTurn.phase.toLowerCase()}. Thử lại hoặc hủy lượt trước khi gửi tiếp.</p>
+            <p>The AI stopped {PHASE[pendingTurn.phase] ?? `at the ${pendingTurn.phase.toLowerCase()} step`}, so your last message has no reply yet. Try again, or cancel that turn before you send another message.</p>
             {recoveryError && <p className="mt-1 text-warn">{recoveryError}</p>}
             <div className="mt-2 flex gap-2">
               <button type="button" onClick={() => recover('retry')} disabled={thinking} className="rounded-full bg-brand px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-40">Try again</button>
@@ -199,33 +177,33 @@ export function ChatPanel({ onSend, onOpenTool, onStartIdea, retryStart, childre
         )}
         {reviewing && (
           <div className="text-sm text-ink-soft" role="status">
-            {(!bundle?.profileMeta?.canConfirm || !onOpenTool) && <p>{bundle?.profileMeta?.canConfirm
-              ? 'Hồ sơ đã đủ thông tin. Mở Understand để xác nhận phạm vi tìm tài liệu.'
-              : 'Kiểm tra hồ sơ trong Understand để biết còn điểm nào cần làm rõ. Bạn vẫn có thể bổ sung ý tưởng trong chat.'}</p>}
-            {onOpenTool && <button type="button" onClick={() => onOpenTool('profile')} className="mt-2 min-h-10 rounded-lg border border-line px-3 text-xs text-brand hover:bg-sunken">Mở Understand</button>}
+            <p>{bundle?.profileMeta?.canConfirm
+              ? 'Your research profile has enough detail now. Review it on the right, then press “Confirm & find papers”.'
+              : 'Your research profile shows what still needs clarifying. You can keep adding to your idea here.'}</p>
           </div>
         )}
         <div ref={end} />
-        {children}
       </div>
       </div>
 
-      <form onSubmit={submit} className="chat-reading-width shrink-0 pb-3 lg:pb-5">
+      {!clarifying ? <p className="chat-reading-width shrink-0 pb-3 text-center text-xs text-ink-faint lg:pb-5">
+        Your profile is confirmed, so this conversation is closed. The next steps run in their own tabs: Papers, Compare, Gaps and Directions.
+      </p> : <form onSubmit={submit} className="chat-reading-width shrink-0 pb-3 lg:pb-5">
         <div className="chat-composer relative">
-          {commands.menu}
           <div className="flex items-end gap-2 p-1.5">
             <label htmlFor="msg" className="sr-only">Message</label>
-            <textarea id="msg" rows={1} value={draft} disabled={!!pendingTurn} {...commands.inputProps}
-              onKeyDown={(e) => { if (commands.onKeyDown(e)) return; if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); if (!commands.submit()) send(draft.trim()) } }}
-              placeholder="Nhắn tin, hoặc gõ / để mở công cụ…"
+            <textarea id="msg" rows={1} value={draft} disabled={!!pendingTurn}
+              onChange={(e) => setDraft(e.target.value)}
+              onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(draft.trim()) } }}
+              placeholder="Answer, or add more about your idea…"
               className="chat-input" />
-            <button type="submit" aria-label="Send" title="Send" disabled={!draft.trim() || thinking || !!pendingTurn}
+            <button type="submit" aria-label="Send" title="Send" disabled={!draft.trim() || busy || !!pendingTurn}
               className="chat-send">
               <Send aria-hidden size={18} />
             </button>
           </div>
         </div>
-      </form>
+      </form>}
     </div>
   )
 }

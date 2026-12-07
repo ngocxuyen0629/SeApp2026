@@ -10,9 +10,8 @@ from langsmith import tracing_context
 from pydantic import ValidationError
 
 from ..core.llm.factory import create_chat_model
-from ..core.paper_identity import source_identifier, title_key
-from .openalex_client import OpenAlexClient
-from .schemas import PaperMetadata, ProfileSearchRequest, ScopePlan, SourceRequest
+from ..core.paper_identity import title_key
+from .schemas import PaperMetadata, ProfileSearchRequest, ScopePlan
 from .semantic_scholar_client import SemanticScholarClient
 from .services import UpstreamFailure, decide
 
@@ -22,6 +21,7 @@ _scholar = SemanticScholarClient()
 class ProfileSearchState(TypedDict, total=False):
     request: ProfileSearchRequest
     queries: list[str]
+    fallback_query: str | None
     papers: list[PaperMetadata]
 
 
@@ -29,7 +29,8 @@ async def plan_search(state: ProfileSearchState):
     request = state['request']
     profile = {'query': request.query, 'originalIdea': request.original_idea, 'fields': request.fields}
     scopes = await search_profiles(profile, for_metadata=True)
-    return {'queries': list(dict.fromkeys(scope['query'] for scope in scopes))}
+    queries = list(dict.fromkeys(scope['query'] for scope in scopes))
+    return {'queries': queries, 'fallback_query': request.query if len(scopes) == 1 and request.query not in queries else None}
 
 
 async def retrieve_papers(state: ProfileSearchState):
@@ -41,24 +42,15 @@ async def retrieve_papers(state: ProfileSearchState):
     successful = [batch for batch in batches if isinstance(batch, list)]
     if not successful:
         raise batches[0]
+    # A model rewrite can be too narrow; keep the confirmed query and the same cutoff.
+    if not any(successful) and (fallback := state.get('fallback_query')):
+        successful = [await _scholar.search(fallback, request.limit, 1, from_publication_date=request.cutoff)]
     papers = {}
     for layer in zip_longest(*successful):
         for paper in layer:
             if paper is not None:
                 papers.setdefault(paper.external_id, paper)
     return {'papers': list(papers.values())[:request.limit]}
-
-
-async def discover(request: SourceRequest):
-    """Resolve a paper, its citations or references, or explicit recommendation seeds."""
-    client = OpenAlexClient() if request.provider == "openalex" else SemanticScholarClient()
-    if request.action == "recommend_papers":
-        return await client.recommend(request.positive_ids, request.negative_ids, request.limit)
-    identifier = source_identifier(request.provider, request.external_id)
-    if request.action == "get_paper_details":
-        paper = await client.get(identifier)
-        return [paper] if paper else []
-    return await client.related(identifier, request.relation, request.limit)
 
 
 _SURVEY_REQUEST = re.compile(r'\b(?:survey|overview|landscape|khảo sát|tổng quan|tìm hiểu các benchmark)\b', re.I)

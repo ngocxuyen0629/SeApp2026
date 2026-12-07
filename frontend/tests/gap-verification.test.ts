@@ -44,7 +44,6 @@ it('keeps the full gap, original evidence and the latest server verdict after ve
       verified = true
       return report
     }
-    if (path.endsWith('/chat/report')) return { id: 'saved', text: 'Báo cáo đã lưu.', section: 'gaps', createdAt: '2026-11-15' }
     return null
   })
 
@@ -61,7 +60,6 @@ it('keeps the full gap, original evidence and the latest server verdict after ve
 
 it('verifies the selected gap instead of the first one, even during clarification', async () => {
   request.mockResolvedValueOnce([{ id: 'other' }, gap]).mockResolvedValueOnce(report)
-    .mockResolvedValueOnce({ id: 'saved', text: 'Báo cáo đã lưu.', section: 'gaps', createdAt: '2026-11-15' })
   const bundle = { project } as ProjectBundle
   const result = await askAgent(bundle, 'Verify gap retention', gap.id)
   expect(request).toHaveBeenCalledWith('POST', '/projects/project/gaps/retention/verification')
@@ -74,31 +72,16 @@ it('does not run verification on another gap if the selected one was deleted', a
   const result = await askAgent(bundle, 'Verify gap retention', gap.id)
   expect(request).toHaveBeenCalledTimes(1)
   expect(request).toHaveBeenCalledWith('GET', '/projects/project/gaps')
-  expect(result.message.text).toContain('không còn khả dụng')
+  expect(result.message.text).toContain('no longer available')
 })
 
-it('runs the same verification workflow from a natural-language tool plan', async () => {
-  const bundle = {
-    project: { ...project, stages: [{ id: 'clarify', status: 'completed' }] },
-  } as ProjectBundle
-  request.mockResolvedValueOnce({ action: 'verify_gap', gap_id: gap.id })
-    .mockResolvedValueOnce([{ id: 'other' }, gap]).mockResolvedValueOnce(report)
-    .mockResolvedValueOnce({ id: 'saved', text: 'Báo cáo đã lưu.', section: 'gaps', createdAt: '2026-11-15' })
-
-  const result = await askAgent(bundle, 'Kiểm chứng gap retention')
-  expect(request).toHaveBeenNthCalledWith(1, 'POST', '/projects/project/chat/plan', { text: 'Kiểm chứng gap retention' })
-  expect(request).toHaveBeenNthCalledWith(3, 'POST', '/projects/project/gaps/retention/verification')
-  expect(result.message).toMatchObject({ id: 'saved', resultTab: 'gaps' })
-})
-
-it('does not verify a gap when the planner returns an informational reply', async () => {
+it('does not start a workflow from free-form text after clarification closes', async () => {
   const bundle = {
     project: { ...project, stages: [{ id: 'clarify', status: 'completed' }] },
   } as ProjectBundle
   const text = 'Đừng kiểm chứng gap, chỉ xem thôi'
-  request.mockResolvedValueOnce({ action: 'respond', message: 'Bạn có thể xem gap trong tab Gaps.' })
-  expect((await askAgent(bundle, text)).message.text).toContain('xem gap')
-  expect(request).toHaveBeenCalledExactlyOnceWith('POST', '/projects/project/chat/plan', { text })
+  expect((await askAgent(bundle, text)).message.text).toContain('Gaps')
+  expect(request).not.toHaveBeenCalled()
 })
 
 it('reads direction scores and the latest selection from the server after verification and reload', async () => {

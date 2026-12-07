@@ -20,7 +20,7 @@ from app.core.errors import ApiProblem
 from app.core.fulltext_cache import lookup_document, store_document
 from app.core.llm.factory import create_chat_model
 from app.core.llm.structured import json_object_from_text
-from app.workspace_report import ReportRequest, write_report
+from app.analysis.comparison_commentary import ReportRequest, write_report
 
 @asynccontextmanager
 async def _lifespan(app: FastAPI):

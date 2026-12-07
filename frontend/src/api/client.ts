@@ -1,38 +1,35 @@
 /**
  * Data access for the UI. Everything goes to the backend (`/api/projects/**`): projects, papers, analyses,
  * literature search, the clarifying conversation (M2), gaps and directions (M5) and the journey history.
- * Research-report responses are stored as immutable message snapshots on the backend.
  */
 import type {
-  ChatMessage, Direction, Evidence, Gap, MatrixCell, MatrixFieldKey, Paper, PaperAnalysis, PaperRank, ProjectBundle, ProjectSummary,
+  ChatMessage, Direction, Evidence, EvidenceReference, Gap, MatrixCell, MatrixFieldKey, Paper, PaperAnalysis, PaperRank, ProjectBundle, ProjectSummary,
   StageId, StageState, StageStatus,
 } from '@/types'
 import { ApiError, apiBlob, apiEventStream, apiRequest } from './http'
 import { demo, demoEnabled } from './demo'
-import { parseChatCommand } from '@/lib/chatCommands'
 import {
   DIRECTION_OUT, GAP_STATUS, GAP_VERDICT, JOURNEY_STAGE_OUT, replyFromView, toChatMessage, toDirection, toGap, toHistory, toJourney, toProfile,
   toProfileMeta, toClarification, toGapType,
   type ClarificationMessageDto, type ClarificationView, type DirectionDto, type GapDto, type HistoryEventDto, type JourneyDto,
 } from './mappers'
 
-export type ResultsTab = 'profile' | 'papers' | 'matrix' | 'gaps' | 'directions' | 'activity'
-export interface AgentReply { message: ChatMessage; tab?: ResultsTab; reload?: boolean; report?: boolean; verification?: { verificationGapId: string; verificationSnapshotId?: string } }
+export type ResultsTab = 'overview' | 'profile' | 'papers' | 'matrix' | 'gaps' | 'directions' | 'evidence' | 'activity'
+export interface CitationPaper {
+  id: string; title: string; year: number | null; citationCount: number | null; publicationPeriod: string | null
+}
+export interface CitationNeighborhood {
+  paperId: string; publicationPeriod: string | null; citations: CitationPaper[]; references: CitationPaper[]
+}
+
+export function getCitationNeighborhood(projectId: string, paperId: string, expand?: string) {
+  const path = `/projects/${projectId}/papers/${paperId}/citation-graph`
+  return apiRequest<CitationNeighborhood>('GET', expand ? `${path}?${new URLSearchParams({ expand })}` : path)
+}
+
+export interface AgentReply { message: ChatMessage; tab?: ResultsTab; reload?: boolean }
 export type AgentUpdate = { type: 'status'; text: string; scope?: 'clarification' } | { type: 'text'; delta: string } | { type: 'reset' }
 type UpdateAgent = (update: AgentUpdate) => void
-type LiveAgent = { question: string; update: UpdateAgent }
-interface WorkspaceTurnDto { id: string; userText: string; text: string; section: 'papers' | 'matrix' | 'gaps' | 'directions'; createdAt: string; gapReferences?: ChatMessage['gapOptions'] | null; evidenceReferences?: ChatMessage['evidenceReferences'] | null }
-
-function reportMessage(turn: WorkspaceTurnDto): ChatMessage {
-  return { id: turn.id, role: 'agent', text: turn.text, resultTab: turn.section, timestamp: turn.createdAt,
-    gapReferences: turn.gapReferences ?? undefined, evidenceReferences: turn.evidenceReferences ?? undefined,
-    ...(turn.section === 'papers' && !turn.userText ? { automaticPaperReport: true } : {}) }
-}
-
-function chatTimestamp(value = '') {
-  return value.replace(/(?:\.(\d+))?(?:Z|\+00:00)$/, (_, fraction = '') => `.${fraction.padEnd(9, '0')}Z`)
-}
-
 // ---- backend shapes -------------------------------------------------------------------------
 
 interface StageDto { stage: string; status: string; completionNote: string | null }
@@ -57,8 +54,7 @@ interface PaperDetailDto {
 }
 interface MatrixDto { rows: { paper: { id: string }; rank: PaperRank | null }[] }
 type FullTextSource = 'semantic_scholar_pdf' | 'semantic_scholar_html' | 'openalex_pdf' | 'openalex_html'
-  | 'arxiv_html' | 'arxiv_pdf' | 'paperswithcode_markdown' | 'abstract_only' | 'unavailable' | 'deferred'
-
+  | 'arxiv_html' | 'arxiv_pdf' | 'paperswithcode_markdown' | 'abstract_only' | 'unavailable'
 interface LeaderboardEvidence { entry: string; paperUrl: string; sourceUrl: string; relation?: 'evaluation' | 'reference' | null }
 interface LeaderboardEntry {
   entry: string; sourceUrl: string
@@ -66,6 +62,7 @@ interface LeaderboardEntry {
 }
 interface SearchDto {
   id: string
+  status?: string
   results: { paper: PaperDto; fullTextSource?: FullTextSource | null;
     pdfEvidence?: { excerpt: string; url: string; page: number | null } | null; pdfFailure?: string | null;
     leaderboardEvidence?: LeaderboardEvidence | null }[]
@@ -107,12 +104,13 @@ function toPaper(d: PaperDetailDto, rank?: PaperRank): Paper {
   return {
     id: p.id, title: p.title, authors: p.authors ?? [], year: p.publicationYear ?? 0, venue: p.publicationVenue ?? '',
     doi: p.doi, url: p.sourceUrl ?? (p.doi ? `https://doi.org/${p.doi}` : ''), citations: p.citationCount ?? 0,
+    citationsKnown: p.citationCount != null,
     relevance: 0, abstract: p.abstractText ?? '', level,
     selection: SELECTION[d.relevanceStatus] ?? 'candidate', readStatus: READ[d.readingStatus] ?? 'unread', tags: [], note: d.userNote ?? undefined, rank,
   }
 }
 
-export function toSearchPaper(paper: PaperDetailDto['paper']): Paper {
+export function toSearchPaper(paper: PaperDto): Paper {
   return toPaper({
     paper: { ...paper, evidenceLevel: paper.abstractText ? 'abstract_only' : 'metadata_only' },
     relevanceStatus: 'UNREVIEWED', readingStatus: 'UNREAD', userNote: null, analysis: null,
@@ -190,7 +188,7 @@ export async function getProject(id: string): Promise<ProjectBundle | null> {
     throw e
   }
   // Optional parts: a failing one must not stop the project from opening.
-  const [gapDtos, directionDtos, historyPage, journey, turns] = await Promise.all([
+  const [gapDtos, directionDtos, historyPage, journey, searches] = await Promise.all([
     apiRequest<GapDto[]>('GET', `/projects/${id}/gaps`).catch((e: unknown) => {
       loadErrors.gaps = true
       if (e instanceof ApiError) loadErrors.gapsReason = `${e.message} (HTTP ${e.status})`
@@ -199,7 +197,7 @@ export async function getProject(id: string): Promise<ProjectBundle | null> {
     apiRequest<DirectionDto[]>('GET', `/projects/${id}/directions`).catch(() => [] as DirectionDto[]),
     apiRequest<{ content: HistoryEventDto[] }>('GET', `/projects/${id}/history`).catch(() => null),
     apiRequest<JourneyDto>('GET', `/projects/${id}/journey`).catch(() => null),
-    apiRequest<WorkspaceTurnDto[]>('GET', `/projects/${id}/chat/messages`).catch(() => { loadErrors.chat = true; return [] }),
+    project.automaticSearchRequested ? listSearches(id).catch(() => undefined) : undefined,
   ])
   const reports = await Promise.all(gapDtos.map(async (g) => {
     try {
@@ -223,18 +221,13 @@ export async function getProject(id: string): Promise<ProjectBundle | null> {
   return {
     loadErrors,
     automaticSearchRequested: project.automaticSearchRequested,
+    automaticSearchCompleted: searches?.some(search => search.afterClarification && search.status === 'COMPLETED'),
     project: summary,
     profile: toProfile(session),
     profileMeta: toProfileMeta(session),
     clarification: toClarification(session),
     journey: journey ? toJourney(journey) : null,
-    messages: [
-      ...items.map((m) => ({ ...toChatMessage(m), timestamp: m.timestamp })),
-      ...(turns ?? []).flatMap((t): ChatMessage[] => [
-        ...(t.userText ? [{ id: `${t.id}-user`, role: 'user' as const, text: t.userText, timestamp: t.createdAt }] : []),
-        reportMessage(t),
-      ]),
-    ].sort((a, b) => chatTimestamp(a.timestamp).localeCompare(chatTimestamp(b.timestamp))),
+    messages: items.map((m) => ({ ...toChatMessage(m), timestamp: m.timestamp, clarification: true })),
     papers: details.map((d) => toPaper(d, ranks.get(d.paper.id))), analyses, evidence,
     gaps: gapDtos.map((g) => {
       const base = toGap(g, evidence)
@@ -258,8 +251,8 @@ export async function createProject(
   const text = (typeof input === 'string' ? input : input.originalIdea).trim()
   if (demoEnabled()) return demo.createProject(text)
   const body = typeof input === 'string'
-    ? { title: text.length > 60 ? `${text.slice(0, 57)}…` : text, originalIdea: text }
-    : { ...input, originalIdea: text }
+    ? { title: text.length > 60 ? `${text.slice(0, 57)}…` : text, originalIdea: text, customTitle: false }
+    : { ...input, originalIdea: text, customTitle: true }
   const created = await apiRequest<ProjectDto>('POST', '/projects', body)
   // The project exists either way; if the clarification service is down the user can still continue without it.
   if (!deferClarification) {
@@ -290,7 +283,10 @@ export async function selectDirection(projectId: string, directionId: string, se
 
 // ---- clarification (M2) ---------------------------------------------------------------------
 
-export const regenerateKeywordsRequest = 'Tạo lại từ khóa tìm kiếm'
+/** Sent as a chat message, so it is shown in the user's bubble; the AI also still accepts the older Vietnamese wording. */
+export const regenerateKeywordsRequest = 'Regenerate search keywords'
+/** The wording saved in older chats; still routed to clarification if it is sent again. */
+const LEGACY_REGENERATE_KEYWORDS_REQUEST = 'Tạo lại từ khóa tìm kiếm'
 
 /** Sends one user message to the clarifying agent, opening the project's session first when it does not exist. */
 async function clarify(projectId: string, text: string, update?: UpdateAgent,
@@ -312,7 +308,7 @@ async function clarify(projectId: string, text: string, update?: UpdateAgent,
       return await turn()
     } catch (error) {
       if (!(error instanceof ApiError) || error.status !== 404) throw error
-      update?.({ type: 'status', scope: 'clarification', text: 'Đang chuẩn bị phiên làm rõ…' })
+      update?.({ type: 'status', scope: 'clarification', text: 'Preparing the clarification session…' })
       await apiRequest('POST', `${base}/session`)
       return turn()
     }
@@ -339,17 +335,17 @@ async function clarificationEvents(path: string, body: object, update: UpdateAge
     if (event?.type === 'reset') update({ type: 'reset' })
     if (event?.type === 'done') view = event.view
     if (event?.type === 'error') {
-      const message = event.message || 'Lượt làm rõ bị gián đoạn.'
+      const message = event.message || 'The clarification turn was interrupted.'
       throw new ApiError(event.code ? `${event.code}: ${message}` : message, event.status ?? 502)
     }
   }, 330000).catch((error) => {
     update({ type: 'reset' })
     if (error instanceof ApiError) throw error
-    throw new ApiError('Luồng trả lời bị gián đoạn. Hãy kiểm tra lượt vừa gửi trước khi thử lại.', 0)
+    throw new ApiError('The reply stream was interrupted. Check the turn you just sent before trying again.', 0)
   })
   if (!view) {
     update({ type: 'reset' })
-    throw new ApiError('Chưa nhận được kết quả cuối. Hãy kiểm tra lượt vừa gửi trước khi thử lại.', 0)
+    throw new ApiError('No final result was received. Check the turn you just sent before trying again.', 0)
   }
   return view
 }
@@ -367,38 +363,24 @@ export async function cancelClarification(projectId: string): Promise<void> {
 
 // ---- agent actions --------------------------------------------------------------------------
 
-interface SearchOptions {
-  query?: string | null
-  published_after?: string | null
-  newest?: boolean
-  most_cited?: boolean
-  min_citations?: number | null
-  limit?: number
-}
-
 /** Searches literature and reports the number actually linked, not merely attempted. */
-async function findPapers(bundle: ProjectBundle, options?: SearchOptions, update?: UpdateAgent) {
+async function findPapers(bundle: ProjectBundle, update?: UpdateAgent) {
   const id = bundle.project.id
   // The confirmed profile's own search query is better than the raw idea; fall back to the idea when there is none
-  let query = options?.query?.trim() || bundle.clarification?.searchQuery?.trim() || bundle.project.originalIdea
-  const byProfile = !options?.query?.trim() && bundle.profileMeta?.searchReady
-  const filters = options ? {
-    fromPublicationDate: options.published_after ?? undefined, newest: options.newest, perPage: options.limit,
-    ...(options.most_cited ? { mostCited: true } : {}),
-    ...(options.min_citations != null ? { minCitations: options.min_citations } : {}),
-  } : {}
-  update?.({ type: 'status', text: 'Searching Semantic Scholar…' })
-  let res = await apiRequest<SearchDto>('POST', `/projects/${id}/literature-searches`, { ...(byProfile ? {} : { query }), ...filters })
+  let query = bundle.clarification?.searchQuery?.trim() || bundle.project.originalIdea
+  const byProfile = bundle.profileMeta?.searchReady
+  update?.({ type: 'status', text: 'Searching Semantic Scholar for papers…' })
+  let res = await apiRequest<SearchDto>('POST', `/projects/${id}/literature-searches`, byProfile ? {} : { query })
   // A confirmed scope may differ from the original idea after the user edits the brief.
-  if (res.results.length === 0 && !options?.query && !bundle.profileMeta?.searchReady && query !== bundle.project.originalIdea) {
-    update?.({ type: 'status', text: 'Retrying Semantic Scholar with the original research idea…' })
+  if (res.results.length === 0 && !byProfile && query !== bundle.project.originalIdea) {
+    update?.({ type: 'status', text: 'Retrying Semantic Scholar with the original idea…' })
     query = bundle.project.originalIdea
-    res = await apiRequest<SearchDto>('POST', `/projects/${id}/literature-searches`, { query, ...filters })
+    res = await apiRequest<SearchDto>('POST', `/projects/${id}/literature-searches`, { query })
   }
   update?.({ type: 'status', text: res.results.length
-    ? `Semantic Scholar found ${res.results.length} papers. Adding candidates…`
-    : 'No ranked results. Check the Papers tab for preliminary results.' })
-  return { ...await linkCandidates(bundle, res.results.map((r) => r.paper.id)), searchId: res.id,
+    ? `Semantic Scholar returned ${res.results.length} ${res.results.length === 1 ? 'paper' : 'papers'}. Adding candidates…`
+    : 'No papers made the ranked list. You can check the pre-filter results in the Papers tab.' })
+  return { ...await linkCandidates(bundle, res.results.map((r) => r.paper.id)),
     retrieved: res.results.length, query }
 }
 
@@ -419,31 +401,31 @@ async function analysePapers(bundle: ProjectBundle, update?: UpdateAgent): Promi
   let done = 0
   const failed: string[] = []
   for (const [index, p] of todo.entries()) {
-    const progress = index > 0 ? ` · ${done} bài đã xong` : ''
-    update?.({ type: 'status', text: `Đang phân tích bài ${index + 1}/${todo.length}${progress}…` })
+    const progress = index > 0 ? ` · ${done} done` : ''
+    update?.({ type: 'status', text: `Analysing paper ${index + 1}/${todo.length}${progress}…` })
     try {
       await apiRequest('POST', `/projects/${bundle.project.id}/papers/${p.id}/analyze`)
       done++
     } catch (e) {
-      failed.push(e instanceof ApiError ? e.message : 'lỗi chưa xác định')
+      failed.push(e instanceof ApiError ? e.message : 'unknown error')
     }
   }
   return { done, failed, skipped: false }
 }
 
 export function describeError(e: unknown): string {
-  if (!(e instanceof ApiError)) return 'Đã xảy ra lỗi. Vui lòng thử lại.'
+  if (!(e instanceof ApiError)) return 'Something went wrong. Please try again.'
   // The gap engine runs at most a couple of requests at once: say what to do instead of showing the raw code.
-  if (/GAP_ENGINE_BUSY/.test(e.message)) return 'AI đang xử lý một yêu cầu tìm khoảng trống khác. Vui lòng đợi vài phút cho đến khi xong rồi thử lại, không cần gửi lại nhiều lần.'
+  if (/GAP_ENGINE_BUSY/.test(e.message)) return 'The AI is already working on another gap search. Please wait a few minutes until it finishes, then try again; there is no need to resend the request.'
   if (e.status === 408) return e.message
-  if (e.status === 503) return `Dịch vụ tạm thời không khả dụng: ${e.message}`
-  if (e.status === 504) return `Dịch vụ phản hồi quá lâu: ${e.message}`
-  if (e.status === 502) return `Yêu cầu AI chưa thành công: ${e.message}`
-  if (e.status === 0) return `Không kết nối được máy chủ: ${e.message}`
+  if (e.status === 503) return `The service is temporarily unavailable: ${e.message}`
+  if (e.status === 504) return `The service took too long to respond: ${e.message}`
+  if (e.status === 502) return `The AI request did not succeed: ${e.message}`
+  if (e.status === 0) return `Could not reach the server: ${e.message}`
   return e.message
 }
 
-/** The four quick replies the UI offers. They are matched exactly, before any keyword guessing. */
+/** Exact labels used by buttons and saved suggestions. */
 const COMMAND_INTENT: Record<string, Intent> = {
   'find papers': 'papers', 'compare methods': 'compare', 'show research gaps': 'gaps', 'suggest directions': 'directions',
   'tìm bài báo': 'papers', 'so sánh bài báo': 'compare', 'tìm khoảng trống nghiên cứu': 'gaps', 'gợi ý hướng nghiên cứu': 'directions',
@@ -452,309 +434,136 @@ const COMMANDS = new Set(Object.keys(COMMAND_INTENT))
 
 export type Intent = 'papers' | 'compare' | 'gaps' | 'directions' | 'help'
 
-type WorkspacePlan =
-  | ({ action: 'search_papers' } & SearchOptions)
-  | { action: 'compare_papers'; paper_ids: string[] | null }
-  | { action: 'get_paper_details'; paper_id: string | null; doi: string | null }
-  | { action: 'explore_citations'; paper_id: string; relation: 'citations' | 'references'; limit: number }
-  | { action: 'recommend_papers'; paper_ids: string[]; exclude_paper_ids: string[]; limit: number }
-  | { action: 'find_gaps' | 'show_directions' }
-  | { action: 'verify_gap'; gap_id: string | null }
-  | { action: 'respond'; message: string }
-
-async function searchReply(bundle: ProjectBundle, options?: SearchOptions, live?: LiveAgent): Promise<AgentReply> {
-  const { added, failed, searchId, retrieved, query } = await findPapers(bundle, options, live?.update)
-  const scope = options?.published_after ? ` published since ${options.published_after}` : ''
-  const ranking = options?.most_cited ? ', sorted by citation count' : ''
-  const note = failed ? ` Could not add ${failed} to the project.` : ''
-  const text = `Semantic Scholar found ${retrieved} papers${scope} for “${query}”${ranking}. Added ${added} new papers to the project.${note}`
-  if (live && searchId) {
-    live.update({ type: 'status', text: 'Summarising the results…' })
-    try {
-      const turn = await streamReport(bundle.project.id, 'papers', live, text, { searchId })
-      return { message: { id: turn.id, role: 'agent', text: turn.text, resultTab: 'papers', timestamp: turn.createdAt },
-        tab: 'papers', reload: true }
-    } catch {
-      return { message: { id: `a${Date.now()}`, role: 'agent',
-        text: `${text}\n\nThe summary was interrupted. Reload the project to check the saved results.` },
-        tab: 'papers', reload: true }
-    }
-  }
-  return { message: { id: `a${Date.now()}`, role: 'agent', text }, tab: 'papers', reload: added > 0 }
+async function searchReply(bundle: ProjectBundle, update?: UpdateAgent): Promise<AgentReply> {
+  const { added, failed, retrieved, query } = await findPapers(bundle, update)
+  const note = failed ? ` ${failed} ${failed === 1 ? 'paper' : 'papers'} could not be added to the project.` : ''
+  const text = `Semantic Scholar returned ${retrieved} ${retrieved === 1 ? 'paper' : 'papers'} for “${query}”. ${added} new ${added === 1 ? 'paper was' : 'papers were'} added to the project.${note}`
+  return { message: { id: `a${Date.now()}`, role: 'agent', text }, tab: 'papers', reload: true }
 }
 
-async function streamReport(projectId: string, section: WorkspaceTurnDto['section'], live: LiveAgent,
-  executionNote: string, ids: { searchId?: string; verification?: AgentReply['verification']; benchmarkSelection?: BenchmarkSelection } = {}): Promise<WorkspaceTurnDto> {
-  let turn: WorkspaceTurnDto | undefined
-  const endpoint = section === 'papers' ? 'paper-report' : 'report'
-  const source = section === 'papers' ? { searchId: ids.searchId } : { section, ...ids.verification,
-    ...(ids.benchmarkSelection ? { benchmarkSelection: ids.benchmarkSelection } : {}) }
-  await apiEventStream(`/projects/${projectId}/chat/${endpoint}/stream`,
-    { requestId: crypto.randomUUID(), text: live.question, ...source, executionNote }, (raw) => {
-      const event = raw as { type?: string; delta?: string; turn?: WorkspaceTurnDto } | null
-      if (event?.type === 'text' && typeof event.delta === 'string') live.update({ type: 'text', delta: event.delta })
-      if (event?.type === 'done' && event.turn?.section === section) turn = event.turn
-    })
-  if (!turn) throw new Error('Report stream ended without a saved turn')
-  return turn
-}
+export async function askAgent(bundle: ProjectBundle, text: string, requestedGapId?: string, update?: UpdateAgent, initialIdea = false, benchmarkSelection?: BenchmarkSelection): Promise<AgentReply> {
+  if (initialIdea && !demoEnabled()) return clarificationReply(bundle.project.id, text, update, { initialIdea })
+  return executeAgent(bundle, text, requestedGapId, update, benchmarkSelection)
 
-async function runWorkspaceTool(bundle: ProjectBundle, text: string, expected?: WorkspacePlan['action'], live?: LiveAgent, activeGapId?: string, benchmarkSelection?: BenchmarkSelection): Promise<AgentReply> {
-  live?.update({ type: 'status', text: 'Đang đọc yêu cầu và xác định thao tác…' })
-  const report = bundle.messages?.slice().reverse().find(message => message.resultTab === 'gaps')
-  const plan = await apiRequest<WorkspacePlan>('POST', `/projects/${bundle.project.id}/chat/plan`, {
-    text, ...(activeGapId ? { activeGapId } : {}), ...(report?.gapReferences?.length ? { gapReportId: report.id } : {}),
-  })
-  if (expected && plan.action !== expected && plan.action !== 'respond') throw new ApiError('Yêu cầu phía sau không khớp với command đã chọn. Chưa thực hiện thao tác.', 400)
-  switch (plan.action) {
-    case 'search_papers': return searchReply(bundle, plan, live)
-    case 'get_paper_details':
-    case 'explore_citations':
-    case 'recommend_papers': return sourceReply(bundle, plan, live?.update)
-    case 'compare_papers': {
-      if (plan.paper_ids !== null) {
-        const ids = new Set(plan.paper_ids)
-        if (!ids.size || ids.size !== plan.paper_ids.length || [...ids].some((id) => !bundle.papers.some((p) => p.id === id))) {
-          throw new ApiError('Danh sách bài báo đã thay đổi. Hãy tải lại dự án trước khi so sánh.', 409)
-        }
-        const changes = bundle.papers.filter((p) => (p.selection === 'selected') !== ids.has(p.id))
-        if (changes.length) live?.update({ type: 'status', text: 'Đang cập nhật danh sách bài được chọn…' })
-        const updates = await Promise.allSettled(changes.map((p) => patchPaper(bundle.project.id, p.id, { selection: ids.has(p.id) ? 'selected' : 'candidate' })))
-        if (updates.some((r) => r.status === 'rejected')) {
-          throw new ApiError('Chưa cập nhật được đầy đủ lựa chọn bài báo. Hãy tải lại dự án để kiểm tra trước khi thử lại.', 502)
-        }
-        bundle = { ...bundle, papers: bundle.papers.map((p) => ids.has(p.id) ? { ...p, selection: 'selected' } : p.selection === 'selected' ? { ...p, selection: 'candidate' } : p) }
-      }
-      const result = await executeAgent(bundle, 'Compare methods', undefined, live, undefined, benchmarkSelection)
-      return plan.paper_ids === null ? result : { ...result, reload: true }
-    }
-    case 'find_gaps': return executeAgent(bundle, 'Show research gaps', undefined, live)
-    case 'verify_gap': {
-      if (plan.gap_id) return executeAgent(bundle, text, plan.gap_id, live)
-      const current = await apiRequest<Pick<GapDto, 'id' | 'title'>[]>('GET', `/projects/${bundle.project.id}/gaps`)
-      const byId = new Map(current.map(gap => [gap.id, gap]))
-      const order = new Set([...(report?.gapReferences ?? []).map(gap => gap.id), ...byId.keys()])
-      const gapOptions = [...order].flatMap(id => byId.get(id) ?? []).slice(0, 20)
-      return { message: { id: `a${Date.now()}`, role: 'agent', gapOptions,
-        text: gapOptions.length
-          ? 'Bạn muốn kiểm chứng gap nào?' + (byId.size > gapOptions.length ? ' Bạn cũng có thể chọn thêm trong tab Gaps.' : '')
-          : 'Dự án chưa có gap để kiểm chứng. Hãy tìm khoảng trống trước.' } }
-    }
-    case 'show_directions': return executeAgent(bundle, 'Suggest directions', undefined, live)
-    case 'respond': return { message: { id: `a${Date.now()}`, role: 'agent', text: plan.message,
-      options: ['Tìm bài báo', 'So sánh bài báo', 'Tìm khoảng trống nghiên cứu', 'Gợi ý hướng nghiên cứu'] } }
-    default: throw new ApiError('Chưa xác định được thao tác an toàn. Vui lòng nói rõ yêu cầu.', 502)
-  }
-}
-
-interface SourcePaper {
-  id: string | null
-  metadata: {
-    sourceProvider: string; externalId: string | null; title: string | null; authors: string[]
-    publicationYear: number | null; venue: string | null; doi: string | null; sourceUrl: string | null
-    abstractText: string | null; citationCount: number | null
-  }
-}
-
-const markdownText = (text: string) => text.replace(/[\\`*_{}[\]()<>#$|~]/g, '\\$&')
-
-async function sourceReply(bundle: ProjectBundle, plan: Extract<WorkspacePlan, { action: 'get_paper_details' | 'explore_citations' | 'recommend_papers' }>, update?: UpdateAgent): Promise<AgentReply> {
-  const checking = {
-    get_paper_details: 'Đang tra thông tin bài báo từ nguồn…',
-    explore_citations: 'Đang tra mạng lưới trích dẫn…',
-    recommend_papers: 'Đang tìm bài liên quan trên Semantic Scholar…',
-  }[plan.action]
-  update?.({ type: 'status', text: checking })
-  const results = await apiRequest<SourcePaper[]>('POST', `/projects/${bundle.project.id}/chat/sources`, plan)
-  const detail = plan.action === 'get_paper_details'
-  const heading = detail ? 'Chi tiết từ nguồn tài liệu'
-    : plan.action === 'recommend_papers' ? 'Bài báo liên quan từ Semantic Scholar'
-      : plan.relation === 'citations' ? 'Những bài trích dẫn bài gốc' : 'Tài liệu được bài gốc trích dẫn'
-  if (!detail && results.some((paper) => paper.id)) update?.({ type: 'status', text: 'Đang lưu các bài ứng viên từ nguồn…' })
-  const linked = detail ? { added: 0, failed: 0 } : await linkCandidates(bundle, results.flatMap((p) => p.id ? [p.id] : []))
-  const rows = results.map(({ metadata: p }, i) => {
-    let link = ''
-    try {
-      const url = new URL(p.sourceUrl || (p.doi ? `https://doi.org/${p.doi}` : ''))
-      if (/^https?:$/.test(url.protocol)) link = ` · [Mở nguồn](<${url.href.replace(/[<>()]/g, (c) => encodeURIComponent(c))}>)`
-    } catch { /* A missing/invalid source URL is not a paper lookup failure. */ }
-    const info = [p.authors?.join(', '), p.publicationYear, p.venue, p.doi ? `DOI: ${p.doi}` : null,
-      p.citationCount == null ? null : `${p.citationCount} trích dẫn`, `Nguồn: ${p.sourceProvider}`]
-      .filter((v) => v != null && v !== '').map((v) => markdownText(String(v))).join(' · ')
-    return `${i + 1}. **${markdownText(p.title || 'Nguồn chưa có tiêu đề')}**${link}\n\n   ${info}` +
-      (detail ? `\n\n${p.abstractText ? markdownText(p.abstractText) : 'Nguồn chưa cung cấp abstract.'}` : '')
-  })
-  const note = detail ? 'Chỉ hiển thị metadata/abstract do nguồn cung cấp, không phải phân tích toàn văn. Không thay đổi lựa chọn bài báo.'
-    : `Đã thêm ${linked.added} bài ứng viên mới; giữ nguyên các lựa chọn trước đó.` +
-      (linked.failed ? ` Chưa thêm được ${linked.failed} bài; hãy tải lại dự án để kiểm tra trước khi thử lại.` : '') +
-      (plan.action === 'explore_citations' ? ' Quan hệ trích dẫn không chứng minh đồng ý hay bác bỏ.' : ' Gợi ý tương tự không phải đánh giá chất lượng bài báo.')
-  return { message: { id: `a${Date.now()}`, role: 'agent', text: `### ${heading}\n\n${rows.length ? rows.join('\n\n') : 'Nguồn chưa trả về bài báo nào phù hợp.'}\n\n${note}` },
-    tab: detail ? undefined : 'papers', reload: linked.added > 0 || linked.failed > 0 }
-}
-
-/**
- * Keywords are whole words: "research" must not count as "search", or "Show research gaps" would start a
- * literature search.
- */
-export function intentOf(text: string): Intent {
-  const t = text.toLowerCase().trim()
-  if (COMMAND_INTENT[t]) return COMMAND_INTENT[t]
-  if (/\b(papers?|find|search)\b|bài|tìm/.test(t)) return 'papers'
-  if (/\b(compare|matrix|method|analy[sz]e)\b|so sánh/.test(t)) return 'compare'
-  if (/\bgaps?\b|thiếu|khoảng trống/.test(t)) return 'gaps'
-  if (/\b(directions?|propose|suggest)\b|hướng|đề xuất/.test(t)) return 'directions'
-  return 'help'
-}
-
-/**
- * The agent: routes a message to the matching backend action. While the idea is still being clarified, anything
- * that is not one of the quick commands is an answer to the clarifying question.
- */
-export async function askAgent(bundle: ProjectBundle, text: string, requestedGapId?: string, update?: UpdateAgent, initialIdea = false, activeGapId?: string, benchmarkSelection?: BenchmarkSelection): Promise<AgentReply> {
-  const live = update && !demoEnabled() ? { question: text, update } : undefined
-  if (initialIdea && !demoEnabled()) return clarificationReply(bundle.project.id, text, live?.update, { initialIdea })
-  const command = parseChatCommand(text)
-  if (text.trimStart().startsWith('/') && !command) throw new ApiError('Lệnh không hợp lệ. Gõ / để xem các lệnh có sẵn.', 400)
-  if (command && !command.request) return { message: { id: `a${Date.now()}`, role: 'agent', text: 'Đã mở mục bạn chọn.' }, tab: command.tab }
-  const instruction = command?.request ? `${command.request}${command.args ? `. ${command.args}` : ''}` : text
-  const action = { papers: 'search_papers', matrix: 'compare_papers', gaps: 'find_gaps', directions: 'show_directions' } as const
-  const result = command?.args && command.request && !demoEnabled()
-    ? await runWorkspaceTool(bundle, instruction, action[command.tab as keyof typeof action], live, activeGapId, benchmarkSelection)
-    : await executeAgent(bundle, command?.request ?? instruction, requestedGapId, live, command?.request ? undefined : activeGapId, benchmarkSelection)
-  if (!result.report || !result.tab || !['matrix', 'gaps', 'directions'].includes(result.tab)) return result
-  const section = result.tab as Exclude<WorkspaceTurnDto['section'], 'papers'>
-  const selection = section === 'matrix' ? benchmarkSelection : undefined
-  live?.update({ type: 'status', text: 'Đang chuẩn bị bảng và viết báo cáo…' })
-  try {
-    const turn: WorkspaceTurnDto = live
-      ? await streamReport(bundle.project.id, section, live, result.message.text, { verification: result.verification, benchmarkSelection: selection })
-      : demoEnabled()
-        ? await demo.researchReport(bundle.project.id, text, section, result.message.text)
-        : await apiRequest<WorkspaceTurnDto>('POST', `/projects/${bundle.project.id}/chat/report`, {
-          requestId: crypto.randomUUID(), text, section, executionNote: result.message.text,
-          ...result.verification,
-          ...(selection ? { benchmarkSelection: selection } : {}),
-        })
-    return { ...result, reload: true, message: reportMessage(turn) }
-  } catch (error) {
-    return { ...result, tab: undefined, message: { ...result.message,
-      text: `${result.message.text}\n\nChưa tạo/lưu được tin nhắn có bảng. ${describeError(error)} Không tự chạy lại thao tác; hãy tải lại dự án để kiểm tra.`,
-    } }
-  }
 }
 
 async function clarificationReply(projectId: string, text: string, update?: UpdateAgent,
   options: { expectedRevision?: number; initialIdea?: boolean } = {}): Promise<AgentReply> {
   update?.({ type: 'status', scope: 'clarification', text: options.initialIdea
-    ? 'Đang chuẩn bị phiên làm rõ…' : 'Đang gửi yêu cầu làm rõ…' })
+    ? 'Preparing the clarification session…' : 'Sending your clarification reply…' })
   try {
     const view = await clarify(projectId, text, update, options)
-    return { message: replyFromView(view, `a${Date.now()}`), reload: true }
+    return { message: { ...replyFromView(view, `a${Date.now()}`), clarification: true }, reload: true }
   } catch (error) {
     if (options.initialIdea) throw error
-    return { message: { id: `a${Date.now()}`, role: 'agent', text: describeError(error) }, reload: true }
+    return { message: { id: `a${Date.now()}`, role: 'agent', text: describeError(error), clarification: true }, reload: true }
   }
 }
 
-async function executeAgent(bundle: ProjectBundle, text: string, requestedGapId?: string, live?: LiveAgent, activeGapId?: string, benchmarkSelection?: BenchmarkSelection): Promise<AgentReply> {
+async function executeAgent(bundle: ProjectBundle, text: string, requestedGapId?: string, update?: UpdateAgent, benchmarkSelection?: BenchmarkSelection): Promise<AgentReply> {
   const t = text.toLowerCase().trim()
   const reply = (body: string, tab?: ResultsTab, options?: string[], reload?: boolean): AgentReply =>
     ({ message: { id: `a${Date.now()}`, role: 'agent', text: body, options }, tab, reload })
 
   const clarifying = bundle.project.stages.find((s) => s.id === 'clarify')?.status !== 'completed'
   const confirmsProfile = (clarifying || !!bundle.profileMeta) && /^xác nhận\s*[.!]*$/.test(t.replace(/\s+/g, ' '))
-  const intent = requestedGapId ? 'gaps' : intentOf(text)
+  const intent = requestedGapId ? 'gaps' : COMMAND_INTENT[t] ?? 'help'
   if (demoEnabled()) {
-    if (requestedGapId) return reply('Dữ liệu mẫu: hãy mở một dự án thật để kiểm chứng khoảng trống.', 'gaps')
+    if (requestedGapId) return reply('Sample data: open a real project to verify gaps.', 'gaps')
     const r = await demo.askAgent(bundle, COMMANDS.has(t) || !clarifying ? intent : 'help', clarifying && !COMMANDS.has(t))
-    return { message: r.message, tab: r.tab as ResultsTab | undefined, reload: r.reload, report: !!r.tab && ['matrix', 'gaps', 'directions'].includes(r.tab) }
+    return { message: { ...r.message, clarification: clarifying && !COMMANDS.has(t) }, tab: r.tab as ResultsTab | undefined, reload: r.reload }
   }
-  if ((clarifying || confirmsProfile || t === regenerateKeywordsRequest.toLowerCase()) && !COMMANDS.has(t) && !requestedGapId) {
-    return clarificationReply(bundle.project.id, text, live?.update, { expectedRevision: confirmsProfile ? bundle.clarification?.revision : undefined })
-  }
-
-  if (!clarifying && !COMMANDS.has(t) && !requestedGapId) {
-    try {
-      return await runWorkspaceTool(bundle, text, undefined, live, activeGapId, benchmarkSelection)
-    } catch (error) {
-      return reply(describeError(error), undefined, undefined, true)
-    }
+  const regenerateKeywords = t === regenerateKeywordsRequest.toLowerCase() || t === LEGACY_REGENERATE_KEYWORDS_REQUEST.toLowerCase()
+  if ((clarifying || confirmsProfile || regenerateKeywords) && !COMMANDS.has(t) && !requestedGapId) {
+    return clarificationReply(bundle.project.id, regenerateKeywords ? LEGACY_REGENERATE_KEYWORDS_REQUEST : text,
+      update, { expectedRevision: confirmsProfile ? bundle.clarification?.revision : undefined })
   }
 
   if (intent === 'papers') {
     try {
-      return await searchReply(bundle, undefined, live)
+      return await searchReply(bundle, update)
     } catch (error) {
-      if (live) return reply(describeError(error), undefined, undefined, true)
-      return reply('Paper search failed. Try again in a few minutes.')
+      if (update) return reply(describeError(error), undefined, undefined, true)
+      return reply('The literature search did not succeed. Please try again in a few minutes.')
     }
   }
   if (intent === 'compare') {
-    const r = await analysePapers(bundle, live?.update)
-    if (r.skipped) {
-      if (benchmarkSelection && !bundle.analyses.length) {
-        return { ...reply('So sánh kết quả benchmark của lượt tìm đã chọn.', 'matrix'), report: true }
+    const r = await analysePapers(bundle, update)
+    if (benchmarkSelection) {
+      update?.({ type: 'status', text: 'Comparing source-verified benchmark scores…' })
+      try {
+        const comparison = await apiRequest<{ analysis: string; table: string; sources: EvidenceReference[] } | null>(
+          'POST', `/projects/${bundle.project.id}/papers/benchmark-comparison`, benchmarkSelection, 270000)
+        if (comparison) {
+          const result = reply(`${comparison.analysis}\n\n${comparison.table}`, 'matrix', undefined, !r.skipped)
+          result.message.evidenceReferences = comparison.sources
+          return result
+        }
+      } catch (error) {
+        return reply(`Benchmark comparison could not be completed. ${describeError(error)}`, 'matrix', undefined, !r.skipped)
       }
-      return bundle.analyses.length
-        ? { ...reply('Các bài báo đã phân tích được đặt cạnh nhau trong bảng so sánh. Ô trống nghĩa là bài báo không báo cáo thông tin đó.', 'matrix'), report: true }
-        : reply('Hãy chọn các bài báo bạn muốn so sánh trước, rồi yêu cầu lại.', 'papers', ['Tìm bài báo'])
+      return reply('No source-verified benchmark comparison is available for the selected papers.', 'matrix', undefined, !r.skipped)
     }
-    const note = r.failed.length ? ` Chưa phân tích được ${r.failed.length} bài báo (${r.failed[0]}).` : ''
-    return { ...reply(
+    if (r.skipped) {
+      return bundle.analyses.length
+        ? reply('The analysed papers are shown side by side in the comparison table.', 'matrix')
+        : reply('Include the papers you want to compare first.', 'papers', ['Find papers'])
+    }
+    const note = r.failed.length ? ` ${r.failed.length} ${r.failed.length === 1 ? 'paper' : 'papers'} could not be analysed (${r.failed[0]}).` : ''
+    return reply(
       r.done > 0
-        ? `Đã phân tích ${r.done} bài báo. Ô trống nghĩa là bài báo không báo cáo thông tin đó.${note}`
-        : `Chưa phân tích được các bài báo.${note}`,
-      r.done > 0 || benchmarkSelection ? 'matrix' : undefined, undefined, r.done > 0,
-    ), report: r.done > 0 || !!benchmarkSelection }
+        ? `Analysed ${r.done} ${r.done === 1 ? 'paper' : 'papers'}. An empty cell means the paper does not report that information.${note}`
+        : `The papers could not be analysed.${note}`,
+      'matrix', undefined, true,
+    )
   }
   if (requestedGapId) {
     try {
-      live?.update({ type: 'status', text: 'Đang kiểm tra khoảng trống đã chọn…' })
+      update?.({ type: 'status', text: 'Checking the selected gap…' })
       const gaps = await apiRequest<Pick<GapDto, 'id'>[]>('GET', `/projects/${bundle.project.id}/gaps`)
       if (!gaps.some((g) => g.id === requestedGapId)) {
-        return reply('Khoảng trống này không còn khả dụng. Hãy tải lại dự án và chọn khoảng trống khác.', 'gaps', undefined, true)
+        return reply('This gap is no longer available. Reload the project and choose another gap.', 'gaps', undefined, true)
       }
-      const res = await verifyGap(bundle.project.id, requestedGapId, live?.update)
+      const res = await verifyGap(bundle.project.id, requestedGapId, update)
       const proposals = res.directions.filter((direction) => direction.source === 'verification' && direction.selection === 'proposed').length
       const extra = proposals
-        ? ` Có ${proposals} hướng nghiên cứu được đề xuất.`
-        : ' Chưa có hướng nghiên cứu được đề xuất từ kết quả này.'
-      const status = { candidate: 'chưa kiểm chứng', needs_verification: 'cần kiểm chứng thêm', evidence_supported: 'được bằng chứng ủng hộ', refuted: 'không được bằng chứng ủng hộ' }[res.gap.status]
-      return { ...reply(
-        `Đã đối chiếu “${res.gap.title}” với ${res.paperCount} bài báo: ${status}.${extra}`,
-        'gaps', undefined, true), report: true,
-        verification: { verificationGapId: requestedGapId, verificationSnapshotId: res.snapshotId } }
+        ? ` ${proposals} research ${proposals === 1 ? 'direction was' : 'directions were'} proposed.`
+        : ' No research directions were proposed from this result.'
+      const status = { candidate: 'not verified yet', needs_verification: 'needs more verification', evidence_supported: 'supported by evidence', refuted: 'not supported by evidence' }[res.gap.status]
+      return reply(
+        `Checked “${res.gap.title}” against ${res.paperCount} ${res.paperCount === 1 ? 'paper' : 'papers'}: ${status}.${extra}`,
+        'gaps', undefined, true)
     } catch (e) {
-      const why = e instanceof ApiError && e.message ? ` (${e.message})` : ' do dịch vụ AI hoặc nguồn tài liệu'
-      return reply(`Kiểm chứng khoảng trống chưa thành công${why}. Vui lòng thử lại sau ít phút.`)
+      const why = e instanceof ApiError && e.message ? ` (${e.message})` : ' because of the AI service or the literature source'
+      return reply(`Gap verification did not succeed${why}. Please try again in a few minutes.`)
     }
   }
   if (intent === 'gaps') {
     if (bundle.analyses.length === 0) {
-      return reply('Cần có bài báo đã phân tích trước khi tìm khoảng trống nghiên cứu. Bạn muốn so sánh các bài báo đã chọn trước không?', undefined, ['So sánh bài báo'])
+      return reply('Research gaps need compared papers first. Compare your included papers now:', undefined, ['Compare methods'])
     }
     try {
-      live?.update({ type: 'status', text: 'Đang đối chiếu các bài đã phân tích để tìm khoảng trống…' })
+      update?.({ type: 'status', text: 'Cross-checking the analysed papers for gaps…' })
       const gaps = await apiRequest<unknown[]>('POST', `/projects/${bundle.project.id}/gaps/generate`, {})
-      return { ...reply(
+      return reply(
         gaps.length > 0
-          ? `Tìm thấy ${gaps.length} khoảng trống nghiên cứu tiềm năng. Đây mới là đề xuất, chưa được xác nhận: hãy kiểm tra trích dẫn làm căn cứ cho từng khoảng trống.`
-          : 'Chưa tìm thấy khoảng trống có đủ căn cứ từ các bài báo đã phân tích. Bạn có thể bổ sung tài liệu hoặc chọn bài báo khác.',
+          ? `Found ${gaps.length} potential research ${gaps.length === 1 ? 'gap' : 'gaps'}. These are proposals, not confirmed findings: check the supporting quotes for each gap.`
+          : 'No well-supported gaps were found in the analysed papers. You can add more literature or include different papers.',
         'gaps', undefined, true,
-      ), report: true }
+      )
     } catch (e) {
       return reply(describeError(e))
     }
   }
   if (intent === 'directions') {
-    if (bundle.directions.length > 0) return { ...reply('Đây là các hướng nghiên cứu từ những khoảng trống của bạn.', 'directions'), report: true }
+    if (bundle.directions.length > 0) return reply('Here are the research directions based on your gaps.', 'directions')
     return bundle.gaps.length
-      ? reply('Chưa có hướng nghiên cứu được đề xuất cho các khoảng trống này.')
-      : reply('Hướng nghiên cứu được đề xuất từ khoảng trống nghiên cứu. Bạn muốn tìm khoảng trống trước không?', undefined, ['Tìm khoảng trống nghiên cứu'])
+      ? reply('No research directions have been proposed for these gaps yet.')
+      : reply('Research directions are proposed from research gaps. Find gaps first:', undefined, ['Show research gaps'])
   }
   return reply(
-    'Tôi có thể tìm bài báo, so sánh, tìm khoảng trống hoặc gợi ý hướng nghiên cứu. Bạn muốn làm gì tiếp?',
-    undefined, ['Tìm bài báo', 'So sánh bài báo', 'Tìm khoảng trống nghiên cứu', 'Gợi ý hướng nghiên cứu'],
+    'Use the Papers, Compare, Gaps or Directions tab for the next step.',
+    undefined, ['Find papers', 'Compare methods', 'Show research gaps', 'Suggest directions'],
   )
 }
 
@@ -778,62 +587,17 @@ export async function reviewProfile(projectId: string, profileVersion: number): 
   if (demoEnabled()) return demo.reviewProfile(projectId)
   await apiRequest('POST', `/projects/${projectId}/clarification/actions`, { action: 'review', profileVersion })
 }
-/** Confirms the profile version displayed in Understand. */
+/** Confirms the profile version displayed in Clarify. */
 export async function confirmProfile(projectId: string, profileVersion: number, findPapers = false): Promise<void> {
   if (demoEnabled()) return demo.confirmProfile(projectId, findPapers)
   await apiRequest('POST', `/projects/${projectId}/clarification/actions`, { action: 'confirm', profileVersion,
     ...(findPapers ? { findPapers: true } : {}) })
 }
 
-export interface BenchmarkSuggestion {
-  id: string
-  name: string
-  originalPaperUrl: string
-  reason?: string
-  origin?: { title: string; url: string } | null
-  paperQuery?: string
-  added: boolean
-  dataVerified?: boolean
-  metricVerified?: boolean
-}
-
-export interface BenchmarkSuggestions {
-  suggestions: BenchmarkSuggestion[]
-  searched: boolean
-}
-
-export async function getBenchmarkSuggestions(projectId: string): Promise<BenchmarkSuggestions> {
-  if (demoEnabled()) return { suggestions: [], searched: true }
-  return apiRequest('GET', `/projects/${projectId}/benchmark-suggestions`)
-}
-
-export async function discoverBenchmarkSuggestions(projectId: string): Promise<BenchmarkSuggestions> {
-  if (demoEnabled()) return { suggestions: [], searched: true }
-  return apiRequest('POST', `/projects/${projectId}/benchmark-suggestions/discover`, undefined, 110_000)
-}
-
-export async function searchOpenAlexPapers(projectId: string, query: string, benchmarkName?: string): Promise<{ id: string }> {
-  if (demoEnabled()) throw new Error('OpenAlex search is available in your own projects.')
-  const fromPublicationDate = benchmarkName
-    ? new Date(Date.now() - 3 * 365 * 86_400_000).toISOString().slice(0, 10) : undefined
-  return apiRequest('POST', `/projects/${projectId}/literature-searches`,
-    { query, benchmarkName, provider: 'openalex', perPage: 20, fromPublicationDate })
-}
-
-export async function searchAfterClarification(bundle: ProjectBundle, update: UpdateAgent): Promise<ChatMessage> {
-  update({ type: 'status', text: 'Finding papers for your confirmed research profile…' })
-  if (demoEnabled()) {
-    const reply = await askAgent(bundle, 'Find papers', undefined, update)
-    return { ...reply.message, automaticPaperReport: true }
-  }
-  let turn: WorkspaceTurnDto | undefined
-  await apiEventStream(`/projects/${bundle.project.id}/chat/clarification-search/stream`, {}, (raw) => {
-    const event = raw as { type?: string; delta?: string; turn?: WorkspaceTurnDto } | null
-    if (event?.type === 'text' && typeof event.delta === 'string') update({ type: 'text', delta: event.delta })
-    if (event?.type === 'done' && event.turn?.section === 'papers') turn = event.turn
-  }, 450000)
-  if (!turn) throw new ApiError('Paper search was interrupted. Try again.', 502)
-  return { id: turn.id, role: 'agent', text: turn.text, resultTab: 'papers', timestamp: turn.createdAt, automaticPaperReport: true }
+export async function searchAfterClarification(bundle: ProjectBundle, update: UpdateAgent): Promise<void> {
+  update({ type: 'status', text: 'Searching for papers using the confirmed profile…' })
+  if (demoEnabled()) return demo.searchAfterClarification(bundle)
+  await apiRequest('POST', `/projects/${bundle.project.id}/literature-searches/automatic`, {}, 450000)
 }
 
 const VERIFY_OUT = { verified: 'VERIFIED', rejected: 'REJECTED', unchecked: 'UNVERIFIED' } as const
@@ -1018,13 +782,13 @@ export interface BenchmarkBaseline {
   })[]
 }
 
-export interface StoredPaperPdf {
-  uploadId: string
-  paperId: string
-  title: string
+const paperPdfPath = (projectId: string) => `/projects/${projectId}/papers/pdf`
+
+export function getPaperPdfFile(projectId: string, uploadId: string): Promise<Blob> {
+  return apiBlob(`${paperPdfPath(projectId)}/${uploadId}/file`)
 }
 
-const paperPdfPath = (projectId: string) => `/projects/${projectId}/papers/pdf`
+export interface StoredPaperPdf { uploadId: string; paperId: string; title: string }
 
 export function uploadPaperPdf(projectId: string, file: File, title?: string): Promise<StoredPaperPdf> {
   if (demoEnabled()) throw new Error('PDF uploads are available in your own projects.')
@@ -1039,16 +803,42 @@ export function listPaperPdfs(projectId: string): Promise<StoredPaperPdf[]> {
   return apiRequest('GET', paperPdfPath(projectId))
 }
 
-export function getPaperPdfFile(projectId: string, uploadId: string): Promise<Blob> {
-  return apiBlob(`${paperPdfPath(projectId)}/${uploadId}/file`)
-}
-
 export async function getSearchBenchmarkEvidence(searchId: string): Promise<BenchmarkEvidence[]> {
   const res = await apiRequest<SearchDto>('GET', `/literature-searches/${searchId}`)
   return res?.benchmarkSota ?? []
 }
 
 export interface PastSearch { id: string; provider: string; query: string; status: string; resultCount: number; createdAt: string; error: string | null; benchmarkSearch?: boolean; benchmarks?: string[]; afterClarification?: boolean; pdfScreened?: boolean }
+export interface BenchmarkSuggestions {
+  suggestions: {
+    id: string
+    name: string
+    originalPaperUrl: string
+    reason?: string
+    origin?: { title: string; url: string } | null
+    paperQuery?: string
+  }[]
+  searched: boolean
+}
+
+export async function getBenchmarkSuggestions(projectId: string): Promise<BenchmarkSuggestions> {
+  if (demoEnabled()) return { suggestions: [], searched: true }
+  return apiRequest('GET', `/projects/${projectId}/benchmark-suggestions`)
+}
+
+export async function discoverBenchmarkSuggestions(projectId: string): Promise<BenchmarkSuggestions> {
+  if (demoEnabled()) return { suggestions: [], searched: true }
+  return apiRequest('POST', `/projects/${projectId}/benchmark-suggestions/discover`, undefined, 110_000)
+}
+
+export async function searchOpenAlexPapers(projectId: string, query: string, benchmarkName?: string): Promise<{ id: string }> {
+  if (demoEnabled()) throw new Error('OpenAlex search is available in your own projects.')
+  const fromPublicationDate = benchmarkName
+    ? new Date(Date.now() - 3 * 365 * 86_400_000).toISOString().slice(0, 10) : undefined
+  return apiRequest('POST', `/projects/${projectId}/literature-searches`,
+    { query, benchmarkName, provider: 'openalex', perPage: 20, fromPublicationDate })
+}
+
 interface PastSearchDto extends Omit<PastSearch, 'error'> { errorMessage: string | null }
 /** The literature searches run for this project, newest first. */
 export async function listSearches(projectId: string): Promise<PastSearch[]> {
@@ -1065,6 +855,7 @@ export async function getSearchStage(searchId: string, view: PaperSearchView) {
     papers: res?.results.map(({ paper, fullTextSource, pdfEvidence, pdfFailure, leaderboardEvidence }) => ({
       ...paper, fullTextSource, pdfEvidence, pdfFailure, leaderboardEvidence,
     })) ?? [],
+    status: res?.status,
     benchmarkBaselines: res?.benchmarkBaselines ?? undefined,
     leaderboardEntries: res?.leaderboardEntries ?? undefined,
   }
@@ -1073,16 +864,6 @@ export async function getSearchStage(searchId: string, view: PaperSearchView) {
 export async function linkSearchPaper(projectId: string, paperId: string): Promise<void> {
   await apiRequest('POST', `/projects/${projectId}/papers/${paperId}`)
 }
-/** Links the papers of an earlier search that are not in the project yet. Returns how many were added. */
-export async function addSearchResults(projectId: string, searchId: string, known: string[]): Promise<number> {
-  if (demoEnabled()) return 0
-  const res = await apiRequest<SearchDto>('GET', `/literature-searches/${searchId}`)
-  const have = new Set(known)
-  const fresh = (res?.results ?? []).map((r) => r.paper.id).filter((id) => !have.has(id))
-  const done = await Promise.allSettled(fresh.map((pid) => apiRequest('POST', `/projects/${projectId}/papers/${pid}`)))
-  return done.filter((d) => d.status === 'fulfilled').length
-}
-
 export interface AgentStep { id: string; name: string; order: number; status: string; ms: number | null; error: string | null }
 /** The steps one AI run went through. */
 export async function getAgentSteps(projectId: string, runId: string): Promise<AgentStep[]> {
@@ -1118,7 +899,7 @@ export async function listGaps(projectId: string): Promise<Gap[]> {
 
 /** Runs M6 for one gap. The server stores the report before this call returns. */
 export async function verifyGap(projectId: string, gapId: string, update?: UpdateAgent): Promise<{ gap: Gap; directions: Direction[]; paperCount: number; snapshotId?: string }> {
-  update?.({ type: 'status', text: 'Đang tìm nguồn và đối chiếu bằng chứng cho khoảng trống…' })
+  update?.({ type: 'status', text: 'Finding sources and checking evidence for the gap…' })
   const report = await apiRequest<VerificationReportDto>('POST', `/projects/${projectId}/gaps/${gapId}/verification`)
   return { ...mapReport(report), snapshotId: report.snapshotId }
 }

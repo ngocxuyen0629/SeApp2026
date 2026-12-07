@@ -1,8 +1,9 @@
-import { useEffect, useId, useRef, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from 'react'
 import clsx from 'clsx'
 import { BarChart3, Check, ChevronDown, Download, ExternalLink, History, Loader2, Plus, Sparkles, Table2, Trash2, X } from 'lucide-react'
 import { addPaperManually, describeError, getSearchBenchmarkEvidence, getSearchStage, linkSearchPaper, listSearches, patchPaper, removePaper, saveNote, searchOpenAlexPapers, toSearchPaper, type BenchmarkEvidence, type PaperSearchView, type PastSearch } from '@/api/client'
 import { Badge } from '@/components/ui'
+import { ConfirmDialog } from '@/components/ConfirmDialog'
 import { LevelBadge } from '@/components/badges'
 import { authorsShort, formatDateTime } from '@/lib/labels'
 import { downloadText, toBibTeX } from '@/lib/evidence'
@@ -13,6 +14,7 @@ import type { Paper } from '@/types'
 import { BenchmarkBaselinePanel } from './BenchmarkBaselinePanel'
 import { BenchmarkEvidencePanel } from './BenchmarkEvidencePanel'
 import { PaperPdfUpload } from './pdf/PaperPdfUpload'
+import { CitationGraphButton, PaperCitationGraph, type CitationRoot } from './PaperCitationGraph'
 import { CARD, Chips, H3, SUMMARY, Toolbar, stagger } from './shared'
 
 /** Add a paper the search missed, by typing what is known about it. */
@@ -122,9 +124,10 @@ const PDF_FAILURE_LABELS: Record<string, string> = {
 const isLeaderboardSearch = (search: PastSearch) =>
   search.provider === 'benchmark_leaderboard' || search.provider === 'webarena_leaderboard'
 
-function SearchStages({ search, searches, term, preferredSearchId, projectPapers, includeNew, sortBy }: {
+function SearchStages({ search, searches, term, preferredSearchId, projectPapers, includeNew, sortBy, openCitationGraph }: {
   search: PastSearch; searches: PastSearch[]; term: string; preferredSearchId?: string
   projectPapers: Paper[]; includeNew: boolean; sortBy: SortBy
+  openCitationGraph: (paper: CitationRoot) => void
 }) {
   const { bundle, refresh, updatePaper, benchmarkSelection, setBenchmarkSelection, retryAutomaticSearch, thinking } = useProject()
   const [chosenBenchmark, setChosenBenchmark] = useState(benchmarkSelection)
@@ -167,7 +170,7 @@ function SearchStages({ search, searches, term, preferredSearchId, projectPapers
       } catch (err) {
         if (active) setData((previous) => {
           if (previous?.key === key && previous.view === activeView) return { ...previous, error: describeError(err) }
-          return { key, view: activeView, papers: [], error: describeError(err),
+          return { key, view: activeView, papers: [], status: undefined, error: describeError(err),
             benchmarkBaselines: previous?.key === key ? previous.benchmarkBaselines : undefined,
             leaderboardEntries: previous?.key === key ? previous.leaderboardEntries : undefined }
         })
@@ -297,7 +300,11 @@ function SearchStages({ search, searches, term, preferredSearchId, projectPapers
                      : paper.pdfEvidence.page ? `PDF · Page ${paper.pdfEvidence.page}` : 'Open PDF'}
                 </a>}
               </details>}
-              {paper.sourceUrl && /^https?:\/\//i.test(paper.sourceUrl) && <a href={paper.sourceUrl} target="_blank" rel="noreferrer" className="mt-1 inline-flex items-center gap-1 text-xs text-brand">Open source <ExternalLink aria-hidden size={11} /></a>}
+               <div className="mt-1 flex flex-wrap items-center gap-x-3">
+                 {paper.sourceUrl && /^https?:\/\//i.test(paper.sourceUrl) && <a href={paper.sourceUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-xs text-brand">Open source <ExternalLink aria-hidden size={11} /></a>}
+                 <CitationGraphButton paper={{ id: paper.id, title: paper.title, year: paper.publicationYear,
+                   citationCount: paper.citationCount }} onOpen={openCitationGraph} />
+               </div>
             </div>
             <button type="button" aria-label={`${selected.has(paper.id) ? 'Remove' : 'Add'} ${paper.title} ${selected.has(paper.id) ? 'from' : 'to'} comparison`}
               aria-pressed={selected.has(paper.id)} disabled={busy !== null}
@@ -347,7 +354,7 @@ function SearchStages({ search, searches, term, preferredSearchId, projectPapers
         {benchmarkEvidence.map((snapshot, index) => <BenchmarkEvidencePanel key={index} evidence={snapshot} />)}
       </section>}
     </section>
-    {metadataSearch && current && <PaperList papers={resultPapers} search={{ linked, busy, select }} />}
+     {metadataSearch && current && <PaperList papers={resultPapers} search={{ linked, busy, select }} openCitationGraph={openCitationGraph} />}
     </>
   )
 }
@@ -368,7 +375,7 @@ export function PapersPanel({ onAsk, onCompare = () => onAsk('Compare methods') 
   onAsk: (text: string) => void
   onCompare?: () => void
 }) {
-  const { bundle, updatePaper, thinking, benchmarkSelection, setBenchmarkSelection, refresh } = useProject()
+  const { bundle, updatePaper, thinking, setBenchmarkSelection, refresh } = useProject()
   const b = bundle!
   const [which, setWhich] = useState<Which>('all')
   const [filterTerm, setFilterTerm] = useState('')
@@ -382,6 +389,7 @@ export function PapersPanel({ onAsk, onCompare = () => onAsk('Compare methods') 
   const [history, setHistory] = useState<{ projectId: string; rows: PastSearch[] } | null>(null)
   const [preferredSearchId, setPreferredSearchId] = useState<string>()
   const [findOpen, setFindOpen] = useState(false)
+  const [citationRoot, setCitationRoot] = useState<CitationRoot | null>(null)
   const findId = useId()
   const resultsHeading = useRef<HTMLHeadingElement>(null)
   useEffect(() => () => { paperSearchRequest.current = null }, [])
@@ -461,8 +469,6 @@ export function PapersPanel({ onAsk, onCompare = () => onAsk('Compare methods') 
     .filter((p) => which === 'all' || (which === 'included' ? p.selection === 'selected' : p.selection !== 'selected'))
     .filter((p) => !term || `${p.title} ${p.authors.join(' ')} ${p.venue} ${p.abstract} ${p.tags.join(' ')}`.toLowerCase().includes(term))
   const included = b.papers.filter((p) => p.selection === 'selected').length
-  const evidenceSearch = staged.some((search) => search.id === benchmarkSelection?.searchId
-    && (!search.benchmarkSearch || search.pdfScreened || isLeaderboardSearch(search)))
   const bag = b.papers.filter((p) => p.selection === 'selected')
   const kw = b.clarification?.keywords
   const query = initialRun?.query ?? b.clarification?.searchQuery
@@ -476,7 +482,7 @@ export function PapersPanel({ onAsk, onCompare = () => onAsk('Compare methods') 
                 <span className="tabular rounded-full bg-brand-soft px-2 py-0.5 text-xs font-medium text-brand">{included} chosen</span>
               </div>
               <div className="mt-3">
-                <p className="text-xs text-ink-soft">{included > 0 ? 'Ready to compare.' : benchmarkSelection && !evidenceSearch ? `Ready to compare ${benchmarkSelection.benchmark} results.` : 'Select papers from any search to compare them.'}</p>
+                <p className="text-xs text-ink-soft">{included > 0 ? 'Ready to compare.' : 'Select papers from any search to compare them.'}</p>
               </div>
               {bag.length > 0 && (
                 <ul className="mt-3 max-h-56 space-y-1 overflow-y-auto border-t border-line pt-3">
@@ -493,10 +499,10 @@ export function PapersPanel({ onAsk, onCompare = () => onAsk('Compare methods') 
                 </ul>
               )}
               <div className="mt-3 space-y-2">
-                <button type="button" onClick={onCompare} disabled={(!included && (!benchmarkSelection || evidenceSearch)) || thinking}
+                <button type="button" onClick={onCompare} disabled={!included || thinking}
                   className="btn-aurora flex h-10 w-full items-center justify-center gap-2 rounded-lg text-sm font-semibold disabled:opacity-40">
                   {thinking ? <Loader2 aria-hidden size={15} className="animate-spin" /> : <Table2 aria-hidden size={15} />}
-                  {included ? `Compare ${included} ${included === 1 ? 'paper' : 'papers'}` : benchmarkSelection && !evidenceSearch ? 'Compare benchmark' : 'Compare papers'}
+                  {included ? `Compare ${included} ${included === 1 ? 'paper' : 'papers'}` : 'Compare papers'}
                 </button>
                 <button type="button" onClick={() => downloadText('papers.bib', toBibTeX(bag), 'text/plain')} disabled={included === 0}
                   className="flex h-9 w-full items-center justify-center gap-2 rounded-lg border border-line-strong bg-surface text-sm font-medium text-ink transition-colors hover:border-brand hover:text-brand disabled:opacity-40">
@@ -576,11 +582,13 @@ export function PapersPanel({ onAsk, onCompare = () => onAsk('Compare methods') 
                busy={paperSearchBusy} onChoose={chooseEarlierSearch} />
            </div>
           {activeRun && <SearchStages key={`search-${preferredSearchId ?? projectId}`} search={activeRun} searches={staged} term={term}
-            preferredSearchId={preferredSearchId} projectPapers={papers} includeNew={which !== 'included'} sortBy={sortBy} />}
+             preferredSearchId={preferredSearchId} projectPapers={papers} includeNew={which !== 'included'} sortBy={sortBy}
+             openCitationGraph={setCitationRoot} />}
         </section>}
-        {staged.length === 0 && <PaperList papers={papers} />}
-          </div>
-        </div>
+         {staged.length === 0 && <PaperList papers={papers} openCitationGraph={setCitationRoot} />}
+         </div>
+         <PaperCitationGraph key={projectId} projectId={projectId} paper={citationRoot} onClose={() => setCitationRoot(null)} />
+       </div>
       </div>
   )
 }
@@ -595,9 +603,16 @@ function PaperTools({ p }: { p: Paper }) {
     setState('saving')
     try { await saveNote(projectId, p.id, note); await refresh(); setState('saved') } catch { setState('failed') }
   }
+  const [confirming, setConfirming] = useState(false)
+  const [removing, setRemoving] = useState(false)
+  const [removeError, setRemoveError] = useState<string | null>(null)
+  const cancelRemove = useCallback(() => setConfirming(false), [])
   const remove = async () => {
-    if (!window.confirm(`Remove “${p.title}” from this project?`)) return
-    try { await removePaper(projectId, p.id); await refresh() } catch { setState('failed') }
+    setRemoving(true)
+    setRemoveError(null)
+    try { await removePaper(projectId, p.id); setConfirming(false); await refresh() }
+    catch (err) { setConfirming(false); setRemoveError(describeError(err)) }
+    finally { setRemoving(false) }
   }
   return (
     <div className="mt-3 space-y-2.5 border-t border-line pt-3">
@@ -612,10 +627,18 @@ function PaperTools({ p }: { p: Paper }) {
             </button>
           ))}
         </div>
-        <button type="button" onClick={remove} className="ml-auto inline-flex h-7 items-center gap-1 rounded-full px-2.5 text-xs text-ink-faint transition-colors hover:bg-bad-bg hover:text-bad">
+        <button type="button" onClick={() => { setRemoveError(null); setConfirming(true) }} className="ml-auto inline-flex h-7 items-center gap-1 rounded-full px-2.5 text-xs text-ink-faint transition-colors hover:bg-bad-bg hover:text-bad">
           <Trash2 aria-hidden size={13} /> Remove
         </button>
       </div>
+      {removeError && <p role="alert" className="text-xs text-bad">Could not remove this paper. {removeError}</p>}
+      {confirming && (
+        <ConfirmDialog title="Remove this paper from the project?" confirmLabel={removing ? 'Removing…' : 'Remove paper'} busy={removing}
+          onConfirm={() => void remove()} onCancel={cancelRemove}>
+          <p>“{p.title}” will be deleted from this project.</p>
+           {p.selection === 'selected' && <p className="mt-2">To keep it in the project but leave it out of Compare, click In comparison to undo the selection.</p>}
+        </ConfirmDialog>
+      )}
       <div>
         <label htmlFor={`note-${p.id}`} className="text-xs font-medium text-ink-soft">Your note <span className="font-normal text-ink-faint">(only you wrote this)</span></label>
         <textarea id={`note-${p.id}`} rows={2} value={note} onChange={(e) => { setNote(e.target.value); setState('idle') }}
@@ -632,15 +655,16 @@ function PaperTools({ p }: { p: Paper }) {
   )
 }
 
-function PaperList({ papers, search }: {
+function PaperList({ papers, search, openCitationGraph }: {
   papers: Paper[]
   search?: { linked: Set<string>; busy: string | null; select: (id: string) => Promise<void> }
+  openCitationGraph: (paper: CitationRoot) => void
 }) {
   const { updatePaper } = useProject()
   return <>
     {papers.length === 0 && <p className="rounded-xl border border-dashed border-line-strong bg-surface px-4 py-6 text-center text-sm text-ink-soft">No paper matches.</p>}
     <ul aria-label="Papers" className="space-y-2.5">
-      {papers.map((paper, i) => <PaperCard key={paper.id} i={i} p={paper}
+      {papers.map((paper, i) => <PaperCard key={paper.id} i={i} p={paper} openCitationGraph={openCitationGraph}
         searchCandidate={search && !search.linked.has(paper.id)
           ? { select: () => void search.select(paper.id), busy: search.busy !== null, selecting: search.busy === paper.id }
           : undefined}
@@ -649,9 +673,10 @@ function PaperList({ papers, search }: {
   </>
 }
 
-function PaperCard({ p, i, onSelect, searchCandidate }: {
+function PaperCard({ p, i, onSelect, searchCandidate, openCitationGraph }: {
   p: Paper; i: number; onSelect: (s: Paper['selection']) => void
   searchCandidate?: { select: () => void; busy: boolean; selecting: boolean }
+  openCitationGraph: (paper: CitationRoot) => void
 }) {
   const included = p.selection === 'selected'
   const abstractId = useId()
@@ -725,14 +750,15 @@ function PaperCard({ p, i, onSelect, searchCandidate }: {
           {abstractOpen ? 'Show less' : 'Show full abstract'}
           <ChevronDown aria-hidden size={12} className={abstractOpen ? 'rotate-180' : undefined} />
         </button>}
-      {(source || p.doi) &&
         <div className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1">
           {source && <a href={source} target="_blank" rel="noreferrer"
             className="inline-flex min-h-8 items-center gap-1 text-xs font-medium text-brand hover:underline">
             Open source <ExternalLink aria-hidden size={12} />
           </a>}
+          <CitationGraphButton paper={{ id: p.id, title: p.title, year: p.year || null,
+            citationCount: p.citationsKnown === false ? null : p.citations }} onOpen={openCitationGraph} />
           {p.doi && <span className="break-all font-mono text-xs text-ink-soft">DOI: {p.doi}</span>}
-        </div>}
+        </div>
       {!searchCandidate && <details className="mt-2 text-sm">
         <summary className={SUMMARY}>Notes and reading status</summary>
         <PaperTools p={p} />
