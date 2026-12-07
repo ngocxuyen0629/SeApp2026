@@ -33,7 +33,7 @@ def load_settings(*, offline: bool, env_file: Path | None = Path(".env")) -> Set
         Settings.model_fields["timeout_seconds"].default
     )
     if not timeout.isascii() or not timeout.isdecimal() or int(timeout) < 1:
-        raise ValueError("CLARIFICATION_TIMEOUT_SECONDS phải là số nguyên dương")
+        raise ValueError("CLARIFICATION_TIMEOUT_SECONDS must be a positive integer")
     return Settings(
         api_key=SecretStr(key) if key else None,
         model=setting("LLM_MODEL") or Settings.model_fields["model"].default,

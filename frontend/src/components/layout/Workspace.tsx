@@ -39,7 +39,7 @@ function savePinned(ids: string[]) {
 
 /** Signed-in frame: sidebar (logo, project search, navigation, account), a small top bar on narrow screens, and the routed page. */
 export function Workspace() {
-  const { user, signOut } = useAuth()
+  const { user, isSample, signOut } = useAuth()
   const navigate = useNavigate()
   const { pathname } = useLocation()
   const [projects, setProjects] = useState<ProjectSummary[] | null>(null)
@@ -112,7 +112,7 @@ export function Workspace() {
           className="inline-flex size-10 items-center justify-center rounded-full text-ink transition-colors hover:bg-sunken">
           {navOpen ? <X aria-hidden size={20} /> : <Menu aria-hidden size={20} />}
         </button>
-        <Link to="/projects" aria-label="SEApp home" className="flex shrink-0 items-center rounded-md no-underline">
+        <Link to="/projects" aria-label="Scholia home" className="flex shrink-0 items-center rounded-md no-underline">
           <Logo />
         </Link>
         <nav aria-label="Breadcrumb" className="ml-1 flex min-w-0 flex-1 items-center gap-1 text-sm text-ink-faint">
@@ -135,14 +135,14 @@ export function Workspace() {
           <div className="flex h-14 shrink-0 items-center gap-2 px-4 lg:h-16">
             <Link to="/projects" className="group flex min-w-0 items-center gap-2 rounded-md font-semibold text-white no-underline">
               <Logo className="rounded-lg bg-white p-0.5 transition-transform duration-500 group-hover:rotate-[-8deg]" />
-              <span className="sidebar-label font-serif text-lg">SEApp</span>
+              <span className="sidebar-label font-serif text-lg">Scholia</span>
             </Link>
           </div>
           {demoEnabled() && (
             <p className="sidebar-label mx-3 mb-1 flex items-center justify-between gap-2 rounded-full bg-white/15 py-0.5 pl-3 pr-1 text-xs font-medium text-white"
               title="Everything here is made up and lives in memory. Nothing is saved.">
               Sample data
-              <button type="button" onClick={() => { setDemo(false); window.location.assign('/projects') }}
+              <button type="button" onClick={() => { setDemo(false); window.location.assign(isSample ? '/' : '/projects') }}
                 className="rounded-full px-2 py-0.5 text-[0.7rem] text-white/85 transition-colors hover:bg-white/20 hover:text-white">Exit</button>
             </p>
           )}

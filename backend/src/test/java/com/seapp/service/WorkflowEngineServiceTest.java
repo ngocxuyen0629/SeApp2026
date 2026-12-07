@@ -316,7 +316,7 @@ class WorkflowEngineServiceTest {
                 projectId,
                 new AdvanceStageRequest(JourneyStage.LITERATURE_DISCOVERY, "Premature attempt")))
                 .isInstanceOf(ApiException.class)
-                .hasMessageContaining("hiện chưa được kích hoạt");
+                .hasMessageContaining("has not started yet");
 
         // Hoàn thành stage 0
         workflowEngineService.advanceStage(
@@ -330,7 +330,7 @@ class WorkflowEngineServiceTest {
                 projectId,
                 new AdvanceStageRequest(JourneyStage.IDEA_CLARIFICATION, "Duplicate attempt")))
                 .isInstanceOf(ApiException.class)
-                .hasMessageContaining("đã được hoàn thành trước đó");
+                .hasMessageContaining("is already completed");
     }
 
     @Test

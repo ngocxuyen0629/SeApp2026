@@ -173,7 +173,7 @@ def test_clarification_help_does_not_show_profile_review(monkeypatch, tmp_path, 
             assert review.json()["lastReviewedVersion"] == reply["profile"]["version"]
 
 
-def test_ready_profile_reply_points_to_understand_and_preserves_review(monkeypatch, tmp_path):
+def test_ready_profile_reply_points_to_clarify_and_preserves_review(monkeypatch, tmp_path):
     headers = {"X-Service-Key": "test-key"}
     base = f"/api/v1/clarification/projects/{uuid4()}/sessions"
     session_id = str(uuid4())
@@ -190,7 +190,7 @@ def test_ready_profile_reply_points_to_understand_and_preserves_review(monkeypat
         assert view["readiness"]["can_confirm"]
         assert view["lastReviewedVersion"] == view["profile"]["version"]
         assert view["profile"]["profileData"]["fields"]["topic"]["value"] == "AI tutoring"
-        assert "Understand" in view["displayText"]
+        assert "Clarify" in view["displayText"]
         assert "**Xác nhận**" in view["displayText"]
         assert "MISSING_KEYWORDS" not in view["displayText"]
         assert "LlmOutputError" not in view["displayText"]
@@ -257,7 +257,7 @@ def test_clarification_stream_finishes_with_the_saved_turn(monkeypatch, tmp_path
         assert len(client.get(f"{url}/messages", headers=headers).json()["items"]) == len(saved)
 
 
-def test_oversize_context_returns_saved_guidance_and_accepts_next_turn(monkeypatch, tmp_path):
+def test_oversize_context_does_not_leave_a_pending_turn(monkeypatch, tmp_path):
     from app.clarification import context
 
     headers = {"X-Service-Key": "test-key"}
@@ -268,17 +268,12 @@ def test_oversize_context_returns_saved_guidance_and_accepts_next_turn(monkeypat
         opened = client.post(base, headers=headers, json={"sessionId": session_id, "originalIdea": "AI tutoring"}).json()
         payload = {"clientTurnId": str(uuid4()), "expectedRevision": opened["revision"], "text": "Mình muốn làm rõ đề tài."}
         with monkeypatch.context() as limits:
-            limits.setattr(context, "MAX_CONTEXT_TOKENS", 1)
-            limits.setattr(context, "HARD_CONTEXT_TOKENS", 1)
+            limits.setattr(context, "MAX_CONTEXT_CHARS", 1)
             response = client.post(f"{url}/turns", headers=headers, json=payload)
-        assert response.status_code == 200
-        saved = response.json()
+        assert response.status_code == 502
+        assert response.json()["errorCode"] == "LLM_ERROR"
+        saved = client.get(url, headers=headers).json()
         assert saved["pendingTurn"] is None and saved["profile"]["id"] == opened["profile"]["id"]
-        assert saved["reply"]["kind"] == "NOTICE"
-        assert "phần ngắn" in saved["displayText"]
+        assert saved["revision"] == opened["revision"]
         replay = client.post(f"{url}/turns", headers=headers, json=payload)
-        assert replay.json()["displayText"] == saved["displayText"]
-        followup = client.post(f"{url}/turns", headers=headers, json={
-            "clientTurnId": str(uuid4()), "expectedRevision": saved["revision"], "text": "domain=education; topic=AI tutoring",
-        })
-        assert followup.status_code == 200
+        assert replay.status_code == 200

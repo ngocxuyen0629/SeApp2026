@@ -110,7 +110,7 @@ public class ClarificationController {
         } catch (AiServiceException ex) {
             if (!response.isCommitted()) throw ex;
             emit.accept(json.createObjectNode().put("type", "error").put("status", 502)
-                    .put("message", "Mất kết nối với dịch vụ làm rõ. Hãy tải lại để kiểm tra lượt trước."));
+                    .put("message", "Lost connection to the Clarify idea service. Reload to check the last turn."));
         }
     }
 

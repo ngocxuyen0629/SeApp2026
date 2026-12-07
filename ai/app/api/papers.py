@@ -63,7 +63,7 @@ async def papers_search(
 @router.post("/api/v1/papers/profile-search", response_model=list[PaperMetadata])
 async def papers_profile_search(request: ProfileSearchRequest,
                                 x_service_key: str = Header(default='')):
-    _require_benchmark_key(x_service_key)
+    _require_service_key(x_service_key)
     try:
         return await search_profile(request)
     except SemanticScholarBusy as exc:
@@ -73,10 +73,10 @@ async def papers_profile_search(request: ProfileSearchRequest,
         raise HTTPException(502, 'Semantic Scholar search unavailable') from exc
 
 
-def _require_benchmark_key(x_service_key: str):
+def _require_service_key(x_service_key: str):
     expected = settings.clarification_service_key
     if not expected or not expected.get_secret_value():
-        raise HTTPException(503, 'Benchmark search is not configured')
+        raise HTTPException(503, 'Scholarly service key is not configured')
     if not compare_digest(x_service_key.encode(), expected.get_secret_value().encode()):
         raise HTTPException(401, 'Invalid service key')
 
@@ -87,7 +87,7 @@ async def papers_profile_benchmark_suggestions(
     request: ProfileBenchmarkRequest,
     x_service_key: str = Header(default=''),
 ):
-    _require_benchmark_key(x_service_key)
+    _require_service_key(x_service_key)
     if (profile := request.confirmed_profile()) is None:
         raise HTTPException(422, 'A confirmed research task is required')
     if not benchmarks_configured():
@@ -111,7 +111,7 @@ class CitationGraphSeed(BaseModel):
 
 @router.post("/api/v1/papers/citation-graph")
 async def paper_citation_graph(seed: CitationGraphSeed, x_service_key: str = Header(default="")):
-    _require_benchmark_key(x_service_key)
+    _require_service_key(x_service_key)
     try:
         return await _citation_openalex.citation_neighborhood(
             seed.openalexId, seed.doi, seed.sourceUrl, seed.publicationPeriod, seed.loadPeriod

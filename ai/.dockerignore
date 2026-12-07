@@ -1,5 +1,6 @@
 **
 !requirements.txt
+!requirements-docling.txt
 !constraints.txt
 !app/
 !app/**

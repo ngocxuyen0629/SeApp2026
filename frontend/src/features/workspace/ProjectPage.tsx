@@ -71,10 +71,10 @@ function Frame() {
     try { await sendMessage(originalIdea, undefined, true) }
     catch (e) { setError({ tab: 'profile', text: describeError(e) }) }
   }, [originalIdea, sendMessage])
-  useDocumentTitle(status === 'error' ? 'Project could not be loaded — SEApp'
-    : status === 'missing' ? 'Project not found — SEApp'
-      : !bundle ? 'Loading project — SEApp'
-        : `${DOCK_LABELS[activeTool] ?? 'Project'} · ${bundle.project.title} — SEApp`)
+  useDocumentTitle(status === 'error' ? 'Project could not be loaded — Scholia'
+    : status === 'missing' ? 'Project not found — Scholia'
+      : !bundle ? 'Loading project — Scholia'
+        : `${DOCK_LABELS[activeTool] ?? 'Project'} · ${bundle.project.title} — Scholia`)
   const setProjectTitle = outlet?.setProjectTitle
   const setProjectTab = outlet?.setProjectTab
   const onActiveTool = useCallback((tab: ResultsTab) => {

@@ -48,11 +48,12 @@ public class ProjectService {
      */
     public ProjectResponse createProject(UUID userId, CreateProjectRequest req) {
         User user = userRepository.findById(userId)
-                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy người dùng: " + userId));
+                .orElseThrow(() -> new ResourceNotFoundException("User not found: " + userId));
 
         ResearchProject project = ResearchProject.builder()
                 .user(user)
                 .title(req.title().trim())
+                .titleLocked(Boolean.TRUE.equals(req.customTitle()))
                 .originalIdea(req.originalIdea().trim())
                 .domain(req.domain() != null ? req.domain().trim() : null)
                 .currentStage(JourneyStage.IDEA_CLARIFICATION)
@@ -112,6 +113,7 @@ public class ProjectService {
 
         if (req.title() != null && !req.title().isBlank()) {
             project.setTitle(req.title().trim());
+            project.setTitleLocked(true);
         }
         if (req.originalIdea() != null && !req.originalIdea().isBlank()) {
             project.setOriginalIdea(req.originalIdea().trim());

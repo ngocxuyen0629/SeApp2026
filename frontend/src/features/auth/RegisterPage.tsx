@@ -22,8 +22,8 @@ function validate(name: string, email: string, password: string, confirm: string
 }
 
 export function RegisterPage() {
-  useDocumentTitle('Create account — SEApp')
-  const { user, register } = useAuth()
+  useDocumentTitle('Create account — Scholia')
+  const { user, isSample, register } = useAuth()
   const location = useLocation()
   const from = (location.state as { from?: Location } | null)?.from
   const dest = from ? `${from.pathname}${from.search}${from.hash}` : '/projects'
@@ -38,7 +38,7 @@ export function RegisterPage() {
 
   useEffect(() => { if (attempt > 0) summary.current?.focus() }, [attempt])
 
-  if (user) return <Navigate to={dest} replace />
+  if (user && !isSample) return <Navigate to={dest} replace />
 
   const change = (field: keyof Errors, value: string) => {
     const next = { ...form, [field]: value }

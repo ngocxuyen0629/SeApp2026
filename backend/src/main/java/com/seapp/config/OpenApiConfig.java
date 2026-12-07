@@ -23,9 +23,9 @@ public class OpenApiConfig {
     public OpenAPI seappOpenAPI() {
         return new OpenAPI()
                 .info(new Info()
-                        .title("SEApp API")
+                        .title("Scholia API")
                         .version("0.1.0")
-                        .description("SEApp - Research Discovery Platform. "
+                        .description("Scholia - Research Discovery Platform. "
                                 + "Login at POST /api/auth/login, then click Authorize and paste the token."))
                 .components(new Components().addSecuritySchemes(BEARER_SCHEME,
                         new SecurityScheme()

@@ -12,7 +12,6 @@ import { Hero } from '@/components/hero/Hero'
 import { HERO_BG } from '@/components/hero/constants'
 import { IconButton } from '@/components/ui'
 import { Aurora, Glow } from '@/components/motion/Aurora'
-import { CountUp } from '@/components/motion/CountUp'
 import { Magnetic } from '@/components/motion/Magnetic'
 import { ScrollProgress } from '@/components/motion/ScrollProgress'
 import { SpotCard } from '@/components/motion/Spotlight'
@@ -36,9 +35,9 @@ const SECTIONS = [
 const H2 = 'font-display text-[clamp(2.4rem,5vw,4rem)] leading-[1.02] tracking-[-0.02em] text-balance'
 
 export function LandingPage() {
-  useDocumentTitle('SEApp — From research idea to direction')
-  const { user } = useAuth()
-  const cta = user ? { to: '/projects', label: 'Open your workspace' } : { to: '/login', label: 'Sign in to start' }
+  useDocumentTitle('Scholia — From research idea to direction')
+  const { user, isSample } = useAuth()
+  const cta = user && !isSample ? { to: '/projects', label: 'Open your workspace' } : { to: '/login', label: 'Sign in to start' }
 
   return (
     <main id="main" className="overflow-x-clip">
@@ -46,17 +45,16 @@ export function LandingPage() {
       <SectionDots />
       <div id="top"><Hero /></div>
 
-      <Stats />
       <Journey />
 
       <div id="features">
         <FeatureRow id="matrix" glow="251 162 208" step="Step 3 · Compare papers" title="Every paper, *side* by side"
           body="The AI reads each included paper into the same fields, from research problem to future work. The comparison matrix lines them up so patterns and holes show at a glance — and any value opens the quote it came from."
-          points={['Click a value to see its source quote and location, then mark whether it matches', 'Fields a paper doesn’t report show “Not reported” instead of a guess', 'Search, filter and choose columns; the paper column and header stay in view as you scroll']}
+          points={['Click a value to see its source quote and location, then mark whether it matches', 'Fields a paper doesn’t report show “Not reported” instead of a guess', 'Filter the matrix and choose which fields to show']}
           preview={<MatrixPreview />} />
         <FeatureRow id="gaps" flip tone="surface" glow="146 185 227" step="Steps 4–5 · Find and validate gaps" title="Gaps that face a *counter-search*"
           body="A research gap is a claim, so it has to earn its place. Each candidate shows the quotes it rests on and says whether an author stated it or the AI inferred it. Ask for a check and the app searches for counter-evidence."
-          points={['Author-stated limitations and AI inferences are labelled differently', 'A check lists every source it found, with its stance and quote', 'You decide whether a gap holds up; gaps marked not supported stay visible, struck through']}
+          points={['Author-stated limitations and AI inferences are labelled differently', 'A check lists every source it found, with its stance and quote', 'You decide whether a gap holds up; rejected gaps stay visible']}
           preview={<GapPreview />} />
         <FeatureRow id="directions" glow="255 196 164" step="Step 6 · Choose a direction" title="Directions you can *defend*"
           body="Gaps turn into research directions, each with a research question, a method and an honest list of what is still uncertain."
@@ -83,37 +81,15 @@ export function LandingPage() {
                 </Link>
               </Magnetic>
             </div>
-            <p className="mt-6 text-sm"><Link to="/demo" className="text-white/80 underline underline-offset-4 hover:text-white">Explore with sample data</Link></p>
+            <p className="mt-6 text-sm"><Link to="/demo" className="text-white/80 underline underline-offset-4 hover:text-white">{isSample ? 'Back to sample data' : 'Explore with sample data'}</Link></p>
           </Reveal>
         </div>
       </section>
 
       <footer className="on-dark border-t border-white/10 px-4 py-6 text-center text-xs text-white/50" style={{ background: HERO_BG }}>
-        SEApp · Research Discovery Platform. AI output can be wrong — check the quotes before you rely on it.
+        Scholia · Research Discovery Platform. AI output can be wrong — check the quotes before you rely on it.
       </footer>
     </main>
-  )
-}
-
-/* ───────────── Numbers that count up ───────────── */
-
-function Stats() {
-  const items = [
-    { n: 6, label: 'research steps, one evidence trail' },
-    { n: 3, label: 'scores behind each direction, each out of 5' },
-    { n: 0, label: 'gaps confirmed without your review' },
-  ]
-  return (
-    <section aria-label="At a glance" className="relative z-10 bg-canvas px-4 pb-20 lg:pb-28">
-      <dl className="mx-auto -mt-10 grid max-w-6xl gap-y-8 rounded-3xl border border-line bg-surface px-6 py-10 shadow-[0_30px_80px_-40px_rgb(75_91_200/0.35)] sm:grid-cols-3 sm:px-10 lg:-mt-16 lg:py-12">
-        {items.map((s, i) => (
-          <Reveal key={s.label} from="up" delay={i * 0.1} className="flex flex-col sm:border-l sm:border-line sm:pl-8 sm:first:border-l-0 sm:first:pl-0">
-            <dd className="order-1 font-display text-6xl leading-none text-brand sm:text-7xl"><CountUp to={s.n} /></dd>
-            <dt className="order-2 mt-3 max-w-[14rem] text-sm text-ink-soft">{s.label}</dt>
-          </Reveal>
-        ))}
-      </dl>
-    </section>
   )
 }
 
@@ -123,7 +99,7 @@ function Stats() {
 const JOURNEY: { icon: LucideIcon; label: string; text: string; tint: string; intro?: boolean }[] = [
   { icon: Lightbulb, label: 'Start with an idea', intro: true, tint: 'bg-periwinkle/15 border-periwinkle/40', text: 'Type a rough question in your own words. You don’t need keywords or a finished hypothesis.' },
   { icon: MessagesSquare, label: 'Clarify your idea', tint: 'bg-sky/25 border-sky/60', text: 'A chat asks about one detail at a time and suggests answers. “I’m not sure” is always an option.' },
-  { icon: Search, label: 'Find papers', tint: 'bg-peach/30 border-peach/70', text: 'Search from your research profile, add a paper by hand, or upload the PDF of an ML paper with benchmark results. Include or exclude papers; excluded ones can be restored.' },
+  { icon: Search, label: 'Find papers', tint: 'bg-peach/30 border-peach/70', text: 'Search from your research profile, then choose which papers to include. Excluded papers can be restored.' },
   { icon: Table2, label: 'Compare papers', tint: 'bg-pink/25 border-pink/60', text: 'The AI reads each included paper into the same fields. Compare them in one matrix and open the quote behind any value.' },
   { icon: Target, label: 'Find gaps', tint: 'bg-lilac/20 border-lilac/50', text: 'Candidate gaps built from the papers, each labelled as an author-stated limitation or an AI inference.' },
   { icon: ShieldCheck, label: 'Validate gaps', tint: 'bg-periwinkle/15 border-periwinkle/40', text: 'Run a counter-evidence search on a gap, read what it found, then decide whether the evidence supports it.' },
@@ -176,7 +152,10 @@ function PinnedJourney() {
       const s = section.current, t = track.current
       if (!s || !t) return
       const p = Math.min(1, Math.max(0, -s.getBoundingClientRect().top / (s.offsetHeight - innerHeight)))
-      const dist = Math.max(0, t.scrollWidth - (t.parentElement as HTMLElement).clientWidth)
+      // Travel from the first card's centre to the last card's. scrollWidth is not used: browsers
+      // leave the flex track's end padding out of it, so the last card would stop short of centre.
+      const first = cards.current[0], last = cards.current[cards.current.length - 1]
+      const dist = first && last ? Math.max(0, last.offsetLeft - first.offsetLeft) : 0
       t.style.transform = `translate3d(${-p * dist}px,0,0)`
       if (fill.current) fill.current.style.transform = `scaleX(${p})`
 
@@ -306,10 +285,8 @@ function FeatureRow({ id, step, title, body, points, preview, glow, flip, tone =
 /* ───────────── Smaller features ───────────── */
 
 const MORE: { icon: LucideIcon; title: string; text: string; spot: string }[] = [
-  { icon: MessagesSquare, title: 'Guided clarification', spot: 'rgb(91 120 232 / 0.22)', text: 'Turn a vague idea into a research profile, detail by detail, and you can see whether each answer came from you, a paper or the AI.' },
-  { icon: Search, title: 'Paper screening', spot: 'rgb(146 185 227 / 0.3)', text: 'Search, filter and sort results. Excluded papers stay on the list and can be restored; removing a paper always asks first.' },
   { icon: FileUp, title: 'Your own papers', spot: 'rgb(249 169 143 / 0.4)', text: 'When the search misses a paper you need, add it by hand, or upload the PDF of an ML paper with benchmark results.' },
-  { icon: Download, title: 'BibTeX and evidence export', spot: 'rgb(245 139 216 / 0.3)', text: 'Download your included papers as BibTeX, or the project’s quotes as a JSON evidence pack for a reviewer.' },
+  { icon: Download, title: 'BibTeX and evidence export', spot: 'rgb(245 139 216 / 0.3)', text: 'Download your included papers as BibTeX, or the project’s quotes as an evidence pack for a reviewer.' },
   { icon: History, title: 'Evidence and history', spot: 'rgb(198 136 235 / 0.28)', text: 'One page collects every quote with its location, plus a record of what you and the AI did.' },
   { icon: SearchCheck, title: 'Visible search scope', spot: 'rgb(91 120 232 / 0.22)', text: 'Every search keeps its query, source, date and result count, so you know what was — and wasn’t — covered.' },
 ]
@@ -320,10 +297,10 @@ function More() {
       <div className="mx-auto max-w-6xl px-4">
         <p className="eyebrow">Also included</p>
         <SplitText as="h2" id="more-h" text="The details that make it *usable* every day" emClassName="mark italic" className={clsx(H2, 'mt-3 max-w-3xl')} />
-        <ul className="mt-12 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        <ul className="mt-12 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
           {MORE.map(({ icon: Icon, title, text, spot }, i) => (
             <li key={title}>
-              <Reveal from="up" delay={(i % 3) * 0.1} className="h-full">
+              <Reveal from="up" delay={(i % 4) * 0.1} className="h-full">
                 <SpotCard spot={spot} className="lift h-full rounded-3xl border border-line bg-surface p-6">
                   <span className="flex size-10 items-center justify-center rounded-xl bg-brand-soft text-brand"><Icon aria-hidden size={19} /></span>
                   <h3 className="mt-5">{title}</h3>

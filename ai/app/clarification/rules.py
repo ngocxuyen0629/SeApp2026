@@ -4,7 +4,9 @@ import hashlib
 import json
 import re
 
-from .intents import AFFIRMATIONS, EXPLAIN_DECISION, REGENERATE_KEYWORDS, decision_answer, normalized_answer
+from .intents import (
+    AFFIRMATIONS, EXPLAIN_DECISION, is_regenerate_keywords, normalized_answer, session_decision_answer,
+)
 from .models import Analysis, FieldName, FieldValue, Issue, Message, Profile, Readiness
 from .profile_guidance import clarification_reason, open_questions
 
@@ -15,8 +17,8 @@ REQUIRED_GROUPS = tuple((name,) for name in REQUIRED_FIELDS) + (("target", "cont
 def chat_budget_exhausted(session, text: str) -> bool:
     return (
         session.user_message_count >= 20
-        and text.strip().casefold() != REGENERATE_KEYWORDS
-        and not decision_answer(text)
+        and not is_regenerate_keywords(text)
+        and not session_decision_answer(session, text)
         and not (
             session.pending_decision and normalized_answer(text) in AFFIRMATIONS | EXPLAIN_DECISION
         )
@@ -32,11 +34,11 @@ def chat_budget_exhausted(session, text: str) -> bool:
 def confirm_profile(profile: Profile, reviewed_version: int | None) -> Profile:
     ready = evaluate_readiness(profile)
     if not ready.can_confirm:
-        raise ValueError("Hồ sơ chưa đủ điều kiện xác nhận: " + "; ".join(ready.blocking_reasons))
+        raise ValueError("The profile is not ready to be confirmed: " + "; ".join(ready.blocking_reasons))
     if profile.status == "CONFIRMED":
         return profile
     if reviewed_version != profile.version:
-        raise ValueError("Cần xem lại đúng phiên bản hồ sơ hiện tại")
+        raise ValueError("Review the current profile version first")
     candidate = profile.model_copy(update={"status": "CONFIRMED"}, deep=True)
     candidate.profile_data.readiness = evaluate_readiness(candidate)
     return candidate

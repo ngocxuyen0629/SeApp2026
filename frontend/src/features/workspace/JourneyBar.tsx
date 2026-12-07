@@ -22,7 +22,7 @@ export const STEP_HINT: Record<StageId, string> = {
  * by pressing continue: the button only appears when the server says the step can be completed.
  */
 export function JourneyBar() {
-  const { bundle, refresh } = useProject()
+  const { bundle, refresh, thinking } = useProject()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const journey = bundle?.journey
@@ -32,7 +32,9 @@ export function JourneyBar() {
   // The server's current step; `idea` is part of Clarify.
   const currentId: StageId = journey.current === 'idea' ? 'clarify' : journey.current
   const current = finished ? undefined : journey.steps.find((s) => s.id === currentId)
-  const canFinish = !!current && current.status === 'in_progress' && current.canComplete
+  // Clarify cannot be marked done while the AI is still answering or the research profile is still empty.
+  const profileEmpty = currentId === 'clarify' && !bundle.profile.some((f) => f.value?.trim())
+  const canFinish = !!current && current.status === 'in_progress' && current.canComplete && !thinking && !profileEmpty
   if (!canFinish && !error) return null
 
   const finish = async () => {

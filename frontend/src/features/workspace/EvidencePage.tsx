@@ -24,9 +24,9 @@ export function EvidencePage() {
 export function EvidenceView({ embedded = false }: { embedded?: boolean }) {
   const { status, loadError, reload, bundle } = useProject()
   const [filter, setFilter] = useState<EvidenceFilter>({ query: '', kind: 'all', verification: 'all' })
-  useDocumentTitle(embedded ? null : status === 'error' ? 'Project could not be loaded — SEApp'
-    : status === 'missing' ? 'Project not found — SEApp'
-      : bundle ? `Evidence · ${bundle.project.title} — SEApp` : 'Loading evidence — SEApp')
+  useDocumentTitle(embedded ? null : status === 'error' ? 'Project could not be loaded — Scholia'
+    : status === 'missing' ? 'Project not found — Scholia'
+      : bundle ? `Evidence · ${bundle.project.title} — Scholia` : 'Loading evidence — Scholia')
 
   // Quotes the server holds beyond those in the loaded analyses (e.g. ones that only back a gap) are added in
   const [extra, setExtra] = useState<Evidence[]>([])

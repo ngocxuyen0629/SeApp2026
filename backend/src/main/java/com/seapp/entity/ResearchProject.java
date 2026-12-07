@@ -28,6 +28,10 @@ public class ResearchProject {
     @Column(name = "title", nullable = false, length = 255)
     private String title;
 
+    @Builder.Default
+    @Column(name = "title_locked", nullable = false)
+    private boolean titleLocked = false;
+
     @Column(name = "original_idea", nullable = false, columnDefinition = "TEXT")
     private String originalIdea;
 

@@ -1,4 +1,4 @@
-"""Composition root for the SEApp AI service."""
+"""Composition root for the Scholia AI service."""
 import asyncio
 from contextlib import asynccontextmanager
 from fastapi import FastAPI
@@ -16,7 +16,7 @@ async def lifespan(app):
     app.state.m4_code_mode_slots = asyncio.Semaphore(10)
     yield
 
-app = FastAPI(title="SEApp AI service", description="Scholarly search, paper analysis, clarification and gap exploration.", lifespan=lifespan)
+app = FastAPI(title="Scholia AI service", description="Scholarly search, paper analysis, clarification and gap exploration.", lifespan=lifespan)
 app.add_middleware(M5BodyLimit)
 
 @app.get("/health")

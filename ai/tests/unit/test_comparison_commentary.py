@@ -19,7 +19,7 @@ def test_report_receives_the_request_and_exact_snapshot_without_tools():
     response = asyncio.run(write_report(request(), model))
     assert response.analysis == analysis
     system, user = model.ainvoke.call_args.args[0]
-    assert "tiêu đề nhỏ" in system.content
+    assert "small headings" in system.content
     payload = user.content
     assert '/compare' in payload and 'Not reported' in payload
     model.bind_tools.assert_not_called()

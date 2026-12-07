@@ -1,5 +1,6 @@
 package com.seapp.service;
 
+import java.time.Instant;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
@@ -75,7 +76,7 @@ public class ClarificationService {
     public JsonNode action(UUID userId, UUID projectId, JsonNode request) {
         owned(userId, projectId);
         if (request == null || !request.isObject()) {
-            throw new ApiException(ErrorCode.INVALID_REQUEST, "Thiếu nội dung thao tác");
+            throw new ApiException(ErrorCode.INVALID_REQUEST, "The action is missing its content.");
         }
         ObjectNode body = ((ObjectNode) request).deepCopy();
         JsonNode findPapers = body.remove("findPapers");
@@ -153,9 +154,9 @@ public class ClarificationService {
                 throw new ApiException(type, message, HttpStatus.valueOf(code.value()));
             }
             // 401/403 mean the backend itself is misconfigured (service key); the user cannot act on it
-            throw new AiServiceException("Dịch vụ làm rõ ý tưởng lỗi: " + message, ex);
+            throw new AiServiceException("The Clarify idea service returned an error: " + message, ex);
         } catch (RestClientException ex) {
-            throw new AiServiceException("Không kết nối được dịch vụ làm rõ ý tưởng: " + ex.getMessage(), ex);
+            throw new AiServiceException("Could not reach the Clarify idea service: " + ex.getMessage(), ex);
         }
     }
 
@@ -201,6 +202,14 @@ public class ClarificationService {
                 row.setProfileData(data == null ? new HashMap<>() : data);
                 row.setClarificationStatus(status);
                 profileRepository.save(row);
+                String suggestedTitle = normalizeSuggestedTitle(view.path("suggestedTitle").asText(null));
+                if (suggestedTitle != null) {
+                    if (!project.isTitleLocked()) {
+                        project.setTitle(suggestedTitle);
+                        project.setTitleLocked(true);
+                        project.setUpdatedAt(Instant.now());
+                    }
+                }
                 // Only a confirmed profile completes the stage; a draft must not skip the conversation
                 if (status == ClarificationStatus.CLARIFIED) {
                     boolean advanced = workflow.autoAdvanceIfEligible(projectId, JourneyStage.IDEA_CLARIFICATION);
@@ -214,6 +223,14 @@ public class ClarificationService {
             log.warn("Could not mirror clarification profile for project {}", projectId, ex);
         }
         return view;
+    }
+
+    private static String normalizeSuggestedTitle(String value) {
+        if (value == null) return null;
+        String cleaned = value.trim().replaceAll("\\s+", " ")
+                .replaceAll("^[\"'“”‘’`]+|[\"'“”‘’`.]+$", "").trim();
+        if (cleaned.isEmpty()) return null;
+        return cleaned.length() > 120 ? cleaned.substring(0, 120).trim() : cleaned;
     }
 
     private static ClarificationStatus status(String value) {

@@ -1,4 +1,8 @@
-from .models import TurnResult
+import time
+
+from .context import build_context
+from .intents import session_decision_answer
+from .models import Message, TurnResult
 from .rules import chat_budget_exhausted
 
 
@@ -9,7 +13,7 @@ class ClarificationService:
 
     async def handle(self, session, client_turn_id, text):
         if self.settings.api_key and self.settings.api_key.get_secret_value() in text:
-            raise ValueError("Không nhập API key vào hội thoại; dùng biến môi trường")
+            raise ValueError("Do not enter API keys in the conversation; use environment variables")
         existing = self.store.get_turn(client_turn_id)
         if existing:
             session = self.store.accept_turn(
@@ -20,13 +24,22 @@ class ClarificationService:
                 return result
             return await self.resume_pending(session)
         if session.pending_turn:
-            raise ValueError("Có lượt đang chờ: dùng /retry, /cancel hoặc /exit")
+            raise ValueError("A turn is pending: use /retry, /cancel or /exit")
         if not text.strip() or len(text) > 8000:
-            raise ValueError("Input phải có 1–8000 ký tự")
+            raise ValueError("Input must be 1–8000 characters")
         if chat_budget_exhausted(session, text):
-            raise ValueError("Đã hết 20 lượt; dùng /set, /resolve, /review, /confirm")
+            raise ValueError("All 20 turns are used; use /set, /resolve, /review, /confirm")
         if not self.settings.offline:
             self.settings.require_api_key()
+        if not session_decision_answer(session, text):
+            probe = session.model_copy(deep=True)
+            probe.recent_messages = (
+                probe.recent_messages
+                + [Message(sequence=self.store.next_sequence(), role="USER", text=text)]
+            )[-6:]
+            started = time.perf_counter()
+            build_context(probe, phase="analyze")
+            self.graph.turn_engine.timings["context_s"] += time.perf_counter() - started
         session = self.store.accept_turn(
             session, client_turn_id, text, expected_revision=session.revision
         )
@@ -39,7 +52,7 @@ class ClarificationService:
         from langsmith import tracing_context
 
         if not session.pending_turn:
-            raise ValueError("Không có lượt pending")
+            raise ValueError("No pending turn")
         if not self.settings.offline:
             self.settings.require_api_key()
         try:
@@ -51,7 +64,7 @@ class ClarificationService:
 
     async def retry(self, session):
         if not session.pending_turn:
-            raise ValueError("Không có lượt pending")
+            raise ValueError("No pending turn")
         if not self.settings.offline:
             self.settings.require_api_key()
         session = self.store.restart_episode(session, expected_revision=session.revision)
@@ -60,12 +73,12 @@ class ClarificationService:
     def cancel(self, session, command_id):
         session = self.store.cancel_turn(session, command_id, expected_revision=session.revision)
         return TurnResult(
-            session=session, display_text="Đã hủy lượt pending; ngân sách đã dùng được giữ nguyên."
+            session=session, display_text="Cancelled the pending turn; the budget already used is kept."
         )
 
     def apply_local_command(self, session, command, *, profile_version=None):
         from .local_commands import apply_command
 
         if self.settings.api_key and self.settings.api_key.get_secret_value() in command.raw_text:
-            raise ValueError("Không ghi API key vào hồ sơ")
+            raise ValueError("Do not write API keys into the profile")
         return apply_command(self, session, command, profile_version=profile_version)

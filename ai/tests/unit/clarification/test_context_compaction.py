@@ -1,9 +1,7 @@
 import json
 
-import pytest
-
 from app.clarification import context
-from app.clarification.models import FieldValue, Message, QuestionTarget, Reply, Session
+from app.clarification.models import Message, QuestionTarget, Reply, Session
 
 
 def test_clarification_prompts_allow_markdown_and_latex():
@@ -21,14 +19,13 @@ def test_compaction_preserves_selected_option_and_reserves_target(monkeypatch):
     session = Session(recent_messages=[older, user])
     target = QuestionTarget(field="domain", reason="MISSING", context_revision="1")
     full = context.build_context(session, phase="compose", target=target)
-    monkeypatch.setattr(context, "MAX_CONTEXT_TOKENS", context.token_count(full.payload) + context.token_count(full.system_prompt))
+    monkeypatch.setattr(context, "MAX_CONTEXT_CHARS", len(full.payload) + len(full.system_prompt))
     compact = context.build_context(session, phase="compose", target=target)
     data = json.loads(compact.payload)
     assert compact.messages == [user]
     assert compact.source_index[user.id] == user
     assert data["referenced_option"]["text"] == "three"
-    assert sum(map(context.token_count, (compact.payload, compact.system_prompt,
-        context.target_suffix("compose", target)))) <= context.MAX_CONTEXT_TOKENS
+    assert len(compact.payload + compact.system_prompt + context.target_suffix("compose", target)) <= context.MAX_CONTEXT_CHARS
     assert session.recent_messages == [older, user]
 
 def test_old_decision_recalled_for_free_text_in_both_phases():
@@ -42,36 +39,3 @@ def test_old_decision_recalled_for_free_text_in_both_phases():
         assert excerpt["quotes"] == [old.text]
         assert result.source_index[old.id] == old
         assert len(result.messages) == 6
-
-
-def test_default_budget_accepts_mandatory_sources_across_100k():
-    older = Message(sequence=8, role="ASSISTANT", text="Tiếp tục theo đề tài cũ.")
-    latest = Message(sequence=9, role="USER", text="Giữ các điều kiện đã xác nhận.")
-    quotes = [f"Điều kiện {index}." for index in range(7)]
-    sources = [
-        Message(sequence=index, role="USER", text=quote + "🧪" * 6000)
-        for index, quote in enumerate(quotes, start=1)
-    ]
-
-    def build(count):
-        selected = sources[:count]
-        session = Session(source_messages=selected, recent_messages=[older, latest])
-        session.current_profile.profile_data.fields.context = FieldValue(
-            value="Các điều kiện đã xác nhận", status="CONFIRMED",
-            source_message_ids=[source.id for source in selected], source_quotes=quotes[:count],
-        )
-        return context.build_context(session, phase="analyze")
-
-    below = build(5)
-    assert 90_000 < sum(map(context.token_count, (below.system_prompt, below.payload))) <= 100_000
-    assert below.messages == [older, latest]
-
-    above = build(6)
-    data = json.loads(above.payload)
-    assert 100_000 < sum(map(context.token_count, (above.system_prompt, above.payload))) <= 120_000
-    assert above.messages == [latest]
-    assert "history_excerpts" not in data
-    assert data["source_index"][str(sources[0].id)]["text"] == sources[0].text
-
-    with pytest.raises(context.ContextBudgetExceeded):
-        build(7)

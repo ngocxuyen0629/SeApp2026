@@ -52,7 +52,7 @@ def clarification_stream(operation):
                 emit({"type": "error", "status": error.status, "code": error.code, "message": error.message})
             except Exception as error:
                 logging.getLogger(__name__).error("Clarification stream failed: %s", type(error).__name__)
-                emit({"type": "error", "status": 502, "message": "Lượt làm rõ bị gián đoạn."})
+                emit({"type": "error", "status": 502, "message": "The clarification turn was interrupted."})
 
         # A disconnected tab must not cancel or re-run the persisted turn.
         loop.run_in_executor(None, run)
@@ -73,11 +73,11 @@ def create_router(runtime: ApiRuntime) -> APIRouter:
 
     def authorize(x_service_key: Annotated[str | None, Security(service_key_header)]):
         if not runtime.service_key:
-            raise ApiProblem(503, "SERVICE_NOT_CONFIGURED", "Chưa cấu hình khóa dịch vụ nội bộ.")
+            raise ApiProblem(503, "SERVICE_NOT_CONFIGURED", "The internal service key is not configured.")
         if not x_service_key or not secrets.compare_digest(
             x_service_key.encode(), runtime.service_key.encode()
         ):
-            raise ApiProblem(401, "UNAUTHORIZED", "Khóa dịch vụ không hợp lệ.")
+            raise ApiProblem(401, "UNAUTHORIZED", "Invalid service key.")
 
     router = APIRouter(
         prefix="/api/v1/clarification/projects/{project_id}/sessions",
@@ -168,7 +168,7 @@ def install_error_handlers(app: FastAPI):
         return JSONResponse(
             {
                 "errorCode": "VALIDATION_FAILED",
-                "message": "Dữ liệu không hợp lệ.",
+                "message": "Invalid data.",
                 "details": details,
             },
             status_code=422,
