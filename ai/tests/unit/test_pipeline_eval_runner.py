@@ -76,6 +76,23 @@ def test_pipeline_failed_step_blocks_dependent_requests():
     assert [step["name"] for step in result["steps"]] == ["first"]
 
 
+@pytest.mark.parametrize(("grade", "status"), [
+    ({"passed": False, "critical_errors": [{"claim": "Wrong split"}]}, "PASS"),
+    ({"passed": False, "critical_errors": []}, "FAIL"),
+    ({"passed": True, "critical_errors": []}, "FAIL"),
+])
+def test_summary_control_requires_the_expected_kind_of_rejection(grade, status):
+    dataset = yaml.safe_load((HERE / "data" / "m4-summary-quality.yaml").read_text(encoding="utf-8"))
+    case = next(case for case in dataset["cases"] if case["id"] == "M4-SQ-C02")
+    control = case["summary_control"]
+
+    def judge(analysis, sources, rubric):
+        assert (analysis, sources, rubric) == (control["analysis"], control["sources"], control["rubric"])
+        return grade
+
+    assert run_case(case, {}, summary_judge=judge)["status"] == status
+
+
 def m4_case(case_id):
     dataset = yaml.safe_load((HERE / "data" / "m4-analysis.yaml").read_text(encoding="utf-8"))
     return next(case for case in dataset["cases"] if case["id"] == case_id)

@@ -17,6 +17,7 @@ import yaml
 from dotenv import dotenv_values
 
 from evals.run_m2 import build_question_judge
+from evals.summary_judge import build_summary_judge
 from evals.run_m2 import run_case as run_m2_case
 
 
@@ -166,9 +167,25 @@ def retrieval_metrics(data, spec):
             "recall_at_k": len(seen) / len(gold), "reciprocal_rank_at_k": 1 / first_rank if first_rank else 0}
 
 
-def run_case(case, clients, service_keys=None):
+def run_case(case, clients, service_keys=None, *, summary_judge=None):
     result = {"id": case["id"], "title": case.get("title"), "status": "PASS",
               "rubric": case.get("rubric", []), "steps": []}
+    if control := case.get("summary_control"):
+        try:
+            if summary_judge is None:
+                raise ValueError("This case requires a comparison judge.")
+            grade = summary_judge(control["analysis"], control["sources"], control["rubric"])
+            actual = "critical" if grade["critical_errors"] else "pass" if grade["passed"] else "missing"
+            expected = control["expected"]
+            entry = {"name": "Grade fixed summary", "response": {"analysis": control["analysis"]},
+                     "summary_judge": grade, "failures": []}
+            if actual != expected:
+                result["status"] = "FAIL"
+                entry["failures"].append({"expected_verdict": expected, "actual_verdict": actual})
+            result["steps"].append(entry)
+        except (ValueError, KeyError, TypeError) as error:
+            result.update(status="ERROR", reason=str(error))
+        return result
     if missing := set(step["service"] for step in case["steps"]) - clients.keys():
         return dict(result, status="SKIP", reason=f"No URL for {', '.join(sorted(missing))}")
     case_start = perf_counter()
@@ -222,6 +239,13 @@ def run_case(case, clients, service_keys=None):
                                               "missing": actual is MISSING})
             if "retrieval" in step:
                 entry["retrieval"] = retrieval_metrics(data, step["retrieval"])
+            if "summary_judge" in step and not entry["failures"]:
+                if summary_judge is None:
+                    raise ValueError("This case requires a comparison judge.")
+                grade = summary_judge(data["analysis"], body["sources"], step["summary_judge"])
+                entry["summary_judge"] = grade
+                if not grade["passed"]:
+                    entry["failures"].append({"summary_judge": "Missing required findings or critical errors."})
             if entry["failures"]:
                 result["status"] = "FAIL"
                 break
@@ -247,7 +271,7 @@ def main():
     parser.add_argument("--mode", choices=("all", "contract", "live", "replay"), default="all")
     parser.add_argument("--repeat", type=int, default=1)
     parser.add_argument("--label", help="Record the model or configuration label in the report")
-    parser.add_argument("--judge-model", help="M2 question judge model, defaults to the configured LLM_MODEL")
+    parser.add_argument("--judge-model", help="M2 or M4 evaluation judge model, defaults to LLM_MODEL")
     parser.add_argument("--list", action="store_true", help="List matching cases without sending requests")
     parser.add_argument("--timeout", type=float, default=300, help="Timeout per request in seconds")
     args = parser.parse_args()
@@ -280,6 +304,7 @@ def main():
 
     local = dotenv_values(HERE.parents[1] / ".env", encoding="utf-8-sig")
     judge = build_question_judge(local, args.judge_model)
+    summary_judge = build_summary_judge(local, args.judge_model)
     key = os.environ.get("CLARIFICATION_SERVICE_KEY") or local.get("CLARIFICATION_SERVICE_KEY")
     internal_keys = {"clarification": key, "verification": os.environ.get("SEAPP_SERVICE_KEY") or local.get("SEAPP_SERVICE_KEY")}
     started = datetime.now(timezone.utc)
@@ -300,7 +325,7 @@ def main():
                     finally:
                         ai.headers.pop("X-Service-Key", None)
                 else:
-                    result = run_case(case, clients, internal_keys)
+                    result = run_case(case, clients, internal_keys, summary_judge=summary_judge)
                 result.update(suite=suite, mode=mode, trial=trial)
                 results.append(result)
                 print(f"{suite} {case['id']} [{trial}/{args.repeat}] {result['status']}", flush=True)
