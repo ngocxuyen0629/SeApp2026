@@ -9,6 +9,7 @@ step is injectable so tests can run fully offline with fakes.
 import asyncio
 import logging
 import re
+from itertools import chain, zip_longest
 from typing import TypedDict
 
 import httpx
@@ -293,8 +294,7 @@ class VerificationEngine:
 
     async def search(self, state: GraphState) -> dict:
         req, matches, seen = state["req"], state.get("matches", []), state.get("match_keys", set())
-        new = []
-        successes = 0
+        batches = []
         for q in state.get("round_queries", []):
             try:
                 for attempt in range(2):
@@ -306,24 +306,27 @@ class VerificationEngine:
                             raise
                         logger.warning("M6 stage=search attempt=1 retrying type=%s", type(error).__name__)
                         await asyncio.sleep(0.5)
-                successes += 1
-                for paper in _dedupe(results):
-                    key = _key(paper)
-                    if not key or key in seen:
-                        continue
-                    if len(matches) + len(new) >= req.max_papers:
-                        break
-                    seen.add(key)
-                    new.append((key, q, paper))
+                batches.append([(_key(paper), q, paper) for paper in _dedupe(results)])
             except Exception as error:  # partial results remain usable, with an explicit limitation
                 logger.warning("M6 stage=search code=M6_PROVIDER_UNAVAILABLE type=%s status=%s",
                                type(error).__name__, getattr(getattr(error, "response", None), "status_code", None))
                 q.purpose = "Search unavailable for this query"
-        if not successes:
+        if not batches:
             raise VerificationError(502, "M6_PROVIDER_UNAVAILABLE", "Paper search provider unavailable")
         limitations = list(state.get("limitations", []))
-        if successes < len(state.get("round_queries", [])):
+        if len(batches) < len(state.get("round_queries", [])):
             limitations.append("Some paper searches failed; evidence coverage is incomplete")
+
+        # Leave room for a second search when the first synthesis finds thin evidence.
+        reserved = req.max_papers // 4 if state["rounds"] < MAX_SEARCH_ROUNDS else 0
+        remaining = req.max_papers - reserved - len(matches)
+        new = []
+        for match in chain.from_iterable(zip_longest(*batches)):
+            if len(new) >= remaining:
+                break
+            if match is not None and match[0] not in seen:
+                seen.add(match[0])
+                new.append(match)
         return {"matches": matches + new, "match_keys": seen, "limitations": limitations}
 
     async def classify(self, state: GraphState) -> dict:

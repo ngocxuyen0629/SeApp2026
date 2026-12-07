@@ -1,0 +1,128 @@
+version: 1
+cases:
+  - id: M6-S-001
+    gap: Transformer architectures have not been evaluated for urban semantic segmentation on Cityscapes.
+    first:
+      - transformer urban street scene semantic segmentation
+      - Cityscapes transformer segmentation benchmark
+      - efficient attention urban pixel classification
+    follow_up:
+      - Cityscapes hierarchical transformer segmentation evaluation
+      - city street semantic segmentation vision transformer mIoU
+      - lightweight decoder urban scene segmentation Cityscapes
+    targets:
+      - title: "SegFormer: Simple and Efficient Design for Semantic Segmentation with Transformers"
+        url: https://arxiv.org/abs/2105.15203
+        why: Evaluates hierarchical Transformer segmentation on Cityscapes.
+  - id: M6-S-002
+    gap: Semantic segmentation models have not used object-level context to refine pixel representations.
+    first:
+      - context modeling semantic segmentation
+      - pixel representation object level context segmentation
+      - relation between pixels and object regions semantic segmentation
+    follow_up:
+      - object contextual representations semantic segmentation
+      - object regions pixel context aggregation semantic segmentation
+      - learning object region representations Cityscapes semantic segmentation
+    targets:
+      - title: Object-Contextual Representations for Semantic Segmentation
+        url: https://arxiv.org/abs/1909.11065
+        alternate_titles:
+          - "Segmentation Transformer: Object-Contextual Representations for Semantic Segmentation"
+        why: Aggregates representations from object regions for pixel-level segmentation.
+  - id: M6-S-003
+    gap: Eliciting intermediate steps in language models has not been studied on arithmetic word problems.
+    first:
+      - arithmetic word problem solving language models
+      - intermediate reasoning steps prompting large language models
+      - grade school math step by step language model prompting
+    follow_up:
+      - chain of thought prompting arithmetic reasoning
+      - zero shot arithmetic reasoning step by step
+      - GSM8K few shot rationale prompting language models
+    targets:
+      - title: Chain-of-Thought Prompting Elicits Reasoning in Large Language Models
+        url: https://arxiv.org/abs/2201.11903
+        why: Evaluates prompting with intermediate steps on arithmetic tasks including GSM8K.
+      - title: Large Language Models are Zero-Shot Reasoners
+        url: https://arxiv.org/abs/2205.11916
+        why: Evaluates elicited reasoning on arithmetic tasks without worked examples.
+  - id: M6-S-004
+    gap: Language models cannot be adapted by learning low-rank updates while leaving the base model weights frozen.
+    first:
+      - parameter efficient adaptation of large language models
+      - low rank matrix updates frozen language model fine tuning
+      - language model adaptation frozen parameter matrices
+    follow_up:
+      - low rank adaptation large language models
+      - quantized frozen language model low rank fine tuning
+      - efficient fine tuning low rank trainable weights
+    targets:
+      - title: "LoRA: Low-Rank Adaptation of Large Language Models"
+        url: https://arxiv.org/abs/2106.09685
+        why: Freezes pretrained weights and trains rank-decomposition matrices.
+      - title: "QLoRA: Efficient Finetuning of Quantized LLMs"
+        url: https://arxiv.org/abs/2305.14314
+        why: Backpropagates through a frozen quantized model into low-rank adapters.
+  - id: M6-S-005
+    gap: Mixing both the input pixels and target labels of pairs of images has not been tested as an image classification regularizer.
+    first:
+      - image classification data augmentation regularization
+      - convex combination images and labels classification
+      - label interpolation image augmentation classification
+    follow_up:
+      - mixup empirical risk image classification
+      - linear interpolation image pixels target labels classification
+      - image classification sample mixing training regularization
+    targets:
+      - title: "mixup: Beyond Empirical Risk Minimization"
+        url: https://arxiv.org/abs/1710.09412
+        why: Trains with convex combinations of examples and labels and evaluates image classification.
+  - id: M6-S-006
+    gap: Open-domain question answering has not combined external document retrieval with a learned answer generator.
+    first:
+      - open domain question answering neural document retrieval
+      - external passages generative question answering
+      - dense retrieval sequence to sequence open domain question answering
+    follow_up:
+      - retrieval augmented generation knowledge intensive question answering
+      - fusion in decoder retrieved passages open domain question answering
+      - open domain question answering passage retrieval generative reader
+    targets:
+      - title: Retrieval-Augmented Generation for Knowledge-Intensive NLP Tasks
+        url: https://arxiv.org/abs/2005.11401
+        why: Uses an external article index and a sequence-to-sequence generator for open-domain QA.
+      - title: Leveraging Passage Retrieval with Generative Models for Open Domain Question Answering
+        url: https://arxiv.org/abs/2007.01282
+        why: Retrieves passages and generates answers conditioned on them.
+  - id: M6-S-007
+    gap: Urban scene segmentation systems have not jointly reported accuracy and inference speed under the Cityscapes evaluation setup.
+    first:
+      - urban scene segmentation accuracy latency
+      - Cityscapes inference latency real time semantic segmentation
+      - urban segmentation hardware throughput mIoU
+    follow_up:
+      - real time Cityscapes semantic segmentation frames per second
+      - Cityscapes segmentation accuracy speed tradeoff
+      - bilateral network Cityscapes semantic segmentation FPS
+    targets:
+      - title: "BiSeNet: Bilateral Segmentation Network for Real-time Semantic Segmentation"
+        url: https://arxiv.org/abs/1808.00897
+        why: Reports Cityscapes accuracy and speed together; hardware and resolution need checking before comparison.
+      - title: "Fast-SCNN: Fast Semantic Segmentation Network"
+        url: https://arxiv.org/abs/1902.04502
+        why: Reports Cityscapes accuracy and FPS, under its own experimental conditions.
+  - id: M6-S-008
+    gap: Calibration of modern neural image classifiers has not been improved with a single learned logit temperature.
+    first:
+      - reliability of probability estimates in modern classifiers
+      - neural image classification confidence calibration
+      - held out calibration logit rescaling deep classifiers
+    follow_up:
+      - temperature scaling neural network calibration
+      - single parameter logit temperature image classification
+      - post hoc probability calibration softmax temperature
+    targets:
+      - title: On Calibration of Modern Neural Networks
+        url: https://arxiv.org/abs/1706.04599
+        why: Evaluates temperature scaling as a single-parameter post-processing method for neural classifiers.

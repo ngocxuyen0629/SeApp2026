@@ -163,6 +163,38 @@ def test_insufficient_first_round_triggers_second_search():
     assert len(res.queries) == 2
 
 
+def test_search_balances_queries_and_reserves_slots_for_second_round():
+    batches = {
+        query: [paper(doi=None, external_id=f"{query}-{rank}") for rank in range(1, 7)]
+        for query in ("first", "second", "third", "follow-up")
+    }
+    batches["second"][0] = batches["first"][0]
+    batches["follow-up"][0] = batches["first"][0]
+
+    class Searcher:
+        async def search(self, query, per_page):
+            return batches[query]
+
+    contextual = {"stance": "CONTEXTUAL", "claim": "", "quote": None, "confidence": 0}
+    responses = iter([
+        {"queries": [{"query": q} for q in ("first", "second", "third")]},
+        *[contextual] * 6,
+        {"verdict": "NEEDS_REVIEW", "reasoning_summary": "thin evidence", "insufficient_evidence": True},
+        {"queries": [{"query": "follow-up"}]},
+        *[contextual] * 2,
+        {"verdict": "NEEDS_REVIEW", "reasoning_summary": "still thin"},
+        {"directions": []},
+    ])
+    result = asyncio.run(svc.verify_gap(
+        gap_req(), model_factory=lambda **kw: SeqModel(responses), searcher=Searcher()))
+
+    assert result.iterations == 2
+    assert [p.external_id for p in result.papers] == [
+        "first-1", "third-1", "first-2", "second-2", "third-2", "first-3",
+        "follow-up-2", "follow-up-3",
+    ]
+
+
 def test_dedupe():
     a = paper()
     b = paper(title="  LLM screening of reviews  ")  # same title, no doi

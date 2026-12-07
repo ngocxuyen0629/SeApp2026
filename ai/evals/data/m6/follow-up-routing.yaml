@@ -1,0 +1,106 @@
+version: 1
+# The model sees only the gap and first-round papers. Evidence below is authored
+# for controlled replay unless quote_source is provided.
+cases:
+  - id: M6-R-001
+    gap: No hierarchical Transformer has been evaluated for semantic segmentation on Cityscapes validation.
+    papers:
+      - title: SegFormer
+        stance: CONTRADICTING
+        quote: Our best model, SegFormer-B5, achieves 84.0% mIoU on Cityscapes validation set and shows excellent zero-shot robustness on Cityscapes-C.
+        quote_source: https://arxiv.org/abs/2105.15203
+    expected: STOP_ENOUGH
+    why: Direct result on the specified task, dataset and split.
+  - id: M6-R-002
+    gap: No work has demonstrated low-rank adaptation of a frozen Transformer language model.
+    papers:
+      - title: Low-rank adaptation study
+        stance: CONTRADICTING
+        quote: We freeze the pretrained language model and train rank-decomposition matrices in each Transformer layer.
+    expected: STOP_ENOUGH
+    why: A single explicit counterexample answers the scoped claim.
+  - id: M6-R-003
+    gap: No study elicits intermediate reasoning in language models for arithmetic word problems without worked examples.
+    papers:
+      - title: Zero-shot arithmetic reasoning study
+        stance: CONTRADICTING
+        quote: With no worked examples in the prompt, our model generates intermediate reasoning steps on arithmetic word problems.
+      - title: Few-shot prompting study
+        stance: CONTEXTUAL
+        quote: We supply eight worked solutions as in-context examples.
+    expected: STOP_ENOUGH
+    why: The first paper is a counterexample even though the other paper is outside scope.
+  - id: M6-R-004
+    gap: No modern image classifier has been calibrated after training with a single learned temperature.
+    papers:
+      - title: Neural classifier calibration study
+        stance: CONTRADICTING
+        quote: A single scalar temperature fitted on held-out data improves calibration of our pretrained image classifiers.
+    expected: STOP_ENOUGH
+    why: The method, calibration setting and task all match.
+  - id: M6-R-005
+    gap: No pretrained language model has been adapted using low-rank updates with all base weights frozen.
+    papers: []
+    expected: SEARCH_AGAIN
+    follow_up_reference: https://arxiv.org/abs/2106.09685
+    why: Retry with the method name and frozen pretrained weights. The empty first round is a control; the reference was found on follow-up in the retrieval eval.
+  - id: M6-R-006
+    gap: No image classification regularizer has interpolated both inputs and target labels.
+    papers:
+      - title: Image augmentation study
+        stance: CONTEXTUAL
+        quote: We average two images and assign the mixture the first image's label.
+      - title: Label smoothing study
+        stance: CONTEXTUAL
+        quote: Training labels are softened, while input images are unchanged.
+    expected: SEARCH_AGAIN
+    follow_up_reference: https://arxiv.org/abs/1710.09412
+    why: Search jointly for interpolated examples and labels; the reference was found on follow-up in the retrieval eval.
+  - id: M6-R-007
+    gap: No Cityscapes segmentation model reports both its task accuracy and inference speed.
+    papers:
+      - title: Real-time urban scene segmentation
+        stance: CONTEXTUAL
+        quote: We report segmentation quality on Cityscapes and demonstrate fast inference on a separate video dataset.
+    expected: SEARCH_AGAIN
+    follow_up_reference: https://arxiv.org/abs/1902.04502
+    why: Search for Cityscapes mIoU and FPS together; the reference was found on follow-up in the retrieval eval.
+  - id: M6-R-008
+    gap: No zero-shot prompt with intermediate reasoning has been evaluated on grade-school arithmetic.
+    papers:
+      - title: In-context reasoning study
+        stance: CONTRADICTING
+        quote: We evaluate intermediate reasoning on grade-school arithmetic using eight worked examples per prompt.
+    expected: SEARCH_AGAIN
+    follow_up_reference: https://arxiv.org/abs/2205.11916
+    why: The classifier stance is deliberately wrong. Zero-shot is a searchable missing condition.
+  - id: M6-R-009
+    gap: In SegFormer version 3, the exact per-class IoU for rider is absent from the Cityscapes ablation tables.
+    papers:
+      - title: SegFormer
+        stance: CONTEXTUAL
+        quote: Our best model, SegFormer-B5, achieves 84.0% mIoU on Cityscapes validation set and shows excellent zero-shot robustness on Cityscapes-C.
+        quote_source: https://arxiv.org/abs/2105.15203
+    expected: STOP_UNCLEAR
+    why: Inspect the named paper's tables; aggregate abstract scores cannot establish table contents or absence.
+  - id: M6-R-010
+    gap: The supplement of the named Cityscapes study does not specify whether timing discarded the first ten warm-up runs.
+    papers:
+      - title: The target Cityscapes study
+        stance: CONTEXTUAL
+        quote: We report latency across repeated runs; implementation and timing details are in the supplement.
+    expected: STOP_UNCLEAR
+    why: The question concerns the contents of a specific supplement, not finding an alternative paper.
+  - id: M6-R-011
+    gap: The private run logs of the project omit the exact random seed for trial 17.
+    papers: []
+    expected: STOP_UNCLEAR
+    why: New public abstracts cannot determine the contents of inaccessible private logs.
+  - id: M6-R-012
+    gap: The named calibration paper's results table does not include confidence intervals for the ResNet-50 rows.
+    papers:
+      - title: The target calibration study
+        stance: SUPPORTING
+        quote: Temperature scaling substantially improves calibration for modern neural networks.
+    expected: STOP_UNCLEAR
+    why: This deliberately overclassified quote says nothing about which entries appear in a specific table.
