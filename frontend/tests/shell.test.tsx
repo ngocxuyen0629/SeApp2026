@@ -105,9 +105,11 @@ describe('workspace frame', () => {
 
   it('loads saved M3 suggestions, fills an editable query and shows OpenAlex results on submit', async () => {
     client.getProject.mockResolvedValue({ ...bundleOf(P1), profileMeta: { status: 'CLARIFIED', version: 1 } })
-    const web = { id: 'web', name: 'WebArena', originalPaperUrl: 'https://arxiv.org/abs/2307.13854', paperQuery: '"WebArena" evaluation cites:W123' }
+    const web = { id: 'web', name: 'WebArena', originalPaperUrl: 'https://webarena.dev/', paperQuery: '"WebArena" evaluation cites:W123',
+      origin: { title: 'WebArena: A Realistic Web Environment', url: 'https://arxiv.org/abs/2307.13854' } }
+    const unverified = { id: 'other', name: 'Another benchmark', originalPaperUrl: 'https://example.org/benchmark' }
     client.getBenchmarkSuggestions.mockResolvedValue({ suggestions: [], searched: false })
-    client.discoverBenchmarkSuggestions.mockResolvedValue({ suggestions: [web], searched: true })
+    client.discoverBenchmarkSuggestions.mockResolvedValue({ suggestions: [web, unverified], searched: true })
     client.searchOpenAlexPapers.mockImplementationOnce(async () => {
       client.listSearches.mockResolvedValue([{ id: 'run', provider: 'openalex', status: 'COMPLETED', query: web.paperQuery,
         resultCount: 1, createdAt: '2026-11-28T00:00:00Z' }])
@@ -121,6 +123,10 @@ describe('workspace frame', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Benchmark suggestions' }))
     const explorer = within(await screen.findByRole('region', { name: 'Suggested benchmarks' }))
     await userEvent.click(await explorer.findByRole('button', { name: 'Find benchmarks' }))
+    const paperLink = await explorer.findByRole('link', { name: `View paper: ${web.origin.title}` })
+    expect(paperLink).toHaveAttribute('href', web.origin.url)
+    expect(explorer.getAllByRole('link')).toEqual([paperLink])
+    expect(explorer.getByText('Original paper could not be verified.')).toBeVisible()
     await userEvent.click(await explorer.findByRole('button', { name: 'Use query for WebArena' }))
     const search = screen.getByRole('searchbox', { name: 'Search papers' })
     expect(search).toHaveValue(web.paperQuery)
