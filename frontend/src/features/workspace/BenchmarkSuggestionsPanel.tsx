@@ -84,9 +84,9 @@ export function BenchmarkSuggestionsPanel({ projectId, paperSearchBusy, onChoose
                 <h4 className="font-sans text-sm font-semibold text-ink">{item.name}</h4>
                 {item.reason && <p className="mt-1 text-sm text-ink-soft">{item.reason}</p>}
                 {item.origin && isPaperLink(item.origin.url)
-                  ? <a href={item.origin.url} target="_blank" rel="noreferrer"
+                  ? <a href={item.origin.url} target="_blank" rel="noreferrer" title={item.origin.title}
                     className="mt-1 inline-block min-h-8 py-1 text-sm font-medium text-brand underline underline-offset-2 focus-visible:rounded-sm focus-visible:outline-2 focus-visible:outline-brand">
-                    View paper: {item.origin.title} <ExternalLink aria-hidden size={13} className="inline align-text-bottom" />
+                    Open source <ExternalLink aria-hidden size={13} className="inline align-text-bottom" />
                   </a>
                   : <p className="text-xs text-ink-faint">Original paper could not be verified.</p>}
               </div>

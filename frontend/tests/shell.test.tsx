@@ -123,7 +123,7 @@ describe('workspace frame', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Benchmark suggestions' }))
     const explorer = within(await screen.findByRole('region', { name: 'Suggested benchmarks' }))
     await userEvent.click(await explorer.findByRole('button', { name: 'Find benchmarks' }))
-    const paperLink = await explorer.findByRole('link', { name: `View paper: ${web.origin.title}` })
+    const paperLink = await explorer.findByRole('link', { name: 'Open source', exact: true })
     expect(paperLink).toHaveAttribute('href', web.origin.url)
     expect(explorer.getAllByRole('link')).toEqual([paperLink])
     expect(explorer.getByText('Original paper could not be verified.')).toBeVisible()
