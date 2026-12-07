@@ -106,16 +106,6 @@ it('starts the automatic search directly and uses its saved status after reload'
   expect(apiRequest.mock.calls.some(([, path]) => path.includes('/chat/'))).toBe(false)
 })
 
-it('runs benchmark comparison directly and exposes its evidence to the Compare view', async () => {
-  const selection = { searchId: 'cityscapes', benchmark: 'Cityscapes' }
-  const sources = [{ label: 'E1', title: 'Paper', quote: 'Original score', url: 'https://example.org/paper' }]
-  vi.mocked(apiRequest).mockResolvedValueOnce({ analysis: 'Score [E1]', table: '| Verified table |', sources })
-  const result = await askAgent(bundle, 'Compare methods', undefined, vi.fn(), undefined, selection)
-  expect(apiRequest).toHaveBeenCalledExactlyOnceWith('POST', '/projects/p/papers/benchmark-comparison', selection, 270000)
-  expect(result).toMatchObject({ tab: 'matrix', message: { text: 'Score [E1]\n\n| Verified table |', evidenceReferences: sources } })
-  expect(apiEventStream).not.toHaveBeenCalled()
-})
-
 it('analyses selected papers without writing a workspace report', async () => {
   const selected = { ...bundle, papers: [{ id: 'selected', selection: 'selected' }] } as ProjectBundle
   vi.mocked(apiRequest).mockResolvedValueOnce(undefined)

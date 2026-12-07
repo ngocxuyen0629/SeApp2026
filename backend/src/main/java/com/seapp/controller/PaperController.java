@@ -33,7 +33,6 @@ import com.seapp.dto.paper.UpdateProjectPaperRequest;
 import com.seapp.security.CustomUserDetails;
 import com.seapp.service.PaperAnalysisService;
 import com.seapp.service.PaperCitationService;
-import com.seapp.service.BenchmarkComparisonService;
 import com.seapp.service.PaperService;
 import com.seapp.pdf.ProjectPaperPdfStorage;
 
@@ -50,14 +49,6 @@ public class PaperController {
     private final PaperAnalysisService analysisService;
     private final ProjectPaperPdfStorage pdfStorage;
     private final PaperCitationService citations;
-    private final BenchmarkComparisonService benchmarkComparison;
-
-    @PostMapping("/projects/{projectId}/papers/benchmark-comparison")
-    public ResponseEntity<ApiResponse<BenchmarkComparisonService.Result>> compareBenchmark(
-            @AuthenticationPrincipal CustomUserDetails user, @PathVariable UUID projectId,
-            @Valid @RequestBody BenchmarkComparisonService.Selection selection) {
-        return ApiResponse.success(benchmarkComparison.compare(user.getId(), projectId, selection));
-    }
 
     @PostMapping(path = PROJECT_PDFS, consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public ResponseEntity<ApiResponse<PaperPdfDto>> uploadPdf(@AuthenticationPrincipal CustomUserDetails user,

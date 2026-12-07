@@ -16,7 +16,7 @@ const client = vi.hoisted(() => ({
 }))
 vi.mock('../src/api/client', () => client)
 
-const store = vi.hoisted(() => ({ bundle: null as unknown, refresh: vi.fn(), updatePaper: vi.fn(), reviewGap: vi.fn(), setDirection: vi.fn(), setBenchmarkSelection: vi.fn() }))
+const store = vi.hoisted(() => ({ bundle: null as unknown, refresh: vi.fn(), updatePaper: vi.fn(), reviewGap: vi.fn(), setDirection: vi.fn() }))
 vi.mock('../src/store/project', () => ({
   useProject: () => ({ status: 'ready', bundle: store.bundle, thinking: false, ...store }),
 }))

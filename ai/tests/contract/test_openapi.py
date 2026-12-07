@@ -19,7 +19,6 @@ def test_openapi_paths_and_methods_are_unchanged():
         "/api/v1/search": ["get"],
         "/api/v1/papers/analyze": ["post"],
         "/api/v1/papers/pdf-metadata": ["post"],
-        "/api/v1/papers/compare/code-mode": ["post"],
         "/api/v1/verification/gaps/verify": ["post"],
         "/api/v1/gaps/generate": ["post"],
         "/api/v1/gaps/readiness": ["get"],

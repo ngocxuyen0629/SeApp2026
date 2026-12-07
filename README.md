@@ -209,7 +209,7 @@ Toàn bộ biến môi trường được mô tả trong [`.env.example`](.env.e
 - **Backend**: `BACKEND_PORT`, `JWT_EXPIRATION_MINUTES`, `REFRESH_TOKEN_EXPIRATION_DAYS`, `SEED_USERS` (tạo tài khoản test; đặt `false` trên server dùng chung), `CORS_ALLOWED_ORIGINS`, `AI_SERVICE_URL`, `AI_SERVICE_TIMEOUT_SECONDS`, `AI_GAP_TIMEOUT_SECONDS`, `AI_ANALYSIS_TIMEOUT_SECONDS`
 - **Workflow**: `WORKFLOW_MAX_ITERATIONS`, `WORKFLOW_MAX_SEARCHES_PER_GAP`
 - **Nguồn học thuật**: `OPENALEX_BASE_URL`, `OPENALEX_API_KEY`, `SEMANTIC_SCHOLAR_BASE_URL`, `SEMANTIC_SCHOLAR_API_KEY` (nên có, thiếu key thì tìm bài báo hay lỗi 429)
-- **AI service**: `LLM_MODEL`, `LLM_MAX_TOKENS`, `LLM_TIMEOUT_SECONDS`, `DOCKER_LLM_BASE_URL`, `M4_LLM_MODEL`, `M4_CODE_MODE_ENABLED`, `M5_*`, `CLOUDFLARE_ACCOUNT_ID`/`CLOUDFLARE_API_TOKEN` (kiểm chứng benchmark M3), `FULLTEXT_CACHE_*`, `LANGSMITH_*` (tracing, tuỳ chọn)
+- **AI service**: `LLM_MODEL`, `LLM_MAX_TOKENS`, `LLM_TIMEOUT_SECONDS`, `DOCKER_LLM_BASE_URL`, `M4_LLM_MODEL`, `M5_*`, `CLOUDFLARE_ACCOUNT_ID`/`CLOUDFLARE_API_TOKEN` (kiểm chứng benchmark M3), `FULLTEXT_CACHE_*`, `LANGSMITH_*` (tracing, tuỳ chọn)
 - **Clarification**: `M2_LLM_MODEL`, `CLARIFICATION_DATA_DIR`, `CLARIFICATION_OFFLINE`, `CLARIFICATION_TIMEOUT_SECONDS`, `CLARIFICATION_COMPOSE_QUESTIONS`, `CLARIFICATION_WEB_SEARCH_ENABLED`, `TAVILY_API_KEY`. Chạy trong service AI; Compose cố định data dir `/var/lib/clarification` cho volume, chạy local dùng `CLARIFICATION_DATA_DIR` trong `.env` root hoặc `ai/.env`.
 - **Frontend**: `FRONTEND_PORT`, `VITE_API_BASE_URL` (gắn vào lúc build, đổi xong phải build lại frontend)
 

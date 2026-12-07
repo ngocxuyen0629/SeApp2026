@@ -1,4 +1,4 @@
-"""Standalone PDF reading primitives for paper analysis and comparison."""
+"""PDF reading primitives for paper analysis."""
 
 import re
 

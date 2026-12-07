@@ -3,7 +3,7 @@
  * literature search, the clarifying conversation (M2), gaps and directions (M5) and the journey history.
  */
 import type {
-  ChatMessage, Direction, Evidence, EvidenceReference, Gap, MatrixCell, MatrixFieldKey, Paper, PaperAnalysis, PaperRank, ProjectBundle, ProjectSummary,
+  ChatMessage, Direction, Evidence, Gap, MatrixCell, MatrixFieldKey, Paper, PaperAnalysis, PaperRank, ProjectBundle, ProjectSummary,
   StageId, StageState, StageStatus,
 } from '@/types'
 import { ApiError, apiBlob, apiEventStream, apiRequest } from './http'
@@ -441,9 +441,9 @@ async function searchReply(bundle: ProjectBundle, update?: UpdateAgent): Promise
   return { message: { id: `a${Date.now()}`, role: 'agent', text }, tab: 'papers', reload: true }
 }
 
-export async function askAgent(bundle: ProjectBundle, text: string, requestedGapId?: string, update?: UpdateAgent, initialIdea = false, benchmarkSelection?: BenchmarkSelection): Promise<AgentReply> {
+export async function askAgent(bundle: ProjectBundle, text: string, requestedGapId?: string, update?: UpdateAgent, initialIdea = false): Promise<AgentReply> {
   if (initialIdea && !demoEnabled()) return clarificationReply(bundle.project.id, text, update, { initialIdea })
-  return executeAgent(bundle, text, requestedGapId, update, benchmarkSelection)
+  return executeAgent(bundle, text, requestedGapId, update)
 
 }
 
@@ -460,7 +460,7 @@ async function clarificationReply(projectId: string, text: string, update?: Upda
   }
 }
 
-async function executeAgent(bundle: ProjectBundle, text: string, requestedGapId?: string, update?: UpdateAgent, benchmarkSelection?: BenchmarkSelection): Promise<AgentReply> {
+async function executeAgent(bundle: ProjectBundle, text: string, requestedGapId?: string, update?: UpdateAgent): Promise<AgentReply> {
   const t = text.toLowerCase().trim()
   const reply = (body: string, tab?: ResultsTab, options?: string[], reload?: boolean): AgentReply =>
     ({ message: { id: `a${Date.now()}`, role: 'agent', text: body, options }, tab, reload })
@@ -489,21 +489,6 @@ async function executeAgent(bundle: ProjectBundle, text: string, requestedGapId?
   }
   if (intent === 'compare') {
     const r = await analysePapers(bundle, update)
-    if (benchmarkSelection) {
-      update?.({ type: 'status', text: 'Comparing source-verified benchmark scores…' })
-      try {
-        const comparison = await apiRequest<{ analysis: string; table: string; sources: EvidenceReference[] } | null>(
-          'POST', `/projects/${bundle.project.id}/papers/benchmark-comparison`, benchmarkSelection, 270000)
-        if (comparison) {
-          const result = reply(`${comparison.analysis}\n\n${comparison.table}`, 'matrix', undefined, !r.skipped)
-          result.message.evidenceReferences = comparison.sources
-          return result
-        }
-      } catch (error) {
-        return reply(`Benchmark comparison could not be completed. ${describeError(error)}`, 'matrix', undefined, !r.skipped)
-      }
-      return reply('No source-verified benchmark comparison is available for the selected papers.', 'matrix', undefined, !r.skipped)
-    }
     if (r.skipped) {
       return bundle.analyses.length
         ? reply('The analysed papers are shown side by side in the comparison table.', 'matrix')
@@ -741,7 +726,6 @@ export async function addPaperManually(projectId: string, p: ManualPaper): Promi
   })
 }
 
-export interface BenchmarkSelection { searchId: string; benchmark: string }
 
 export interface BenchmarkObservation {
   paper_title: string

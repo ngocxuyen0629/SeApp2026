@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useReducer,
 import {
   askAgent, cancelClarification as cancelClarificationApi, confirmProfile, describeError, getProject, patchPaper, persistDirection,
   retryClarification as retryClarificationApi, reviewGap as reviewGapApi, selectDirection,
-  searchAfterClarification, type AgentUpdate, type BenchmarkSelection, type ResultsTab,
+  searchAfterClarification, type AgentUpdate, type ResultsTab,
 } from '@/api/client'
 import type { GAP_VERDICT } from '@/api/mappers'
 import type { ChatMessage, Direction, Paper, ProjectBundle } from '@/types'
@@ -92,8 +92,6 @@ interface ProjectApi {
   confirmProfileAndSearch: (version: number, onSearchStart: () => void) => Promise<void>
   automaticSearchError?: string
   retryAutomaticSearch: () => Promise<void>
-  benchmarkSelection?: BenchmarkSelection
-  setBenchmarkSelection: (selection?: BenchmarkSelection) => void
   /**
    * Sends a clarification answer or runs a workflow step. Resolves with the reply and the tab its results belong to;
    * the request and reply are tagged so only clarification turns show in the chat.
@@ -113,7 +111,6 @@ export function ProjectProvider({ projectId, children }: { projectId: string; ch
   const automaticSearchInProgress = useRef(false)
   const confirmationInProgress = useRef(false)
   const [automaticSearchError, setAutomaticSearchError] = useState<string>()
-  const [benchmarkSelection, setBenchmarkSelection] = useState<BenchmarkSelection>()
 
   const [loadError, setLoadError] = useState<string>()
   const [attempt, setAttempt] = useState(0)
@@ -247,7 +244,7 @@ export function ProjectProvider({ projectId, children }: { projectId: string; ch
     dispatch({ type: 'message', message: user })
     dispatch({ type: 'thinking', value: true })
     try {
-      const reply = await askAgent(b, text, verificationGapId, (update) => dispatch({ type: 'agent-update', update }), initialIdea, benchmarkSelection)
+      const reply = await askAgent(b, text, verificationGapId, (update) => dispatch({ type: 'agent-update', update }), initialIdea)
       const clarification = !!reply.message.clarification
       if (clarification) {
         dispatch({ type: 'tag-message', id: user.id, clarification })
@@ -273,11 +270,11 @@ export function ProjectProvider({ projectId, children }: { projectId: string; ch
     } finally {
       dispatch({ type: 'thinking', value: false })
     }
-  }, [projectId, refreshBundle, benchmarkSelection, runAutomaticSearch])
+  }, [projectId, refreshBundle, runAutomaticSearch])
 
   const api = useMemo<ProjectApi>(
-    () => ({ status, loadError, reload, bundle: state.bundle, thinking: state.thinking, liveReply: state.liveReply, refresh, updatePaper, setDirection, reviewGap, retryClarification, cancelClarification, sendMessage, confirmProfileAndSearch, automaticSearchError: automaticSearchNotice, retryAutomaticSearch, benchmarkSelection, setBenchmarkSelection }),
-    [status, loadError, reload, state.bundle, state.thinking, state.liveReply, refresh, updatePaper, setDirection, reviewGap, retryClarification, cancelClarification, sendMessage, confirmProfileAndSearch, automaticSearchNotice, retryAutomaticSearch, benchmarkSelection],
+    () => ({ status, loadError, reload, bundle: state.bundle, thinking: state.thinking, liveReply: state.liveReply, refresh, updatePaper, setDirection, reviewGap, retryClarification, cancelClarification, sendMessage, confirmProfileAndSearch, automaticSearchError: automaticSearchNotice, retryAutomaticSearch }),
+    [status, loadError, reload, state.bundle, state.thinking, state.liveReply, refresh, updatePaper, setDirection, reviewGap, retryClarification, cancelClarification, sendMessage, confirmProfileAndSearch, automaticSearchNotice, retryAutomaticSearch],
   )
   return <Ctx.Provider value={api}>{children}</Ctx.Provider>
 }

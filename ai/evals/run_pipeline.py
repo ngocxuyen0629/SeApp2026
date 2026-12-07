@@ -89,34 +89,6 @@ def table_evidence_rows(quotes, spec):
     return bool(gold) and gold <= observed
 
 
-def comparison_commentary_evidence(text, rows):
-    if not isinstance(text, str) or not rows:
-        return False
-    citations = re.compile(r"\[(E\d+)\]")
-    lines = {}
-    for line in text.splitlines():
-        refs = citations.findall(line)
-        if not refs:
-            continue
-        if len(refs) != 1 or refs[0] in lines:
-            return False
-        lines[refs[0]] = normalized_text(citations.sub("", line))
-
-    if set(lines) != {f"E{i}" for i in range(1, len(rows) + 1)}:
-        return False
-    for index, row in enumerate(rows, 1):
-        line = lines[f"E{index}"]
-        labels = (row["model"], row["metric"], row["split"])
-        if any(not re.search(rf"(?<![\w-]){re.escape(normalized_text(label))}(?![\w-])", line)
-               for label in labels):
-            return False
-        numbers = re.findall(r"(?<![\w.,+-])([+-]?\d+(?:[.,]\d+)?)(?!\w|[.,]\d)\s*(%?)", line)
-        if not any(float(number.replace(",", ".")) == row["score"] and (row["unit"] != "%" or unit == "%")
-                   for number, unit in numbers):
-            return False
-    return True
-
-
 def matches(actual, operation, expected):
     if operation == "exists":
         return (actual is not MISSING) is expected
@@ -144,16 +116,6 @@ def matches(actual, operation, expected):
             return False
     if operation == "table_evidence_rows":
         return table_evidence_rows(actual, expected)
-    if operation == "comparison_commentary_evidence":
-        return comparison_commentary_evidence(actual, expected)
-    if operation == "comparison_rows_eq":
-        if not isinstance(actual, list) or any(not isinstance(row, dict)
-                                               or not isinstance(row.get("protocol"), str) for row in actual):
-            return False
-        aliases = {normalized_text(alias): label for alias, label in expected["protocol_aliases"].items()}
-        rows = [{**row, "protocol": aliases.get(normalized_text(row["protocol"]), row["protocol"])}
-                for row in actual]
-        return rows == expected["rows"]
     if operation == "evidence_span":
         if not isinstance(actual, list):
             return False
@@ -177,54 +139,13 @@ def matches(actual, operation, expected):
     raise ValueError(f"Unknown check operator {operation}")
 
 
-def read_response(response, response_format):
-    if response_format == "ndjson" and response.is_success:
-        events = [json.loads(line) for line in response.text.splitlines() if line.strip()]
-        completed = [event for event in events if (event.get("type") or event.get("event")) == "done"]
-        return {"events": events, "done": bool(completed), "final": completed[-1] if completed else None,
-                "text": "".join(event.get("delta") or event.get("text") or ""
-                                for event in events if isinstance(event.get("delta") or event.get("text"), str))}
+def read_response(response):
     if not response.content:
         return None
     try:
         return response.json()
     except ValueError:
         return response.text
-
-
-def read_sse(response, started):
-    if response.headers.get("content-type", "").split(";", 1)[0].strip().lower() != "text/event-stream":
-        raise ValueError("Expected a text/event-stream response")
-    events = []
-    pending = []
-    text = []
-    timings = dict.fromkeys(("connected_ms", "first_event_ms", "first_text_ms", "done_ms"))
-    for line in response.iter_lines():
-        if line.startswith(":"):
-            if timings["connected_ms"] is None:
-                timings["connected_ms"] = round((perf_counter() - started) * 1000, 1)
-        elif line.startswith("data:"):
-            pending.append(line[5:].removeprefix(" "))
-        elif not line and pending:
-            event = json.loads("\n".join(pending))
-            pending.clear()
-            if not isinstance(event, dict):
-                raise ValueError("Expected a JSON object in the SSE data frame")
-            elapsed = round((perf_counter() - started) * 1000, 1)
-            events.append(event)
-            if timings["first_event_ms"] is None:
-                timings["first_event_ms"] = elapsed
-            delta = event.get("delta")
-            if event.get("type") == "text" and isinstance(delta, str):
-                text.append(delta)
-                if delta.strip() and timings["first_text_ms"] is None:
-                    timings["first_text_ms"] = elapsed
-            if event.get("type") == "done" and timings["done_ms"] is None:
-                timings["done_ms"] = elapsed
-    types = [event.get("type") for event in events]
-    done = not pending and types[-1:] == ["done"] and types.count("done") == 1 and "error" not in types
-    return {"events": events, "types": types, "done": done, "final": events[-1] if done else None,
-            "text": "".join(text).strip(), **timings}
 
 
 def retrieval_metrics(data, spec):
@@ -280,20 +201,10 @@ def run_case(case, clients, service_keys=None):
             method = step.get("method", "GET")
             query = expand(step.get("query"), variables)
             body = expand(step.get("body"), variables)
-            response_format = step.get("format")
             started = perf_counter()
             try:
-                if response_format == "sse":
-                    with client.stream(method, path, headers=headers, params=query, json=body) as response:
-                        entry["http_status"] = response.status_code
-                        if response.is_success:
-                            data = read_sse(response, started)
-                        else:
-                            response.read()
-                            data = read_response(response, None)
-                else:
-                    response = client.request(method, path, headers=headers, params=query, json=body)
-                    data = read_response(response, response_format)
+                response = client.request(method, path, headers=headers, params=query, json=body)
+                data = read_response(response)
             finally:
                 entry["duration_ms"] = round((perf_counter() - started) * 1000, 1)
             entry.update(http_status=response.status_code, response=redact(data), failures=[])

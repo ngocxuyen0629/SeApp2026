@@ -1,4 +1,4 @@
-version: 2
+version: 4
 suite: pipeline-e2e
 cases:
   - id: E2E-001
@@ -76,8 +76,20 @@ cases:
           - {path: data.status, op: eq, value: COMPLETED}
           - {path: data.query, op: present}
           - {path: data.resultCount, op: gte, value: 1}
-        capture: {search: data.id, paper: data.results.0.paper.id}
-      - name: link the first retrieved paper to the project
+      - name: retrieve a known paper with an abstract for the evidence workflow
+        service: backend
+        method: POST
+        path: "/api/projects/${project}/literature-searches"
+        status: 201
+        body:
+          provider: openalex
+          perPage: 3
+          query: "No Robust Effect of Distributed Practice on the Short- and Long-Term Retention of Mathematical Procedures"
+        checks:
+          - {path: data.results.0.paper.doi, op: eq, value: 10.3389/fpsyg.2020.00811}
+          - {path: data.results.0.paper.abstractText, op: present}
+        capture: {paper: data.results.0.paper.id}
+      - name: link the retrieved paper with an abstract to the project
         service: backend
         method: POST
         path: "/api/projects/${project}/papers/${paper}"
@@ -284,36 +296,3 @@ cases:
         path: "/api/projects/${project}/matrix"
         checks:
           - {path: data.rows, op: eq, value: []}
-  - id: E2E-005
-    title: Validate the benchmark against the explicitly selected search
-    mode: live
-    variables:
-      project: fc500000-0000-4000-8000-000000000002
-      city_search: fc500000-0000-4000-8000-000000000003
-      gsm_search: fc500000-0000-4000-8000-000000000004
-    steps:
-      - name: sign in to the disposable compare fixture
-        service: backend
-        method: POST
-        path: /api/auth/login
-        body: {email: compare-selection-fixture@example.test, password: 'EvalOnlyAa1!Compare'}
-        capture: {access_token: data.accessToken}
-      - name: verify search order and the available benchmark groups
-        service: backend
-        path: "/api/projects/${project}/literature-searches"
-        checks:
-          - {path: data.0.id, op: eq, value: "${gsm_search}"}
-          - {path: data.0.benchmarks, op: eq, value: [GSM8K]}
-          - {path: data.1.id, op: eq, value: "${city_search}"}
-          - {path: data.1.benchmarks, op: eq, value: [Cityscapes, BDD100K]}
-      - name: compare Cityscapes from the older search
-        service: backend
-        method: POST
-        path: "/api/projects/${project}/papers/benchmark-comparison"
-        body: {searchId: "${city_search}", benchmark: Cityscapes}
-      - name: reject Cityscapes on the unrelated GSM8K search
-        service: backend
-        method: POST
-        path: "/api/projects/${project}/papers/benchmark-comparison"
-        body: {searchId: "${gsm_search}", benchmark: Cityscapes}
-        status: 404

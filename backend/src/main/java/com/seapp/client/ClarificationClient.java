@@ -50,11 +50,6 @@ public class ClarificationClient {
                 .retrieve().body(JsonNode.class);
     }
 
-    public JsonNode compareCodeMode(JsonNode body) {
-        return restClient.post().uri("/api/v1/papers/compare/code-mode").contentType(MediaType.APPLICATION_JSON)
-                .body(body).retrieve().body(JsonNode.class);
-    }
-
     public JsonNode getSession(UUID projectId, UUID sessionId) {
         return restClient.get().uri(sessions(projectId) + "/" + sessionId).retrieve().body(JsonNode.class);
     }
