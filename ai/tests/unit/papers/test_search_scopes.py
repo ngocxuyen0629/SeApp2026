@@ -76,6 +76,7 @@ def test_timeout_still_uses_survey_mode_for_an_explicit_survey(monkeypatch):
 def test_empty_profile_search_only_retries_a_rewritten_single_scope(monkeypatch, queries, expected):
     cutoff = date(2023, 1, 1)
     calls = []
+    fallback_calls = []
     paper = PaperMetadata(external_id='paper', source_provider='semanticscholar', title='A result')
 
     async def search(query, limit, page, *, from_publication_date):
@@ -83,9 +84,15 @@ def test_empty_profile_search_only_retries_a_rewritten_single_scope(monkeypatch,
         calls.append(query)
         return [paper] if query == 'confirmed query' and len(calls) > 1 else []
 
+    async def fallback(query, limit, page, *, from_publication_date):
+        assert (limit, page, from_publication_date) == (20, 1, cutoff)
+        fallback_calls.append(query)
+        return []
+
     monkeypatch.setattr(models, 'search_profiles',
                         lambda *args, **kwargs: asyncio.sleep(0, [{'query': query} for query in queries]))
     monkeypatch.setattr(models._scholar, 'search', search)
+    monkeypatch.setattr(models._openalex, 'search', fallback)
     request = ProfileSearchRequest(query='confirmed query', original_idea='Study language models', fields={}, cutoff=cutoff, limit=20)
 
     state = asyncio.run(models.plan_search({'request': request}))
@@ -93,3 +100,4 @@ def test_empty_profile_search_only_retries_a_rewritten_single_scope(monkeypatch,
         'papers': [paper] if queries == ['narrow rewrite'] else [],
     }
     assert calls == expected
+    assert fallback_calls == ([] if queries == ['narrow rewrite'] else queries)

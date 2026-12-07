@@ -131,7 +131,7 @@ async def _attach_openalex_id(origin: BenchmarkOrigin):
             if not identifier:
                 params['query'] = origin.title
             async with httpx.AsyncClient(timeout=6, trust_env=False) as client:
-                response = await _scholar.request(client, 'GET', path, params=params)
+                response = await _scholar.request(client, path, params=params)
                 response.raise_for_status()
                 match = response.json()
             if not identifier:

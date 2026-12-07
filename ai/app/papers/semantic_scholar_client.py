@@ -15,13 +15,14 @@ from urllib.parse import quote
 
 import httpx
 
+from ..core.config import settings
 from .schemas import PaperMetadata
 
 DEFAULT_BASE_URL = "https://api.semanticscholar.org"
 FIELDS = "title,authors,year,venue,abstract,externalIds,url,citationCount"
 BENCHMARK_FIELDS = FIELDS + ",publicationDate,openAccessPdf"
 _rate_lock = Lock()
-# shortcut: share the gate inside the single AI worker. Coordinate across processes if the service runs multiple replicas.
+# Direct mode uses this worker's gate; gateway mode uses the shared container's gate.
 _next_request = 0.0
 
 
@@ -53,7 +54,7 @@ async def _wait_for_slot(deadline: float) -> float:
             if remaining <= max(delay, 0):
                 raise SemanticScholarBusy()
             if delay <= 0:
-                _next_request = now + 1
+                _next_request = now + 1.1
                 return remaining
         await asyncio.sleep(delay)
 
@@ -77,12 +78,22 @@ class SemanticScholarClient:
         self.timeout = timeout
         self._cache: dict[tuple, list[PaperMetadata]] = {}
 
-    async def request(self, client, method, path, *, params, body=None):
+    async def request(self, client, path, *, params):
+        if gateway := settings.scholar_gateway_url.rstrip("/"):
+            key = settings.clarification_service_key
+            response = await client.get(
+                f"{gateway}/semantic-scholar", params={**params, "path": path},
+                headers={"X-Service-Key": key.get_secret_value() if key else "",
+                         "X-Request-Timeout": str(self.timeout)},
+            )
+            if response.status_code == 429:
+                raise SemanticScholarBusy()
+            return response
+        return await self.request_upstream(client, path, params=params)
+
+    async def request_upstream(self, client, path, *, params, method="GET", body=None):
         global _next_request
         headers = {"x-api-key": self.api_key} if self.api_key else {}
-        options = {"params": params, "headers": headers}
-        if body is not None:
-            options["json"] = body
         deadline = monotonic() + self.timeout
         for attempt in range(3):
             remaining = await _wait_for_slot(deadline)
@@ -91,7 +102,9 @@ class SemanticScholarClient:
             attempt_timeout = remaining if last_attempt else min(10, remaining / 2)
             try:
                 async with asyncio.timeout(attempt_timeout):
-                    response = await getattr(client, method.lower())(f"{self.base_url}{path}", **options)
+                    response = await client.request(
+                        method, f"{self.base_url}{path}", params=params, headers=headers, json=body,
+                    )
             except TimeoutError as exc:
                 if last_attempt:
                     raise httpx.TimeoutException("Semantic Scholar request exceeded its time budget") from exc
@@ -133,7 +146,7 @@ class SemanticScholarClient:
                 params["sort"] = "publicationDate:desc" if newest else "citationCount:desc"
                 rows = []
                 while len(rows) < offset + pp:
-                    r = await self.request(client, "GET", "/graph/v1/paper/search/bulk", params=params)
+                    r = await self.request(client, "/graph/v1/paper/search/bulk", params=params)
                     r.raise_for_status()
                     data = r.json()
                     rows.extend(data.get("data") or [])
@@ -143,7 +156,7 @@ class SemanticScholarClient:
                     params["token"] = token
                 rows = rows[offset:offset + pp]
             else:
-                r = await self.request(client, "GET", "/graph/v1/paper/search", params=params)
+                r = await self.request(client, "/graph/v1/paper/search", params=params)
                 r.raise_for_status()
                 rows = r.json().get("data") or []
         out = [self._to_metadata(p) for p in rows if p.get("paperId") and p.get("title")]
@@ -154,7 +167,7 @@ class SemanticScholarClient:
 
     async def get(self, external_id: str) -> PaperMetadata | None:
         async with httpx.AsyncClient(timeout=self.timeout) as client:
-            r = await self.request(client, "GET", f"/graph/v1/paper/{quote(external_id, safe='')}", params={"fields": FIELDS})
+            r = await self.request(client, f"/graph/v1/paper/{quote(external_id, safe='')}", params={"fields": FIELDS})
             if r.status_code == 404:
                 return None
             r.raise_for_status()

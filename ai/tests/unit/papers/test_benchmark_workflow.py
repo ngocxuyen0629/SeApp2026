@@ -99,8 +99,8 @@ def test_retries_transient_llm_connection_error_once(monkeypatch):
 def test_origin_with_no_doi_uses_semantic_scholar_title_match(monkeypatch):
     origin = BenchmarkOrigin(title='SampleBench: A new task suite', url='https://example.org/paper')
 
-    async def request(_client, method, path, *, params):
-        assert (method, path, params['query']) == ('GET', '/graph/v1/paper/search/match', origin.title)
+    async def request(_client, path, *, params):
+        assert (path, params['query']) == ('/graph/v1/paper/search/match', origin.title)
         return httpx.Response(200, request=httpx.Request('GET', 'https://api.semanticscholar.org'), json={
             'data': [{'title': origin.title, 'externalIds': {'DOI': '10.1234/samplebench'}}],
         })

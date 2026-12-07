@@ -112,11 +112,13 @@ Sau khi chạy:
 
 - Frontend: http://localhost:5173
 - Backend: http://localhost:8080 (health: `/actuator/health`)
-- AI service: http://localhost:8000
+- AI service: `http://ai:8000` trên mạng nội bộ của Compose
+
+Compose tự chạy Scholar Gateway trên mạng nội bộ. Luồng tìm bài tự động qua Semantic Scholar dùng một hàng chờ (cách nhau tối thiểu 1,1 giây); OpenAlex là nguồn dự phòng. Gateway dùng chung `CLARIFICATION_SERVICE_KEY` với AI service và không cần Redis.
 
 Nếu LLM gateway chạy trên máy host, đặt `DOCKER_LLM_BASE_URL` trong `.env` thành URL dùng `host.docker.internal` thay cho `localhost`. Khi đổi `BACKEND_PORT`, cập nhật `VITE_API_BASE_URL` theo cùng cổng rồi build lại frontend.
 
-Clarification (M2) chạy trong cùng service AI ở cổng 8000, dùng `X-Service-Key` nội bộ và cùng LLM gateway với các module AI khác. Điền `CLARIFICATION_SERVICE_KEY` cùng các biến `LLM_*` trong `.env` root. Swagger: <http://localhost:8000/docs>. Xem [hướng dẫn API](ai/docs/clarification-api.md) và [chạy local](ai/docs/clarification.md). Backend gọi cùng `AI_SERVICE_URL` (`http://ai:8000` trong Compose) qua `/api/projects/{id}/clarification/*` sau khi kiểm tra quyền project. Khóa nội bộ chỉ lưu ở server, không gửi xuống frontend. Volume `clarification-data` giữ phiên sau restart; `/health/clarification` chỉ xác nhận HTTP còn hoạt động.
+Clarification (M2) chạy trong cùng service AI ở cổng 8000, dùng `X-Service-Key` nội bộ và cùng LLM gateway với các module AI khác. Điền `CLARIFICATION_SERVICE_KEY` cùng các biến `LLM_*` trong `.env` root. Muốn mở Swagger ở <http://localhost:8000/docs>, chạy AI riêng theo mục phát triển bên dưới. Xem [hướng dẫn API](ai/docs/clarification-api.md) và [chạy local](ai/docs/clarification.md). Backend gọi cùng `AI_SERVICE_URL` (`http://ai:8000` trong Compose) qua `/api/projects/{id}/clarification/*` sau khi kiểm tra quyền project. Khóa nội bộ chỉ lưu ở server, không gửi xuống frontend. Volume `clarification-data` giữ phiên sau restart; `/health/clarification` chỉ xác nhận HTTP còn hoạt động.
 
 ## Chạy trong môi trường phát triển
 

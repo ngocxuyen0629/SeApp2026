@@ -70,11 +70,21 @@ class OpenAlexClient:
             params["sort"] = "cited_by_count:desc"
         elif newest:
             params["sort"] = "publication_date:desc"
-        async with self._client() as client:
-            r = await client.get(f"{self.base_url}/works", params=params)
-            r.raise_for_status()
-            data = r.json()
+        if gateway := settings.scholar_gateway_url.rstrip("/"):
+            key = settings.clarification_service_key
+            async with httpx.AsyncClient(timeout=self.timeout) as client:
+                r = await client.get(f"{gateway}/openalex/works", params=params,
+                                     headers={"X-Service-Key": key.get_secret_value() if key else "",
+                                              "X-Request-Timeout": str(self.timeout)})
+        else:
+            r = await self.search_upstream(params)
+        r.raise_for_status()
+        data = r.json()
         return [self._to_metadata(w) for w in data.get("results", []) or []]
+
+    async def search_upstream(self, params):
+        async with self._client() as client:
+            return await client.get(f"{self.base_url}/works", params=params)
 
     async def get(self, external_id: str) -> PaperMetadata | None:
         async with self._client() as client:
