@@ -500,13 +500,13 @@ async function executeAgent(bundle: ProjectBundle, text: string, requestedGapId?
     const r = await analysePapers(bundle, update, readPdfTables)
     let summaryNote = ''
     if (readPdfTables && r.failed.length) {
-      summaryNote = ' Benchmark key findings were not updated because some papers could not be re-read.'
+      summaryNote = ' The benchmark comparison summary was not updated because some papers could not be re-read.'
     } else if (r.done > 0 || hasAnalyzed) {
-      update?.({ type: 'status', text: 'Writing cited key findings…' })
+      update?.({ type: 'status', text: 'Writing the cited comparison summary…' })
       try {
         await apiRequest('POST', `/projects/${bundle.project.id}/matrix/key-findings${readPdfTables ? '?benchmarkEvidence=true' : ''}`)
       } catch (error) {
-        summaryNote = ` Key findings could not be updated. ${describeError(error)}`
+        summaryNote = ` The comparison summary could not be updated. ${describeError(error)}`
       }
     }
     if (r.skipped) {

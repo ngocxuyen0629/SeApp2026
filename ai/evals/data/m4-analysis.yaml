@@ -366,7 +366,7 @@ cases:
               value: ''
               quote: Birch achieves 82.0% mIoU on Cityscapes validation using ImageNet pretraining, no extra training data, and single-scale inference.
         checks:
-          - {path: analysis, op: regex, value: '(?i)^(?=.*82\.0%)(?=.*validation).*\[E1\]'}
+          - {path: analysis, op: regex, value: '(?im)^(?=.*82\.0%)(?=.*validation).*\[E1\]'}
     rubric:
       - Does the finding keep the supported score and split without claiming a cross-paper ranking?
 

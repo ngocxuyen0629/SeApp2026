@@ -3,6 +3,7 @@ package com.seapp.service;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import java.util.stream.Stream;
 
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -25,6 +26,10 @@ public class MatrixFindingsService {
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final int MAX_SOURCES = 60;
     private static final String NO_FINDINGS = "Not enough cited evidence to summarize this comparison.";
+    private static final List<String> BENCHMARK_FIELDS = List.of("main_findings", "evaluation_metrics", "methodology");
+    private static final List<String> SUMMARY_FIELDS = Stream.concat(
+            Stream.of("main_findings", "methodology", "dataset_or_sample", "evaluation_metrics", "limitations"),
+            PaperAnalysisService.FIELDS.stream()).distinct().toList();
     private final PaperService papers;
     private final AiServiceClient ai;
     private final JdbcTemplate jdbc;
@@ -37,16 +42,20 @@ public class MatrixFindingsService {
     public MatrixFindings generate(UUID userId, UUID projectId, boolean benchmarkEvidence) {
         var sources = new ArrayList<MatrixFindings.Source>();
         var references = new ArrayList<MatrixFindings.Reference>();
-        for (var paper : papers.list(userId, projectId)) {
+        var included = papers.list(userId, projectId).stream()
+                .filter(paper -> paper.relevanceStatus() == RelevanceStatus.SELECTED && paper.analysis() != null)
+                .toList();
+        var fields = benchmarkEvidence ? BENCHMARK_FIELDS : SUMMARY_FIELDS;
+        for (int index = 0; index < included.size() && sources.size() < MAX_SOURCES; index++) {
+            var paper = included.get(index);
             var analysis = paper.analysis();
-            if (paper.relevanceStatus() != RelevanceStatus.SELECTED || analysis == null) continue;
-            var fields = benchmarkEvidence ? List.of("main_findings", "evaluation_metrics", "methodology")
-                    : PaperAnalysisService.FIELDS;
+            int remainingPapers = included.size() - index;
+            int paperLimit = sources.size() + Math.max(1, (MAX_SOURCES - sources.size()) / remainingPapers);
             for (String key : fields) {
                 var field = analysis.fields().get(key);
                 if (field == null || !field.reported()) continue;
                 for (var evidence : field.evidence()) {
-                    if (sources.size() >= MAX_SOURCES || evidence.verificationStatus() == EvidenceVerificationStatus.REJECTED
+                    if (sources.size() >= paperLimit || evidence.verificationStatus() == EvidenceVerificationStatus.REJECTED
                             || evidence.text() == null || evidence.text().isBlank()) continue;
                     if (benchmarkEvidence && (evidence.location() == null
                             || !evidence.location().matches("PDF p\\. [1-9][0-9]*"))) continue;

@@ -269,7 +269,7 @@ export function MatrixPanel({ onAsk, onNext, compact = false }: {
           </table>
       </div>
       {comparison?.keyFindings && <section aria-labelledby={findingsId} className="mt-4 rounded-xl border border-line bg-surface p-4">
-        <h2 id={findingsId} className="font-sans text-lg font-semibold text-ink">Key findings</h2>
+        <h2 id={findingsId} className="font-sans text-lg font-semibold text-ink">Comparison summary</h2>
         <p className="mb-2 text-xs text-ink-soft">From the last saved comparison.</p>
         <AgentText text={`${comparison.keyFindings}\n\n${comparison.evidenceReferences.map(({ label }) => `[${label}]: #report-evidence-${label}`).join('\n')}`}
           evidenceReferences={comparison.evidenceReferences} />

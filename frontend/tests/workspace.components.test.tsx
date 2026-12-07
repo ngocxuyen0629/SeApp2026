@@ -405,7 +405,7 @@ describe('Workspace panels', () => {
     await userEvent.click(within(table).getByRole('button', { name: '[E1]' }))
     expect(within(screen.getByRole('complementary', { name: 'Source quote' })).getByText(quote.quote)).toBeVisible()
     await userEvent.keyboard('{Escape}')
-    const findings = screen.getByRole('region', { name: 'Key findings' })
+    const findings = screen.getByRole('region', { name: 'Comparison summary' })
     await userEvent.click(within(findings).getByRole('button', { name: '[E1]' }))
     expect(within(findings).getByText(quote.quote)).toBeVisible()
   })
