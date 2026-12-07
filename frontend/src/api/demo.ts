@@ -171,31 +171,16 @@ function view(b: ProjectBundle): ProjectBundle {
 // ---- the calls the UI makes -----------------------------------------------------------------
 
 export const demo = {
-  researchReport: async (id: string, question: string, section: 'matrix' | 'gaps' | 'directions', note: string) => {
-    const b = find(id)!
-    const cell = (value: string | null | undefined) => (value || 'Not reported').replace(/\\/g, '\\\\').replace(/\|/g, '\\|').replace(/[\r\n]+/g, ' / ')
-    let table: string
-    if (section === 'matrix') {
-      table = '| Paper | Method | Findings | Limitations |\n| --- | --- | --- | --- |\n'
-        + b.analyses.map((a) => `| ${cell(b.papers.find((p) => p.id === a.paperId)?.title)} | ${cell(a.cells.methodology?.value)} | ${cell(a.cells.findings?.value)} | ${cell(a.cells.limitations?.value)} |`).join('\n')
-    } else if (section === 'gaps') {
-      table = '| Gap | Type | Status | Rationale |\n| --- | --- | --- | --- |\n'
-        + b.gaps.map((g) => `| ${cell(g.title)} | ${cell(g.type)} | ${cell(g.status)} | ${cell(g.reasoning)} |`).join('\n')
-    } else {
-      table = '| Research direction | Question | Method |\n| --- | --- | --- |\n'
-        + b.directions.map((d) => `| ${cell(d.title)} | ${cell(d.researchQuestion)} | ${cell(d.method)} |`).join('\n')
-    }
-    const createdAt = new Date().toISOString()
-    const turn = { id: crypto.randomUUID(), userText: question, section, createdAt,
-      text: `This is **sample data**, not live AI commentary.\n\n${table}\n\n${note}` }
-    b.messages.push({ id: `${turn.id}-user`, role: 'user', text: question, timestamp: createdAt },
-      { id: turn.id, role: 'agent', text: turn.text, resultTab: section, timestamp: createdAt })
-    return turn
-  },
   listProjects: async (): Promise<ProjectSummary[]> =>
     pause([...store().values()].map((b) => view(b).project).sort((a, c) => c.updatedAt.localeCompare(a.updatedAt))),
 
   getProject: async (id: string): Promise<ProjectBundle | null> => { const b = find(id); return pause(b ? view(b) : null) },
+
+  async searchAfterClarification(bundle: ProjectBundle): Promise<void> {
+    await demo.askAgent(bundle, 'papers', false)
+    const project = find(bundle.project.id)
+    if (project) project.automaticSearchCompleted = true
+  },
 
   createProject: async (text: string): Promise<ProjectSummary> => {
     const id = `new-${Date.now()}`

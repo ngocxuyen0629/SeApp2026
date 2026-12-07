@@ -183,16 +183,6 @@ public class GapVerificationService {
                 r.feasibility(), r.impact(), r.papers(), directions, snapshot.getId());
     }
 
-    // The chat report has already checked project ownership and the gap's membership.
-    Optional<GapVerificationReportResponse> completedSnapshotReport(UUID gapId, UUID snapshotId) {
-        var snapshot = snapshotId == null ? snapshots.findFirstByGapIdAndStatusOrderByStartedAtDesc(gapId, "COMPLETED")
-                : snapshots.findById(snapshotId).filter(s -> gapId.equals(s.getGapId()) && "COMPLETED".equals(s.getStatus()));
-        if (snapshotId != null && snapshot.isEmpty()) {
-            throw new ResourceNotFoundException("No completed validation was found for this gap.");
-        }
-        return snapshot.map(GapVerificationService::readSnapshotReport);
-    }
-
     private static GapVerificationReportResponse readSnapshotReport(GapVerificationSnapshot snapshot) {
         try {
             return JSON.readValue(snapshot.getReportJson(), GapVerificationReportResponse.class);

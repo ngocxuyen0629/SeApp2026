@@ -8,7 +8,7 @@ from typing import TypedDict
 from fastapi import HTTPException
 from langgraph.graph import END, START, StateGraph
 from langsmith import tracing_context
-from pdf_reader import extract_text
+from pdf_reader import PdfText, read_pdf
 
 from ..core.config import settings
 from ..core.fulltext_cache import lookup_document
@@ -19,14 +19,14 @@ from .schemas import FIELDS, AnalyzeRequest, AnalyzeResponse, FieldResult
 log = logging.getLogger(__name__)
 
 
-async def _fetch_full_text_bounded(req: AnalyzeRequest) -> str:
+async def _fetch_full_text_bounded(req: AnalyzeRequest) -> PdfText | None:
     """The PDF lookup and download are best effort, so a slow host only costs the fetch budget."""
     try:
-        return await asyncio.wait_for(fetch_full_text(req.doi, req.source_url),
-                                      settings.fulltext_fetch_timeout_seconds) or ""
+        source = fetch_full_text(req.doi, req.source_url, title=req.title, read_pdf_tables=req.read_pdf_tables)
+        return await asyncio.wait_for(source, settings.fulltext_fetch_timeout_seconds)
     except asyncio.TimeoutError:
         log.warning("full text fetch timed out for %r", req.title)
-        return ""
+        return None
 
 
 class _FullTextState(TypedDict, total=False):
@@ -41,6 +41,7 @@ class _AnalysisState(TypedDict, total=False):
     request: AnalyzeRequest
     header: str
     full_text: str
+    pdf_pages: list[str]
     abstract: str
     scope: str
     raw: dict
@@ -67,17 +68,30 @@ async def _merge_full_text_chunks(state: _FullTextState) -> dict:
 async def _resolve_source(state: _AnalysisState) -> dict:
     req = state["request"]
     full = (req.full_text or "").strip()
-    if not full and req.pdf_base64 is not None:
+    pdf = None
+    if req.pdf_base64 is not None and (not full or req.read_pdf_tables):
         try:
-            full = extract_text(base64.b64decode(req.pdf_base64, validate=True))
+            data = base64.b64decode(req.pdf_base64, validate=True)
+            pdf = (await read_pdf(data, read_pdf_tables=True) if req.read_pdf_tables
+                   else await read_pdf(data, models_path=settings.pdf_docling_models_path))
         except (RuntimeError, ValueError) as error:
-            raise HTTPException(422, "Không đọc được tệp PDF đã tải lên.") from error
+            if not full:
+                raise HTTPException(422, "Không đọc được tệp PDF đã tải lên.") from error
+        if pdf and pdf.text:
+            full = pdf.text
         if not full:
             raise HTTPException(422, "PDF đã tải lên không có văn bản có thể đọc được.")
     if not full and req.allow_full_text:
         cached = await lookup_document(req.doi, req.source_url)
-        full = (cached.analysis_text() if cached else "") or await _fetch_full_text_bounded(req)
-    return {"header": extraction.build_paper_header(req), "full_text": full, "abstract": (req.abstract_text or "").strip()}
+        full = cached.analysis_text() if cached else ""
+        if (not full or req.read_pdf_tables) and (pdf := await _fetch_full_text_bounded(req)):
+            full = pdf.text
+    header = extraction.build_paper_header(req)
+    if req.read_pdf_tables:
+        header += ("\nFor benchmark scores, retain the model, metric, split and reported evaluation conditions. "
+                   "Use extracted tables as reading aids and quote the original PDF text as evidence.")
+    return {"header": header, "full_text": full,
+            "abstract": (req.abstract_text or "").strip(), "pdf_pages": pdf.pages if pdf else []}
 
 
 def _source_route(state: _AnalysisState) -> str:
@@ -113,10 +127,11 @@ def _metadata(state: _AnalysisState) -> dict:
 
 
 def _validate_evidence(state: _AnalysisState) -> dict:
-    source = f"{state['request'].title}\n{state['abstract']}"
-    if state["scope"] == "FULL_TEXT":
-        source += f"\n{state['full_text']}"
-    response = extraction.validate_evidence(state["raw"], source)
+    abstract_only = state["scope"] == "ABSTRACT"
+    source = state["abstract"] if abstract_only else state["full_text"]
+    pdf_pages = [] if abstract_only else state["pdf_pages"]
+    response = extraction.validate_evidence(state["raw"], source, abstract_only=abstract_only, pdf_pages=pdf_pages,
+                                            require_pdf_page=bool(pdf_pages and state["request"].read_pdf_tables))
     response.scope = state["scope"]
     return {"response": response}
 

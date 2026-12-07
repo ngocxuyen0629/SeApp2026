@@ -2,19 +2,17 @@
 
 import json
 import re
+from collections import defaultdict
 from importlib.resources import files
 from itertools import chain
 from typing import Literal
 
 from .intents import requested_suggestion_count
-from .models import Analysis, Composition, LlmContext, Profile, QuestionTarget, Session, WebRefinement
+from .models import LlmContext, Profile, QuestionTarget, Session
 from .profile_guidance import clarification_reason, open_questions
 from .rules import evaluate_readiness, source_ids, unresolved_required_fields
 from .search import keywords_current
 
-SCHEMAS = {phase: model.model_json_schema() for phase, model in (
-    ("analyze", Analysis), ("refine", WebRefinement), ("compose", Composition),
-)}
 M2_CHAT_MARKDOWN = (
     "Use Markdown for user-facing prose. Choose paragraphs, short headings, lists, or bold "
     "emphasis where helpful. A short reply can be a single paragraph. In longer replies, "
@@ -26,11 +24,34 @@ M2_CHAT_MARKDOWN = (
 PROMPTS = {
     phase: files(f"{__package__}.prompts").joinpath(f"{phase}.txt").read_text(encoding="utf-8")
     .replace("{chat_markdown}", M2_CHAT_MARKDOWN)
-    for phase in SCHEMAS
+    for phase in ("analyze", "refine", "compose")
 }
 
 
 MAX_CONTEXT_CHARS = 24000
+
+
+class ContextBudgetExceeded(ValueError):
+    pass
+
+
+def _compact_sources(profile, sources):
+    data = profile.profile_data
+    fields = list(data.fields.__dict__.values()) + [
+        issue.proposed_value for issue in data.conflicts + data.scope_issues if issue.proposed_value
+    ]
+    quotes = defaultdict(list)
+    for values in fields:
+        for value in values if isinstance(values, list) else [values]:
+            for key, quote in zip(value.source_message_ids, value.source_quotes, strict=True):
+                if quote not in quotes[key]:
+                    quotes[key].append(quote)
+    return {
+        key: {"id": str(key), "role": source.role, "kind": source.kind,
+              "quotes": quotes[key] or ([source.text] if len(source.text) <= 480
+                                       else [source.text[:320], source.text[-160:]])}
+        for key, source in sources.items()
+    }
 
 
 def target_suffix(phase, target):
@@ -60,7 +81,6 @@ def build_context(
         "pending_question": session.pending_question.model_dump(mode="json")
         if session.pending_question
         else None,
-        "schema": SCHEMAS[phase],
         "confirmed_fields": {
             name: value.value
             for name, value in profile.profile_data.fields.__dict__.items()
@@ -114,6 +134,7 @@ def build_context(
                 }
 
     memory = []
+    wire_sources = {key: source.model_dump(mode="json") for key, source in sources.items()}
 
     def encode(messages):
         # Recent messages already carry their IDs and exact text. Send older sources once.
@@ -124,7 +145,7 @@ def build_context(
             mandatory | memory_payload | {
                 "messages": [message.model_dump(mode="json") for message in messages],
                 "source_index": {
-                    str(key): value.model_dump(mode="json") for key, value in sources.items()
+                    str(key): value for key, value in wire_sources.items()
                     if key not in ids
                 },
             }, ensure_ascii=False, separators=(",", ":"),
@@ -161,7 +182,11 @@ def build_context(
     budget = MAX_CONTEXT_CHARS - len(prompt) - len(target_suffix(phase, target))
     payload = encode(selected)
     if len(payload) > budget:
-        raise ValueError("Mandatory context exceeds 24000 characters")
+        # Compress only the model payload; validators still receive the original messages.
+        wire_sources = _compact_sources(profile, sources)
+        payload = encode(selected)
+        if len(payload) > budget:
+            raise ContextBudgetExceeded("Mandatory clarification context exceeds the character budget")
     # Preserve a bounded extractive memory independently of the six-turn verbatim window.
     # Quotes are historical evidence. The current profile remains authoritative.
     if current:

@@ -152,7 +152,7 @@ async def _attach_openalex_id(origin: BenchmarkOrigin):
 
 async def _find_origins(items):
     async def find(item):
-        name = benchmark_pattern(item.name, literal=True)
+        name = benchmark_pattern(item.name)
         introducing = re.compile(
             rf'\b(?:we|this (?:paper|work))\s+(?:introduce|present|propose)\b[^.!?]{{0,75}}'
             rf'{name.pattern}(?!\s+(?:v?\d+(?:\.\d+)?|plus)\b)',

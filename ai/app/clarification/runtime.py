@@ -12,6 +12,7 @@ import httpx
 from langgraph.errors import GraphRecursionError
 
 from ..core.errors import ApiProblem
+from .context import ContextBudgetExceeded
 from .schemas import (
     ActionRequest,
     QuestionView,
@@ -203,6 +204,17 @@ class ApiRuntime:
                 "The service could not process the request.",
                 store.load(session.id),
             ) from None
+        except ContextBudgetExceeded:
+            current = store.load(session.id)
+            if current.reply_language == "vi":
+                message = "Ngữ cảnh quá dài. Hồ sơ vẫn được giữ. Hãy gửi một phần ngắn hơn hoặc chỉnh trực tiếp trong hồ sơ."
+                if current.pending_turn:
+                    message = "Ngữ cảnh của lượt đang chờ quá dài. Hãy hủy lượt đó rồi gửi một phần ngắn hơn."
+            else:
+                message = "The context is too long. Your profile is saved. Send a shorter message or edit the profile directly."
+                if current.pending_turn:
+                    message = "The pending turn has too much context. Cancel it, then send a shorter message."
+            raise ApiProblem(422, "CLARIFICATION_CONTEXT_LIMIT", message, current) from None
         except ValueError as error:
             # Provider errors can include sensitive bodies. Only local validation is displayed.
             message = (

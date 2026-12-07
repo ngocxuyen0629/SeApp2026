@@ -208,26 +208,3 @@ describe('toHistory (English lines from structured data, not the server\'s Vietn
     expect(toHistory({ id: 'h', timestamp: 't', actor: 'SYSTEM', stage: null, title: 'x', detail: 'd' })).toMatchObject({ actor: 'system', stage: undefined, detail: 'd' })
   })
 })
-
-import { intentOf } from '../src/api/client'
-
-describe('intentOf', () => {
-  it.each([
-    ['Find papers', 'papers'], ['Compare methods', 'compare'], ['Show research gaps', 'gaps'], ['Suggest directions', 'directions'],
-  ])('quick reply "%s" -> %s', (text, intent) => expect(intentOf(text)).toBe(intent))
-
-  it('does not mistake "research" for "search"', () => {
-    expect(intentOf('show me the research gaps')).toBe('gaps')
-    expect(intentOf('I want to research something')).toBe('help')
-    expect(intentOf('please search for papers')).toBe('papers')
-  })
-
-  it('does not treat the word "idea" as a request for directions', () => {
-    expect(intentOf('my idea is about students')).toBe('help')
-  })
-
-  it.each([
-    ['tìm bài báo', 'papers'], ['so sánh phương pháp', 'compare'], ['khoảng trống nghiên cứu', 'gaps'], ['đề xuất hướng', 'directions'],
-    ['analyse the papers', 'papers'], ['analyze them', 'compare'], ['what can you do?', 'help'],
-  ])('"%s" -> %s', (text, intent) => expect(intentOf(text)).toBe(intent))
-})

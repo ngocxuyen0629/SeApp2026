@@ -133,23 +133,6 @@ class OpenAlexClient:
             return {"paperId": openalex_id, "publicationPeriod": publication_period,
                     "citations": citations, "references": references}
 
-    async def related(self, external_id: str, relation: str, limit: int) -> list[PaperMetadata]:
-        paper = await self.get(external_id)
-        if paper is None:
-            return []
-        if relation == "citations":
-            params = {"filter": f"cites:{paper.external_id}", "per-page": limit}
-        else:
-            refs = json.loads(paper.metadata_json).get("referenced_works", [])[:limit]
-            if not refs:
-                return []
-            ids = [source_identifier("openalex", ref.rsplit("/", 1)[-1]) for ref in refs]
-            params = {"filter": "openalex_id:" + "|".join(ids), "per-page": limit}
-        async with self._client() as client:
-            r = await client.get(f"{self.base_url}/works", params=params)
-            r.raise_for_status()
-        return [self._to_metadata(w) for w in r.json().get("results", [])[:limit]]
-
     def _to_metadata(self, w: dict) -> PaperMetadata:
         openalex_id = w.get("id")
         external_id = openalex_id.rsplit("/", 1)[-1] if openalex_id else None

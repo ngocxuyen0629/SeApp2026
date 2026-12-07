@@ -173,7 +173,7 @@ def test_clarification_help_does_not_show_profile_review(monkeypatch, tmp_path, 
             assert review.json()["lastReviewedVersion"] == reply["profile"]["version"]
 
 
-def test_ready_profile_reply_points_to_understand_and_preserves_review(monkeypatch, tmp_path):
+def test_ready_profile_reply_points_to_clarify_and_preserves_review(monkeypatch, tmp_path):
     headers = {"X-Service-Key": "test-key"}
     base = f"/api/v1/clarification/projects/{uuid4()}/sessions"
     session_id = str(uuid4())
@@ -257,61 +257,30 @@ def test_clarification_stream_finishes_with_the_saved_turn(monkeypatch, tmp_path
         assert len(client.get(f"{url}/messages", headers=headers).json()["items"]) == len(saved)
 
 
-def test_workspace_planning_requires_internal_auth_and_never_uses_offline_model(monkeypatch, tmp_path):
+@pytest.mark.parametrize("suffix", ["", "/stream"])
+def test_oversize_context_does_not_leave_a_pending_turn(monkeypatch, tmp_path, suffix):
+    from app.clarification import context
+
+    headers = {"X-Service-Key": "test-key"}
+    base = f"/api/v1/clarification/projects/{uuid4()}/sessions"
+    session_id = str(uuid4())
+    url = f"{base}/{session_id}"
     with _client(monkeypatch, tmp_path) as client:
-        url = f"/api/v1/clarification/projects/{uuid4()}/sessions/plan"
-        body = {"message": "Chọn 10 bài rồi so sánh", "original_idea": "AI tutoring", "papers": []}
-        assert client.post(url, json=body).status_code == 401
-        response = client.post(url, json=body, headers={"X-Service-Key": "test-key"})
-        assert response.status_code == 503
-        assert response.json()["errorCode"] == "LLM_NOT_CONFIGURED"
-
-
-def test_workspace_report_requires_internal_auth_and_an_available_model(monkeypatch, tmp_path):
-    with _client(monkeypatch, tmp_path) as client:
-        url = f"/api/v1/clarification/projects/{uuid4()}/sessions/report"
-        body = {"question": "/compare", "section": "matrix", "snapshot": "No data", "execution_note": "No papers"}
-        assert client.post(url, json=body).status_code == 401
-        response = client.post(url, json=body, headers={"X-Service-Key": "test-key"})
-        assert response.status_code == 503
-        assert response.json()["errorCode"] == "LLM_NOT_CONFIGURED"
-
-
-def test_source_tools_require_internal_auth_and_validate_before_fetch(monkeypatch, tmp_path):
-    from unittest.mock import AsyncMock
-    call = AsyncMock(return_value=[])
-    monkeypatch.setattr("app.api.clarification.discover", call)
-    with _client(monkeypatch, tmp_path) as client:
-        url = f"/api/v1/clarification/projects/{uuid4()}/sessions/sources"
-        body = {"action": "get_paper_details", "external_id": "W1"}
-        assert client.post(url, json=body).status_code == 401
-        headers = {"X-Service-Key": "test-key"}
-        assert client.post(url, json={**body, "external_id": "http://localhost/private"}, headers=headers).status_code == 422
-        call.assert_not_called()
-        assert client.post(url, json=body, headers=headers).json() == []
-        call.assert_awaited_once()
-
-
-def test_source_rate_limit_does_not_leak_provider_response(monkeypatch, tmp_path):
-    import httpx
-    from unittest.mock import AsyncMock
-    response = httpx.Response(429, request=httpx.Request("GET", "https://source.test/?api_key=private"))
-    monkeypatch.setattr("app.api.clarification.discover", AsyncMock(side_effect=httpx.HTTPStatusError("private response", request=response.request, response=response)))
-    with _client(monkeypatch, tmp_path) as client:
-        result = client.post(f"/api/v1/clarification/projects/{uuid4()}/sessions/sources",
-            json={"action": "get_paper_details", "external_id": "W1"}, headers={"X-Service-Key": "test-key"})
-        assert result.status_code == 502
-        assert result.json()["errorCode"] == "SOURCE_UNAVAILABLE"
-        assert "private" not in result.text
-
-
-def test_unindexed_seed_is_reported_without_inventing_recommendations(monkeypatch, tmp_path):
-    from unittest.mock import AsyncMock
-    monkeypatch.setattr("app.api.clarification.discover", AsyncMock(side_effect=LookupError("private detail")))
-    with _client(monkeypatch, tmp_path) as client:
-        result = client.post(f"/api/v1/clarification/projects/{uuid4()}/sessions/sources",
-            json={"action": "recommend_papers", "provider": "semanticscholar", "positive_ids": ["a" * 40]},
-            headers={"X-Service-Key": "test-key"})
-        assert result.status_code == 422
-        assert result.json()["errorCode"] == "SOURCE_SEED_NOT_FOUND"
-        assert "private" not in result.text
+        opened = client.post(base, headers=headers, json={"sessionId": session_id, "originalIdea": "AI tutoring"}).json()
+        payload = {"clientTurnId": str(uuid4()), "expectedRevision": opened["revision"], "text": "Mình muốn làm rõ đề tài."}
+        with monkeypatch.context() as limits:
+            limits.setattr(context, "MAX_CONTEXT_CHARS", 1)
+            response = client.post(f"{url}/turns{suffix}", headers=headers, json=payload)
+        if suffix:
+            event = json.loads(response.text.splitlines()[-1])
+            assert (event["type"], event["status"], event["code"]) == ("error", 422, "CLARIFICATION_CONTEXT_LIMIT")
+            assert "shorter" in event["message"]
+        else:
+            assert response.status_code == 422
+            assert response.json()["errorCode"] == "CLARIFICATION_CONTEXT_LIMIT"
+            assert "shorter" in response.json()["message"]
+        saved = client.get(url, headers=headers).json()
+        assert saved["pendingTurn"] is None and saved["profile"]["id"] == opened["profile"]["id"]
+        assert saved["revision"] == opened["revision"]
+        replay = client.post(f"{url}/turns", headers=headers, json=payload)
+        assert replay.status_code == 200

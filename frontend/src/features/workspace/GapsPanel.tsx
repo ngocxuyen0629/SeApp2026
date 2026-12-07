@@ -51,9 +51,8 @@ export function NextStep({ label, onClick, missing }: { label: ReactNode; onClic
   </div>
 }
 
-export function GapsPanel({ wide, onAsk, onGapSelected, onNavigate, compact = false }: {
+export function GapsPanel({ wide, onAsk, onNavigate, compact = false }: {
   wide: boolean; onAsk: AskAboutGap
-  onGapSelected?: (id: string | undefined) => void
   /** Switches the workspace view; given, the panel ends with its next step (Directions). */
   onNavigate?: (tab: ResultsTab) => void
   compact?: boolean
@@ -73,7 +72,6 @@ export function GapsPanel({ wide, onAsk, onGapSelected, onNavigate, compact = fa
   // null means the user collapsed the open gap (only possible in the stacked layout, where the detail sits under it)
   const explicitlyPicked = gaps.find((g) => g.id === pickedId)
   const picked = explicitlyPicked ?? (wide ? gaps[0] : undefined)
-  useEffect(() => { onGapSelected?.(explicitlyPicked?.id) }, [explicitlyPicked?.id, onGapSelected])
 
   useEffect(() => {
     if (!compact || !pickedId) return
@@ -89,8 +87,8 @@ export function GapsPanel({ wide, onAsk, onGapSelected, onNavigate, compact = fa
   // The AI command text ('Verify “…”') is unchanged; only the visible wording says "validate".
   const next = !onNavigate || bundle!.loadErrors?.gaps ? null
     : directionCount > 0 ? <NextStep label={<>Go to Directions <ArrowRight aria-hidden size={15} /></>} onClick={() => onNavigate('directions')} />
-      : all.length === 0 ? <NextStep label="Find gaps" onClick={thinking ? undefined : () => void onAsk('Show research gaps')}
-        missing={thinking ? 'Wait for the current step to finish.' : 'Directions come from research gaps. Find gaps in the compared papers first.'} />
+      : all.length === 0 ? <NextStep label="Find gaps" onClick={thinking || bundle!.analyses.length === 0 ? undefined : () => void onAsk('Show research gaps')}
+        missing={thinking ? 'Wait for the current step to finish.' : bundle!.analyses.length === 0 ? 'Compare at least one paper before looking for gaps.' : 'Directions come from research gaps. Find gaps in the compared papers first.'} />
         : <NextStep label={<>Go to Directions <ArrowRight aria-hidden size={15} /></>}
           missing="No directions yet. Open a gap and choose “Validate this gap” to get directions." />
 
@@ -113,7 +111,7 @@ export function GapsPanel({ wide, onAsk, onGapSelected, onNavigate, compact = fa
       </StatRow></>}
       {bundle!.loadErrors?.gaps && <div role="alert" className="mb-3 rounded-xl border border-bad/30 bg-bad-bg p-3 text-sm text-bad">Research gaps could not be loaded{bundle!.loadErrors.gapsReason ? `: ${bundle!.loadErrors.gapsReason}` : ''}. This does not mean the project has no gaps. <button type="button" onClick={() => void refresh()} className="font-semibold underline">Retry loading gaps</button></div>}
       {bundle!.loadErrors?.verification && <div role="alert" className="mb-3 rounded-xl border border-bad/30 bg-bad-bg p-3 text-sm text-bad">Saved source checks could not be loaded. <button type="button" onClick={() => void refresh()} className="font-semibold underline">Retry loading source checks</button></div>}
-      <Toolbar action={(all.length > 0 || !next) && <AskButton busy={thinking} onClick={() => onAsk('Show research gaps')}>{all.length ? 'Look for gaps again' : 'Find gaps'}</AskButton>}>
+      <Toolbar action={(all.length > 0 || !next) && <AskButton busy={thinking || (all.length === 0 && bundle!.analyses.length === 0)} onClick={() => onAsk('Show research gaps')}>{all.length ? 'Look for gaps again' : 'Find gaps'}</AskButton>}>
         <Chips<Which> label="Show gaps" value={which} onChange={setWhich} options={[
           { id: 'all', label: 'All', count: all.length },
           { id: 'review', label: 'To review', count: open },

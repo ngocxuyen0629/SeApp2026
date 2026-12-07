@@ -1,14 +1,11 @@
 """HTTP contract of the paper analysis endpoint."""
-import asyncio
-import secrets
-
-from fastapi import APIRouter, Header, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Query, Request
 from pdf_reader import open_pdf
 
-from ..analysis.comparison import compare_cached_papers
-from ..analysis.schemas import AnalyzeRequest, AnalyzeResponse, CompareRequest
+from ..analysis.key_findings import KeyFindingsRequest, KeyFindingsResponse, write_key_findings
+from ..analysis.schemas import AnalyzeRequest, AnalyzeResponse
 from ..analysis.workflow import analyze_paper
-from ..core.config import settings
+from ..core.paper_identity import title_key
 
 router = APIRouter(prefix="/api/v1/papers", tags=["papers"])
 
@@ -18,8 +15,16 @@ async def analyze(req: AnalyzeRequest) -> AnalyzeResponse:
     return await analyze_paper(req)
 
 
+@router.post("/key-findings", response_model=KeyFindingsResponse)
+async def key_findings(req: KeyFindingsRequest) -> KeyFindingsResponse:
+    try:
+        return await write_key_findings(req)
+    except Exception as exc:
+        raise HTTPException(502, "Could not write cited key findings.") from exc
+
+
 @router.post("/pdf-metadata")
-async def pdf_metadata(request: Request):
+async def pdf_metadata(request: Request, expected_title: str | None = Query(default=None, alias="expectedTitle")):
     pdf = bytearray()
     async for chunk in request.stream():
         if len(pdf) + len(chunk) > 20 * 1024 * 1024:
@@ -28,24 +33,31 @@ async def pdf_metadata(request: Request):
     try:
         with open_pdf(bytes(pdf)) as document:
             metadata = document.metadata or {}
+            result = {"title": metadata.get("title"), "author": metadata.get("author")}
+            if expected_title is not None:
+                result["titleMatches"] = _matches_pdf_title(document, metadata.get("title"), expected_title)
     except (RuntimeError, ValueError):
         return {}
-    return {"title": metadata.get("title"), "author": metadata.get("author")}
+    return result
 
 
-@router.post("/compare/code-mode")
-async def compare_code_mode(body: CompareRequest, request: Request, x_service_key: str = Header(default="")):
-    if not settings.m4_code_mode_enabled:
-        raise HTTPException(404, "Code Mode is disabled")
-    secret = settings.clarification_service_key
-    if not secret or not secret.get_secret_value():
-        raise HTTPException(503, "Internal service key is not configured")
-    if not x_service_key or not secrets.compare_digest(x_service_key.encode(), secret.get_secret_value().encode()):
-        raise HTTPException(401, "Invalid internal service key")
-    try:
-        # Reserve time for the standard report fallback within the chat client's 90s budget.
-        async with asyncio.timeout(25):
-            async with request.app.state.m4_code_mode_slots:
-                return await compare_cached_papers(body)
-    except TimeoutError as error:
-        raise HTTPException(504, "Code Mode report deadline exceeded") from error
+def _matches_pdf_title(document, embedded_title, expected_title):
+    expected = title_key(expected_title)
+    if not expected:
+        return False
+    if title_key(embedded_title or "") == expected:
+        return True
+    # Titles can wrap across separate blocks; avoid accepting a mention buried in body text or references.
+    for index in range(min(len(document), 2)):
+        page = document[index]
+        lines = [
+            title_key(line)
+            for block in page.get_text("blocks", sort=True)
+            if block[1] < page.rect.height * 0.4 and block[6] == 0
+            for line in block[4].splitlines()
+            if line.strip()
+        ]
+        if any("".join(lines[start:start + width]) == expected
+               for start in range(len(lines)) for width in range(1, 5)):
+            return True
+    return False

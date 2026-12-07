@@ -1,6 +1,5 @@
 import asyncio
 import json
-import socket
 from unittest.mock import AsyncMock
 
 import httpx
@@ -10,7 +9,6 @@ from pydantic import SecretStr
 
 from app.api import papers
 from app.main import app
-from app.analysis import benchmark_documents as sources
 from app.papers import benchmark_nodes as suggestions, workflow
 from app.papers.schemas import BenchmarkOrigin, PaperMetadata, ProfileBenchmarkRequest
 
@@ -115,26 +113,3 @@ def test_origin_with_no_doi_uses_semantic_scholar_title_match(monkeypatch):
     monkeypatch.setattr(suggestions._openalex, 'get', lookup)
     asyncio.run(suggestions._attach_openalex_id(origin))
     assert origin.openalexId == 'W456'
-
-
-def test_source_fetch_pins_validated_address_and_blocks_private_redirect(monkeypatch):
-    def resolve(host, port, *args, **kwargs):
-        assert host in ('benchmark.example', 'redirect.internal')
-        ip = '1.1.1.1' if host == 'benchmark.example' else '127.0.0.1'
-        return [(socket.AF_INET, socket.SOCK_STREAM, 6, '', (ip, port))]
-
-    def public_response(request):
-        requests.append(request)
-        assert request.url.host == '1.1.1.1'
-        assert request.headers['host'] == 'benchmark.example'
-        assert request.extensions['sni_hostname'] == 'benchmark.example'
-        return httpx.Response(302, headers={'location': 'http://redirect.internal/admin'})
-
-    async def run():
-        async with httpx.AsyncClient(transport=httpx.MockTransport(public_response)) as client:
-            return await sources.fetch(client, 'https://benchmark.example/project/')
-
-    requests = []
-    monkeypatch.setattr(socket, 'getaddrinfo', resolve)
-    assert asyncio.run(run()) is None
-    assert len(requests) == 1

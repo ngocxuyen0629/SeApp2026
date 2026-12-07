@@ -1,4 +1,4 @@
-version: 4
+version: 5
 suite: m3-search
 # Known-item probes use verified publisher DOIs. A missing DOI may also reflect
 # a preprint/work merge; inspect the returned title before interpreting rank.
@@ -175,7 +175,7 @@ cases:
           - {path: detail, op: contains, value: tương lai}
 
   - id: M3-014
-    title: Stream the automatic Papers report after confirming the M2 profile
+    title: Run the automatic Papers search after confirming the M2 profile
     mode: live
     variables:
       idea: &stream_idea "Lĩnh vực nghiên cứu là suy luận toán học bằng mô hình ngôn ngữ. Tôi muốn tổng quan kết quả mô hình khoảng 7B giải toán có lời văn tiếng Anh trên tập test gốc GSM8K. So sánh mô hình dùng chain-of-thought không có công cụ với mô hình có công cụ, cùng chế độ zero-shot, mỗi bài một đáp số, theo tỷ lệ đáp số đúng. Chỉ tính các kết quả do chính tác giả đo từ 2023 đến nay."
@@ -226,22 +226,15 @@ cases:
           - {path: data.profile.workflowStatus, op: eq, value: CONFIRMED}
           - {path: data.readiness.search_ready, op: eq, value: true}
       - &stream_request
-        name: receive summary text and one terminal Papers turn
+        name: run the automatic Papers search
         service: backend
         method: POST
-        path: "/api/projects/${project}/chat/clarification-search/stream"
+        path: "/api/projects/${project}/literature-searches/automatic"
         body: {}
-        format: sse
         checks:
-          - {path: connected_ms, op: present}
-          - {path: first_text_ms, op: present}
-          - {path: types, op: contains, value: text}
-          - {path: text, op: present}
-          - {path: done, op: eq, value: true}
-          - {path: final.turn.section, op: eq, value: papers}
-          - {path: final.turn.userText, op: eq, value: ""}
-          - {path: final.turn.id, op: present}
-        capture: {turn: final.turn, streamed_text: text}
+          - {path: data.id, op: present}
+          - {path: data.status, op: eq, value: COMPLETED}
+        capture: {first_search: data.id}
       - &stream_searches
         name: read the single search used by Papers
         service: backend
@@ -250,6 +243,8 @@ cases:
           - {path: data, op: length_gte, value: 1}
           - {path: data, op: length_lte, value: 1}
           - {path: data.0.status, op: eq, value: COMPLETED}
+          - {path: data.0.afterClarification, op: eq, value: true}
+          - {path: data.0.id, op: eq, value: "${first_search}"}
           - {path: data.0.provider, op: eq, value: semanticscholar}
           - {path: data.0.resultCount, op: gte, value: 1}
           - {path: data.0.pdfScreened, op: eq, value: false}
@@ -261,21 +256,10 @@ cases:
         checks:
           - {path: data.id, op: eq, value: "${search}"}
           - {path: data.results.0.paper.title, op: present}
-        capture: {first_paper: data.results.0.paper.title}
-      - name: reload chat and verify the streamed summary and ranked paper are in the saved report
-        service: backend
-        path: "/api/projects/${project}/chat/messages"
-        checks:
-          - {path: data, op: eq, value: ["${turn}"]}
-          - {path: data.0.text, op: contains, value: "${streamed_text}"}
-          - {path: data.0.text, op: contains, value: "${first_paper}"}
       - <<: *stream_request
-        name: repeat the request and receive only the same saved turn
+        name: repeat the request and receive the same search
         checks:
-          - {path: done, op: eq, value: true}
-          - {path: types, op: eq, value: [done]}
-          - {path: first_text_ms, op: eq, value: null}
-          - {path: final.turn, op: eq, value: "${turn}"}
+          - {path: data.id, op: eq, value: "${search}"}
         capture: {}
       - <<: *stream_searches
         name: confirm the repeated request did not write a duplicate search
@@ -283,14 +267,8 @@ cases:
           - {path: data.0.id, op: eq, value: "${search}"}
           - {path: data, op: length_lte, value: 1}
         capture: {}
-      - name: confirm the repeated request did not write a duplicate chat turn
-        service: backend
-        path: "/api/projects/${project}/chat/messages"
-        checks:
-          - {path: data, op: eq, value: ["${turn}"]}
-
   - id: M3-015
-    title: Reject automatic Papers streaming before confirmation without creating a search or report
+    title: Reject automatic Papers search before confirmation without creating a search
     mode: contract
     variables:
       idea: *stream_idea
@@ -308,8 +286,3 @@ cases:
         checks:
           - {path: data, op: eq, value: []}
         capture: {}
-      - name: confirm the project has no Papers report
-        service: backend
-        path: "/api/projects/${project}/chat/messages"
-        checks:
-          - {path: data, op: eq, value: []}

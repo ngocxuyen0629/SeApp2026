@@ -40,9 +40,9 @@ def test_cache_respects_expiry_and_arxiv_revision(monkeypatch):
 
 
 def test_m4_prefers_supplied_text_and_downloads_on_cache_miss(monkeypatch):
-    async def download(doi, url):
+    async def download(doi, url, **kwargs):
         assert doi == "10.9999/cache-miss"
-        return "Downloaded text."
+        return workflow.PdfText("Downloaded text.", ["Downloaded text."])
 
     monkeypatch.setattr(workflow, "fetch_full_text", download)
 
@@ -66,8 +66,8 @@ def test_m4_prefers_supplied_text_and_downloads_on_cache_miss(monkeypatch):
 def test_unreadable_cache_keeps_m4_download_fallback(monkeypatch):
     settings.fulltext_cache_path.write_text("not sqlite", encoding="utf-8")
 
-    async def download(doi, url):
-        return "Downloaded text."
+    async def download(doi, url, **kwargs):
+        return workflow.PdfText("Downloaded text.", ["Downloaded text."])
 
     monkeypatch.setattr(workflow, "fetch_full_text", download)
     req = AnalyzeRequest(title="P", doi="10.9999/cache-unreadable", allow_full_text=True)

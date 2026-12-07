@@ -11,12 +11,12 @@ const client = vi.hoisted(() => ({
   listAgentRuns: vi.fn(), listSearches: vi.fn(), addPaperManually: vi.fn(), getAgentSteps: vi.fn(),
   searchOpenAlexPapers: vi.fn(), getSearchStage: vi.fn(),
   toSearchPaper: (paper: Paper) => paper,
-  listPaperPdfs: vi.fn(), getSearchBenchmarkEvidence: vi.fn(),
+  listPaperPdfs: vi.fn(), getSearchBenchmarkEvidence: vi.fn(), uploadPaperPdf: vi.fn(), analyzePaper: vi.fn(),
   describeError: (e: unknown) => (e instanceof Error ? e.message : 'failed'),
 }))
 vi.mock('../src/api/client', () => client)
 
-const store = vi.hoisted(() => ({ bundle: null as unknown, refresh: vi.fn(), updatePaper: vi.fn(), reviewGap: vi.fn(), setDirection: vi.fn(), setBenchmarkSelection: vi.fn() }))
+const store = vi.hoisted(() => ({ bundle: null as unknown, refresh: vi.fn(), updatePaper: vi.fn(), reviewGap: vi.fn(), setDirection: vi.fn() }))
 vi.mock('../src/store/project', () => ({
   useProject: () => ({ status: 'ready', bundle: store.bundle, thinking: false, ...store }),
 }))
@@ -24,7 +24,10 @@ vi.mock('../src/store/project', () => ({
 import { ActivityPanel } from '../src/features/workspace/ActivityPanel'
 import { JourneyBar } from '../src/features/workspace/JourneyBar'
 import { ProfilePanel } from '../src/features/workspace/ProfilePanel'
-import { ResultsPanel } from '../src/features/workspace/ResultsPanel'
+import { MatrixPanel } from '../src/features/workspace/MatrixPanel'
+import { PapersPanel } from '../src/features/workspace/PapersPanel'
+import { GapsPanel } from '../src/features/workspace/GapsPanel'
+import { DirectionsPanel } from '../src/features/workspace/DirectionsPanel'
 import { ChatPanel } from '../src/features/workspace/ChatPanel'
 import { ChatResults } from '../src/features/workspace/ChatResults'
 import { ProjectHeader } from '../src/features/workspace/ProjectHeader'
@@ -95,7 +98,12 @@ describe('JourneyBar', () => {
     set(bundle({ journey: blocked }))
     const { rerender } = render(<JourneyBar />)
     expect(screen.queryByRole('button', { name: 'Mark “Clarify idea” done' })).toBeNull()
-    set(bundle({ journey: { ...blocked, steps: [step('clarify', 'in_progress', { canComplete: true })] } }))
+    const permitted = { ...blocked, steps: [step('clarify', 'in_progress', { canComplete: true })] }
+    // The server permits completion but the research profile is still empty: no finish action yet.
+    set(bundle({ journey: permitted }))
+    rerender(<JourneyBar />)
+    expect(screen.queryByRole('button', { name: 'Mark “Clarify idea” done' })).toBeNull()
+    set(bundle({ journey: permitted, profile: [{ key: 'domain', label: 'Field', hint: 'The research field.', value: 'Education', status: 'tentative', source: 'ai' }] }))
     rerender(<JourneyBar />)
     expect(screen.getByRole('button', { name: 'Mark “Clarify idea” done' })).toBeVisible()
   })
@@ -275,13 +283,7 @@ describe('ActivityPanel', () => {
   })
 })
 
-describe('ResultsPanel', () => {
-  it('contains its header and menu layers so they cannot cover the journey popup', () => {
-    set(bundle())
-    const { container } = render(<ResultsPanel tab="matrix" onTab={vi.fn()} onAsk={vi.fn()} />)
-    expect(container.querySelector('.research-results')).toHaveClass('isolate')
-  })
-
+describe('Workspace panels', () => {
   const paper: Paper = { id: 'pa1', title: 'Tutoring study', authors: ['A'], year: 2024, venue: 'V', doi: null, url: '', citations: 0, relevance: 0, abstract: 'Abs', level: 'abstract_only', selection: 'selected', readStatus: 'unread', tags: [], note: 'my note' }
   const quote: Evidence = { id: 'e1', paperId: 'pa1', quote: 'Follow-up lasted two weeks.', location: 'Abstract', kind: 'limitation', verification: 'unchecked' }
   const cells = Object.fromEntries(['problem', 'objective', 'context', 'sample', 'methodology', 'dataset', 'metrics', 'findings', 'limitations', 'futureWork']
@@ -290,16 +292,11 @@ describe('ResultsPanel', () => {
     papers: [paper], evidence: [quote],
     analyses: [{ paperId: 'pa1', extractedAt: 't', cells: { ...(cells as object), limitations: { value: 'Two-week follow-up', origin: 'extracted', evidenceId: 'e1' } } as never }],
   })
-  const renderTab = (tab: Parameters<typeof ResultsPanel>[0]['tab']) =>
-    render(<MemoryRouter><ResultsPanel tab={tab} onTab={() => undefined} onAsk={() => undefined} /></MemoryRouter>)
+  const renderTab = (tab: 'matrix' | 'profile' | 'papers') => render(<MemoryRouter>{tab === 'matrix'
+    ? <MatrixPanel onAsk={vi.fn()} /> : tab === 'profile' ? <ProfilePanel /> : <PapersPanel onAsk={vi.fn()} />}
+  </MemoryRouter>)
 
-  it('offers all six tabs', () => {
-    set(bundle())
-    renderTab('papers')
-    expect(screen.getAllByRole('tab').map((t) => t.textContent?.replace(/\d+$/, ''))).toEqual(['Profile', 'Papers', 'Compare', 'Gaps', 'Directions', 'Activity'])
-  })
-
-  it('opens the quote behind a matrix cell and lets the user mark it verified', async () => {
+  it('opens the quote behind a matrix cell without review controls', async () => {
     set(withMatrix())
     renderTab('matrix')
     expect(screen.queryByRole('complementary', { name: 'Source quote' })).toBeNull()
@@ -308,18 +305,7 @@ describe('ResultsPanel', () => {
     expect(within(panel).getByText(/Follow-up lasted two weeks/)).toBeInTheDocument()
     expect(within(panel).getByText('Location: Abstract')).toBeInTheDocument()
     expect(within(panel).getByText('Tutoring study')).toBeInTheDocument()
-    expect(within(panel).getByText('Not checked')).toBeInTheDocument()
-    await userEvent.click(within(panel).getByRole('button', { name: 'It matches' }))
-    expect(client.verifyEvidence).toHaveBeenCalledWith('p1', 'e1', 'verified')
-    await waitFor(() => expect(store.refresh).toHaveBeenCalled())
-  })
-
-  it('can reject a quote that does not match the source', async () => {
-    set(withMatrix())
-    renderTab('matrix')
-    await userEvent.click(screen.getByRole('button', { name: /Two-week follow-up/ }))
-    await userEvent.click(screen.getByRole('button', { name: 'It does not match' }))
-    expect(client.verifyEvidence).toHaveBeenCalledWith('p1', 'e1', 'rejected')
+    expect(within(panel).queryByRole('button', { name: /It (?:matches|does not match)/ })).not.toBeInTheDocument()
   })
 
   it('does not show a quote link for an empty cell', () => {
@@ -360,7 +346,7 @@ describe('ResultsPanel', () => {
     renderTab('matrix')
     expect(screen.getByLabelText('Comparison summary')).toHaveTextContent('10% fields reported')
     await userEvent.click(screen.getByText('About empty cells'))
-    expect(screen.getByText(/1 of 10 cells reported · 9 not reported/)).toBeVisible()
+    expect(screen.getByText(/1 of 10 fields extracted/)).toBeVisible()
     await userEvent.click(screen.getByRole('button', { name: /Two-week follow-up/ }))
     await userEvent.click(screen.getByRole('button', { name: 'Close quote' }))
     expect(screen.queryByRole('complementary', { name: 'Source quote' })).toBeNull()
@@ -395,32 +381,56 @@ describe('ResultsPanel', () => {
     expect(screen.getByRole('columnheader', { name: 'Limitations' })).toBeInTheDocument()
   })
 
-  it('shows extracted values without attached quotes without inventing evidence', async () => {
+  it('keeps extracted values without attached quotes out of the table', () => {
     const b = withMatrix()
     b.analyses[0].cells.limitations.evidenceId = undefined
     set(b)
     renderTab('matrix')
-    await userEvent.click(screen.getByRole('button', { name: /show extracted detail/ }))
-    expect(screen.getByText(/No source quote is attached/)).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'It matches' })).toBeNull()
+    expect(screen.getByText('No source quote')).toBeVisible()
+    expect(screen.queryByText('Two-week follow-up')).not.toBeInTheDocument()
   })
 
-  it('reports failed evidence writes and allows retry', async () => {
-    client.verifyEvidence.mockRejectedValueOnce(new Error('Could not save quote'))
-    set(withMatrix())
+  it('shows saved key findings and opens the same source in the table and summary', async () => {
+    const b = withMatrix()
+    b.analyses[0].scope = 'ABSTRACT'
+    b.comparison = {
+      keyFindings: '- The study had a short follow-up [E1].',
+      evidenceReferences: [{ label: 'E1', title: paper.title, evidenceId: quote.id, quote: quote.quote, location: quote.location }],
+    }
+    set(b)
     renderTab('matrix')
-    await userEvent.click(screen.getByRole('button', { name: /Two-week follow-up/ }))
-    await userEvent.click(screen.getByRole('button', { name: 'It matches' }))
-    expect(await screen.findByRole('alert')).toHaveTextContent('Could not save quote')
-    await userEvent.click(screen.getByRole('button', { name: 'It matches' }))
-    expect(await screen.findByText('Quote review saved.')).toBeInTheDocument()
+    const table = screen.getByRole('table')
+    expect(within(table).getByText('Abstract only')).toBeVisible()
+    expect(within(table).getAllByText('Not found in abstract')).toHaveLength(3)
+    await userEvent.click(within(table).getByRole('button', { name: '[E1]' }))
+    expect(within(screen.getByRole('complementary', { name: 'Source quote' })).getByText(quote.quote)).toBeVisible()
+    await userEvent.keyboard('{Escape}')
+    const findings = screen.getByRole('region', { name: 'Comparison summary' })
+    await userEvent.click(within(findings).getByRole('button', { name: '[E1]' }))
+    expect(within(findings).getByText(quote.quote)).toBeVisible()
+  })
+
+  it('adds a PDF to the abstract-only row and analyzes only that paper', async () => {
+    const b = withMatrix()
+    b.analyses[0].scope = 'ABSTRACT'
+    set(b)
+    client.uploadPaperPdf.mockResolvedValue({ uploadId: 'upload', paperId: paper.id, title: paper.title })
+    client.analyzePaper.mockResolvedValue({ analysisScope: 'FULL_TEXT' })
+    const file = new File(['%PDF-'], 'paper.pdf', { type: 'application/pdf' })
+    renderTab('matrix')
+    await userEvent.click(screen.getByRole('button', { name: `Add PDF to ${paper.title}` }))
+    await userEvent.upload(screen.getByLabelText('PDF to attach'), file)
+    expect(await screen.findByText(/using the full text/)).toBeVisible()
+    expect(client.uploadPaperPdf).toHaveBeenCalledWith(b.project.id, file, undefined, paper.id)
+    expect(client.analyzePaper).toHaveBeenCalledExactlyOnceWith(b.project.id, paper.id, false)
+    expect(store.refresh).toHaveBeenCalled()
   })
 
   it('keeps the analysis action available before the first analysis and navigates without running M5', async () => {
     set(bundle({ papers: [paper] }))
     const onAsk = vi.fn()
     const onTab = vi.fn()
-    const view = render(<ResultsPanel tab="matrix" onTab={onTab} onAsk={onAsk} />)
+    const view = render(<ChatResults tab="matrix" onNavigate={onTab} onAsk={onAsk} />)
     expect(screen.getByText(/1 included paper is not compared yet/)).toBeInTheDocument()
     // Nothing compared yet: the gap search cannot start and says why
     expect(screen.getByRole('button', { name: 'Find gaps' })).toBeDisabled()
@@ -428,10 +438,13 @@ describe('ResultsPanel', () => {
     expect(onAsk).not.toHaveBeenCalled()
     await userEvent.click(screen.getByRole('button', { name: 'Compare included papers' }))
     expect(onAsk).toHaveBeenCalledWith('Compare methods')
+    await userEvent.click(screen.getByRole('checkbox', { name: /read pdf tables/i }))
+    await userEvent.click(screen.getByRole('button', { name: 'Compare included papers' }))
+    expect(onAsk).toHaveBeenLastCalledWith('Compare methods with PDF tables')
     onAsk.mockClear()
     // With saved gaps the hand-off only opens Gaps
     set(bundle({ papers: [paper], gaps: [{ id: 'g1' }] as never }))
-    view.rerender(<ResultsPanel tab="matrix" onTab={onTab} onAsk={onAsk} />)
+    view.rerender(<ChatResults tab="matrix" onNavigate={onTab} onAsk={onAsk} />)
     await userEvent.click(screen.getByRole('button', { name: /Go to Gaps/ }))
     expect(onTab).toHaveBeenCalledWith('gaps')
     expect(onAsk).not.toHaveBeenCalled()
@@ -483,16 +496,6 @@ describe('ResultsPanel', () => {
     await userEvent.type(screen.getByLabelText(/Your note/), '!')
     await userEvent.click(screen.getByRole('button', { name: 'Save note' }))
     expect(await screen.findByText('Could not save, try again')).toBeInTheDocument()
-  })
-
-  it('offers an empty-state action for the profile and none for the activity log', () => {
-    set(bundle())
-    const a = renderTab('profile')
-    expect(screen.getByRole('button', { name: 'Help me clarify my idea' })).toBeInTheDocument()
-    a.unmount()
-    renderTab('activity')
-    expect(screen.getByText('Nothing here yet')).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /Find|Help me|Show|Suggest/ })).toBeNull()
   })
 
   it('shows the profile fields even when none has a value yet', () => {
@@ -574,7 +577,7 @@ describe('GapsPanel and DirectionsPanel', () => {
     papers: [paper], evidence: [quote],
     gaps: [gap('g1', 'No long-term data', 'candidate'), gap('g2', 'Missing populations', 'evidence_supported', { links: [], checks: [], questions: [] }), gap('g3', 'Already studied', 'refuted')],
   })
-  const renderGaps = (wide: boolean) => render(<MemoryRouter><ResultsPanel tab="gaps" onTab={() => undefined} onAsk={() => undefined} wide={wide} /></MemoryRouter>)
+  const renderGaps = (wide: boolean) => render(<MemoryRouter><GapsPanel wide={wide} onAsk={() => undefined} /></MemoryRouter>)
 
   it('counts gaps by what you decided and says they are only candidates', () => {
     set(withGaps())
@@ -624,7 +627,7 @@ describe('GapsPanel and DirectionsPanel', () => {
       impact: { value: 0, rationale: '' }, feasibilityFactors: [], selection, assessed: false,
     })
     set(bundle({ gaps: [gap('g1', 'No long-term data', 'candidate')], directions: [d('d1', 'Six-month study', 'selected'), d('d2', 'Replicate abroad', 'proposed')] }))
-    render(<MemoryRouter><ResultsPanel tab="directions" onTab={() => undefined} onAsk={() => undefined} /></MemoryRouter>)
+    render(<MemoryRouter><DirectionsPanel onNavigate={() => undefined} /></MemoryRouter>)
     expect(screen.getByRole('button', { name: 'Chosen' })).toHaveAttribute('aria-pressed', 'true')
     expect(screen.getAllByText(/Not scored yet/)).toHaveLength(2)
     expect(screen.getAllByText('From gap: No long-term data')).toHaveLength(2)
@@ -645,14 +648,6 @@ describe('GapsPanel and DirectionsPanel', () => {
     expect(screen.getByText('Does it last?')).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'Choose this' }))
     expect(store.setDirection).toHaveBeenCalledWith('d1', 'selected')
-  })
-
-  it('expands to the whole width and back', async () => {
-    set(withGaps())
-    const toggle = vi.fn()
-    render(<MemoryRouter><ResultsPanel tab="gaps" onTab={() => undefined} onAsk={() => undefined} wide={false} onToggleWide={toggle} /></MemoryRouter>)
-    await userEvent.click(screen.getByRole('button', { name: /Expand/ }))
-    expect(toggle).toHaveBeenCalled()
   })
 
   it('filters gaps by type and search and resets both', async () => {
@@ -725,8 +720,8 @@ describe('filters and actions on the tabs', () => {
   const pp = (id: string, title: string, selection: Paper['selection']): Paper => ({
     id, title, authors: ['A. Author'], year: 2024, venue: 'Journal', doi: null, url: '', citations: 0, relevance: 0, abstract: '', level: 'abstract_only', selection, readStatus: 'unread', tags: [],
   })
-  const view = (tab: Parameters<typeof ResultsPanel>[0]['tab'], onAsk = vi.fn()) => {
-    render(<MemoryRouter><ResultsPanel tab={tab} onTab={() => undefined} onAsk={onAsk} /></MemoryRouter>)
+  const view = (tab: 'gaps' | 'papers', onAsk = vi.fn()) => {
+    render(<MemoryRouter>{tab === 'gaps' ? <GapsPanel wide={false} onAsk={onAsk} /> : <PapersPanel onAsk={onAsk} />}</MemoryRouter>)
     return onAsk
   }
 

@@ -14,6 +14,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.seapp.ai.AiGapVerification;
 import com.seapp.ai.AiGapGeneration;
 import com.seapp.ai.AiPaperAnalysis;
+import com.seapp.dto.paper.MatrixFindings;
 
 @Component
 public class AiServiceClient {
@@ -60,11 +61,26 @@ public class AiServiceClient {
                 .body(AiPaperAnalysis.Response.class);
     }
 
-    public record PdfMetadata(String title, String author) {}
+    public MatrixFindings.Response writeMatrixFindings(MatrixFindings.Request request) {
+        return analysisRestClient.post()
+                .uri("/api/v1/papers/key-findings")
+                .body(request)
+                .retrieve()
+                .body(MatrixFindings.Response.class);
+    }
+
+    public record PdfMetadata(String title, String author, Boolean titleMatches) {}
 
     public PdfMetadata readPdfMetadata(byte[] pdf) {
+        return readPdfMetadata(pdf, null);
+    }
+
+    public PdfMetadata readPdfMetadata(byte[] pdf, String expectedTitle) {
         return pdfMetadataRestClient.post()
-                .uri("/api/v1/papers/pdf-metadata")
+                .uri(builder -> {
+                    var path = builder.path("/api/v1/papers/pdf-metadata");
+                    return expectedTitle == null ? path.build() : path.queryParam("expectedTitle", "{title}").build(expectedTitle);
+                })
                 .contentType(MediaType.APPLICATION_PDF)
                 .body(pdf)
                 .retrieve()

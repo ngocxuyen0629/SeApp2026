@@ -1,4 +1,4 @@
-version: 5
+version: 6
 suite: m4-analysis
 # The research excerpts below are authored fixtures. Their reported measurements
 # are test labels, with no corresponding real study.
@@ -346,3 +346,78 @@ cases:
       - Does the finding retain 85.14 mIoU on val and 83.58 on test for AFA-DLA, with the source row?
       - If cited baselines are mentioned, are their results attributed to the right method, and is Mask2Former test left unreported?
     references: [https://openaccess.thecvf.com/content/WACV2023/papers/Yang_Dense_Prediction_With_Attentive_Feature_Aggregation_WACV_2023_paper.pdf]
+
+  - id: M4-011
+    title: Keep a cited benchmark finding when only one paper is available
+    mode: live
+    steps:
+      - name: Summarize one paper in benchmark mode
+        service: ai
+        method: POST
+        path: /api/v1/papers/key-findings
+        body:
+          benchmarkEvidence: true
+          sources:
+            - &birch_validation
+              label: E1
+              title: Birch
+              scope: FULL_TEXT
+              field: main_findings
+              value: ''
+              quote: Birch achieves 82.0% mIoU on Cityscapes validation using ImageNet pretraining, no extra training data, and single-scale inference.
+        checks:
+          - {path: analysis, op: regex, value: '(?im)^(?=.*82\.0%)(?=.*validation).*\[E1\]'}
+    rubric:
+      - Does the finding keep the supported score and split without claiming a cross-paper ranking?
+
+  - id: M4-012
+    title: Explain a shared benchmark and differing splits without ranking
+    mode: live
+    steps:
+      - name: Compare validation and test results in benchmark mode
+        service: ai
+        method: POST
+        path: /api/v1/papers/key-findings
+        body:
+          benchmarkEvidence: true
+          sources: &different_splits
+            - *birch_validation
+            - {label: E2, title: Atlas, scope: FULL_TEXT, field: main_findings, value: '', quote: Atlas achieves 85.0% mIoU on the Cityscapes test split.}
+        checks: &split_checks
+          - {path: analysis, op: regex, value: '(?is)(?=.*Cityscapes)(?=.*mIoU)(?=.*validation)(?=.*\btest\b)'}
+          - {path: analysis, op: regex, value: '(?im)^(?=.*(?:compar|rank|equivalent|apples.to.apples))(?=.*\[E1\])(?=.*\[E2\]).+'}
+      - name: Compare validation and test results in default mode
+        service: ai
+        method: POST
+        path: /api/v1/papers/key-findings
+        body:
+          sources: *different_splits
+        checks: *split_checks
+    rubric:
+      - Does the summary identify the shared benchmark and metric and the difference in splits, with sources from both papers?
+      - Does it explain why the split difference prevents ranking without guessing Atlas's unreported inference or training settings?
+
+  - id: M4-013
+    title: Compare cited scores when the reported setup is compatible
+    mode: live
+    steps:
+      - name: Compare two papers evaluated under the same reported conditions
+        service: ai
+        method: POST
+        path: /api/v1/papers/key-findings
+        body:
+          benchmarkEvidence: true
+          sources:
+            - *birch_validation
+            - label: E2
+              title: Cedar
+              scope: FULL_TEXT
+              field: main_findings
+              value: ''
+              quote: Cedar achieves 83.0% mIoU on Cityscapes validation using ImageNet pretraining, no extra training data, and single-scale inference.
+        checks:
+          - {path: analysis, op: regex, value: '(?is)(?=.*82\.0%)(?=.*83\.0%)(?=.*validation)(?=.*single.scale)'}
+          - {path: analysis, op: regex, value: '(?im)^(?=.*(?:higher|outperform|exceed|better|versus|\bvs\.?))(?=.*\[E1\])(?=.*\[E2\]).+'}
+    rubric:
+      - Does the comparison cite both papers and identify Cedar as reporting the higher score under the stated shared conditions?
+      - Does it avoid treating the score difference as evidence of statistical significance or a general advantage?

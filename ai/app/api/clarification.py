@@ -5,7 +5,6 @@ import json
 import logging
 import os
 import secrets
-import httpx
 from pathlib import Path
 from typing import Annotated
 from uuid import UUID
@@ -31,16 +30,6 @@ from ..clarification.schemas import (
 from ..clarification.runtime import ApiRuntime
 from ..clarification.config import load_settings
 from ..core.errors import ApiProblem
-from ..core.llm.factory import create_chat_model
-from ..workspace import WorkspaceRequest, WorkspacePlan, plan_action
-from ..workspace_report import (
-    PaperSummaryRequest, ReportRequest, ReportResponse, stream_paper_summary, stream_research_report, write_report,
-)
-from ..papers.schemas import PaperMetadata, SourceRequest
-from ..papers.semantic_scholar_client import SemanticScholarBusy
-from ..papers.workflow import discover
-
-
 def clarification_stream(operation):
     async def events():
         loop = asyncio.get_running_loop()
@@ -99,66 +88,6 @@ def create_router(runtime: ApiRuntime) -> APIRouter:
             status: {"model": ErrorView} for status in (400, 401, 404, 409, 422, 502, 503, 504)
         },
     )
-
-    @router.post("/plan", response_model=WorkspacePlan)
-    async def plan(project_id: UUID, request: WorkspaceRequest):
-        if runtime.settings.offline or runtime.settings.api_key is None:
-            raise ApiProblem(503, "LLM_NOT_CONFIGURED", "No model is configured for the workspace chat.")
-        model = create_chat_model(
-            base_url=runtime.settings.base_url, api_key=runtime.settings.require_api_key(),
-            model=runtime.settings.model, max_tokens=2048, timeout=60,
-            http_client=runtime.http_client, http_async_client=runtime.http_async_client,
-        )
-        return await plan_action(request, model)
-
-    @router.post("/report", response_model=ReportResponse)
-    async def report(project_id: UUID, request: ReportRequest):
-        if runtime.settings.offline or runtime.settings.api_key is None:
-            raise ApiProblem(503, "LLM_NOT_CONFIGURED", "No model is configured for workspace commentary.")
-        model = create_chat_model(
-            base_url=runtime.settings.base_url, api_key=runtime.settings.require_api_key(),
-            model=runtime.settings.model, max_tokens=4096, timeout=60,
-            http_client=runtime.http_client, http_async_client=runtime.http_async_client,
-        )
-        return await write_report(request, model)
-
-    @router.post("/report/stream")
-    async def research_report_stream(project_id: UUID, request: ReportRequest):
-        if runtime.settings.offline or runtime.settings.api_key is None:
-            raise ApiProblem(503, "LLM_NOT_CONFIGURED", "No model is configured for workspace commentary.")
-        model = create_chat_model(
-            base_url=runtime.settings.base_url, api_key=runtime.settings.require_api_key(),
-            model=runtime.settings.model, max_tokens=4096, timeout=60,
-            http_client=runtime.http_client, http_async_client=runtime.http_async_client,
-        )
-        return StreamingResponse(stream_research_report(request, model), media_type="application/x-ndjson")
-
-    @router.post("/paper-summary/stream")
-    async def paper_summary(project_id: UUID, request: PaperSummaryRequest):
-        if runtime.settings.offline or runtime.settings.api_key is None:
-            raise ApiProblem(503, "LLM_NOT_CONFIGURED", "No model is configured for the literature summary.")
-        model = create_chat_model(
-            base_url=runtime.settings.base_url, api_key=runtime.settings.require_api_key(),
-            model=runtime.settings.model, max_tokens=768, timeout=60,
-            http_client=runtime.http_client, http_async_client=runtime.http_async_client,
-        )
-        return StreamingResponse(stream_paper_summary(request, model), media_type="application/x-ndjson")
-
-    @router.post("/sources", response_model=list[PaperMetadata])
-    async def sources(project_id: UUID, request: SourceRequest):
-        try:
-            return await discover(request)
-        except SemanticScholarBusy:
-            raise ApiProblem(502, "SOURCE_UNAVAILABLE", "The literature source is rate limiting requests. Please try again later.") from None
-        except httpx.HTTPStatusError as error:
-            message = "The literature source is rate limiting requests. Please try again later." if error.response.status_code == 429 else "The literature source did not return results."
-            raise ApiProblem(502, "SOURCE_UNAVAILABLE", message) from None
-        except httpx.RequestError:
-            raise ApiProblem(502, "SOURCE_UNAVAILABLE", "Could not connect to the literature source.") from None
-        except (ValueError, KeyError, TypeError):
-            raise ApiProblem(502, "SOURCE_INVALID_RESPONSE", "The literature source returned invalid data.") from None
-        except LookupError:
-            raise ApiProblem(422, "SOURCE_SEED_NOT_FOUND", "Semantic Scholar does not have the seed papers, or the same paper is in both the keep and avoid groups. Please choose other papers.") from None
 
     @router.post("", response_model=SessionView, status_code=201)
     def create(project_id: UUID, request: CreateSession):

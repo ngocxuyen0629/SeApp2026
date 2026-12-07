@@ -139,4 +139,3 @@ export function WorkspaceDock({ ref, requested, onNavigate, onActiveTool, render
     </div>
   </div>
 }
-

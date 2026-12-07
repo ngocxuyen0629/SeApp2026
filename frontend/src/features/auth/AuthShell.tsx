@@ -21,7 +21,7 @@ export function AuthShell({ headline, children }: { headline: ReactNode; childre
         <Aurora />
         <Link to="/" className="relative flex items-center gap-2 font-semibold text-white no-underline">
           <Logo />
-          <span className="font-serif text-lg">SEApp</span>
+          <span className="font-serif text-lg">Scholia</span>
         </Link>
         <div className="relative max-w-md">
           <h2 className="text-5xl leading-[1.02] text-balance text-white">{headline}</h2>

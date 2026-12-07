@@ -33,7 +33,7 @@ import jakarta.persistence.EntityManager;
 import jakarta.persistence.LockModeType;
 import lombok.RequiredArgsConstructor;
 
-/** Stores the original upload and selects it for comparison without running analysis. */
+/** Stores the original upload, optionally against a paper already in the project. */
 @Service
 @RequiredArgsConstructor
 public class ProjectPaperPdfStorage {
@@ -49,33 +49,46 @@ public class ProjectPaperPdfStorage {
     private final TransactionTemplate tx;
     private final AiServiceClient aiClient;
 
-    public PaperPdfDto upload(UUID userId, UUID projectId, MultipartFile file, String title) {
+    public PaperPdfDto upload(UUID userId, UUID projectId, MultipartFile file, String title, UUID paperId) {
         projectAccess.requireOwned(userId, projectId);
         byte[] pdf = pdfBytes(file);
         String digest = sha256(pdf);
-        AiServiceClient.PdfMetadata metadata = readMetadata(pdf);
+        if (paperId != null) {
+            verifyPaperTitle(pdf, papers.detail(userId, projectId, paperId).paper().title());
+        }
+        AiServiceClient.PdfMetadata metadata = paperId == null ? readMetadata(pdf) : null;
         String name = displayTitle(title == null || title.isBlank()
                 ? (metadata == null ? null : metadata.title()) : title, file.getOriginalFilename());
         List<String> authors = metadata == null || metadata.author() == null ? List.of()
                 : Arrays.stream(metadata.author().split(";")).map(String::strip).filter(author -> !author.isBlank()).toList();
         return tx.execute(status -> {
             entityManager.lock(projectAccess.requireOwned(userId, projectId), LockModeType.PESSIMISTIC_WRITE);
+            var target = paperId == null ? null : papers.detail(userId, projectId, paperId).paper();
             var alreadySaved = uploads.findFirstByProjectIdAndSha256AndPaperIdIsNotNullOrderByConfirmedAtDescIdDesc(
                     projectId, digest);
             if (alreadySaved.isPresent()) {
                 var saved = alreadySaved.get();
-                papers.linkPaper(userId, projectId, saved.getPaperId());
-                papers.updateProjectPaper(userId, projectId, saved.getPaperId(), SELECT_FOR_M4);
+                if (target == null) {
+                    papers.linkPaper(userId, projectId, saved.getPaperId());
+                    papers.updateProjectPaper(userId, projectId, saved.getPaperId(), SELECT_FOR_M4);
+                } else if (!paperId.equals(saved.getPaperId())) {
+                    throw new ApiException(ErrorCode.INVALID_REQUEST, "This PDF is already attached to another paper.",
+                            HttpStatus.CONFLICT);
+                } else {
+                    uploads.findById(saved.getId()).orElseThrow().setConfirmedAt(Instant.now());
+                }
                 return new PaperPdfDto(saved.getId(), saved.getPaperId(), saved.getTitle());
             }
-            var paper = papers.addPaper(userId, projectId,
-                    new AddPaperRequest(name, null, null, null, null, null, null, null, authors)).paper();
+            var paper = target == null ? papers.addPaper(userId, projectId,
+                    new AddPaperRequest(name, null, null, null, null, null, null, null, authors)).paper() : target;
             Instant now = Instant.now();
             var saved = uploads.save(ProjectPaperPdf.builder()
                     .projectId(projectId).paperId(paper.id()).title(paper.title()).sha256(digest)
                     .benchmarkKey("stored").pdf(pdf).readStatus("stored").evidence("{}").reviewReasons("[]")
                     .createdAt(now).confirmedAt(now).build());
-            papers.updateProjectPaper(userId, projectId, paper.id(), SELECT_FOR_M4);
+            if (target == null) {
+                papers.updateProjectPaper(userId, projectId, paper.id(), SELECT_FOR_M4);
+            }
             return new PaperPdfDto(saved.getId(), paper.id(), paper.title());
         });
     }
@@ -85,6 +98,22 @@ public class ProjectPaperPdfStorage {
             return aiClient.readPdfMetadata(pdf);
         } catch (RestClientException ignored) {
             return null;
+        }
+    }
+
+    private void verifyPaperTitle(byte[] pdf, String title) {
+        AiServiceClient.PdfMetadata metadata;
+        try {
+            metadata = aiClient.readPdfMetadata(pdf, title);
+        } catch (RestClientException exception) {
+            throw new ApiException(ErrorCode.INVALID_REQUEST, "PDF verification is unavailable. Please try again.",
+                    HttpStatus.BAD_GATEWAY);
+        }
+        if (metadata == null || metadata.titleMatches() == null) {
+            throw new IllegalArgumentException("Could not read this PDF. Choose a readable copy of the paper.");
+        }
+        if (!metadata.titleMatches()) {
+            throw new IllegalArgumentException("Could not match this PDF to the paper's title. Choose the PDF for this paper.");
         }
     }
 

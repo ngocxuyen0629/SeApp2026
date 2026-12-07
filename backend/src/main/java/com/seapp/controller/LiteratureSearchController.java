@@ -45,6 +45,12 @@ public class LiteratureSearchController {
             @PathVariable UUID projectId) {
         return ApiResponse.success(service.listByProject(user.getId(), projectId));
     }
+
+    @PostMapping("/automatic")
+    public ResponseEntity<ApiResponse<LiteratureSearchResponse>> automatic(
+            @AuthenticationPrincipal CustomUserDetails user, @PathVariable UUID projectId) {
+        return ApiResponse.success(service.searchAfterClarification(user.getId(), projectId));
+    }
 }
 
 @RestController

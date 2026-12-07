@@ -202,7 +202,7 @@ describe('Clarification in the shared chat', () => {
     set(bundle({ messages: [
       ...convo,
       { ...user('w1', 'Find papers'), clarification: false },
-      agent('r1', 'Report table', { resultTab: 'papers', clarification: false }),
+      agent('r1', 'Report table', { clarification: false }),
       user('w2', 'Compare methods'),
     ] }, true), true)
     render(<ChatPanel onSend={vi.fn()} />)

@@ -13,18 +13,17 @@ export const RESEARCH_TOOLS = [
   { id: 'activity', label: 'Activity', icon: History },
 ] as const
 
-export function ChatResults({ tab, onAsk, onNavigate, onGapSelected }: {
+export function ChatResults({ tab, onAsk, onNavigate }: {
   tab: typeof RESEARCH_TOOLS[number]['id']
   onAsk: (text: string, verificationGapId?: string, target?: ResultsTab) => void | Promise<void>
   onNavigate: (tab: ResultsTab) => void
-  onGapSelected?: (id: string | undefined) => void
 }) {
   const { bundle } = useProject()
   // The hand-off to Gaps runs the gap search the first time; afterwards it only opens the saved gaps.
   const toGaps = () => bundle?.gaps.length ? onNavigate('gaps') : void onAsk('Show research gaps', undefined, 'gaps')
   return <div className="min-w-0">
-    {tab === 'matrix' && <MatrixPanel compact wide={false} onAsk={onAsk} onNext={toGaps} />}
-    {tab === 'gaps' && <GapsPanel compact wide={false} onAsk={onAsk} onGapSelected={onGapSelected} onNavigate={onNavigate} />}
+    {tab === 'matrix' && <MatrixPanel compact onAsk={onAsk} onNext={toGaps} />}
+    {tab === 'gaps' && <GapsPanel compact wide={false} onAsk={onAsk} onNavigate={onNavigate} />}
     {tab === 'directions' && <DirectionsPanel compact onNavigate={onNavigate} />}
     {tab === 'activity' && <ActivityPanel />}
   </div>

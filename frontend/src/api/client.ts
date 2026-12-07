@@ -1,7 +1,6 @@
 /**
  * Data access for the UI. Everything goes to the backend (`/api/projects/**`): projects, papers, analyses,
  * literature search, the clarifying conversation (M2), gaps and directions (M5) and the journey history.
- * Research-report responses are stored as immutable message snapshots on the backend.
  */
 import type {
   ChatMessage, Direction, Evidence, Gap, MatrixCell, MatrixFieldKey, Paper, PaperAnalysis, PaperRank, ProjectBundle, ProjectSummary,
@@ -9,7 +8,6 @@ import type {
 } from '@/types'
 import { ApiError, apiBlob, apiEventStream, apiRequest } from './http'
 import { demo, demoEnabled } from './demo'
-import { parseChatCommand } from '@/lib/chatCommands'
 import {
   DIRECTION_OUT, GAP_STATUS, GAP_VERDICT, JOURNEY_STAGE_OUT, replyFromView, toChatMessage, toDirection, toGap, toHistory, toJourney, toProfile,
   toProfileMeta, toClarification, toGapType,
@@ -29,22 +27,9 @@ export function getCitationNeighborhood(projectId: string, paperId: string, expa
   return apiRequest<CitationNeighborhood>('GET', expand ? `${path}?${new URLSearchParams({ expand })}` : path)
 }
 
-export interface AgentReply { message: ChatMessage; tab?: ResultsTab; reload?: boolean; report?: boolean; verification?: { verificationGapId: string; verificationSnapshotId?: string } }
+export interface AgentReply { message: ChatMessage; tab?: ResultsTab; reload?: boolean }
 export type AgentUpdate = { type: 'status'; text: string; scope?: 'clarification' } | { type: 'text'; delta: string } | { type: 'reset' }
 type UpdateAgent = (update: AgentUpdate) => void
-type LiveAgent = { question: string; update: UpdateAgent }
-interface WorkspaceTurnDto { id: string; userText: string; text: string; section: 'papers' | 'matrix' | 'gaps' | 'directions'; createdAt: string; gapReferences?: ChatMessage['gapOptions'] | null; evidenceReferences?: ChatMessage['evidenceReferences'] | null }
-
-function reportMessage(turn: WorkspaceTurnDto): ChatMessage {
-  return { id: turn.id, role: 'agent', text: turn.text, resultTab: turn.section, timestamp: turn.createdAt,
-    gapReferences: turn.gapReferences ?? undefined, evidenceReferences: turn.evidenceReferences ?? undefined,
-    ...(turn.section === 'papers' && !turn.userText ? { automaticPaperReport: true } : {}) }
-}
-
-function chatTimestamp(value = '') {
-  return value.replace(/(?:\.(\d+))?(?:Z|\+00:00)$/, (_, fraction = '') => `.${fraction.padEnd(9, '0')}Z`)
-}
-
 // ---- backend shapes -------------------------------------------------------------------------
 
 interface StageDto { stage: string; status: string; completionNote: string | null }
@@ -63,11 +48,11 @@ interface EvidenceDto {
   verificationStatus: string; paperId: string
 }
 interface FieldDto { value: string; reported: boolean; evidence: EvidenceDto[] }
-interface AnalysisDto { createdAt: string; fields: Record<string, FieldDto> }
+interface AnalysisDto { createdAt: string; fields: Record<string, FieldDto>; analysisScope?: PaperAnalysis['scope'] }
 interface PaperDetailDto {
   paper: PaperDto; relevanceStatus: string; readingStatus: string; userNote: string | null; analysis: AnalysisDto | null
 }
-interface MatrixDto { rows: { paper: { id: string }; rank: PaperRank | null }[] }
+interface MatrixDto { rows: { paper: { id: string }; rank: PaperRank | null }[]; comparison?: ProjectBundle['comparison'] | null }
 type FullTextSource = 'semantic_scholar_pdf' | 'semantic_scholar_html' | 'openalex_pdf' | 'openalex_html'
   | 'arxiv_html' | 'arxiv_pdf' | 'paperswithcode_markdown' | 'abstract_only' | 'unavailable'
 interface LeaderboardEvidence { entry: string; paperUrl: string; sourceUrl: string; relation?: 'evaluation' | 'reference' | null }
@@ -155,7 +140,7 @@ function toAnalysis(paperId: string, a: AnalysisDto, evidence: Evidence[]): Pape
   for (const [name, f] of Object.entries(a.fields)) {
     const key = FIELD_KEYS[name]
     if (!key) continue
-    cells[key] = { value: f.reported ? f.value : null, origin: 'extracted', evidenceId: f.evidence?.[0]?.id }
+    cells[key] = { value: f.reported ? f.value : null, origin: 'extracted', evidenceId: f.evidence?.[0]?.id, evidenceIds: f.evidence?.map((item) => item.id) }
     for (const e of f.evidence ?? []) {
       evidence.push({
         id: e.id, paperId, quote: e.text, location: e.location ?? undefined,
@@ -163,7 +148,7 @@ function toAnalysis(paperId: string, a: AnalysisDto, evidence: Evidence[]): Pape
       })
     }
   }
-  return { paperId, cells, extractedAt: a.createdAt }
+  return { paperId, cells, extractedAt: a.createdAt, scope: a.analysisScope }
 }
 
 // ---- projects -------------------------------------------------------------------------------
@@ -203,7 +188,7 @@ export async function getProject(id: string): Promise<ProjectBundle | null> {
     throw e
   }
   // Optional parts: a failing one must not stop the project from opening.
-  const [gapDtos, directionDtos, historyPage, journey, turns] = await Promise.all([
+  const [gapDtos, directionDtos, historyPage, journey, searches] = await Promise.all([
     apiRequest<GapDto[]>('GET', `/projects/${id}/gaps`).catch((e: unknown) => {
       loadErrors.gaps = true
       if (e instanceof ApiError) loadErrors.gapsReason = `${e.message} (HTTP ${e.status})`
@@ -212,7 +197,7 @@ export async function getProject(id: string): Promise<ProjectBundle | null> {
     apiRequest<DirectionDto[]>('GET', `/projects/${id}/directions`).catch(() => [] as DirectionDto[]),
     apiRequest<{ content: HistoryEventDto[] }>('GET', `/projects/${id}/history`).catch(() => null),
     apiRequest<JourneyDto>('GET', `/projects/${id}/journey`).catch(() => null),
-    apiRequest<WorkspaceTurnDto[]>('GET', `/projects/${id}/chat/messages`).catch(() => { loadErrors.chat = true; return [] }),
+    project.automaticSearchRequested ? listSearches(id).catch(() => undefined) : undefined,
   ])
   const reports = await Promise.all(gapDtos.map(async (g) => {
     try {
@@ -235,19 +220,15 @@ export async function getProject(id: string): Promise<ProjectBundle | null> {
   const items = messages?.items ?? []
   return {
     loadErrors,
+    comparison: matrix?.comparison ?? undefined,
     automaticSearchRequested: project.automaticSearchRequested,
+    automaticSearchCompleted: searches?.some(search => search.afterClarification && search.status === 'COMPLETED'),
     project: summary,
     profile: toProfile(session),
     profileMeta: toProfileMeta(session),
     clarification: toClarification(session),
     journey: journey ? toJourney(journey) : null,
-    messages: [
-      ...items.map((m) => ({ ...toChatMessage(m), timestamp: m.timestamp, clarification: true })),
-      ...(turns ?? []).flatMap((t): ChatMessage[] => [
-        ...(t.userText ? [{ id: `${t.id}-user`, role: 'user' as const, text: t.userText, timestamp: t.createdAt, clarification: false }] : []),
-        { ...reportMessage(t), clarification: false },
-      ]),
-    ].sort((a, b) => chatTimestamp(a.timestamp).localeCompare(chatTimestamp(b.timestamp))),
+    messages: items.map((m) => ({ ...toChatMessage(m), timestamp: m.timestamp, clarification: true })),
     papers: details.map((d) => toPaper(d, ranks.get(d.paper.id))), analyses, evidence,
     gaps: gapDtos.map((g) => {
       const base = toGap(g, evidence)
@@ -306,7 +287,7 @@ export async function selectDirection(projectId: string, directionId: string, se
 /** Sent as a chat message, so it is shown in the user's bubble; the AI also still accepts the older Vietnamese wording. */
 export const regenerateKeywordsRequest = 'Regenerate search keywords'
 /** The wording saved in older chats; still routed to clarification if it is sent again. */
-const LEGACY_REGENERATE_KEYWORDS_REQUEST = 'tạo lại từ khóa tìm kiếm'
+const LEGACY_REGENERATE_KEYWORDS_REQUEST = 'Tạo lại từ khóa tìm kiếm'
 
 /** Sends one user message to the clarifying agent, opening the project's session first when it does not exist. */
 async function clarify(projectId: string, text: string, update?: UpdateAgent,
@@ -383,38 +364,24 @@ export async function cancelClarification(projectId: string): Promise<void> {
 
 // ---- agent actions --------------------------------------------------------------------------
 
-interface SearchOptions {
-  query?: string | null
-  published_after?: string | null
-  newest?: boolean
-  most_cited?: boolean
-  min_citations?: number | null
-  limit?: number
-}
-
 /** Searches literature and reports the number actually linked, not merely attempted. */
-async function findPapers(bundle: ProjectBundle, options?: SearchOptions, update?: UpdateAgent) {
+async function findPapers(bundle: ProjectBundle, update?: UpdateAgent) {
   const id = bundle.project.id
   // The confirmed profile's own search query is better than the raw idea; fall back to the idea when there is none
-  let query = options?.query?.trim() || bundle.clarification?.searchQuery?.trim() || bundle.project.originalIdea
-  const byProfile = !options?.query?.trim() && bundle.profileMeta?.searchReady
-  const filters = options ? {
-    fromPublicationDate: options.published_after ?? undefined, newest: options.newest, perPage: options.limit,
-    ...(options.most_cited ? { mostCited: true } : {}),
-    ...(options.min_citations != null ? { minCitations: options.min_citations } : {}),
-  } : {}
+  let query = bundle.clarification?.searchQuery?.trim() || bundle.project.originalIdea
+  const byProfile = bundle.profileMeta?.searchReady
   update?.({ type: 'status', text: 'Searching Semantic Scholar for papers…' })
-  let res = await apiRequest<SearchDto>('POST', `/projects/${id}/literature-searches`, { ...(byProfile ? {} : { query }), ...filters })
+  let res = await apiRequest<SearchDto>('POST', `/projects/${id}/literature-searches`, byProfile ? {} : { query })
   // A confirmed scope may differ from the original idea after the user edits the brief.
-  if (res.results.length === 0 && !options?.query && !bundle.profileMeta?.searchReady && query !== bundle.project.originalIdea) {
+  if (res.results.length === 0 && !byProfile && query !== bundle.project.originalIdea) {
     update?.({ type: 'status', text: 'Retrying Semantic Scholar with the original idea…' })
     query = bundle.project.originalIdea
-    res = await apiRequest<SearchDto>('POST', `/projects/${id}/literature-searches`, { query, ...filters })
+    res = await apiRequest<SearchDto>('POST', `/projects/${id}/literature-searches`, { query })
   }
   update?.({ type: 'status', text: res.results.length
     ? `Semantic Scholar returned ${res.results.length} ${res.results.length === 1 ? 'paper' : 'papers'}. Adding candidates…`
     : 'No papers made the ranked list. You can check the pre-filter results in the Papers tab.' })
-  return { ...await linkCandidates(bundle, res.results.map((r) => r.paper.id)), searchId: res.id,
+  return { ...await linkCandidates(bundle, res.results.map((r) => r.paper.id)),
     retrieved: res.results.length, query }
 }
 
@@ -427,10 +394,14 @@ async function linkCandidates(bundle: ProjectBundle, ids: string[]): Promise<{ a
   return { added, failed: linked.filter((r) => r.status === 'rejected').length }
 }
 
-/** Extracts the matrix fields of every included paper that has not been analysed yet, one at a time. */
-async function analysePapers(bundle: ProjectBundle, update?: UpdateAgent): Promise<{ done: number; failed: string[]; skipped: boolean }> {
+export function analyzePaper(projectId: string, paperId: string, readPdfTables = false): Promise<AnalysisDto> {
+  return apiRequest('POST', `/projects/${projectId}/papers/${paperId}/analyze${readPdfTables ? '?readPdfTables=true' : ''}`)
+}
+
+/** Extracts included papers one at a time. Table mode can re-read already compared papers. */
+async function analysePapers(bundle: ProjectBundle, update?: UpdateAgent, readPdfTables = false): Promise<{ done: number; failed: string[]; skipped: boolean }> {
   const analysed = new Set(bundle.analyses.map((a) => a.paperId))
-  const todo = bundle.papers.filter((p) => p.selection === 'selected' && !analysed.has(p.id))
+  const todo = bundle.papers.filter((p) => p.selection === 'selected' && (readPdfTables || !analysed.has(p.id)))
   if (todo.length === 0) return { done: 0, failed: [], skipped: true }
   let done = 0
   const failed: string[] = []
@@ -438,7 +409,7 @@ async function analysePapers(bundle: ProjectBundle, update?: UpdateAgent): Promi
     const progress = index > 0 ? ` · ${done} done` : ''
     update?.({ type: 'status', text: `Analysing paper ${index + 1}/${todo.length}${progress}…` })
     try {
-      await apiRequest('POST', `/projects/${bundle.project.id}/papers/${p.id}/analyze`)
+      await analyzePaper(bundle.project.id, p.id, readPdfTables)
       done++
     } catch (e) {
       failed.push(e instanceof ApiError ? e.message : 'unknown error')
@@ -459,204 +430,27 @@ export function describeError(e: unknown): string {
   return e.message
 }
 
-/** The four quick replies the UI offers. They are matched exactly, before any keyword guessing. */
+/** Exact labels used by buttons and saved suggestions. */
 const COMMAND_INTENT: Record<string, Intent> = {
-  'find papers': 'papers', 'compare methods': 'compare', 'show research gaps': 'gaps', 'suggest directions': 'directions',
+  'find papers': 'papers', 'compare methods': 'compare', 'compare methods with pdf tables': 'compare',
+  'show research gaps': 'gaps', 'suggest directions': 'directions',
   'tìm bài báo': 'papers', 'so sánh bài báo': 'compare', 'tìm khoảng trống nghiên cứu': 'gaps', 'gợi ý hướng nghiên cứu': 'directions',
 }
 const COMMANDS = new Set(Object.keys(COMMAND_INTENT))
 
 export type Intent = 'papers' | 'compare' | 'gaps' | 'directions' | 'help'
 
-type WorkspacePlan =
-  | ({ action: 'search_papers' } & SearchOptions)
-  | { action: 'compare_papers'; paper_ids: string[] | null }
-  | { action: 'get_paper_details'; paper_id: string | null; doi: string | null }
-  | { action: 'explore_citations'; paper_id: string; relation: 'citations' | 'references'; limit: number }
-  | { action: 'recommend_papers'; paper_ids: string[]; exclude_paper_ids: string[]; limit: number }
-  | { action: 'find_gaps' | 'show_directions' }
-  | { action: 'verify_gap'; gap_id: string | null }
-  | { action: 'respond'; message: string }
-
-async function searchReply(bundle: ProjectBundle, options?: SearchOptions, live?: LiveAgent): Promise<AgentReply> {
-  const { added, failed, searchId, retrieved, query } = await findPapers(bundle, options, live?.update)
-  const scope = options?.published_after ? ` published since ${options.published_after}` : ''
-  const ranking = options?.most_cited ? ', sorted by citation count (highest first)' : ''
+async function searchReply(bundle: ProjectBundle, update?: UpdateAgent): Promise<AgentReply> {
+  const { added, failed, retrieved, query } = await findPapers(bundle, update)
   const note = failed ? ` ${failed} ${failed === 1 ? 'paper' : 'papers'} could not be added to the project.` : ''
-  const text = `Semantic Scholar returned ${retrieved} ${retrieved === 1 ? 'paper' : 'papers'}${scope} for “${query}”${ranking}. ${added} new ${added === 1 ? 'paper was' : 'papers were'} added to the project.${note}`
-  if (live && searchId) {
-    live.update({ type: 'status', text: 'Writing a summary of the results…' })
-    try {
-      const turn = await streamReport(bundle.project.id, 'papers', live, text, { searchId })
-      return { message: { id: turn.id, role: 'agent', text: turn.text, resultTab: 'papers', timestamp: turn.createdAt },
-        tab: 'papers', reload: true }
-    } catch {
-      return { message: { id: `a${Date.now()}`, role: 'agent',
-        text: `${text}\n\nThe summary stream was interrupted. Reload the project to check the saved results.` },
-        tab: 'papers', reload: true }
-    }
-  }
-  return { message: { id: `a${Date.now()}`, role: 'agent', text }, tab: 'papers', reload: added > 0 }
+  const text = `Semantic Scholar returned ${retrieved} ${retrieved === 1 ? 'paper' : 'papers'} for “${query}”. ${added} new ${added === 1 ? 'paper was' : 'papers were'} added to the project.${note}`
+  return { message: { id: `a${Date.now()}`, role: 'agent', text }, tab: 'papers', reload: true }
 }
 
-async function streamReport(projectId: string, section: WorkspaceTurnDto['section'], live: LiveAgent,
-  executionNote: string, ids: { searchId?: string; verification?: AgentReply['verification']; benchmarkSelection?: BenchmarkSelection } = {}): Promise<WorkspaceTurnDto> {
-  let turn: WorkspaceTurnDto | undefined
-  const endpoint = section === 'papers' ? 'paper-report' : 'report'
-  const source = section === 'papers' ? { searchId: ids.searchId } : { section, ...ids.verification,
-    ...(ids.benchmarkSelection ? { benchmarkSelection: ids.benchmarkSelection } : {}) }
-  await apiEventStream(`/projects/${projectId}/chat/${endpoint}/stream`,
-    { requestId: crypto.randomUUID(), text: live.question, ...source, executionNote }, (raw) => {
-      const event = raw as { type?: string; delta?: string; turn?: WorkspaceTurnDto } | null
-      if (event?.type === 'text' && typeof event.delta === 'string') live.update({ type: 'text', delta: event.delta })
-      if (event?.type === 'done' && event.turn?.section === section) turn = event.turn
-    })
-  if (!turn) throw new Error('Report stream ended without a saved turn')
-  return turn
-}
+export async function askAgent(bundle: ProjectBundle, text: string, requestedGapId?: string, update?: UpdateAgent, initialIdea = false): Promise<AgentReply> {
+  if (initialIdea && !demoEnabled()) return clarificationReply(bundle.project.id, text, update, { initialIdea })
+  return executeAgent(bundle, text, requestedGapId, update)
 
-async function runWorkspaceTool(bundle: ProjectBundle, text: string, expected?: WorkspacePlan['action'], live?: LiveAgent, activeGapId?: string, benchmarkSelection?: BenchmarkSelection): Promise<AgentReply> {
-  live?.update({ type: 'status', text: 'Reading the request and choosing an action…' })
-  const report = bundle.messages?.slice().reverse().find(message => message.resultTab === 'gaps')
-  const plan = await apiRequest<WorkspacePlan>('POST', `/projects/${bundle.project.id}/chat/plan`, {
-    text, ...(activeGapId ? { activeGapId } : {}), ...(report?.gapReferences?.length ? { gapReportId: report.id } : {}),
-  })
-  if (expected && plan.action !== expected && plan.action !== 'respond') throw new ApiError('The request after the command does not match the selected command. Nothing was run.', 400)
-  switch (plan.action) {
-    case 'search_papers': return searchReply(bundle, plan, live)
-    case 'get_paper_details':
-    case 'explore_citations':
-    case 'recommend_papers': return sourceReply(bundle, plan, live?.update)
-    case 'compare_papers': {
-      if (plan.paper_ids !== null) {
-        const ids = new Set(plan.paper_ids)
-        if (!ids.size || ids.size !== plan.paper_ids.length || [...ids].some((id) => !bundle.papers.some((p) => p.id === id))) {
-          throw new ApiError('The paper list has changed. Reload the project before comparing.', 409)
-        }
-        const changes = bundle.papers.filter((p) => (p.selection === 'selected') !== ids.has(p.id))
-        if (changes.length) live?.update({ type: 'status', text: 'Updating the included papers…' })
-        const updates = await Promise.allSettled(changes.map((p) => patchPaper(bundle.project.id, p.id, { selection: ids.has(p.id) ? 'selected' : 'candidate' })))
-        if (updates.some((r) => r.status === 'rejected')) {
-          throw new ApiError('Not every included paper could be updated. Reload the project to check before trying again.', 502)
-        }
-        bundle = { ...bundle, papers: bundle.papers.map((p) => ids.has(p.id) ? { ...p, selection: 'selected' } : p.selection === 'selected' ? { ...p, selection: 'candidate' } : p) }
-      }
-      const result = await executeAgent(bundle, 'Compare methods', undefined, live, undefined, benchmarkSelection)
-      return plan.paper_ids === null ? result : { ...result, reload: true }
-    }
-    case 'find_gaps': return executeAgent(bundle, 'Show research gaps', undefined, live)
-    case 'verify_gap': {
-      if (plan.gap_id) return executeAgent(bundle, text, plan.gap_id, live)
-      const current = await apiRequest<Pick<GapDto, 'id' | 'title'>[]>('GET', `/projects/${bundle.project.id}/gaps`)
-      const byId = new Map(current.map(gap => [gap.id, gap]))
-      const order = new Set([...(report?.gapReferences ?? []).map(gap => gap.id), ...byId.keys()])
-      const gapOptions = [...order].flatMap(id => byId.get(id) ?? []).slice(0, 20)
-      return { message: { id: `a${Date.now()}`, role: 'agent', gapOptions,
-        text: gapOptions.length
-          ? 'Which gap do you want to verify?' + (byId.size > gapOptions.length ? ' You can also pick others in the Gaps tab.' : '')
-          : 'This project has no gaps to verify yet. Find research gaps first.' } }
-    }
-    case 'show_directions': return executeAgent(bundle, 'Suggest directions', undefined, live)
-    case 'respond': return { message: { id: `a${Date.now()}`, role: 'agent', text: plan.message,
-      options: ['Find papers', 'Compare methods', 'Show research gaps', 'Suggest directions'] } }
-    default: throw new ApiError('Could not determine a safe action. Please state your request more clearly.', 502)
-  }
-}
-
-interface SourcePaper {
-  id: string | null
-  metadata: {
-    sourceProvider: string; externalId: string | null; title: string | null; authors: string[]
-    publicationYear: number | null; venue: string | null; doi: string | null; sourceUrl: string | null
-    abstractText: string | null; citationCount: number | null
-  }
-}
-
-const markdownText = (text: string) => text.replace(/[\\`*_{}[\]()<>#$|~]/g, '\\$&')
-
-async function sourceReply(bundle: ProjectBundle, plan: Extract<WorkspacePlan, { action: 'get_paper_details' | 'explore_citations' | 'recommend_papers' }>, update?: UpdateAgent): Promise<AgentReply> {
-  const checking = {
-    get_paper_details: 'Looking up the paper at its source…',
-    explore_citations: 'Looking up the citation network…',
-    recommend_papers: 'Finding related papers on Semantic Scholar…',
-  }[plan.action]
-  update?.({ type: 'status', text: checking })
-  const results = await apiRequest<SourcePaper[]>('POST', `/projects/${bundle.project.id}/chat/sources`, plan)
-  const detail = plan.action === 'get_paper_details'
-  const heading = detail ? 'Details from the source'
-    : plan.action === 'recommend_papers' ? 'Related papers from Semantic Scholar'
-      : plan.relation === 'citations' ? 'Papers that cite the original' : 'Papers cited by the original'
-  if (!detail && results.some((paper) => paper.id)) update?.({ type: 'status', text: 'Saving candidate papers from the source…' })
-  const linked = detail ? { added: 0, failed: 0 } : await linkCandidates(bundle, results.flatMap((p) => p.id ? [p.id] : []))
-  const rows = results.map(({ metadata: p }, i) => {
-    let link = ''
-    try {
-      const url = new URL(p.sourceUrl || (p.doi ? `https://doi.org/${p.doi}` : ''))
-      if (/^https?:$/.test(url.protocol)) link = ` · [Open source](<${url.href.replace(/[<>()]/g, (c) => encodeURIComponent(c))}>)`
-    } catch { /* A missing/invalid source URL is not a paper lookup failure. */ }
-    const info = [p.authors?.join(', '), p.publicationYear, p.venue, p.doi ? `DOI: ${p.doi}` : null,
-      p.citationCount == null ? null : `${p.citationCount} ${p.citationCount === 1 ? 'citation' : 'citations'}`, `Source: ${p.sourceProvider}`]
-      .filter((v) => v != null && v !== '').map((v) => markdownText(String(v))).join(' · ')
-    return `${i + 1}. **${markdownText(p.title || 'Untitled source')}**${link}\n\n   ${info}` +
-      (detail ? `\n\n${p.abstractText ? markdownText(p.abstractText) : 'The source provides no abstract.'}` : '')
-  })
-  const note = detail ? 'Shows only the metadata/abstract provided by the source, not a full-text analysis. Your included papers were not changed.'
-    : `Added ${linked.added} new candidate ${linked.added === 1 ? 'paper' : 'papers'}; papers you included earlier are unchanged.` +
-      (linked.failed ? ` ${linked.failed} ${linked.failed === 1 ? 'paper' : 'papers'} could not be added; reload the project to check before trying again.` : '') +
-      (plan.action === 'explore_citations' ? ' A citation link does not show agreement or disagreement.' : ' Similar-paper suggestions are not a judgement of paper quality.')
-  return { message: { id: `a${Date.now()}`, role: 'agent', text: `### ${heading}\n\n${rows.length ? rows.join('\n\n') : 'The source returned no matching papers.'}\n\n${note}` },
-    tab: detail ? undefined : 'papers', reload: linked.added > 0 || linked.failed > 0 }
-}
-
-/**
- * Keywords are whole words: "research" must not count as "search", or "Show research gaps" would start a
- * literature search.
- */
-export function intentOf(text: string): Intent {
-  const t = text.toLowerCase().trim()
-  if (COMMAND_INTENT[t]) return COMMAND_INTENT[t]
-  if (/\b(papers?|find|search)\b|bài|tìm/.test(t)) return 'papers'
-  if (/\b(compare|matrix|method|analy[sz]e)\b|so sánh/.test(t)) return 'compare'
-  if (/\bgaps?\b|thiếu|khoảng trống/.test(t)) return 'gaps'
-  if (/\b(directions?|propose|suggest)\b|hướng|đề xuất/.test(t)) return 'directions'
-  return 'help'
-}
-
-/**
- * The agent: routes a message to the matching backend action. While the idea is still being clarified, anything
- * that is not one of the quick commands is an answer to the clarifying question.
- */
-export async function askAgent(bundle: ProjectBundle, text: string, requestedGapId?: string, update?: UpdateAgent, initialIdea = false, activeGapId?: string, benchmarkSelection?: BenchmarkSelection): Promise<AgentReply> {
-  const live = update && !demoEnabled() ? { question: text, update } : undefined
-  if (initialIdea && !demoEnabled()) return clarificationReply(bundle.project.id, text, live?.update, { initialIdea })
-  const command = parseChatCommand(text)
-  if (text.trimStart().startsWith('/') && !command) throw new ApiError('Unknown command. Type / to see the available commands.', 400)
-  if (command && !command.request) return { message: { id: `a${Date.now()}`, role: 'agent', text: 'Opened the section you chose.' }, tab: command.tab }
-  const instruction = command?.request ? `${command.request}${command.args ? `. ${command.args}` : ''}` : text
-  const action = { papers: 'search_papers', matrix: 'compare_papers', gaps: 'find_gaps', directions: 'show_directions' } as const
-  const result = command?.args && command.request && !demoEnabled()
-    ? await runWorkspaceTool(bundle, instruction, action[command.tab as keyof typeof action], live, activeGapId, benchmarkSelection)
-    : await executeAgent(bundle, command?.request ?? instruction, requestedGapId, live, command?.request ? undefined : activeGapId, benchmarkSelection)
-  if (!result.report || !result.tab || !['matrix', 'gaps', 'directions'].includes(result.tab)) return result
-  const section = result.tab as Exclude<WorkspaceTurnDto['section'], 'papers'>
-  const selection = section === 'matrix' ? benchmarkSelection : undefined
-  live?.update({ type: 'status', text: 'Preparing the table and writing the report…' })
-  try {
-    const turn: WorkspaceTurnDto = live
-      ? await streamReport(bundle.project.id, section, live, result.message.text, { verification: result.verification, benchmarkSelection: selection })
-      : demoEnabled()
-        ? await demo.researchReport(bundle.project.id, text, section, result.message.text)
-        : await apiRequest<WorkspaceTurnDto>('POST', `/projects/${bundle.project.id}/chat/report`, {
-          requestId: crypto.randomUUID(), text, section, executionNote: result.message.text,
-          ...result.verification,
-          ...(selection ? { benchmarkSelection: selection } : {}),
-        })
-    return { ...result, reload: true, message: reportMessage(turn) }
-  } catch (error) {
-    return { ...result, tab: undefined, message: { ...result.message,
-      text: `${result.message.text}\n\nThe message with the table could not be created or saved. ${describeError(error)} The action was not re-run automatically; reload the project to check.`,
-    } }
-  }
 }
 
 async function clarificationReply(projectId: string, text: string, update?: UpdateAgent,
@@ -672,74 +466,78 @@ async function clarificationReply(projectId: string, text: string, update?: Upda
   }
 }
 
-async function executeAgent(bundle: ProjectBundle, text: string, requestedGapId?: string, live?: LiveAgent, activeGapId?: string, benchmarkSelection?: BenchmarkSelection): Promise<AgentReply> {
+async function executeAgent(bundle: ProjectBundle, text: string, requestedGapId?: string, update?: UpdateAgent): Promise<AgentReply> {
   const t = text.toLowerCase().trim()
   const reply = (body: string, tab?: ResultsTab, options?: string[], reload?: boolean): AgentReply =>
     ({ message: { id: `a${Date.now()}`, role: 'agent', text: body, options }, tab, reload })
 
   const clarifying = bundle.project.stages.find((s) => s.id === 'clarify')?.status !== 'completed'
   const confirmsProfile = (clarifying || !!bundle.profileMeta) && /^xác nhận\s*[.!]*$/.test(t.replace(/\s+/g, ' '))
-  const intent = requestedGapId ? 'gaps' : intentOf(text)
+  const intent = requestedGapId ? 'gaps' : COMMAND_INTENT[t] ?? 'help'
   if (demoEnabled()) {
     if (requestedGapId) return reply('Sample data: open a real project to verify gaps.', 'gaps')
     const r = await demo.askAgent(bundle, COMMANDS.has(t) || !clarifying ? intent : 'help', clarifying && !COMMANDS.has(t))
-    return { message: { ...r.message, clarification: clarifying && !COMMANDS.has(t) }, tab: r.tab as ResultsTab | undefined, reload: r.reload, report: !!r.tab && ['matrix', 'gaps', 'directions'].includes(r.tab) }
+    return { message: { ...r.message, clarification: clarifying && !COMMANDS.has(t) }, tab: r.tab as ResultsTab | undefined, reload: r.reload }
   }
-  if ((clarifying || confirmsProfile || t === regenerateKeywordsRequest.toLowerCase() || t === LEGACY_REGENERATE_KEYWORDS_REQUEST) && !COMMANDS.has(t) && !requestedGapId) {
-    return clarificationReply(bundle.project.id, text, live?.update, { expectedRevision: confirmsProfile ? bundle.clarification?.revision : undefined })
-  }
-
-  if (!clarifying && !COMMANDS.has(t) && !requestedGapId) {
-    try {
-      return await runWorkspaceTool(bundle, text, undefined, live, activeGapId, benchmarkSelection)
-    } catch (error) {
-      return reply(describeError(error), undefined, undefined, true)
-    }
+  const regenerateKeywords = t === regenerateKeywordsRequest.toLowerCase() || t === LEGACY_REGENERATE_KEYWORDS_REQUEST.toLowerCase()
+  if ((clarifying || confirmsProfile || regenerateKeywords) && !COMMANDS.has(t) && !requestedGapId) {
+    return clarificationReply(bundle.project.id, regenerateKeywords ? LEGACY_REGENERATE_KEYWORDS_REQUEST : text,
+      update, { expectedRevision: confirmsProfile ? bundle.clarification?.revision : undefined })
   }
 
   if (intent === 'papers') {
     try {
-      return await searchReply(bundle, undefined, live)
+      return await searchReply(bundle, update)
     } catch (error) {
-      if (live) return reply(describeError(error), undefined, undefined, true)
+      if (update) return reply(describeError(error), undefined, undefined, true)
       return reply('The literature search did not succeed. Please try again in a few minutes.')
     }
   }
   if (intent === 'compare') {
-    const r = await analysePapers(bundle, live?.update)
-    if (r.skipped) {
-      if (benchmarkSelection && !bundle.analyses.length) {
-        return { ...reply('Comparing benchmark results from the chosen search.', 'matrix'), report: true }
+    const readPdfTables = t === 'compare methods with pdf tables'
+    const included = bundle.papers.filter((paper) => paper.selection === 'selected')
+    const hasAnalyzed = included.some((paper) => bundle.analyses.some((analysis) => analysis.paperId === paper.id))
+    const r = await analysePapers(bundle, update, readPdfTables)
+    let summaryNote = ''
+    if (readPdfTables && r.failed.length) {
+      summaryNote = ' The benchmark comparison summary was not updated because some papers could not be re-read.'
+    } else if (r.done > 0 || hasAnalyzed) {
+      update?.({ type: 'status', text: 'Writing the cited comparison summary…' })
+      try {
+        await apiRequest('POST', `/projects/${bundle.project.id}/matrix/key-findings${readPdfTables ? '?benchmarkEvidence=true' : ''}`)
+      } catch (error) {
+        summaryNote = ` The comparison summary could not be updated. ${describeError(error)}`
       }
-      return bundle.analyses.length
-        ? { ...reply('The analysed papers are shown side by side in the comparison table. An empty cell means the paper does not report that information.', 'matrix'), report: true }
+    }
+    if (r.skipped) {
+      return hasAnalyzed
+        ? reply(`The analysed papers are shown side by side in the comparison table.${summaryNote}`, 'matrix', undefined, true)
         : reply('Include the papers you want to compare first.', 'papers', ['Find papers'])
     }
     const note = r.failed.length ? ` ${r.failed.length} ${r.failed.length === 1 ? 'paper' : 'papers'} could not be analysed (${r.failed[0]}).` : ''
-    return { ...reply(
+    return reply(
       r.done > 0
-        ? `Analysed ${r.done} ${r.done === 1 ? 'paper' : 'papers'}. An empty cell means the paper does not report that information.${note}`
-        : `The papers could not be analysed.${note}`,
-      r.done > 0 || benchmarkSelection ? 'matrix' : undefined, undefined, r.done > 0,
-    ), report: r.done > 0 || !!benchmarkSelection }
+        ? `Analysed ${r.done} ${r.done === 1 ? 'paper' : 'papers'}.${note}${summaryNote}`
+        : `The papers could not be analysed.${note}${summaryNote}`,
+      'matrix', undefined, true,
+    )
   }
   if (requestedGapId) {
     try {
-      live?.update({ type: 'status', text: 'Checking the selected gap…' })
+      update?.({ type: 'status', text: 'Checking the selected gap…' })
       const gaps = await apiRequest<Pick<GapDto, 'id'>[]>('GET', `/projects/${bundle.project.id}/gaps`)
       if (!gaps.some((g) => g.id === requestedGapId)) {
         return reply('This gap is no longer available. Reload the project and choose another gap.', 'gaps', undefined, true)
       }
-      const res = await verifyGap(bundle.project.id, requestedGapId, live?.update)
+      const res = await verifyGap(bundle.project.id, requestedGapId, update)
       const proposals = res.directions.filter((direction) => direction.source === 'verification' && direction.selection === 'proposed').length
       const extra = proposals
         ? ` ${proposals} research ${proposals === 1 ? 'direction was' : 'directions were'} proposed.`
         : ' No research directions were proposed from this result.'
       const status = { candidate: 'not verified yet', needs_verification: 'needs more verification', evidence_supported: 'supported by evidence', refuted: 'not supported by evidence' }[res.gap.status]
-      return { ...reply(
+      return reply(
         `Checked “${res.gap.title}” against ${res.paperCount} ${res.paperCount === 1 ? 'paper' : 'papers'}: ${status}.${extra}`,
-        'gaps', undefined, true), report: true,
-        verification: { verificationGapId: requestedGapId, verificationSnapshotId: res.snapshotId } }
+        'gaps', undefined, true)
     } catch (e) {
       const why = e instanceof ApiError && e.message ? ` (${e.message})` : ' because of the AI service or the literature source'
       return reply(`Gap verification did not succeed${why}. Please try again in a few minutes.`)
@@ -750,26 +548,26 @@ async function executeAgent(bundle: ProjectBundle, text: string, requestedGapId?
       return reply('Research gaps need compared papers first. Compare your included papers now:', undefined, ['Compare methods'])
     }
     try {
-      live?.update({ type: 'status', text: 'Cross-checking the analysed papers for gaps…' })
+      update?.({ type: 'status', text: 'Cross-checking the analysed papers for gaps…' })
       const gaps = await apiRequest<unknown[]>('POST', `/projects/${bundle.project.id}/gaps/generate`, {})
-      return { ...reply(
+      return reply(
         gaps.length > 0
           ? `Found ${gaps.length} potential research ${gaps.length === 1 ? 'gap' : 'gaps'}. These are proposals, not confirmed findings: check the supporting quotes for each gap.`
           : 'No well-supported gaps were found in the analysed papers. You can add more literature or include different papers.',
         'gaps', undefined, true,
-      ), report: true }
+      )
     } catch (e) {
       return reply(describeError(e))
     }
   }
   if (intent === 'directions') {
-    if (bundle.directions.length > 0) return { ...reply('Here are the research directions based on your gaps.', 'directions'), report: true }
+    if (bundle.directions.length > 0) return reply('Here are the research directions based on your gaps.', 'directions')
     return bundle.gaps.length
       ? reply('No research directions have been proposed for these gaps yet.')
       : reply('Research directions are proposed from research gaps. Find gaps first:', undefined, ['Show research gaps'])
   }
   return reply(
-    'I can find papers, compare them, find research gaps or suggest research directions. What would you like to do next?',
+    'Use the Papers, Compare, Gaps or Directions tab for the next step.',
     undefined, ['Find papers', 'Compare methods', 'Show research gaps', 'Suggest directions'],
   )
 }
@@ -801,20 +599,10 @@ export async function confirmProfile(projectId: string, profileVersion: number, 
     ...(findPapers ? { findPapers: true } : {}) })
 }
 
-export async function searchAfterClarification(bundle: ProjectBundle, update: UpdateAgent): Promise<ChatMessage> {
+export async function searchAfterClarification(bundle: ProjectBundle, update: UpdateAgent): Promise<void> {
   update({ type: 'status', text: 'Searching for papers using the confirmed profile…' })
-  if (demoEnabled()) {
-    const reply = await askAgent(bundle, 'Find papers', undefined, update)
-    return { ...reply.message, automaticPaperReport: true, clarification: false }
-  }
-  let turn: WorkspaceTurnDto | undefined
-  await apiEventStream(`/projects/${bundle.project.id}/chat/clarification-search/stream`, {}, (raw) => {
-    const event = raw as { type?: string; delta?: string; turn?: WorkspaceTurnDto } | null
-    if (event?.type === 'text' && typeof event.delta === 'string') update({ type: 'text', delta: event.delta })
-    if (event?.type === 'done' && event.turn?.section === 'papers') turn = event.turn
-  }, 450000)
-  if (!turn) throw new ApiError('The paper search stream was interrupted. You can try again.', 502)
-  return { id: turn.id, role: 'agent', text: turn.text, resultTab: 'papers', timestamp: turn.createdAt, automaticPaperReport: true, clarification: false }
+  if (demoEnabled()) return demo.searchAfterClarification(bundle)
+  await apiRequest('POST', `/projects/${bundle.project.id}/literature-searches/automatic`, {}, 450000)
 }
 
 const VERIFY_OUT = { verified: 'VERIFIED', rejected: 'REJECTED', unchecked: 'UNVERIFIED' } as const
@@ -958,7 +746,6 @@ export async function addPaperManually(projectId: string, p: ManualPaper): Promi
   })
 }
 
-export interface BenchmarkSelection { searchId: string; benchmark: string }
 
 export interface BenchmarkObservation {
   paper_title: string
@@ -999,47 +786,7 @@ export interface BenchmarkBaseline {
   })[]
 }
 
-export interface PaperPdfEvidence {
-  uploadId: string
-  paperId?: string | null
-  matchedPaperId?: string | null
-  title: string
-  readStatus: string
-  evidence: BenchmarkEvidence
-  reviewReasons: string[]
-}
-
 const paperPdfPath = (projectId: string) => `/projects/${projectId}/papers/pdf`
-
-export interface PaperPdfBenchmarkSuggestion {
-  benchmark: string
-  page: number
-}
-
-export function suggestPaperPdfBenchmarks(projectId: string, file: File): Promise<PaperPdfBenchmarkSuggestion[] | null> {
-  if (demoEnabled()) return Promise.resolve(null)
-  const body = new FormData()
-  body.set('file', file)
-  return apiRequest('POST', `${paperPdfPath(projectId)}/benchmark-suggestions`, body, 25000)
-}
-
-export function inspectPaperPdf(projectId: string, file: File, benchmark: string): Promise<PaperPdfEvidence> {
-  if (demoEnabled()) throw new Error('PDF uploads are available in your own projects.')
-  const body = new FormData()
-  body.set('file', file)
-  body.set('benchmark', benchmark)
-  return apiRequest('POST', `${paperPdfPath(projectId)}/inspect`, body)
-}
-
-export function confirmPaperPdf(projectId: string, uploadId: string, title?: string): Promise<PaperPdfEvidence> {
-  return apiRequest('POST', `${paperPdfPath(projectId)}/${uploadId}/confirm`, title ? { title } : {})
-}
-
-export function listPaperPdfEvidence(projectId: string, benchmark?: string): Promise<PaperPdfEvidence[]> {
-  if (demoEnabled()) return Promise.resolve([])
-  const query = benchmark ? `?${new URLSearchParams({ benchmark })}` : ''
-  return apiRequest('GET', `${paperPdfPath(projectId)}${query}`)
-}
 
 export function getPaperPdfFile(projectId: string, uploadId: string): Promise<Blob> {
   return apiBlob(`${paperPdfPath(projectId)}/${uploadId}/file`)
@@ -1047,11 +794,12 @@ export function getPaperPdfFile(projectId: string, uploadId: string): Promise<Bl
 
 export interface StoredPaperPdf { uploadId: string; paperId: string; title: string }
 
-export function uploadPaperPdf(projectId: string, file: File, title?: string): Promise<StoredPaperPdf> {
+export function uploadPaperPdf(projectId: string, file: File, title?: string, paperId?: string): Promise<StoredPaperPdf> {
   if (demoEnabled()) throw new Error('PDF uploads are available in your own projects.')
   const body = new FormData()
   body.set('file', file)
   if (title?.trim()) body.set('title', title.trim())
+  if (paperId) body.set('paperId', paperId)
   return apiRequest('POST', paperPdfPath(projectId), body)
 }
 
@@ -1096,24 +844,6 @@ export async function searchOpenAlexPapers(projectId: string, query: string, ben
     { query, benchmarkName, provider: 'openalex', perPage: 20, fromPublicationDate })
 }
 
-export interface BenchmarkChoice {
-  plan: { name: string; task: string; arxiv?: string | null; doi?: string | null; documentation?: string | null }
-  query: string
-  scope: string | null
-  survey: boolean
-  fields?: Record<string, unknown>
-}
-
-export async function discoverProfileBenchmarks(projectId: string): Promise<BenchmarkChoice[]> {
-  if (demoEnabled()) throw new Error('Benchmark discovery is available in your own projects.')
-  return apiRequest('POST', `/projects/${projectId}/literature-searches/benchmarks`, {})
-}
-
-export function startBenchmarkPaperSearch(projectId: string, choice: BenchmarkChoice): Promise<{ id: string; status: string }> {
-  if (demoEnabled()) throw new Error('Benchmark paper searches are available in your own projects.')
-  return apiRequest('POST', `/projects/${projectId}/literature-searches/benchmark-runs`, choice)
-}
-
 interface PastSearchDto extends Omit<PastSearch, 'error'> { errorMessage: string | null }
 /** The literature searches run for this project, newest first. */
 export async function listSearches(projectId: string): Promise<PastSearch[]> {
@@ -1139,16 +869,6 @@ export async function getSearchStage(searchId: string, view: PaperSearchView) {
 export async function linkSearchPaper(projectId: string, paperId: string): Promise<void> {
   await apiRequest('POST', `/projects/${projectId}/papers/${paperId}`)
 }
-/** Links the papers of an earlier search that are not in the project yet. Returns how many were added. */
-export async function addSearchResults(projectId: string, searchId: string, known: string[]): Promise<number> {
-  if (demoEnabled()) return 0
-  const res = await apiRequest<SearchDto>('GET', `/literature-searches/${searchId}`)
-  const have = new Set(known)
-  const fresh = (res?.results ?? []).map((r) => r.paper.id).filter((id) => !have.has(id))
-  const done = await Promise.allSettled(fresh.map((pid) => apiRequest('POST', `/projects/${projectId}/papers/${pid}`)))
-  return done.filter((d) => d.status === 'fulfilled').length
-}
-
 export interface AgentStep { id: string; name: string; order: number; status: string; ms: number | null; error: string | null }
 /** The steps one AI run went through. */
 export async function getAgentSteps(projectId: string, runId: string): Promise<AgentStep[]> {

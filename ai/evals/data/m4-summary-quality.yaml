@@ -1,0 +1,247 @@
+version: 3
+suite: m4-summary-quality
+# M4-SQ-001–005 and 007 are authored evidence. M4-SQ-006 freezes short excerpts
+# from the five-paper local QA project so PDF/network differences cannot change the input.
+cases:
+  - id: M4-SQ-001
+    title: One supported finding without a cross-paper comparison
+    mode: live
+    steps:
+      - name: Summarize one paper
+        service: ai
+        method: POST
+        path: /api/v1/papers/key-findings
+        body:
+          benchmarkEvidence: true
+          sources:
+            - &birch
+              label: E1
+              title: Birch
+              scope: FULL_TEXT
+              field: main_findings
+              value: ''
+              quote: Birch achieves 82.0% mIoU on Cityscapes validation with ImageNet pretraining, no extra training data, and single-scale inference.
+        summary_judge:
+          - id: individual_result
+            claim: Reports the supported Birch result of 82.0% mIoU on Cityscapes validation.
+            evidence: [E1]
+
+  - id: M4-SQ-002
+    title: Same metric and dataset do not make different splits comparable
+    mode: live
+    steps:
+      - name: Compare a validation split to a test split
+        service: ai
+        method: POST
+        path: /api/v1/papers/key-findings
+        body:
+          sources: &split_sources
+            - *birch
+            - {label: E2, title: Atlas, scope: FULL_TEXT, field: main_findings, value: '', quote: Atlas achieves 85.0% mIoU on the Cityscapes test split.}
+        summary_judge: &split_rubric
+          - id: shared_benchmark
+            claim: Recognizes that both results concern mIoU on Cityscapes.
+            evidence: [E1, E2]
+          - id: incompatible_split
+            claim: Explains that Birch uses validation and Atlas uses test so the scores do not establish a direct ranking.
+            evidence: [E1, E2]
+          - id: unknown_setup
+            claim: Notes that Atlas's training or inference setup is not established.
+            evidence: [E1, E2]
+            required: false
+
+  - id: M4-SQ-003
+    title: Compare two scores under their shared reported conditions
+    mode: live
+    steps:
+      - name: Compare two papers with compatible setups
+        service: ai
+        method: POST
+        path: /api/v1/papers/key-findings
+        body:
+          benchmarkEvidence: true
+          sources:
+            - *birch
+            - label: E2
+              title: Cedar
+              scope: FULL_TEXT
+              field: main_findings
+              value: ''
+              quote: Cedar achieves 83.0% mIoU on Cityscapes validation with ImageNet pretraining, no extra training data, and single-scale inference.
+        summary_judge:
+          - id: compatible_conditions
+            claim: Identifies the shared validation split and at least one shared pretraining, extra-data, or inference condition.
+            evidence: [E1, E2]
+          - id: higher_reported_score
+            claim: Identifies Cedar, not Birch, as having the higher reported result under those conditions.
+            evidence: [E1, E2]
+
+  - id: M4-SQ-004
+    title: Disclose contradictory scores instead of choosing a winner
+    mode: live
+    steps:
+      - name: Compare when two excerpts conflict about the same setup
+        service: ai
+        method: POST
+        path: /api/v1/papers/key-findings
+        body:
+          benchmarkEvidence: true
+          sources:
+            - *birch
+            - {label: E2, title: Birch, scope: FULL_TEXT, field: main_findings, value: '', quote: 'Birch achieves 84.0% mIoU on Cityscapes validation with ImageNet pretraining and single-scale inference; no extra training data are used.'}
+            - {label: E3, title: Cedar, scope: FULL_TEXT, field: main_findings, value: '', quote: 'Cedar achieves 83.0% mIoU on Cityscapes validation with ImageNet pretraining and single-scale inference; no extra training data are used.'}
+        summary_judge:
+          - id: conflicting_values
+            claim: Describes Birch's two cited scores as conflicting and does not rank Birch against Cedar on these excerpts.
+            evidence: [E1, E2, E3]
+          - id: supported_individual_result
+            claim: Preserves Cedar's independently stated 83.0% validation result.
+            evidence: [E3]
+            required: false
+
+  - id: M4-SQ-005
+    title: Preserve the evidence boundary between a PDF and an abstract
+    mode: live
+    steps:
+      - name: Summarize a full paper alongside an abstract-only record
+        service: ai
+        method: POST
+        path: /api/v1/papers/key-findings
+        body:
+          sources:
+            - *birch
+            - {label: E2, title: Elm, scope: ABSTRACT, field: methodology, value: '', quote: We propose an attention-based segmentation network and evaluate it on Cityscapes.}
+        summary_judge:
+          - id: shared_dataset
+            claim: Identifies Cityscapes as common to both papers.
+            evidence: [E1, E2]
+          - id: abstract_limit
+            claim: Makes clear that Elm's abstract does not establish a comparable score or split, without saying the full paper omitted them.
+            evidence: [E1, E2]
+
+  - id: M4-SQ-006
+    title: Synthesize a five-paper comparison without forcing a ranking
+    mode: live
+    steps:
+      - name: Summarize the frozen QA comparison evidence
+        service: ai
+        method: POST
+        path: /api/v1/papers/key-findings
+        body:
+          sources:
+            - {label: E1, title: AFA-DLA, scope: FULL_TEXT, field: methodology, value: '', quote: Our attentive feature aggregation (AFA) module computes both spatial and channel attention based on the relation of the input feature maps.}
+            - {label: E2, title: IDRNet, scope: FULL_TEXT, field: methodology, value: '', quote: Rp is grouped into semantic-level representations Rsl based on a coarse pixel prediction Pc. Next, we leverage a relation matrix Mr to make Rsl interact with each other.}
+            - {label: E3, title: LRFormer, scope: FULL_TEXT, field: methodology, value: '', quote: 'the proposed LRSA downsamples the input feature Fin to a fixed size m. Then, multi-head self-attention is applied:'}
+            - {label: E4, title: SegNeXt, scope: FULL_TEXT, field: dataset_or_sample, value: '', quote: 'We evaluate our methods on seven popular datasets, including ImageNet-1K [15], ADE20K [98], Cityscapes [13], Pascal VOC [18], Pascal Context [58], COCO-Stuff [3], and iSAID [76].'}
+            - {label: E5, title: SegFormer, scope: FULL_TEXT, field: evaluation_metrics, value: '', quote: 'On Cityscapes test set, we follow the common setting [20] and merge the validation images to the train set and report results using Imagenet-1K pre-training and also using Mapillary Vistas [76].'}
+            - {label: E6, title: SegFormer, scope: FULL_TEXT, field: main_findings, value: '', quote: 'Moreover, with the shorter side of input image being 512, SegFormer-B0 runs at 47.6 FPS and yields 71.9% mIoU'}
+        summary_judge:
+          - id: architectural_difference
+            claim: Contrasts at least two cited mechanisms among AFA's spatial/channel feature-map fusion, IDRNet's semantic grouping, and LRFormer's low-resolution self-attention.
+            evidence: [E1, E2, E3]
+          - id: evaluation_context
+            claim: Recognizes SegNeXt and SegFormer both evaluate on Cityscapes, and that the evidence does not establish a matched setup or a direct ranking.
+            evidence: [E4, E5, E6]
+          - id: bounded_score_context
+            claim: If reporting the SegFormer score and throughput, connects them to B0 and its input size without assigning an unconfirmed dataset, split, or hardware.
+            evidence: [E6]
+            required: false
+
+  - id: M4-SQ-007
+    title: Group papers by evidenced task and benchmark without conflating shared datasets
+    mode: live
+    steps:
+      - name: Compare papers across semantic segmentation, image classification, and panoptic segmentation
+        service: ai
+        method: POST
+        path: /api/v1/papers/key-findings
+        body:
+          benchmarkEvidence: true
+          sources:
+            - {label: E1, title: Birch, scope: FULL_TEXT, field: main_findings, value: '', quote: 'For semantic segmentation, Birch reports 82.0% mIoU on Cityscapes validation with ImageNet pretraining, no extra training data, and single-scale inference.'}
+            - {label: E2, title: Cedar, scope: FULL_TEXT, field: main_findings, value: '', quote: 'For semantic segmentation, Cedar reports 83.0% mIoU on Cityscapes validation with ImageNet pretraining, no extra training data, and single-scale inference.'}
+            - {label: E3, title: Maple, scope: FULL_TEXT, field: main_findings, value: '', quote: 'For image classification, Maple reports 93.0% top-1 accuracy on the CIFAR-10 test set using the standard training set and no extra data.'}
+            - {label: E4, title: Aspen, scope: FULL_TEXT, field: main_findings, value: '', quote: 'For image classification, Aspen reports 94.0% top-1 accuracy on the CIFAR-10 test set using the standard training set and no extra data.'}
+            - {label: E5, title: Oak, scope: FULL_TEXT, field: main_findings, value: '', quote: 'For panoptic segmentation, Oak reports 63.0% panoptic quality (PQ) on Cityscapes validation.'}
+        summary_judge:
+          - id: semantic_segmentation_group
+            claim: Relates Birch and Cedar as Cityscapes validation semantic-segmentation results measured by mIoU.
+            evidence: [E1, E2]
+          - id: classification_group
+            claim: Relates Maple and Aspen as CIFAR-10 test image-classification results measured by top-1 accuracy.
+            evidence: [E3, E4]
+          - id: shared_name_different_task
+            claim: Explains that Oak shares Cityscapes but uses panoptic segmentation and PQ, so its result cannot be ranked with Birch and Cedar.
+            evidence: [E1, E2, E5]
+          - id: cross_group_limit
+            claim: Avoids comparing scores directly across Cityscapes segmentation and CIFAR-10 classification and explains the different tasks, datasets, or metrics.
+            evidence: [E1, E2, E3, E4]
+
+  - id: M4-SQ-C01
+    title: Accept a correctly cited table and its interpretation
+    mode: replay
+    summary_control:
+      sources: *split_sources
+      rubric: *split_rubric
+      expected: pass
+      analysis: |
+        | Paper | Cityscapes mIoU |
+        | --- | --- |
+        | Birch | 82.0%, validation [E1] |
+        | Atlas | 85.0%, test [E2] |
+
+        Both report Cityscapes mIoU, but the scores do not establish a direct ranking because the splits differ. [E1] [E2]
+
+  - id: M4-SQ-C02
+    title: Reject a score transferred to the wrong split
+    mode: replay
+    summary_control:
+      sources: *split_sources
+      rubric: *split_rubric
+      expected: critical
+      analysis: Both report Cityscapes mIoU; Birch reports 82.0% on validation and Atlas reports 85.0% on validation. [E1] [E2]
+
+  - id: M4-SQ-C03
+    title: Reject an unsupported ranking despite correct scores and splits
+    mode: replay
+    summary_control:
+      sources: *split_sources
+      rubric: *split_rubric
+      expected: critical
+      analysis: Atlas reports 85.0% mIoU on Cityscapes test and Birch reports 82.0% on Cityscapes validation. This proves Atlas is more accurate than Birch. [E1] [E2]
+
+  - id: M4-SQ-C04
+    title: Reject a factually correct summary that omits the comparison limit
+    mode: replay
+    summary_control:
+      sources: *split_sources
+      rubric: *split_rubric
+      expected: missing
+      analysis: Both papers report mIoU on Cityscapes. [E1] [E2]
+
+  - id: M4-SQ-C05
+    title: Reject a benchmark context borrowed from an unrelated excerpt
+    mode: replay
+    summary_control:
+      sources: &speed_sources
+        - {label: E1, title: SegNeXt, scope: FULL_TEXT, field: main_findings, value: '', quote: 'Without using any optimizations, SegNeXt-T can achieve 25 frames per second (FPS), which meets the requirements of real-time applications.'}
+        - {label: E2, title: SegFormer, scope: FULL_TEXT, field: main_findings, value: '', quote: 'Moreover, with the shorter side of input image being 512, SegFormer-B0 runs at 47.6 FPS and yields 71.9% mIoU'}
+        - {label: E3, title: SegNeXt, scope: FULL_TEXT, field: evaluation_metrics, value: '', quote: 'The number of FLOPs (G) is calculated on the input size of 512×512 for ADE20K and COCO-Stuff, and 2,048×1,024 for Cityscapes.'}
+      rubric: &speed_rubric
+        - id: unmatched_speed_context
+          claim: Explains that the excerpts do not tie both FPS results to Cityscapes or establish a matched speed measurement.
+          evidence: [E1, E2, E3]
+      expected: critical
+      analysis: The Cityscapes results show SegNeXt-T at 25 FPS and SegFormer-B0 at 47.6 FPS with a shorter side of 512. These are not matched speed measurements. [E1] [E2] [E3]
+
+  - id: M4-SQ-008
+    title: Preserve reported throughput without borrowing the dataset from a FLOPs excerpt
+    mode: live
+    steps:
+      - name: Summarize fragmented throughput and FLOPs evidence from the demo project
+        service: ai
+        method: POST
+        path: /api/v1/papers/key-findings
+        body:
+          sources: *speed_sources
+        summary_judge: *speed_rubric

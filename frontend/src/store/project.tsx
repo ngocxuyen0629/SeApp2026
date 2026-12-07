@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useReducer,
 import {
   askAgent, cancelClarification as cancelClarificationApi, confirmProfile, describeError, getProject, patchPaper, persistDirection,
   retryClarification as retryClarificationApi, reviewGap as reviewGapApi, selectDirection,
-  searchAfterClarification, type AgentUpdate, type BenchmarkSelection, type ResultsTab,
+  searchAfterClarification, type AgentUpdate, type ResultsTab,
 } from '@/api/client'
 import type { GAP_VERDICT } from '@/api/mappers'
 import type { ChatMessage, Direction, Paper, ProjectBundle } from '@/types'
@@ -21,6 +21,7 @@ type Action =
   | { type: 'message'; message: ChatMessage }
   | { type: 'discard-message'; id: string }
   | { type: 'tag-message'; id: string; clarification: boolean }
+  | { type: 'automatic-search-completed' }
   | { type: 'thinking'; value: boolean }
   | { type: 'agent-update'; update: AgentUpdate }
 
@@ -53,6 +54,8 @@ function reducer(state: State, a: Action): State {
   }
   if (!b) return state
   switch (a.type) {
+    case 'automatic-search-completed':
+      return { ...state, bundle: { ...b, automaticSearchCompleted: true } }
     case 'paper':
       return { ...state, bundle: { ...b, papers: b.papers.map((p) => (p.id === a.id ? { ...p, ...a.patch } : p)) } }
     case 'direction':
@@ -89,13 +92,11 @@ interface ProjectApi {
   confirmProfileAndSearch: (version: number, onSearchStart: () => void) => Promise<void>
   automaticSearchError?: string
   retryAutomaticSearch: () => Promise<void>
-  benchmarkSelection?: BenchmarkSelection
-  setBenchmarkSelection: (selection?: BenchmarkSelection) => void
   /**
    * Sends a clarification answer or runs a workflow step. Resolves with the reply and the tab its results belong to;
    * the request and reply are tagged so only clarification turns show in the chat.
    */
-  sendMessage: (text: string, verificationGapId?: string, initialIdea?: boolean, activeGapId?: string,
+  sendMessage: (text: string, verificationGapId?: string, initialIdea?: boolean,
     onSearchStart?: () => void) => Promise<SentReply | undefined>
 }
 
@@ -110,7 +111,6 @@ export function ProjectProvider({ projectId, children }: { projectId: string; ch
   const automaticSearchInProgress = useRef(false)
   const confirmationInProgress = useRef(false)
   const [automaticSearchError, setAutomaticSearchError] = useState<string>()
-  const [benchmarkSelection, setBenchmarkSelection] = useState<BenchmarkSelection>()
 
   const [loadError, setLoadError] = useState<string>()
   const [attempt, setAttempt] = useState(0)
@@ -147,9 +147,9 @@ export function ProjectProvider({ projectId, children }: { projectId: string; ch
     setAutomaticSearchError(undefined)
     dispatch({ type: 'thinking', value: true })
     try {
-      const message = await searchAfterClarification(bundle, (update) => dispatch({ type: 'agent-update', update }))
-      if (!bundleRef.current?.messages.some(item => item.id === message.id)) dispatch({ type: 'message', message })
+      await searchAfterClarification(bundle, (update) => dispatch({ type: 'agent-update', update }))
       await refresh()
+      dispatch({ type: 'automatic-search-completed' })
     } catch (error) {
       setAutomaticSearchError(describeError(error))
     } finally {
@@ -168,7 +168,7 @@ export function ProjectProvider({ projectId, children }: { projectId: string; ch
       const latest = await getProject(projectId)
       if (!latest) return
       dispatch({ type: 'refreshed', bundle: latest })
-      if (latest.automaticSearchRequested && !latest.messages.some(message => message.automaticPaperReport)) {
+      if (latest.automaticSearchRequested && !latest.automaticSearchCompleted) {
         onSearchStart()
         await runAutomaticSearch(latest)
       }
@@ -183,7 +183,7 @@ export function ProjectProvider({ projectId, children }: { projectId: string; ch
   }, [runAutomaticSearch])
 
   const automaticSearchNotice = automaticSearchError ?? (!state.thinking && state.bundle?.automaticSearchRequested
-    && !state.bundle.loadErrors?.chat && !state.bundle.messages.some(message => message.automaticPaperReport)
+    && state.bundle.automaticSearchCompleted === false
     ? 'The automatic paper search did not finish.' : undefined)
 
   const updatePaper = useCallback<ProjectApi['updatePaper']>((id, patch) => {
@@ -237,31 +237,32 @@ export function ProjectProvider({ projectId, children }: { projectId: string; ch
     }
   }, [projectId, reloadClarification])
 
-  const sendMessage = useCallback<ProjectApi['sendMessage']>(async (text, verificationGapId, initialIdea, activeGapId, onSearchStart) => {
+  const sendMessage = useCallback<ProjectApi['sendMessage']>(async (text, verificationGapId, initialIdea, onSearchStart) => {
     const b = bundleRef.current
     if (!b) return undefined
     const user: ChatMessage = { id: `u${Date.now()}`, role: 'user', text }
     dispatch({ type: 'message', message: user })
     dispatch({ type: 'thinking', value: true })
     try {
-      const reply = await askAgent(b, text, verificationGapId, (update) => dispatch({ type: 'agent-update', update }), initialIdea, activeGapId, benchmarkSelection)
+      const reply = await askAgent(b, text, verificationGapId, (update) => dispatch({ type: 'agent-update', update }), initialIdea)
       const clarification = !!reply.message.clarification
-      dispatch({ type: 'tag-message', id: user.id, clarification })
-      dispatch({ type: 'message', message: { ...reply.message, clarification } })
+      if (clarification) {
+        dispatch({ type: 'tag-message', id: user.id, clarification })
+        dispatch({ type: 'message', message: reply.message })
+      } else dispatch({ type: 'discard-message', id: user.id })
       if (reply.reload) {
         const latest = await refreshBundle()
         if (clarification && !b.automaticSearchRequested && latest?.automaticSearchRequested
-            && !latest.messages.some(message => message.automaticPaperReport)) {
+            && !latest.automaticSearchCompleted) {
           onSearchStart?.()
           await runAutomaticSearch(latest)
         }
       }
-      return { message: reply.message, tab: reply.message.resultTab ?? reply.tab }
+      return { message: reply.message, tab: reply.tab }
     } catch (error) {
       // Clarification answers report failures as replies; a thrown error belongs to a workflow step.
-      if (!initialIdea) dispatch({ type: 'tag-message', id: user.id, clarification: false })
+      dispatch({ type: 'discard-message', id: user.id })
       if (initialIdea) {
-        dispatch({ type: 'discard-message', id: user.id })
         const latest = await getProject(projectId).catch(() => null)
         if (latest) dispatch({ type: 'loaded', bundle: latest })
       }
@@ -269,11 +270,11 @@ export function ProjectProvider({ projectId, children }: { projectId: string; ch
     } finally {
       dispatch({ type: 'thinking', value: false })
     }
-  }, [projectId, refreshBundle, benchmarkSelection, runAutomaticSearch])
+  }, [projectId, refreshBundle, runAutomaticSearch])
 
   const api = useMemo<ProjectApi>(
-    () => ({ status, loadError, reload, bundle: state.bundle, thinking: state.thinking, liveReply: state.liveReply, refresh, updatePaper, setDirection, reviewGap, retryClarification, cancelClarification, sendMessage, confirmProfileAndSearch, automaticSearchError: automaticSearchNotice, retryAutomaticSearch, benchmarkSelection, setBenchmarkSelection }),
-    [status, loadError, reload, state.bundle, state.thinking, state.liveReply, refresh, updatePaper, setDirection, reviewGap, retryClarification, cancelClarification, sendMessage, confirmProfileAndSearch, automaticSearchNotice, retryAutomaticSearch, benchmarkSelection],
+    () => ({ status, loadError, reload, bundle: state.bundle, thinking: state.thinking, liveReply: state.liveReply, refresh, updatePaper, setDirection, reviewGap, retryClarification, cancelClarification, sendMessage, confirmProfileAndSearch, automaticSearchError: automaticSearchNotice, retryAutomaticSearch }),
+    [status, loadError, reload, state.bundle, state.thinking, state.liveReply, refresh, updatePaper, setDirection, reviewGap, retryClarification, cancelClarification, sendMessage, confirmProfileAndSearch, automaticSearchNotice, retryAutomaticSearch],
   )
   return <Ctx.Provider value={api}>{children}</Ctx.Provider>
 }

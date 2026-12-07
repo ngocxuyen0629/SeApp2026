@@ -45,7 +45,8 @@
 .dock-activity:not([aria-pressed="true"]) { color: var(--color-ink-faint); }
 .dock-activity:not([aria-pressed="true"]):hover { color: var(--color-brand); }
 @media (max-width: 767px) {
-  .dock-steps { scrollbar-width: thin; }
+  /* The tab row scrolls sideways on narrow screens; fade its right edge so a clipped tab reads as "more to the right". */
+  .dock-steps { scrollbar-width: thin; padding-right: 1.5rem; -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 2rem), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 2rem), transparent); }
   .journey-bar { justify-content: flex-start; }
 }
 .workspace-dock { isolation: isolate; display: grid; flex: 1; min-height: 0; overflow: hidden; margin: 0 1.25rem 1.25rem; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); grid-template-areas: "view"; }
@@ -211,6 +212,7 @@
 .agent-markdown h1 { font-size: 1.35em; }
 .agent-markdown h2 { font-size: 1.2em; }
 .agent-markdown :is(h3, h4, h5, h6) { font-size: 1.05em; }
+.comparison-summary .agent-markdown :is(h1, h2, h3, h4, h5, h6) { font-size: 1rem; }
 .agent-markdown strong { font-weight: 650; color: var(--color-ink); }
 .agent-markdown ul { list-style: disc; padding-left: 1.5em; }
 .agent-markdown ol { list-style: decimal; padding-left: 1.5em; }

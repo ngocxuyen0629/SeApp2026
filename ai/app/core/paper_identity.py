@@ -14,13 +14,9 @@ def normalize_doi(value: str | None) -> str:
     return (value or '').strip().casefold().removeprefix('https://doi.org/').removeprefix('http://doi.org/')
 
 
-def benchmark_pattern(name, *, literal=False):
-    if literal:
-        terms = r"\s+".join(re.escape(part) for part in name.split())
-        return re.compile(rf"(?<![\w+‐‑–-])(?<!\w\.){terms}(?!\w|[.‐‑–-]\w|\+)", re.I)
-    parts = re.split(r"[-\s]+|(?<=[A-Za-z])(?=\d+$)", name)
-    terms = r"[-‐‑–\s]*".join(re.escape(part) for part in parts)
-    return re.compile(rf"(?<!\w){terms}(?!\w)", re.I)
+def benchmark_pattern(name):
+    terms = r"\s+".join(re.escape(part) for part in name.split())
+    return re.compile(rf"(?<![\w+‐‑–-])(?<!\w\.){terms}(?!\w|[.‐‑–-]\w|\+)", re.I)
 
 
 def is_arxiv(url: str) -> bool:

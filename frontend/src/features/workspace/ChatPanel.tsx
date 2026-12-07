@@ -34,7 +34,7 @@ export function ChatPanel({ onSend, onStartIdea, retryStart }: {
   const clarifying = !!bundle && bundle.project.stages?.find((s) => s.id === 'clarify')?.status !== 'completed'
   // Saved reports and tagged workflow turns stay out. An untagged request is still pending: once clarification is
   // done, a request in flight is a workflow step, so it stays out too.
-  const messages = (bundle?.messages ?? []).filter((m) => !m.resultTab && (m.clarification ?? !(busy && !clarifying && m.role === 'user')))
+  const messages = (bundle?.messages ?? []).filter((m) => m.clarification ?? !(busy && !clarifying && m.role === 'user'))
   // Only clarification work shows as "thinking" here; a workflow step shows its progress above the tabs.
   const thinking = busy && (clarifying || liveReply?.scope === 'clarification')
   const projectId = bundle?.project.id

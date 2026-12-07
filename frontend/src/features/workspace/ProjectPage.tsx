@@ -60,7 +60,6 @@ function Frame() {
   const [activeTool, setActiveTool] = useState<ResultsTab>(DEFAULT_VIEW)
   // The tab on screen, updated as soon as a tab is opened (before the dock reports it back).
   const activeToolRef = useRef(activeTool)
-  const [selectedGapId, setSelectedGapId] = useState<string>()
   const dock = useRef<WorkspaceDockHandle>(null)
   const currentStage = bundle?.journey?.current ?? bundle?.project.currentStage
   const clarifying = currentStage === 'idea' || currentStage === 'clarify'
@@ -72,10 +71,10 @@ function Frame() {
     try { await sendMessage(originalIdea, undefined, true) }
     catch (e) { setError({ tab: 'profile', text: describeError(e) }) }
   }, [originalIdea, sendMessage])
-  useDocumentTitle(status === 'error' ? 'Project could not be loaded — SEApp'
-    : status === 'missing' ? 'Project not found — SEApp'
-      : !bundle ? 'Loading project — SEApp'
-        : `${DOCK_LABELS[activeTool] ?? 'Project'} · ${bundle.project.title} — SEApp`)
+  useDocumentTitle(status === 'error' ? 'Project could not be loaded — Scholia'
+    : status === 'missing' ? 'Project not found — Scholia'
+      : !bundle ? 'Loading project — Scholia'
+        : `${DOCK_LABELS[activeTool] ?? 'Project'} · ${bundle.project.title} — Scholia`)
   const setProjectTitle = outlet?.setProjectTitle
   const setProjectTab = outlet?.setProjectTab
   const onActiveTool = useCallback((tab: ResultsTab) => {
@@ -113,7 +112,7 @@ function Frame() {
   }
   /**
    * Sends a clarification answer, or runs a workflow step. A step opens `target` first so its progress shows where its
-   * results will land; its reply is not shown in the chat, so a reply without a saved result shows as a notice. The
+   * results will land; its reply appears as a notice on that tab. The
    * result tab opens only if the user is still on the tab where the step started; otherwise its marker and notice
    * are enough.
    */
@@ -124,14 +123,14 @@ function Frame() {
     setStepTab(tab)
     if (target) navigate(target)
     try {
-      const reply = await sendMessage(text, verificationGapId, undefined, activeTool === 'gaps' ? selectedGapId : undefined, () => {
+      const reply = await sendMessage(text, verificationGapId, undefined, () => {
         setStepTab('papers')
         if (activeToolRef.current === 'profile') navigate('papers')
       })
       if (!reply || reply.message.clarification) return
       const landed = reply.tab ?? tab
       if (landed !== activeToolRef.current && activeToolRef.current === tab) navigate(landed)
-      if (!reply.message.resultTab) setNotice({ tab: landed, message: reply.message })
+      setNotice({ tab: landed, message: reply.message })
     } catch (e) { setError({ tab, text: describeError(e) }) }
   }
   const clarifyingChat = !!bundle && bundle.project.stages?.find((s) => s.id === 'clarify')?.status !== 'completed'
@@ -177,7 +176,6 @@ function Frame() {
   return (
     <div className="flex h-full min-h-0 flex-col pt-3">
       <ProjectHeader />
-      {bundle.loadErrors?.chat && <p role="alert" className="mx-5 mb-2 rounded-lg bg-warn-bg px-3 py-2 text-sm text-warn">The analysis history could not be loaded. Saved messages have not been deleted. <button type="button" onClick={() => window.location.reload()} className="font-semibold underline">Reload page</button></p>}
       <WorkspaceDock ref={dock} requested={asked || defaultTab} journey={bundle.journey} onNavigate={navigate} onActiveTool={onActiveTool} toolbar={<><JourneyBar /><div id="project-actions" className="relative shrink-0" /></>} renderTool={(tab) => (
         tab === 'profile' ? <div className="understand-split">
           <section aria-label="Chat" className="understand-chat">
@@ -194,7 +192,7 @@ function Frame() {
           : tab === 'overview' ? <section aria-label="Overview tools"><OverviewPanel onNavigate={(t) => navigate(t)} /></section>
           : tab === 'evidence' ? <section aria-label="Evidence tools"><EvidenceView embedded /></section>
           : tab === 'papers' ? <section aria-label="Papers">{stepMessages('papers')}<PapersPanel onAsk={send} onCompare={() => void send('Compare methods', undefined, 'matrix')} /></section>
-            : <section aria-label={`${tab === 'matrix' ? 'Compare' : tab === 'gaps' ? 'Gaps' : tab === 'directions' ? 'Directions' : 'Activity'} tools`}>{stepMessages(tab)}<ChatResults tab={tab} onAsk={send} onNavigate={navigate} onGapSelected={setSelectedGapId} /></section>
+            : <section aria-label={`${tab === 'matrix' ? 'Compare' : tab === 'gaps' ? 'Gaps' : tab === 'directions' ? 'Directions' : 'Activity'} tools`}>{stepMessages(tab)}<ChatResults tab={tab} onAsk={send} onNavigate={navigate} /></section>
       )} />
     </div>
   )

@@ -34,6 +34,8 @@ export interface ProfileField {
 
 export interface EvidenceReference {
   label: string
+  evidenceId?: string | null
+  location?: string | null
   title: string
   claim?: string | null
   quote?: string | null
@@ -47,13 +49,9 @@ export interface ChatMessage {
   text: string
   /** Quick-reply suggestions, always including an explicit "I don't know yet". */
   options?: string[]
-  gapOptions?: { id: string; title: string }[]
-  gapReferences?: ChatMessage['gapOptions']
   evidenceReferences?: EvidenceReference[]
-  automaticPaperReport?: boolean
   explain?: string
   timestamp?: string
-  resultTab?: 'papers' | 'matrix' | 'gaps' | 'directions'
   /**
    * true: a turn of the clarifying conversation, shown in the Clarify chat. false: a workflow step's request or
    * reply (search, compare, gaps, directions), whose results show in that step's own tab instead of the chat.
@@ -102,6 +100,7 @@ export interface MatrixCell {
   value: string | null
   origin: 'extracted' | 'user_edited'
   evidenceId?: string
+  evidenceIds?: string[]
 }
 
 export interface Evidence {
@@ -118,6 +117,7 @@ export interface Evidence {
 }
 
 export interface PaperAnalysis {
+  scope?: 'FULL_TEXT' | 'ABSTRACT' | 'METADATA'
   paperId: string
   cells: Record<MatrixFieldKey, MatrixCell>
   extractedAt: string
@@ -254,8 +254,10 @@ export interface Clarification {
 }
 
 export interface ProjectBundle {
+  comparison?: { keyFindings: string; evidenceReferences: EvidenceReference[] }
   automaticSearchRequested?: boolean
-  loadErrors?: { matrix?: boolean; gaps?: boolean; gapsReason?: string; verification?: boolean; chat?: boolean }
+  automaticSearchCompleted?: boolean
+  loadErrors?: { matrix?: boolean; gaps?: boolean; gapsReason?: string; verification?: boolean }
   project: ProjectSummary
   profile: ProfileField[]
   profileMeta: ProfileMeta | null

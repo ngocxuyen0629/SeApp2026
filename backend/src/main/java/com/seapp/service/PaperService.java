@@ -29,6 +29,7 @@ import com.seapp.dto.paper.PaperDto;
 import com.seapp.dto.paper.PaperRankDto;
 import com.seapp.dto.paper.ResearchMatrixDto;
 import com.seapp.dto.paper.UpdateProjectPaperRequest;
+import com.seapp.enums.AnalysisScope;
 import com.seapp.enums.JourneyStage;
 import com.seapp.enums.RelevanceStatus;
 import com.seapp.entity.Evidence;
@@ -179,7 +180,8 @@ public class PaperService {
         for (ProjectPaper l : links) {
             PaperAnalysisDto a = latest.get(l.getPaper().getId());
             rows.add(new ResearchMatrixDto.Row(mapper.toDto(l.getPaper()), a != null,
-                    ranks.get(l.getPaper().getId()), a != null ? a.fields() : emptyCells()));
+                    ranks.get(l.getPaper().getId()), a != null ? a.fields() : emptyCells(),
+                    a == null ? null : a.analysisScope()));
         }
         return new ResearchMatrixDto(PaperAnalysisService.FIELDS, rows);
     }
@@ -255,7 +257,8 @@ public class PaperService {
                         projectId, paperId, ProjectPaperPdfRepository.Revision.class)
                 .map(ProjectPaperPdfRepository.Revision::getSha256)
                 .orElse(null);
-        return Objects.equals(currentSha, analysis.getSourcePdfSha256());
+        return analysis.getAnalysisScope() == AnalysisScope.ABSTRACT
+                || Objects.equals(currentSha, analysis.getSourcePdfSha256());
     }
 
     private PaperDetailDto detailOf(ProjectPaper l, PaperAnalysisDto analysis) {

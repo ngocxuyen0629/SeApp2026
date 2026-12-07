@@ -3,7 +3,7 @@ import { beforeEach, expect, it, vi } from 'vitest'
 vi.mock('../src/api/http', () => ({ apiRequest: vi.fn(), ApiError: class extends Error {} }))
 vi.mock('../src/api/demo', () => ({ demoEnabled: () => false, demo: {} }))
 import { apiRequest } from '../src/api/http'
-import { addPaperManually, addSearchResults, listSearches, loadMissingEvidence } from '../src/api/client'
+import { addPaperManually, listSearches, loadMissingEvidence } from '../src/api/client'
 
 beforeEach(() => { vi.mocked(apiRequest).mockReset() })
 
@@ -55,19 +55,15 @@ it('sends a hand-typed paper with the fields the server expects', async () => {
   }))
 })
 
-it('lists earlier searches newest first and brings in only the papers that are new', async () => {
+it('lists earlier searches newest first', async () => {
   vi.mocked(apiRequest).mockImplementation(async (_m, path) => {
     if (path === '/projects/p/literature-searches') return [
       { id: 's1', provider: 'OPENALEX', query: 'old', status: 'COMPLETED', resultCount: 1, errorMessage: null, createdAt: '2026-01-01T00:00:00Z' },
       { id: 's2', provider: 'OPENALEX', query: 'new', status: 'COMPLETED', resultCount: 2, errorMessage: null, createdAt: '2026-02-01T00:00:00Z' },
     ]
-    if (path === '/literature-searches/s2') return { results: [{ paper: { id: 'k' } }, { paper: { id: 'n' } }] }
     return undefined
   })
   expect((await listSearches('p')).map((s) => s.id)).toEqual(['s2', 's1'])
-  expect(await addSearchResults('p', 's2', ['k'])).toBe(1)
-  expect(apiRequest).toHaveBeenCalledWith('POST', '/projects/p/papers/n')
-  expect(apiRequest).not.toHaveBeenCalledWith('POST', '/projects/p/papers/k')
 })
 
 

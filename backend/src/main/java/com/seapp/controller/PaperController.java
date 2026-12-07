@@ -24,6 +24,7 @@ import com.seapp.dto.ApiResponse;
 import com.seapp.dto.paper.AddPaperRequest;
 import com.seapp.dto.paper.CitationNeighborhood;
 import com.seapp.dto.paper.EvidenceDto;
+import com.seapp.dto.paper.MatrixFindings;
 import com.seapp.dto.paper.PaperAnalysisDto;
 import com.seapp.dto.paper.PaperDetailDto;
 import com.seapp.dto.paper.PaperDto;
@@ -32,6 +33,7 @@ import com.seapp.dto.paper.ResearchMatrixDto;
 import com.seapp.dto.paper.UpdateProjectPaperRequest;
 import com.seapp.security.CustomUserDetails;
 import com.seapp.service.PaperAnalysisService;
+import com.seapp.service.MatrixFindingsService;
 import com.seapp.service.PaperCitationService;
 import com.seapp.service.PaperService;
 import com.seapp.pdf.ProjectPaperPdfStorage;
@@ -49,12 +51,13 @@ public class PaperController {
     private final PaperAnalysisService analysisService;
     private final ProjectPaperPdfStorage pdfStorage;
     private final PaperCitationService citations;
+    private final MatrixFindingsService matrixFindings;
 
     @PostMapping(path = PROJECT_PDFS, consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public ResponseEntity<ApiResponse<PaperPdfDto>> uploadPdf(@AuthenticationPrincipal CustomUserDetails user,
             @PathVariable UUID projectId, @RequestParam(required = false) MultipartFile file,
-            @RequestParam(required = false) String title) {
-        return ApiResponse.created(pdfStorage.upload(user.getId(), projectId, file, title));
+            @RequestParam(required = false) String title, @RequestParam(required = false) UUID paperId) {
+        return ApiResponse.created(pdfStorage.upload(user.getId(), projectId, file, title, paperId));
     }
 
     @GetMapping(PROJECT_PDFS + "/{uploadId}/file")
@@ -121,16 +124,24 @@ public class PaperController {
 
     @PostMapping("/projects/{projectId}/papers/{paperId}/analyze")
     public ResponseEntity<ApiResponse<PaperAnalysisDto>> analyze(@AuthenticationPrincipal CustomUserDetails user,
-            @PathVariable UUID projectId, @PathVariable UUID paperId) {
-        return ApiResponse.success(analysisService.analyze(user.getId(), projectId, paperId));
+            @PathVariable UUID projectId, @PathVariable UUID paperId,
+            @RequestParam(defaultValue = "false") boolean readPdfTables) {
+        return ApiResponse.success(analysisService.analyze(user.getId(), projectId, paperId, readPdfTables));
     }
 
     @GetMapping("/projects/{projectId}/matrix")
     public ResponseEntity<ApiResponse<ResearchMatrixDto>> matrix(@AuthenticationPrincipal CustomUserDetails user,
             @PathVariable UUID projectId, @RequestParam(required = false) List<UUID> paperIds) {
-        return ApiResponse.success(paperService.matrix(user.getId(), projectId, paperIds));
+        var matrix = paperService.matrix(user.getId(), projectId, paperIds);
+        var findings = paperIds == null || paperIds.isEmpty() ? matrixFindings.load(projectId) : null;
+        return ApiResponse.success(new ResearchMatrixDto(matrix.columns(), matrix.rows(), findings));
     }
 
+    @PostMapping("/projects/{projectId}/matrix/key-findings")
+    public ResponseEntity<ApiResponse<MatrixFindings>> writeMatrixFindings(@AuthenticationPrincipal CustomUserDetails user,
+            @PathVariable UUID projectId, @RequestParam(defaultValue = "false") boolean benchmarkEvidence) {
+        return ApiResponse.success(matrixFindings.generate(user.getId(), projectId, benchmarkEvidence));
+    }
 
     /** Looks a paper up across all projects of the current user. */
     @GetMapping("/papers/{paperId}")

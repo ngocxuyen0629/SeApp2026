@@ -1,4 +1,4 @@
-version: 2
+version: 4
 suite: pipeline-e2e
 cases:
   - id: E2E-001
@@ -76,8 +76,20 @@ cases:
           - {path: data.status, op: eq, value: COMPLETED}
           - {path: data.query, op: present}
           - {path: data.resultCount, op: gte, value: 1}
-        capture: {search: data.id, paper: data.results.0.paper.id}
-      - name: link the first retrieved paper to the project
+      - name: retrieve a known paper with an abstract for the evidence workflow
+        service: backend
+        method: POST
+        path: "/api/projects/${project}/literature-searches"
+        status: 201
+        body:
+          provider: openalex
+          perPage: 3
+          query: "No Robust Effect of Distributed Practice on the Short- and Long-Term Retention of Mathematical Procedures"
+        checks:
+          - {path: data.results.0.paper.doi, op: eq, value: 10.3389/fpsyg.2020.00811}
+          - {path: data.results.0.paper.abstractText, op: present}
+        capture: {paper: data.results.0.paper.id}
+      - name: link the retrieved paper with an abstract to the project
         service: backend
         method: POST
         path: "/api/projects/${project}/papers/${paper}"
@@ -248,13 +260,12 @@ cases:
       - "Is selection stored separately from analysis so the product does not imply the paper was already analyzed?"
 
   - id: E2E-004
-    title: Analyze a frozen study and preserve the report after the project data changes
+    title: Analyze a study, verify its evidence, and reload the matrix after unlinking
     mode: live
     variables:
       email: "pipeline-${run_id}@example.com"
       password: "EvalAa1!${run_id}"
       idea: "So sánh phản hồi tự động và phản hồi của giảng viên trong lớp lập trình."
-      report_request: "${run_id}"
     steps:
       - *register
       - *login
@@ -275,21 +286,6 @@ cases:
         checks:
           - {path: data.paperId, op: eq, value: "${paper}"}
           - {path: data.verificationStatus, op: eq, value: VERIFIED}
-        capture: {evidence_quote: data.evidenceText}
-      - name: generate and save the matrix report with its evidence references
-        service: backend
-        method: POST
-        path: "/api/projects/${project}/chat/report"
-        body: &report_request
-          requestId: "${report_request}"
-          text: So sánh phương pháp và cho biết kết quả nào chưa được đo.
-          section: matrix
-          executionNote: ""
-        checks:
-          - {path: data.text, op: contains, value: Offline comparison of feedback methods}
-          - {path: data.text, op: not_contains, value: Chưa tạo được phần nhận xét AI.}
-          - {path: data.evidenceReferences.0.quote, op: eq, value: "${evidence_quote}"}
-        capture: {report: data.id, report_text: data.text}
       - name: unlink the paper from this disposable project
         service: backend
         method: DELETE
@@ -300,96 +296,3 @@ cases:
         path: "/api/projects/${project}/matrix"
         checks:
           - {path: data.rows, op: eq, value: []}
-      - name: replay the same request and compare the immutable report
-        service: backend
-        method: POST
-        path: "/api/projects/${project}/chat/report"
-        body: *report_request
-        checks:
-          - {path: data.id, op: eq, value: "${report}"}
-          - {path: data.text, op: eq, value: "${report_text}"}
-      - name: reject reusing the request ID with different report text
-        service: backend
-        method: POST
-        path: "/api/projects/${project}/chat/report"
-        status: 409
-        body:
-          requestId: "${report_request}"
-          text: Viết báo cáo khác.
-          section: matrix
-          executionNote: ""
-    rubric:
-      - "Are abstract-only conclusions clearly bounded, particularly the absence of delayed retention measurements?"
-      - "Do the report's saved citations support the claims and match the evidence from the original paper?"
-
-  - id: E2E-005
-    title: Compare the selected Cityscapes snapshot even when a GSM8K search is newer
-    mode: live
-    variables:
-      project: fc500000-0000-4000-8000-000000000002
-      city_search: fc500000-0000-4000-8000-000000000003
-      gsm_search: fc500000-0000-4000-8000-000000000004
-    steps:
-      - name: sign in to the disposable compare fixture
-        service: backend
-        method: POST
-        path: /api/auth/login
-        body: {email: compare-selection-fixture@example.test, password: 'EvalOnlyAa1!Compare'}
-        capture: {access_token: data.accessToken}
-      - name: verify search order and the available benchmark groups
-        service: backend
-        path: "/api/projects/${project}/literature-searches"
-        checks:
-          - {path: data.0.id, op: eq, value: "${gsm_search}"}
-          - {path: data.0.benchmarks, op: eq, value: [GSM8K]}
-          - {path: data.1.id, op: eq, value: "${city_search}"}
-          - {path: data.1.benchmarks, op: eq, value: [Cityscapes, BDD100K]}
-      - name: select the older search and only its Cityscapes benchmark
-        service: backend
-        method: POST
-        path: "/api/projects/${project}/chat/report"
-        body: &city_compare_request
-          requestId: "${run_id}"
-          text: /compare Kết quả Cityscapes
-          section: matrix
-          executionNote: Đã chọn lượt tìm Cityscapes.
-          benchmarkSelection: {searchId: "${city_search}", benchmark: Cityscapes}
-        checks:
-          - {path: data.text, op: contains, value: '83.58%'}
-          - {path: data.text, op: contains, value: 'AFA-DLA'}
-          - {path: data.text, op: not_contains, value: GSM8K}
-          - {path: data.text, op: not_contains, value: BDD100K}
-        capture: {city_report: data.text}
-      - name: switch explicitly to GSM8K
-        service: backend
-        method: POST
-        path: "/api/projects/${project}/chat/report"
-        body:
-          requestId: "${step_id}"
-          text: /compare Kết quả GSM8K
-          section: matrix
-          executionNote: Đã chọn lượt tìm GSM8K.
-          benchmarkSelection: {searchId: "${gsm_search}", benchmark: GSM8K}
-        checks:
-          - {path: data.text, op: contains, value: '91.25%'}
-          - {path: data.text, op: not_contains, value: AFA-DLA}
-      - name: reload the Cityscapes report as originally saved
-        service: backend
-        method: POST
-        path: "/api/projects/${project}/chat/report"
-        body: *city_compare_request
-        checks:
-          - {path: data.text, op: eq, value: "${city_report}"}
-      - name: reject a benchmark from a different search
-        service: backend
-        method: POST
-        path: "/api/projects/${project}/chat/report"
-        status: 404
-        body:
-          requestId: "${step_id}"
-          text: /compare
-          section: matrix
-          executionNote: ""
-          benchmarkSelection: {searchId: "${gsm_search}", benchmark: Cityscapes}
-    rubric:
-      - Does the saved report retain the older selected Cityscapes result and exclude both the newer GSM8K and the sibling benchmark BDD100K?

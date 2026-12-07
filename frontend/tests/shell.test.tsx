@@ -194,7 +194,7 @@ describe('workspace frame', () => {
     expect(stages.getByText('Checking for more scores…')).toBeVisible()
   }, 8000)
 
-  it('requires an included paper to compare and keeps the selected search as context', async () => {
+  it('compares only included papers when viewing saved benchmark evidence', async () => {
     const shared = { provider: 'semanticscholar', status: 'COMPLETED', benchmarkSearch: true, resultCount: 0 }
     client.listSearches.mockResolvedValue([
       { ...shared, id: 'gsm', query: 'GSM8K', benchmarks: ['GSM8K'], createdAt: '2026-11-29T00:00:00Z' },
@@ -207,21 +207,24 @@ describe('workspace frame', () => {
     client.patchPaper.mockImplementationOnce(async () => {
       client.getProject.mockResolvedValue({ ...project, papers: [{ ...paper, selection: 'selected' }] })
     })
-    client.askAgent.mockResolvedValueOnce({ message: { id: 'city-report', role: 'agent', text: 'Cityscapes report', resultTab: 'matrix' } })
+    client.askAgent.mockResolvedValueOnce({ message: { id: 'compare-result', role: 'agent', text: 'Analysed 1 paper.' } })
     app('/projects/p1')
     await openTool('Papers')
     await userEvent.click(await screen.findByText(/Earlier searches/))
     await userEvent.click(within(screen.getByRole('list', { name: 'Earlier searches' })).getByRole('button', { name: /Cityscapes/ }))
-    await userEvent.selectOptions(await screen.findByRole('combobox', { name: 'Choose benchmark to compare' }), 'Cityscapes')
+    await userEvent.selectOptions(await screen.findByRole('combobox', { name: 'Choose benchmark evidence to view' }), 'Cityscapes')
     expect(screen.getByRole('button', { name: 'Compare papers', exact: true })).toBeDisabled()
+    await openTool('Compare')
+    expect(screen.getByRole('button', { name: 'Compare included papers' })).toBeDisabled()
     expect(screen.queryByRole('button', { name: 'Compare Cityscapes benchmark scores' })).not.toBeInTheDocument()
+    await openTool('Papers')
     await userEvent.click(await screen.findByRole('button', { name: `Add ${paper.title} to comparison`, exact: true }))
     await userEvent.click(screen.getByRole('button', { name: 'Compare 1 paper', exact: true }))
 
     expect(client.askAgent).toHaveBeenCalledExactlyOnceWith(expect.anything(), 'Compare methods',
-      undefined, expect.any(Function), undefined, undefined, { searchId: 'city', benchmark: 'Cityscapes' })
+      undefined, expect.any(Function), undefined)
     expect(await screen.findByRole('region', { name: 'Compare tools' })).toBeVisible()
-    expect(screen.queryByText('Cityscapes report')).toBeNull()
+    expect(await screen.findByText('Analysed 1 paper.')).toBeVisible()
   })
 
   it('compares source-backed baselines by setup and preserves the historical score chart', async () => {
@@ -285,7 +288,7 @@ describe('workspace frame', () => {
     expect(await screen.findByText('Verified Atlas paper')).toBeVisible()
     expect(within(details).getByText('Atlas 7B produces 88.2 accuracy.')).toBeVisible()
     expect(multilingual.getByText('Willow 7B')).toBeVisible()
-    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Choose benchmark to compare' }), 'Alternate')
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Choose benchmark evidence to view' }), 'Alternate')
     expect(await screen.findByText('No source-backed baseline measurements were saved for Alternate.')).toBeVisible()
     await userEvent.click(screen.getByText(/Earlier searches/))
     await userEvent.click(within(screen.getByRole('list', { name: 'Earlier searches' })).getByRole('button', { name: /Empty baseline search/ }))
@@ -297,17 +300,15 @@ describe('workspace frame', () => {
     expect(screen.queryByRole('region', { name: 'Baseline comparison' })).not.toBeInTheDocument()
   })
 
-  it('confirms the profile before starting an automatic paper report and can retry the search alone', async () => {
+  it('confirms the profile before starting an automatic search and can retry the search alone', async () => {
     const before = bundleOf({ ...P1, currentStage: 'clarify', stages: stages(0) })
     before.profileMeta = { version: 3, canConfirm: true, status: 'IN_PROGRESS', blocking: [] } as ProjectBundle['profileMeta']
     before.profile = [{ key: 'topic', label: 'Topic', value: 'Sleep and memory', status: 'confirmed' }] as ProjectBundle['profile']
-    const after = { ...before, project: P1, automaticSearchRequested: true,
+    const after = { ...before, project: P1, automaticSearchRequested: true, automaticSearchCompleted: false,
       profileMeta: { ...before.profileMeta!, status: 'CLARIFIED' as const } }
     client.getProject.mockResolvedValue(before)
     client.confirmProfile.mockImplementationOnce(async () => { client.getProject.mockResolvedValue(after) })
-    client.searchAfterClarification.mockRejectedValueOnce(new Error('OpenAlex unavailable')).mockResolvedValueOnce({
-      id: 'report', role: 'agent', text: 'Tự động tìm bài sau khi xác nhận hồ sơ', resultTab: 'papers', automaticPaperReport: true,
-    })
+    client.searchAfterClarification.mockRejectedValueOnce(new Error('OpenAlex unavailable')).mockResolvedValueOnce(undefined)
     app('/projects/p1?tab=profile')
     await userEvent.click(await screen.findByRole('button', { name: 'Confirm & find papers' }))
     await waitFor(() => expect(client.confirmProfile).toHaveBeenCalledExactlyOnceWith('p1', 3, true))
@@ -325,7 +326,7 @@ describe('workspace frame', () => {
   }, 10000)
 
   it('restores a pending automatic search after reload without running it again', async () => {
-    client.getProject.mockResolvedValue({ ...bundleOf(P1), automaticSearchRequested: true })
+    client.getProject.mockResolvedValue({ ...bundleOf(P1), automaticSearchRequested: true, automaticSearchCompleted: false })
     app('/projects/p1?tab=profile')
     await screen.findByRole('complementary', { name: 'Research profile' }, { timeout: 5000 })
     expect(screen.queryByRole('button', { name: 'Retry paper search' })).toBeNull()
@@ -346,7 +347,7 @@ describe('workspace frame', () => {
     await waitFor(() => expect(client.askAgent).toHaveBeenCalledTimes(1))
     expect(await screen.findByText('Bạn muốn đo kết quả nào?', undefined, { timeout: 5000 })).toBeVisible()
     expect(client.createProject).toHaveBeenCalledExactlyOnceWith(idea, true)
-    expect(client.askAgent).toHaveBeenCalledExactlyOnceWith(expect.anything(), idea, undefined, expect.any(Function), true, undefined, undefined)
+    expect(client.askAgent).toHaveBeenCalledExactlyOnceWith(expect.anything(), idea, undefined, expect.any(Function), true)
     expect(sessionStorage.getItem('seapp.start-idea')).toBeNull()
   }, 10000)
 
@@ -372,7 +373,7 @@ describe('workspace frame', () => {
     app('/projects/p1', { startClarification: true })
     expect(await screen.findByText('Câu hỏi nháp', undefined, { timeout: 5000 })).toBeVisible()
     expect(screen.getByText('Writing a reply…')).toBeVisible()
-    expect(client.askAgent).toHaveBeenCalledExactlyOnceWith(expect.anything(), P1.originalIdea, undefined, expect.any(Function), true, undefined, undefined)
+    expect(client.askAgent).toHaveBeenCalledExactlyOnceWith(expect.anything(), P1.originalIdea, undefined, expect.any(Function), true)
   })
 
   it('shows the breadcrumb down to the open project and a search box', async () => {
@@ -547,6 +548,7 @@ describe('sidebar project menu', () => {
   it('deletes the open project only after confirming, then returns to the project list', async () => {
     client.deleteProject.mockResolvedValue(undefined)
     app('/projects/p1')
+    await screen.findByRole('region', { name: 'Overview tools' })
     await userEvent.click(await screen.findByRole('button', { name: `More actions for ${P1.title}` }))
     await userEvent.click(screen.getByRole('menuitem', { name: 'Delete' }))
     const dialog = screen.getByRole('alertdialog', { name: `Delete “${P1.title}”?` })
@@ -609,7 +611,7 @@ describe('project page in the frame', () => {
     project.messages = [
       { id: 'q', role: 'agent', text: 'Which outcome matters?', clarification: true },
       { id: 'w', role: 'user', text: 'Find papers', clarification: false },
-      { id: 'r', role: 'agent', resultTab: 'papers', text: 'Saved search report', clarification: false },
+      { id: 'r', role: 'agent', text: 'Saved search report', clarification: false },
     ]
     client.getProject.mockResolvedValue(project)
     app('/projects/p1?tab=profile')
@@ -700,7 +702,7 @@ describe('project page in the frame', () => {
     expect(running).toBeDisabled()
     await userEvent.click(running)
     expect(client.askAgent).toHaveBeenCalledExactlyOnceWith(
-      expect.anything(), 'Verify “Missing populations”', 'g2', expect.any(Function), undefined, 'g2', undefined,
+      expect.anything(), 'Verify “Missing populations”', 'g2', expect.any(Function), undefined,
     )
     finish({ message: { id: 'verified', role: 'agent', text: 'Verification finished.' } })
     expect(await screen.findByText('Verification finished.')).toBeInTheDocument()
@@ -710,13 +712,13 @@ describe('project page in the frame', () => {
     expect(detail).not.toBeInTheDocument()
   })
 
-  it('keeps a saved gap report out of view and stays on Gaps', async () => {
-    client.askAgent.mockResolvedValueOnce({ message: { id: 'answer', role: 'agent', resultTab: 'gaps', text: 'Here are the saved gaps.\n\n| Gap | Status |\n| --- | --- |\n| Retention | Candidate |' }, tab: 'gaps' })
+  it('shows the workflow result on Gaps without adding a chat reply', async () => {
+    client.askAgent.mockResolvedValueOnce({ message: { id: 'answer', role: 'agent', text: 'Here are the saved gaps.\n\n| Gap | Status |\n| --- | --- |\n| Retention | Candidate |' }, tab: 'gaps' })
     app('/projects/p1?tab=gaps')
     await userEvent.click(await screen.findByRole('button', { name: 'Look for gaps again' }))
     await waitFor(() => expect(client.askAgent).toHaveBeenCalledTimes(1))
     await waitFor(() => expect(screen.getByRole('button', { name: 'Look for gaps again' })).toBeEnabled())
-    expect(screen.queryByText('Here are the saved gaps.')).toBeNull()
+    expect(await screen.findByText('Here are the saved gaps.')).toBeInTheDocument()
     expect(screen.getByRole('region', { name: 'Gaps tools' })).toBeVisible()
     expect(screen.queryByRole('button', { name: 'Mở tab Gaps' })).toBeNull()
   })
@@ -727,11 +729,11 @@ describe('project page in the frame', () => {
     project.papers = [{ ...samplePapers[0], id: 'compared', selection: 'selected' }]
     project.analyses = [{ paperId: 'compared', extractedAt: 't', cells: {} } as ProjectBundle['analyses'][number]]
     client.getProject.mockResolvedValue(project)
-    client.askAgent.mockResolvedValueOnce({ message: { id: 'gaps', role: 'agent', resultTab: 'gaps', text: 'Gap report' }, tab: 'gaps' })
+    client.askAgent.mockResolvedValueOnce({ message: { id: 'gaps', role: 'agent', text: 'Gap report' }, tab: 'gaps' })
     app('/projects/p1?tab=matrix')
     await userEvent.click(await screen.findByRole('button', { name: 'Find gaps' }))
     expect(await screen.findByRole('region', { name: 'Gaps tools' })).toBeVisible()
-    expect(client.askAgent).toHaveBeenCalledExactlyOnceWith(expect.anything(), 'Show research gaps', undefined, expect.any(Function), undefined, undefined, undefined)
+    expect(client.askAgent).toHaveBeenCalledExactlyOnceWith(expect.anything(), 'Show research gaps', undefined, expect.any(Function), undefined)
   })
 
   it('keeps failures visible without retrying the request or opening a result', async () => {

@@ -1,5 +1,6 @@
 """A finite LangGraph; SQLite is the sole durable owner of recovery state."""
 
+import asyncio
 import json
 import time
 from itertools import chain
@@ -37,6 +38,8 @@ from .rules import (
 )
 from .search import keywords_current
 from .web_search import EXTERNAL_LINK, TavilyWebSearch, public_query
+
+WEB_LOOKUP_TIMEOUT_SECONDS = 6
 
 class GraphState(TypedDict, total=False):
     session: Session
@@ -92,7 +95,11 @@ class TurnEngine:
             return "blocked", []
         self.status("Looking up public terminology…")
         try:
-            sources = await self.web_search.search(query)
+            async with asyncio.timeout(WEB_LOOKUP_TIMEOUT_SECONDS):
+                try:
+                    sources = await self.web_search.search(query)
+                except (httpx.TimeoutException, TimeoutError):
+                    sources = await self.web_search.search(query)
             status = "found" if sources else "empty"
         except (httpx.TimeoutException, TimeoutError):
             sources, status = [], "timeout"
@@ -447,8 +454,6 @@ class TurnEngine:
             self.session.recent_messages[-1].text, analysis.acts
         )
         if suggestion_count:
-            context = self.context(phase="compose", candidate=candidate)
-
             async def synthesize():
                 started = time.perf_counter()
                 try:
@@ -460,6 +465,7 @@ class TurnEngine:
                 return validate_composition(raw, None, suggestion_count=suggestion_count)
 
             try:
+                context = self.context(phase="compose", candidate=candidate)
                 composition, outcome = await self._call("COMPOSE", synthesize)
             except (ValueError, TimeoutError, ConnectionError, OSError):
                 focus = self.session.pending_question or choose_question(self.session, candidate)
@@ -604,8 +610,6 @@ class TurnEngine:
             )
             or needs_keywords
         ):
-            context = self.context(phase="compose", candidate=candidate, target=target)
-
             async def operation():
                 started = time.perf_counter()
                 try:
@@ -622,6 +626,7 @@ class TurnEngine:
                 return composition
 
             try:
+                context = self.context(phase="compose", candidate=candidate, target=target)
                 composition, outcome = await self._call("COMPOSE", operation)
                 explanation = composition.explanation or explanation
                 if needs_keywords and composition.search_keywords.limited().core_terms:
