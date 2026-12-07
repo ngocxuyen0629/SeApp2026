@@ -129,9 +129,9 @@ class GapVerificationServiceTest {
                 List.of(
                         new AiGapVerification.FoundPaper("openalex", "W1", "LLM screening", 2024, "Venue",
                                 "10.1/x", "https://openalex.org/W1", "CONTRADICTING",
-                                "LLM automates screening", "We automate screening.", 0.9),
+                                 "LLM automates screening", "We automate screening.", 0.9, 4),
                         new AiGapVerification.FoundPaper("openalex", "W2", "Manual study", 2003, "Venue",
-                                null, null, "CONTEXTUAL", "manual context", null, 0.4)),
+                                 null, null, "CONTEXTUAL", "manual context", null, 0.4, null)),
                 "CONTRADICTED", "automation exists", List.of("abstract-only evidence"),
                 false,
                 new AiGapVerification.Assessment(4, "novel"), new AiGapVerification.Assessment(3, ""),
@@ -178,12 +178,14 @@ class GapVerificationServiceTest {
         assertThat(report.gapType()).isEqualTo("METHODOLOGICAL");
         assertThat(report.papers()).hasSize(2);
         assertThat(report.papers().get(0).evidenceId()).isNotNull();
+        assertThat(report.papers().get(0).pdfPage()).isEqualTo(4);
         assertThat(report.directions()).hasSize(1);
         assertThat(report.directions().get(0).researchQuestion()).isEqualTo("Can LLMs match humans?");
         assertThat(report.directions().get(0).novelty()).isEqualTo(4);
 
         ArgumentCaptor<Evidence> evidence = ArgumentCaptor.forClass(Evidence.class);
         verify(evidenceRepository, times(2)).save(evidence.capture());
+        assertThat(evidence.getAllValues().getFirst().getSourceLocation()).contains("\"pdfPage\":4", "PDF p. 4");
         assertThat(evidence.getAllValues())
                 .extracting(Evidence::getEvidenceType)
                 .containsExactly(EvidenceType.CONTRADICTING_EVIDENCE, EvidenceType.CONTEXTUAL_EVIDENCE);
@@ -279,7 +281,7 @@ class GapVerificationServiceTest {
         var c = cannedResponse();
         var p = c.papers().get(0);
         var duplicate = new AiGapVerification.FoundPaper(p.provider(), "different-id", p.title(), p.year(),
-                p.venue(), "different-doi", p.url(), p.stance(), p.claim(), p.quote(), p.confidence());
+                 p.venue(), "different-doi", p.url(), p.stance(), p.claim(), p.quote(), p.confidence(), null);
         when(aiClient.verifyGap(any())).thenReturn(new AiGapVerification.Response(c.queries(), List.of(p, duplicate),
                 "NEEDS_REVIEW", c.reasoningSummary(), c.knownLimitations(), true, null, null, null,
                 c.directions(), 1, "COMPLETED"));

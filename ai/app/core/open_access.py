@@ -166,7 +166,7 @@ async def _fetch_arxiv(identifier):
 
 
 async def fetch_full_text(doi: str | None, source_url: str | None, *, title: str = "",
-                          read_pdf_tables: bool = False) -> PdfText | None:
+                          read_pdf_tables: bool = False, native_pages_only: bool = False) -> PdfText | None:
     """Best effort: returns None whenever no readable open-access PDF is found."""
     started = perf_counter()
     expected_title = title_key(title)
@@ -180,7 +180,7 @@ async def fetch_full_text(doi: str | None, source_url: str | None, *, title: str
         remaining = settings.fulltext_fetch_timeout_seconds - (perf_counter() - started) - 1
         try:
             document = await read_pdf(result[1], timeout=remaining, read_pdf_tables=read_pdf_tables,
-                                      models_path=None if read_pdf_tables else settings.pdf_docling_models_path)
+                                       models_path=None if read_pdf_tables or native_pages_only else settings.pdf_docling_models_path)
         except (RuntimeError, ValueError):
             return None
         if verify_title and (not expected_title or expected_title not in title_key(" ".join(document.pages[:2]))):

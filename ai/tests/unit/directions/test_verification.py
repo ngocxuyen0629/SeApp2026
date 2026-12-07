@@ -172,7 +172,11 @@ def test_insufficient_first_round_triggers_second_search():
     assert len(res.queries) == 2
 
 
-def test_scope_mismatch_reopens_search_with_the_missing_condition():
+def test_scope_mismatch_reopens_search_with_the_missing_condition(monkeypatch):
+    async def fail_if_pdf_is_fetched(*args, **kwargs):
+        raise AssertionError("A known scope mismatch should go to new search, not the PDF")
+
+    monkeypatch.setattr(svc, "fetch_full_text", fail_if_pdf_is_fetched)
     req = VerifyGapRequest(gap=GapInput(title="No zero-shot arithmetic reasoning", description="No worked examples"))
     few_shot = paper(abstract_text="We evaluate arithmetic reasoning with eight worked examples.")
     zero_shot = paper(doi=None, external_id="W2",
@@ -218,7 +222,11 @@ def test_scope_mismatch_reopens_search_with_the_missing_condition():
      "conditions": [{"condition": "supplement details", "status": "UNKNOWN", "evidence": None}]},
     {"source_id": "P1"},  # an invalid provider response cannot release the gate
 ])
-def test_scope_gate_keeps_incomplete_or_ungrounded_checks_unverified(check):
+def test_scope_gate_keeps_incomplete_or_ungrounded_checks_unverified(check, monkeypatch):
+    async def missing_pdf(*args, **kwargs):
+        return None
+
+    monkeypatch.setattr(svc, "fetch_full_text", missing_pdf)
     result = run([
         {"queries": [{"query": "q"}]},
         {"stance": "CONTRADICTING", "claim": "automated", "quote": "literature screening", "confidence": 0.9},
@@ -230,6 +238,53 @@ def test_scope_gate_keeps_incomplete_or_ungrounded_checks_unverified(check):
     assert result.verdict == "NEEDS_REVIEW" and result.insufficient_evidence
     assert result.iterations == 1
     assert "provisional verdict" not in result.reasoning_summary
+
+
+@pytest.mark.parametrize("reported_page", [1, 2])
+def test_pdf_fallback_requires_a_verbatim_quote_on_the_reported_page(reported_page, monkeypatch):
+    from pdf_reader import PdfText
+
+    source = paper()
+    quote = "We automate literature screening with an LLM in the same controlled workflow."
+    pages = [f"{source.title}\nIntroduction", f"Methods\n{quote}"]
+    downloads = []
+
+    async def fetch(doi, url, *, title, native_pages_only):
+        downloads.append((doi, title, native_pages_only))
+        return PdfText("\n".join(pages), pages)
+
+    monkeypatch.setattr(svc, "fetch_full_text", fetch)
+    responses = [
+        {"queries": [{"query": "screening automation"}]},
+        {"stance": "CONTEXTUAL", "claim": "related work", "quote": "literature screening", "confidence": .1},
+        {"verdict": "NEEDS_REVIEW", "reasoning_summary": "details missing", "pdf_candidate_id": "P1",
+         "insufficient_evidence": reported_page == 1},
+        {"page": reported_page, "stance": "CONTRADICTING", "quote": quote},
+    ]
+    if reported_page == 2:
+        responses += [
+            {"verdict": "CONTRADICTED", "reasoning_summary": "confirmed in methods"},
+            scope_match(quote),
+        ]
+    else:
+        responses += [
+            {"queries": [{"query": "screening automation methods"}]},
+            {"verdict": "NEEDS_REVIEW", "reasoning_summary": "still missing", "pdf_candidate_id": "P1"},
+        ]
+    responses.append({"directions": []})
+    result = run(responses, [source])
+
+    assert downloads == [(source.doi, source.title, True)]
+    if reported_page == 2:
+        assert result.verdict == "CONTRADICTED"
+        assert result.papers[0].pdf_page == 2
+        assert result.papers[0].quote == quote
+        assert result.papers[0].claim == quote
+    else:
+        assert result.verdict == "NEEDS_REVIEW"
+        assert result.papers[0].pdf_page is None
+        assert result.iterations == 2
+        assert any("targeted PDF check" in item for item in result.known_limitations)
 
 
 def test_scope_gate_uses_full_abstract_without_combining_papers():

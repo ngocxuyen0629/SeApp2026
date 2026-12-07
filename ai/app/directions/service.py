@@ -21,6 +21,8 @@ from langgraph.graph import END, START, StateGraph
 from ..core.config import settings
 from ..core.llm.factory import create_chat_model
 from ..core.llm.structured import tool_arguments
+from ..core.open_access import fetch_full_text
+from ..core.paper_identity import title_key
 from ..papers.openalex_client import OpenAlexClient
 from ..papers.schemas import PaperMetadata
 from .prompts import (
@@ -218,8 +220,9 @@ async def _classify(model_factory, req: VerifyGapRequest, paper: PaperMetadata) 
 
 async def _synthesize(model_factory, req: VerifyGapRequest, papers: list[FoundPaper]) -> dict:
     items = "\n".join(
-        f"- [{p.stance}] {p.title} ({p.year or '?'}): {p.claim} "
-        f"({p.quote or 'no verbatim quote'})" for p in papers
+        f"- P{i} [{p.stance}] {p.title} ({p.year or '?'}): {p.claim} "
+        f"({'PDF p. ' + str(p.pdf_page) if p.pdf_page else 'Abstract'}: {p.quote or 'no verbatim quote'})"
+        for i, p in enumerate(papers, 1)
     )
     schema = _schema({
         "verdict": {"type": "string", "enum": list(VERDICTS)},
@@ -229,6 +232,7 @@ async def _synthesize(model_factory, req: VerifyGapRequest, papers: list[FoundPa
         "feasibility": SCORE_SCHEMA,
         "impact": SCORE_SCHEMA,
         "known_limitations": {"type": "array", "items": {"type": "string"}},
+        "pdf_candidate_id": {"type": ["string", "null"]},
     }, ["verdict", "reasoning_summary"])
     project_evidence = "\n".join(
         f"- {item.paper_title or 'Source title unavailable'}: {item.text}" for item in req.gap_evidence
@@ -267,6 +271,42 @@ async def _check_scope(model_factory, req: VerifyGapRequest,
         c["condition"].strip() and c["status"] == "MATCH" for c in conditions
     )
     return {**check, "accepted": accepted}
+
+
+async def _check_pdf(model_factory, req: VerifyGapRequest, paper: FoundPaper,
+                     focus: str) -> tuple[FoundPaper, str] | None:
+    async with asyncio.timeout(12):
+        document = await fetch_full_text(paper.doi, paper.url, title=paper.title, native_pages_only=True)
+    title = title_key(paper.title)
+    if not document or not title or title not in title_key(" ".join(document.pages[:2])):
+        return None
+    terms = set(re.findall(r"\w{3,}", _norm(focus or f"{req.gap.title} {req.gap.description}")))
+    pages = {i: text[:5000] for i, text in enumerate(document.pages, 1) if text.strip()}
+    # shortcut: rank a few native-text pages; expand if evidence is regularly missed in long papers.
+    page_terms = {i: set(re.findall(r"\w{3,}", _norm(text))) for i, text in pages.items()}
+    ranked = sorted(pages, key=lambda i: -len(terms & page_terms[i]))[:6]
+    excerpts = "\n\n".join(f"PDF page {i}:\n{pages[i]}" for i in sorted(ranked))
+    if not excerpts:
+        return None
+    schema = _schema({
+        "page": {"type": ["integer", "null"]},
+        "stance": {"type": "string", "enum": ["SUPPORTING", "CONTRADICTING", "CONTEXTUAL"]},
+        "quote": {"type": ["string", "null"]},
+    }, ["page", "stance", "quote"])
+    prompt = (
+        f"Gap:\n{req.gap.title}\n{req.gap.description}\n\nUnresolved conditions:\n{focus or '(see gap)'}\n\n"
+        f"{excerpts}\n\nFind evidence that addresses the unresolved conditions and this exact gap. "
+        "Return a contiguous verbatim quote and the numbered page it came from. "
+        "Use CONTEXTUAL and a null quote if the page does not establish the scoped claim or its counterexample."
+    )
+    result = await _tool_call(model_factory, "read_gap_pdf_evidence", schema, prompt)
+    number, quote = result["page"], result["quote"]
+    if number not in ranked or not quote or not _norm(quote) or _norm(quote) not in _norm(pages[number]):
+        return None
+    if result["stance"] == "CONTEXTUAL":
+        return None
+    return paper.model_copy(update={"quote": quote, "pdf_page": number, "stance": result["stance"],
+                                    "claim": quote, "confidence": 0}), pages[number]
 
 
 async def _directions(model_factory, req: VerifyGapRequest, verdict: str, reasoning: str) -> list[DirectionItem]:
@@ -308,6 +348,8 @@ class GraphState(TypedDict, total=False):
     insufficient: bool              # drives the response (hardened)
     needs_more_search: bool
     scope_check: dict | None
+    pdf_attempted: bool
+    pdf_text: dict
     direction_list: list
     limitations: list[str]
 
@@ -393,6 +435,40 @@ class VerificationEngine:
         return END if not state.get("matches") else "synthesize"
 
     async def synthesize(self, state: GraphState) -> dict:
+        result = await self._assess(state)
+        if state.get("pdf_attempted") or not result["insufficient"]:
+            return result
+        scope = result.get("scope_check") or {}
+        conditions = scope.get("conditions", [])
+        if any(item["status"] == "MISMATCH" for item in conditions):
+            return result
+        candidate = scope.get("source_id") or result["synthesis"].get("pdf_candidate_id")
+        classified_keys = [key for key, _, _ in state["matches"] if key in state["classified"]]
+        keys = {f"P{i}": key for i, key in enumerate(classified_keys, 1)}
+        if candidate not in keys:
+            return result
+        key = keys[candidate]
+        paper = state["classified"][key]
+        if not (paper.doi or paper.url):
+            return result
+        focus = "; ".join(item["condition"] for item in conditions if item["status"] == "UNKNOWN")
+        try:
+            async with asyncio.timeout(45):
+                pdf = await _check_pdf(self.model_factory, state["req"], paper, focus)
+                if pdf:
+                    checked_paper, page_text = pdf
+                    updated = {**state, "classified": {**state["classified"], key: checked_paper},
+                               "pdf_text": {key: page_text}}
+                    checked = await self._assess(updated)
+                    if not checked["insufficient"] and checked["scope_check"]["source_id"] == candidate:
+                        return {**checked, "classified": updated["classified"],
+                                "pdf_text": updated["pdf_text"], "pdf_attempted": True}
+        except (TimeoutError, VerificationError):
+            pass  # The abstract-based verdict and search decision are still usable.
+        limitation = "The targeted PDF check did not provide enough evidence to resolve the gap."
+        return {**result, "pdf_attempted": True, "limitations": [*state.get("limitations", []), limitation]}
+
+    async def _assess(self, state: GraphState) -> dict:
         req = state["req"]
         papers = self.ordered_papers(state)
         raw = await _synthesize(self.model_factory, req, papers)
@@ -404,7 +480,8 @@ class VerificationEngine:
         scope = None
         if not insufficient and verdict != "NEEDS_REVIEW":
             try:
-                scope_papers = [(state["classified"][key], metadata.abstract_text if metadata else None)
+                scope_papers = [(state["classified"][key], state.get("pdf_text", {}).get(key)
+                                 or (metadata.abstract_text if metadata else None))
                                 for key, _, metadata in state["matches"] if key in state["classified"]]
                 scope = await _check_scope(self.model_factory, req, scope_papers, verdict)
                 if scope["accepted"]:

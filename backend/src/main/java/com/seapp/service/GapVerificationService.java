@@ -234,6 +234,10 @@ public class GapVerificationService {
             provenance.put("stance", stance(p));
             provenance.put("claim", p.claim() == null ? "" : p.claim());
             if (p.quote() != null) provenance.put("quote", p.quote());
+            if (p.pdfPage() != null) {
+                provenance.put("pdfPage", p.pdfPage());
+                provenance.put("location", "PDF p. " + p.pdfPage());
+            }
 
             Evidence evidence = evidenceRepository.save(Evidence.builder()
                     .project(gap.getProject())
