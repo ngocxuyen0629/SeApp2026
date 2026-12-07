@@ -110,6 +110,11 @@ def normalize(value):
 def check_state(state, expected):
     failures = []
     for path, condition in expected.items():
+        if path == "any_of":
+            alternatives = [check_state(state, option) for option in condition]
+            if not alternatives or all(alternatives):
+                failures.append({"path": path, "alternatives": alternatives})
+            continue
         actual = read_path(state, path)
         matched = actual is not MISSING
         if matched and isinstance(condition, dict):

@@ -1,7 +1,7 @@
 import json
 
 from app.clarification import context
-from app.clarification.models import Message, QuestionTarget, Reply, Session
+from app.clarification.models import FieldValue, Message, QuestionTarget, Reply, Session
 
 
 def test_clarification_prompts_allow_markdown_and_latex():
@@ -39,3 +39,29 @@ def test_old_decision_recalled_for_free_text_in_both_phases():
         assert excerpt["quotes"] == [old.text]
         assert result.source_index[old.id] == old
         assert len(result.messages) == 6
+
+
+def test_compacts_mandatory_old_messages_but_keeps_exact_quotes_and_originals():
+    quote = "Compare visual grounding in classroom diagrams."
+    old = Message(sequence=1, role="USER", text="A" * 5000 + quote + "B" * 2800)
+    other = Message(sequence=2, role="USER", text="C" * 5000 + "Vietnamese labels" + "D" * 2800)
+    constraint = Message(sequence=3, role="USER", text="E" * 5000 + "Use public data" + "F" * 2800)
+    latest = Message(sequence=4, role="USER", text="Keep the study scope above. " + "x" * 3000)
+    session = Session(source_messages=[old, other, constraint], recent_messages=[latest])
+    fields = session.current_profile.profile_data.fields
+    fields.topic = FieldValue(value="Visual grounding", status="CONFIRMED",
+                              source_message_ids=[old.id], source_quotes=[quote])
+    fields.context = FieldValue(value="Vietnamese labels", status="CONFIRMED",
+                                source_message_ids=[other.id], source_quotes=["Vietnamese labels"])
+    fields.constraints = [FieldValue(value="Use public data", status="CONFIRMED",
+                                     source_message_ids=[constraint.id], source_quotes=["Use public data"])]
+
+    for phase in ("analyze", "compose"):
+        result = context.build_context(session, phase=phase)
+        sources = json.loads(result.payload)["source_index"]
+        assert sources[str(old.id)]["quotes"] == [quote]
+        assert sources[str(other.id)]["quotes"] == ["Vietnamese labels"]
+        assert sources[str(constraint.id)]["quotes"] == ["Use public data"]
+        assert result.source_index[old.id] == old
+        assert result.messages == [latest]
+        assert len(result.payload + result.system_prompt + context.target_suffix(phase, None)) <= context.MAX_CONTEXT_CHARS

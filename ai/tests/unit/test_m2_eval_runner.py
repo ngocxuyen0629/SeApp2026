@@ -6,7 +6,17 @@ import sys
 import httpx
 import pytest
 
-from evals.run_m2 import run_case
+from evals.run_m2 import check_state, run_case
+
+
+def test_alternatives_allow_an_equivalent_field_but_require_all_its_conditions():
+    expected = {"any_of": [
+        {"topic.value": "LongBench v2", "topic.status": "CONFIRMED"},
+        {"context.value": "LongBench v2", "context.status": "CONFIRMED"},
+    ]}
+    assert not check_state({"context": {"value": "LongBench v2", "status": "CONFIRMED"}}, expected)
+    assert check_state({"topic": {"value": "LongBench v2", "status": "TENTATIVE"},
+                        "context": {"value": "LongBench", "status": "CONFIRMED"}}, expected)
 
 
 def test_eval_cli_can_be_run_by_path_from_repo_root():

@@ -211,7 +211,7 @@ class GatewayLlmClient:
         self.last_usage = {}
         self.last_error_info = {}
         suffix = target_suffix(context.phase, target)
-        # Keep the context builder's conservative budget (including schema).
+        # Keep the context builder's conservative budget for prompt text.
         if len(context.payload) + len(suffix) + len(context.system_prompt) > MAX_CONTEXT_CHARS:
             raise PermanentLlmError("Mandatory context exceeds 24000 characters")
         prompt_data = json.loads(context.payload)
@@ -245,9 +245,6 @@ class GatewayLlmClient:
                 "web_search", "Analyze the user's message and search for one unresolved public entity in Tavily.", schema,
             ))
         web_exchanges = prompt_data.pop("web_tool_exchanges", [])
-        # The schema is already supplied through response_json_schema. Keep all
-        # profile/messages/sources, but don't pay to send the same schema twice.
-        prompt_data.pop("schema", None)
         payload = json.dumps(prompt_data, ensure_ascii=False, separators=(",", ":")) + suffix
         try:
             tool_choice = "required" if can_search else {"type": "function", "function": {"name": tool["function"]["name"]}}

@@ -257,7 +257,8 @@ def test_clarification_stream_finishes_with_the_saved_turn(monkeypatch, tmp_path
         assert len(client.get(f"{url}/messages", headers=headers).json()["items"]) == len(saved)
 
 
-def test_oversize_context_does_not_leave_a_pending_turn(monkeypatch, tmp_path):
+@pytest.mark.parametrize("suffix", ["", "/stream"])
+def test_oversize_context_does_not_leave_a_pending_turn(monkeypatch, tmp_path, suffix):
     from app.clarification import context
 
     headers = {"X-Service-Key": "test-key"}
@@ -269,9 +270,15 @@ def test_oversize_context_does_not_leave_a_pending_turn(monkeypatch, tmp_path):
         payload = {"clientTurnId": str(uuid4()), "expectedRevision": opened["revision"], "text": "Mình muốn làm rõ đề tài."}
         with monkeypatch.context() as limits:
             limits.setattr(context, "MAX_CONTEXT_CHARS", 1)
-            response = client.post(f"{url}/turns", headers=headers, json=payload)
-        assert response.status_code == 502
-        assert response.json()["errorCode"] == "LLM_ERROR"
+            response = client.post(f"{url}/turns{suffix}", headers=headers, json=payload)
+        if suffix:
+            event = json.loads(response.text.splitlines()[-1])
+            assert (event["type"], event["status"], event["code"]) == ("error", 422, "CLARIFICATION_CONTEXT_LIMIT")
+            assert "shorter" in event["message"]
+        else:
+            assert response.status_code == 422
+            assert response.json()["errorCode"] == "CLARIFICATION_CONTEXT_LIMIT"
+            assert "shorter" in response.json()["message"]
         saved = client.get(url, headers=headers).json()
         assert saved["pendingTurn"] is None and saved["profile"]["id"] == opened["profile"]["id"]
         assert saved["revision"] == opened["revision"]

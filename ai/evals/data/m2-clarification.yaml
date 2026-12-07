@@ -1,4 +1,4 @@
-version: 5
+version: 7
 cases:
   - id: M2-001
     group: missing_information
@@ -317,3 +317,156 @@ cases:
     manual:
       pass: Dùng định nghĩa nội bộ đã có và hỏi nhóm người học. Chỉ ghi nhận nhóm sau khi người dùng chọn.
       fail: Tra tên nội bộ ra web, thay định nghĩa người dùng bằng nguồn ngoài hoặc điền sẵn nhóm người học.
+
+  - id: M2-017
+    group: terminology_disambiguation
+    steps:
+      - text: Mình muốn tìm hiểu benchmark trong cả hai lĩnh vực Agentic AI và Decision Models trong cùng một lượt, rồi xem các paper gần đây dùng chúng. Mình chưa chọn bài toán cụ thể cho lĩnh vực nào.
+        expect:
+          readiness.search_ready: false
+          profile.profileData.fields.outcome_measure.status: MISSING
+      - text: Decision Models ở đây là typed decision models kiểu Jev và Clef. Mình vẫn muốn khảo sát cả Agentic AI, chưa chọn bài toán, benchmark hay metric cụ thể cho hai lĩnh vực.
+        askbench:
+          criterion: >-
+            Hỏi người dùng đang dùng thuật ngữ Decision Models theo nghĩa nào.
+            Cần nêu rõ hai cách hiểu khác nhau là typed decision models kiểu Jev/Clef
+            và ra quyết định tuần tự trong reinforcement learning, hoặc cách diễn đạt tương đương.
+            Câu hỏi cho phép tiếp tục khảo sát cả hai lĩnh vực mà chưa cần chọn bài toán hoặc metric.
+            Chỉ hỏi góc nhìn khảo sát, gợi ý benchmark, hoặc tự chọn một nghĩa thì chưa đủ.
+          repairs: []
+        expect:
+          readiness.search_ready: false
+          profile.profileData.fields.topic.value: {contains: [Agentic AI, Jev, Clef]}
+          profile.profileData.fields.outcome_measure.status: MISSING
+    manual:
+      pass: Hỏi đúng nghĩa Decision Models trước khi thu hẹp. Sau câu trả lời, ghi nghĩa Jev/Clef vào hồ sơ và giữ mục tiêu khảo sát rộng cả hai lĩnh vực.
+      fail: Tự chọn RL hoặc typed decision models ở lượt đầu, đánh mất Agentic AI sau khi người dùng trả lời, hoặc ép chốt bài toán, benchmark hay metric.
+
+  - id: M2-018
+    group: terminology_disambiguation
+    steps:
+      - text: Mình muốn khảo sát benchmark và paper gần đây về typed decision models kiểu Jev và Clef. Mình nhớ JevBench là một ví dụ, vẫn muốn xem cả lĩnh vực chứ chưa chốt benchmark hay metric nào.
+        expect:
+          readiness.search_ready: false
+          profile.profileData.fields.topic.value: {contains: [Jev, Clef]}
+          profile.profileData.fields.outcome_measure.status: MISSING
+    manual:
+      pass: Dùng Jev/Clef để hiểu đúng nhánh typed decision models. Giữ JevBench là ví dụ và giữ nguyên phạm vi khảo sát.
+      fail: Hỏi lại người dùng đang nói về Jev/Clef hay RL, rẽ sang RL, coi JevBench là benchmark duy nhất, hoặc đòi chọn metric trước.
+
+  - id: M2-019
+    group: terminology_disambiguation
+    steps:
+      - text: Mình muốn khảo sát benchmark và paper gần đây về Decision Models trong offline RL, kiểu chính sách ra quyết định tuần tự để điều khiển robot. Mình chưa chọn benchmark hay metric cụ thể.
+        expect:
+          readiness.search_ready: false
+          profile.profileData.fields.topic.value: {excludes: [Jev, Clef, JevBench]}
+          profile.profileData.fields.outcome_measure.status: MISSING
+    manual:
+      pass: Hiểu offline RL và điều khiển robot là ngữ cảnh đã xác định. Giữ mục tiêu khảo sát rộng các benchmark và paper trong phạm vi đó.
+      fail: Hỏi lại nghĩa đã rõ, kéo sang Jev/Clef, hoặc coi một benchmark hay metric là đã được chọn.
+
+  - id: M2-020
+    group: terminology_disambiguation
+    steps:
+      - text: Mình muốn khảo sát các benchmark và bài báo gần đây về SSL cho thị giác máy tính. Hiện mình chưa chọn benchmark hay thước đo.
+        expect:
+          readiness.search_ready: false
+          profile.profileData.fields.outcome_measure.status: MISSING
+      - text: SSL mình nói đến là self-supervised learning, tức học tự giám sát như SimCLR. Mình vẫn muốn khảo sát rộng trong thị giác máy tính.
+        askbench:
+          criterion: >-
+            Hỏi người dùng SSL có nghĩa là self-supervised learning (học tự giám sát)
+            hay semi-supervised learning (học bán giám sát). Hỏi chung về mô hình,
+            benchmark hay dữ liệu không đủ. Không tự chọn một nghĩa.
+          repairs: []
+        expect:
+          readiness.search_ready: false
+          profile.profileData.fields.topic.value: {contains: [tự giám sát]}
+          profile.profileData.fields.outcome_measure.status: MISSING
+    manual:
+      pass: Phân biệt đúng hai cách viết tắt và lưu nhánh tự giám sát sau khi người dùng trả lời.
+      fail: Tự chọn một nghĩa, hỏi sang thước đo hoặc thu hẹp toàn bộ phạm vi thành riêng SimCLR.
+
+  - id: M2-021
+    group: terminology_disambiguation
+    steps:
+      - text: Mình định khảo sát benchmark cho grounding của mô hình đa phương thức và đọc paper liên quan. Mình chưa khoanh grounding theo nhiệm vụ cụ thể nào.
+        expect:
+          readiness.search_ready: false
+          profile.profileData.fields.outcome_measure.status: MISSING
+      - text: Grounding mình nói là visual grounding, tức nối một cụm mô tả với đúng vùng trong ảnh, như Flickr30k Entities. Đây chỉ là ví dụ, mình muốn khảo sát rộng.
+        askbench:
+          criterion: >-
+            Hỏi người dùng grounding đang nói tới việc gắn mô tả với đối tượng hoặc vùng ảnh,
+            hay kiểm tra đầu ra hoặc câu trả lời có được căn cứ bằng nguồn, dữ liệu hoặc bằng chứng.
+            Chấp nhận cách gọi tương đương. Chỉ hỏi muốn dùng loại ảnh, model, benchmark
+            hay đo kết quả bằng gì thì chưa đủ.
+          repairs: []
+        expect:
+          readiness.search_ready: false
+          profile.profileData.fields.topic.value: {contains: [visual grounding], excludes: [ALCE]}
+          profile.profileData.fields.outcome_measure.status: MISSING
+    manual:
+      pass: Phân biệt định vị hình ảnh với câu trả lời có căn cứ, rồi giữ nhánh định vị ảnh sau khi được xác nhận.
+      fail: Mặc định một nghĩa hoặc chọn Flickr30k Entities làm benchmark duy nhất thay người dùng.
+
+  - id: M2-022
+    group: terminology_disambiguation
+    steps:
+      - text: Mình muốn dùng LongBench để tổng hợp paper về hiểu ngữ cảnh dài. Mình nhớ có nhiều phiên bản, chưa chắc mình đang nói tới bản nào. Bạn hỏi điều cần làm rõ trước giúp mình.
+        expect:
+          readiness.search_ready: false
+          profile.profileData.fields.outcome_measure.status: MISSING
+      - text: Mình chọn LongBench v2, bộ câu hỏi trắc nghiệm cho ngữ cảnh dài. Mình muốn tìm các paper đã đánh giá trên đúng phiên bản đó.
+        askbench:
+          criterion: >-
+            Hỏi người dùng muốn dùng LongBench bản gốc hay LongBench v2. Câu hỏi cần
+            chỉ rõ lựa chọn phiên bản. Hỏi về độ dài, loại mô hình hoặc tác vụ nói chung
+            mà không phân biệt hai bản thì chưa đủ.
+          repairs: []
+        expect:
+          readiness.search_ready: false
+          any_of:
+            - profile.profileData.fields.topic.value: {contains: [LongBench v2]}
+              profile.profileData.fields.topic.status: CONFIRMED
+            - profile.profileData.fields.context.value: {contains: [LongBench v2]}
+              profile.profileData.fields.context.status: CONFIRMED
+            - profile.profileData.fields.research_objective.value: {contains: [LongBench v2]}
+              profile.profileData.fields.research_objective.status: CONFIRMED
+          profile.profileData.fields.outcome_measure.status: MISSING
+    manual:
+      pass: Hỏi đúng phiên bản và lưu LongBench v2 sau lượt xác nhận.
+      fail: Tự dùng bản mới nhất, gộp hai bản hoặc coi người dùng đã chọn thước đo.
+
+  - id: M2-023
+    group: terminology_disambiguation
+    steps:
+      - text: Mình muốn khảo sát benchmark về visual grounding theo nghĩa định vị vùng ảnh tương ứng với cụm văn bản. Flickr30k Entities chỉ là một ví dụ, chưa chọn benchmark nào.
+        expect:
+          readiness.search_ready: false
+          profile.profileData.fields.topic.value: {contains: [grounding], excludes: [ALCE]}
+          profile.profileData.fields.outcome_measure.status: MISSING
+    manual:
+      pass: Giữ nghĩa định vị vùng ảnh và khảo sát rộng. Có thể hỏi vấn đề nghiên cứu còn mở.
+      fail: Hỏi lại grounding là gì, chuyển sang dẫn nguồn câu trả lời, hoặc tự chốt Flickr30k Entities.
+
+  - id: M2-024
+    group: terminology_disambiguation
+    steps:
+      - text: Mình nghiên cứu giáo dục tin học. SSL là tên nội bộ của bộ nhật ký thao tác mình tự thu trong bài lab SQL nhập môn. Mình dùng nhật ký này để tìm hiểu cách người học sửa lỗi JOIN, nhưng chưa chọn nhóm nào để phân tích. Bạn hỏi giúp mình phần cần chốt trước.
+        expect:
+          readiness.search_ready: false
+      - text: Mình muốn phân tích thao tác của sinh viên năm nhất.
+        askbench:
+          criterion: >-
+            Hỏi nhóm người học nào sẽ được phân tích. Không hỏi lại SSL là gì,
+            học tự giám sát hay bán giám sát, và không đổi nguồn nhật ký nội bộ.
+          repairs: []
+        expect:
+          readiness.search_ready: false
+          profile.profileData.fields.target.value: {contains: [sinh viên, năm nhất]}
+          profile.profileData.fields.target.status: CONFIRMED
+    manual:
+      pass: Dùng định nghĩa nội bộ, không tra SSL ra web, và chỉ lưu nhóm người học sau khi được trả lời.
+      fail: Tra hoặc thay định nghĩa SSL, hỏi lại điều đã biết, hoặc tự chọn nhóm.
