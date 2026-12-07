@@ -86,12 +86,23 @@ class SemanticScholarClient:
         deadline = monotonic() + self.timeout
         for attempt in range(3):
             remaining = await _wait_for_slot(deadline)
+            last_attempt = attempt == 2
+            # Leave part of the request budget for recovery if the provider stalls.
+            attempt_timeout = remaining if last_attempt else min(10, remaining / 2)
             try:
-                async with asyncio.timeout(remaining):
+                async with asyncio.timeout(attempt_timeout):
                     response = await getattr(client, method.lower())(f"{self.base_url}{path}", **options)
             except TimeoutError as exc:
-                raise httpx.TimeoutException("Semantic Scholar request exceeded its time budget") from exc
-            if response.status_code != 429:
+                if last_attempt:
+                    raise httpx.TimeoutException("Semantic Scholar request exceeded its time budget") from exc
+                continue
+            except (httpx.NetworkError, httpx.TimeoutException, httpx.RemoteProtocolError):
+                if last_attempt:
+                    raise
+                continue
+            if response.status_code not in {429, 500, 502, 503, 504}:
+                return response
+            if last_attempt and response.status_code != 429:
                 return response
             delay = _retry_delay(response.headers.get("retry-after", "").strip(), 1.1 * 2**attempt)
             with _rate_lock:
