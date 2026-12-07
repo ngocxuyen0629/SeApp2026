@@ -56,8 +56,8 @@ public class PaperController {
     @PostMapping(path = PROJECT_PDFS, consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public ResponseEntity<ApiResponse<PaperPdfDto>> uploadPdf(@AuthenticationPrincipal CustomUserDetails user,
             @PathVariable UUID projectId, @RequestParam(required = false) MultipartFile file,
-            @RequestParam(required = false) String title) {
-        return ApiResponse.created(pdfStorage.upload(user.getId(), projectId, file, title));
+            @RequestParam(required = false) String title, @RequestParam(required = false) UUID paperId) {
+        return ApiResponse.created(pdfStorage.upload(user.getId(), projectId, file, title, paperId));
     }
 
     @GetMapping(PROJECT_PDFS + "/{uploadId}/file")
@@ -124,8 +124,9 @@ public class PaperController {
 
     @PostMapping("/projects/{projectId}/papers/{paperId}/analyze")
     public ResponseEntity<ApiResponse<PaperAnalysisDto>> analyze(@AuthenticationPrincipal CustomUserDetails user,
-            @PathVariable UUID projectId, @PathVariable UUID paperId) {
-        return ApiResponse.success(analysisService.analyze(user.getId(), projectId, paperId));
+            @PathVariable UUID projectId, @PathVariable UUID paperId,
+            @RequestParam(defaultValue = "false") boolean readPdfTables) {
+        return ApiResponse.success(analysisService.analyze(user.getId(), projectId, paperId, readPdfTables));
     }
 
     @GetMapping("/projects/{projectId}/matrix")
@@ -138,8 +139,8 @@ public class PaperController {
 
     @PostMapping("/projects/{projectId}/matrix/key-findings")
     public ResponseEntity<ApiResponse<MatrixFindings>> writeMatrixFindings(@AuthenticationPrincipal CustomUserDetails user,
-            @PathVariable UUID projectId) {
-        return ApiResponse.success(matrixFindings.generate(user.getId(), projectId));
+            @PathVariable UUID projectId, @RequestParam(defaultValue = "false") boolean benchmarkEvidence) {
+        return ApiResponse.success(matrixFindings.generate(user.getId(), projectId, benchmarkEvidence));
     }
 
     /** Looks a paper up across all projects of the current user. */

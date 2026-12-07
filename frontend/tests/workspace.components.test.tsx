@@ -11,7 +11,7 @@ const client = vi.hoisted(() => ({
   listAgentRuns: vi.fn(), listSearches: vi.fn(), addPaperManually: vi.fn(), getAgentSteps: vi.fn(),
   searchOpenAlexPapers: vi.fn(), getSearchStage: vi.fn(),
   toSearchPaper: (paper: Paper) => paper,
-  listPaperPdfs: vi.fn(), getSearchBenchmarkEvidence: vi.fn(),
+  listPaperPdfs: vi.fn(), getSearchBenchmarkEvidence: vi.fn(), uploadPaperPdf: vi.fn(), analyzePaper: vi.fn(),
   describeError: (e: unknown) => (e instanceof Error ? e.message : 'failed'),
 }))
 vi.mock('../src/api/client', () => client)
@@ -410,6 +410,22 @@ describe('Workspace panels', () => {
     expect(within(findings).getByText(quote.quote)).toBeVisible()
   })
 
+  it('adds a PDF to the abstract-only row and analyzes only that paper', async () => {
+    const b = withMatrix()
+    b.analyses[0].scope = 'ABSTRACT'
+    set(b)
+    client.uploadPaperPdf.mockResolvedValue({ uploadId: 'upload', paperId: paper.id, title: paper.title })
+    client.analyzePaper.mockResolvedValue({ analysisScope: 'FULL_TEXT' })
+    const file = new File(['%PDF-'], 'paper.pdf', { type: 'application/pdf' })
+    renderTab('matrix')
+    await userEvent.click(screen.getByRole('button', { name: `Add PDF to ${paper.title}` }))
+    await userEvent.upload(screen.getByLabelText('PDF to attach'), file)
+    expect(await screen.findByText(/using the full text/)).toBeVisible()
+    expect(client.uploadPaperPdf).toHaveBeenCalledWith(b.project.id, file, undefined, paper.id)
+    expect(client.analyzePaper).toHaveBeenCalledExactlyOnceWith(b.project.id, paper.id, false)
+    expect(store.refresh).toHaveBeenCalled()
+  })
+
   it('keeps the analysis action available before the first analysis and navigates without running M5', async () => {
     set(bundle({ papers: [paper] }))
     const onAsk = vi.fn()
@@ -422,6 +438,9 @@ describe('Workspace panels', () => {
     expect(onAsk).not.toHaveBeenCalled()
     await userEvent.click(screen.getByRole('button', { name: 'Compare included papers' }))
     expect(onAsk).toHaveBeenCalledWith('Compare methods')
+    await userEvent.click(screen.getByRole('checkbox', { name: /read pdf tables/i }))
+    await userEvent.click(screen.getByRole('button', { name: 'Compare included papers' }))
+    expect(onAsk).toHaveBeenLastCalledWith('Compare methods with PDF tables')
     onAsk.mockClear()
     // With saved gaps the hand-off only opens Gaps
     set(bundle({ papers: [paper], gaps: [{ id: 'g1' }] as never }))

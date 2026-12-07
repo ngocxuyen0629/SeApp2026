@@ -210,6 +210,7 @@ Toàn bộ biến môi trường được mô tả trong [`.env.example`](.env.e
 - **Workflow**: `WORKFLOW_MAX_ITERATIONS`, `WORKFLOW_MAX_SEARCHES_PER_GAP`
 - **Nguồn học thuật**: `OPENALEX_BASE_URL`, `OPENALEX_API_KEY`, `SEMANTIC_SCHOLAR_BASE_URL`, `SEMANTIC_SCHOLAR_API_KEY` (nên có, thiếu key thì tìm bài báo hay lỗi 429)
 - **AI service**: `LLM_MODEL`, `LLM_MAX_TOKENS`, `LLM_TIMEOUT_SECONDS`, `DOCKER_LLM_BASE_URL`, `M4_LLM_MODEL`, `M5_*`, `CLOUDFLARE_ACCOUNT_ID`/`CLOUDFLARE_API_TOKEN` (kiểm chứng benchmark M3), `FULLTEXT_CACHE_*`, `LANGSMITH_*` (tracing, tuỳ chọn)
+- **Đọc bảng PDF cho M4 (tuỳ chọn)**: tại **Compare**, bật **Read PDF tables for benchmark comparison** rồi bấm Compare để đọc lại các paper đã chọn. Luồng mặc định dùng PyMuPDF. Chế độ bảng bổ sung tối đa bốn trang ứng viên bằng PyMuPDF4LLM (CPU, không OCR); nếu không tìm được bảng hoặc hết giờ thì tiếp tục với văn bản gốc. Key findings của chế độ này yêu cầu trích dẫn từ trang PDF gốc. Chế độ Docling thử nghiệm qua `PDF_DOCLING_MODELS_PATH` vẫn cần cài thêm `ai/requirements-docling.txt` và mount các model đã tải sẵn.
 - **Clarification**: `M2_LLM_MODEL`, `CLARIFICATION_DATA_DIR`, `CLARIFICATION_OFFLINE`, `CLARIFICATION_TIMEOUT_SECONDS`, `CLARIFICATION_COMPOSE_QUESTIONS`, `CLARIFICATION_WEB_SEARCH_ENABLED`, `TAVILY_API_KEY`. Chạy trong service AI; Compose cố định data dir `/var/lib/clarification` cho volume, chạy local dùng `CLARIFICATION_DATA_DIR` trong `.env` root hoặc `ai/.env`.
 - **Frontend**: `FRONTEND_PORT`, `VITE_API_BASE_URL` (gắn vào lúc build, đổi xong phải build lại frontend)
 

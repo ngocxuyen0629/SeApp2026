@@ -1,6 +1,8 @@
 import { useCallback, useId, useLayoutEffect, useRef, useState } from 'react'
 import clsx from 'clsx'
-import { ArrowRight, ArrowUpRight, CheckCircle2, Quote, X } from 'lucide-react'
+import { ArrowRight, ArrowUpRight, CheckCircle2, FileUp, Quote, X } from 'lucide-react'
+import { analyzePaper, describeError, uploadPaperPdf } from '@/api/client'
+import { demoEnabled } from '@/api/demo'
 import { DEFAULT_MATRIX_FIELDS, FIELDS, authorsShort } from '@/lib/labels'
 import { useProject } from '@/store/project'
 import type { Evidence, MatrixFieldKey, Paper } from '@/types'
@@ -40,7 +42,34 @@ export function MatrixPanel({ onAsk, onNext, compact = false }: {
   const closeQuote = useCallback(() => setPicked(null), [])
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState('all')
+  const [tableProject, setTableProject] = useState<string>()
   const projectId = b.project.id
+  const readTables = tableProject === projectId
+  const pdfInput = useRef<HTMLInputElement>(null)
+  const pdfTarget = useRef<Paper>(null)
+  const [attaching, setAttaching] = useState(false)
+  const [pdfStatus, setPdfStatus] = useState<{ projectId: string; text: string; error?: boolean }>()
+  const busy = thinking || attaching
+
+  const attachPdf = async (paper: Paper, file: File) => {
+    setAttaching(true)
+    setPdfStatus({ projectId, text: `Saving PDF for “${paper.title}”…` })
+    let saved = false
+    try {
+      await uploadPaperPdf(projectId, file, undefined, paper.id)
+      saved = true
+      setPdfStatus({ projectId, text: `Analyzing “${paper.title}” from the attached PDF…` })
+      const analysis = await analyzePaper(projectId, paper.id, readTables)
+      await refresh()
+      setPdfStatus({ projectId, text: analysis.analysisScope === 'FULL_TEXT'
+        ? `Updated “${paper.title}” using the full text.`
+        : `PDF saved for “${paper.title}”, but no full-text analysis was available.` })
+    } catch (error) {
+      setPdfStatus({ projectId, error: true, text: `${saved ? 'PDF saved. ' : ''}${describeError(error)}` })
+    } finally {
+      setAttaching(false)
+    }
+  }
   const [chosen, setChosen] = useState(() => ({ projectId, columns: savedColumns(projectId) }))
   const columns = chosen.projectId === projectId ? chosen.columns : savedColumns(projectId)
   const setColumns = (next: (v: MatrixFieldKey[]) => MatrixFieldKey[]) => {
@@ -109,11 +138,24 @@ export function MatrixPanel({ onAsk, onNext, compact = false }: {
         {emptyCells}
       </div>}
       <Toolbar action={<div className="flex flex-col items-end gap-1">
-        <AskButton busy={thinking} disabled={!canCompare} describedBy={canCompare ? undefined : compareReasonId} onClick={() => onAsk('Compare methods')}>{compareLabel}</AskButton>
+        <AskButton busy={busy} disabled={!canCompare} describedBy={canCompare ? undefined : compareReasonId} onClick={() => onAsk(readTables ? 'Compare methods with PDF tables' : 'Compare methods')}>{compareLabel}</AskButton>
+        <label className="flex min-h-9 cursor-pointer items-center gap-2 text-left text-xs text-ink-soft">
+          <input type="checkbox" checked={readTables} disabled={busy || !canCompare} onChange={(e) => setTableProject(e.target.checked ? projectId : undefined)} className="accent-brand" />
+          Read PDF tables for benchmark comparison (slower)
+        </label>
         {!canCompare && <p id={compareReasonId} className="text-xs text-ink-soft">Include papers on the Papers tab first.</p>}
       </div>}>
         <p className="flex items-center gap-1.5 text-sm text-ink-soft"><Quote aria-hidden size={14} className="shrink-0 text-brand" />Pick a value to see the quote behind it.</p>
       </Toolbar>
+      <input ref={pdfInput} hidden type="file" aria-label="PDF to attach" accept=".pdf,application/pdf" onChange={(event) => {
+        const file = event.currentTarget.files?.[0]
+        event.currentTarget.value = ''
+        const target = pdfTarget.current
+        pdfTarget.current = null
+        if (file && target && !busy) void attachPdf(target, file)
+      }} />
+      {pdfStatus?.projectId === projectId && <p role={pdfStatus.error ? 'alert' : 'status'}
+        className={clsx('mb-3 text-sm', pdfStatus.error ? 'text-bad' : 'text-ink-soft')}>{pdfStatus.text}</p>}
       {pending > 0 && <p className="mb-3 rounded-xl border border-line bg-sunken px-3 py-2 text-sm text-ink-soft">{pending} included {pending === 1 ? 'paper is' : 'papers are'} not compared yet. Use “Compare included papers” to add {pending === 1 ? 'it' : 'them'}.</p>}
       <BusyNotice active={thinking} />
       <div className="mb-3 flex flex-wrap items-end gap-3">
@@ -162,9 +204,15 @@ export function MatrixPanel({ onAsk, onNext, compact = false }: {
                     </span>
                     <span className="block text-[13px] font-semibold leading-snug text-brand">{paper.title}</span>
                     <span className="mt-1.5 block text-xs font-normal text-ink-soft">{authorsShort(paper.authors)}, {paper.year}</span>
-                    {a.scope && <span className="mt-1 block text-xs font-medium text-ink-soft">
-                      {{ FULL_TEXT: 'Full text', ABSTRACT: 'Abstract only', METADATA: 'Metadata only' }[a.scope]}
-                    </span>}
+                     {a.scope && <span className="mt-1 block text-xs font-medium text-ink-soft">
+                       {{ FULL_TEXT: 'Full text', ABSTRACT: 'Abstract only', METADATA: 'Metadata only' }[a.scope]}
+                     </span>}
+                     {a.scope === 'ABSTRACT' && !demoEnabled() && <button type="button" disabled={busy}
+                       aria-label={`Add PDF to ${paper.title}`}
+                       className="inline-flex min-h-9 items-center gap-1.5 rounded-md text-xs font-medium text-brand hover:underline disabled:opacity-50"
+                       onClick={() => { pdfTarget.current = paper; pdfInput.current?.click() }}>
+                       <FileUp aria-hidden size={14} />Add PDF
+                     </button>}
                     {paper.doi && <span className="mt-1 block truncate font-mono text-[0.68rem] font-normal text-ink-faint">DOI: {paper.doi}</span>}
                   </th>
                   {fields.map((f) => {

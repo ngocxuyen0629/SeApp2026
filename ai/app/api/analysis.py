@@ -1,10 +1,11 @@
 """HTTP contract of the paper analysis endpoint."""
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Query, Request
 from pdf_reader import open_pdf
 
 from ..analysis.key_findings import KeyFindingsRequest, KeyFindingsResponse, write_key_findings
 from ..analysis.schemas import AnalyzeRequest, AnalyzeResponse
 from ..analysis.workflow import analyze_paper
+from ..core.paper_identity import title_key
 
 router = APIRouter(prefix="/api/v1/papers", tags=["papers"])
 
@@ -23,7 +24,7 @@ async def key_findings(req: KeyFindingsRequest) -> KeyFindingsResponse:
 
 
 @router.post("/pdf-metadata")
-async def pdf_metadata(request: Request):
+async def pdf_metadata(request: Request, expected_title: str | None = Query(default=None, alias="expectedTitle")):
     pdf = bytearray()
     async for chunk in request.stream():
         if len(pdf) + len(chunk) > 20 * 1024 * 1024:
@@ -32,6 +33,31 @@ async def pdf_metadata(request: Request):
     try:
         with open_pdf(bytes(pdf)) as document:
             metadata = document.metadata or {}
+            result = {"title": metadata.get("title"), "author": metadata.get("author")}
+            if expected_title is not None:
+                result["titleMatches"] = _matches_pdf_title(document, metadata.get("title"), expected_title)
     except (RuntimeError, ValueError):
         return {}
-    return {"title": metadata.get("title"), "author": metadata.get("author")}
+    return result
+
+
+def _matches_pdf_title(document, embedded_title, expected_title):
+    expected = title_key(expected_title)
+    if not expected:
+        return False
+    if title_key(embedded_title or "") == expected:
+        return True
+    # Titles can wrap across separate blocks; avoid accepting a mention buried in body text or references.
+    for index in range(min(len(document), 2)):
+        page = document[index]
+        lines = [
+            title_key(line)
+            for block in page.get_text("blocks", sort=True)
+            if block[1] < page.rect.height * 0.4 and block[6] == 0
+            for line in block[4].splitlines()
+            if line.strip()
+        ]
+        if any("".join(lines[start:start + width]) == expected
+               for start in range(len(lines)) for width in range(1, 5)):
+            return True
+    return False

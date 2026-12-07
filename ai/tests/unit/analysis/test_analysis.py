@@ -161,7 +161,7 @@ def test_fulltext_chunked_flow(monkeypatch):
     calls = []
     monkeypatch.setattr(extraction, "_call_tool", _fake_tool(calls))
 
-    async def fake_fetch(doi, url):
+    async def fake_fetch(doi, url, **kwargs):
         pages = ["Sentence about SQuAD. " + "y" * 900 for _ in range(150)]
         return workflow.PdfText("\n\n".join(pages), pages)
 
@@ -178,7 +178,7 @@ def test_fulltext_chunked_flow(monkeypatch):
 def test_falls_back_to_abstract_then_metadata(monkeypatch):
     monkeypatch.setattr(extraction, "_call_tool", _fake_tool([]))
 
-    async def none(doi, url):
+    async def none(doi, url, **kwargs):
         return None
 
     monkeypatch.setattr(workflow, "fetch_full_text", none)
@@ -193,7 +193,7 @@ def test_slow_fulltext_fetch_falls_back_to_abstract(monkeypatch):
     monkeypatch.setattr(extraction, "_call_tool", _fake_tool([]))
     monkeypatch.setattr(settings, "fulltext_fetch_timeout_seconds", 0.05)
 
-    async def slow(doi, url):
+    async def slow(doi, url, **kwargs):
         await asyncio.sleep(5)
         return "never"
 
@@ -212,7 +212,7 @@ def test_slow_fulltext_analysis_falls_back_to_abstract(monkeypatch):
             await asyncio.sleep(5)
         return await _fake_tool([])(system, prompt)
 
-    async def fetch(doi, url):
+    async def fetch(doi, url, **kwargs):
         text = "Sentence about SQuAD. " + "y" * 3000
         return workflow.PdfText(text, [text])
 
@@ -228,7 +228,7 @@ def test_fulltext_failure_without_abstract_is_reported(monkeypatch):
     async def failing(system, prompt):
         raise workflow.HTTPException(502, "LLM gateway error")
 
-    async def fetch(doi, url):
+    async def fetch(doi, url, **kwargs):
         text = "Sentence about SQuAD. " + "y" * 3000
         return workflow.PdfText(text, [text])
 

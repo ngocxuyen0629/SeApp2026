@@ -132,7 +132,7 @@ pydantic-core==2.50.1
     # via pydantic
 pydantic-settings==2.7.0
     # via -r ai/requirements.txt
-pymupdf==1.26.7
+pymupdf==2.2
     # via
     #   -c ai/.temp-m5/resolve-floor.txt
     #   -r ai/requirements.txt

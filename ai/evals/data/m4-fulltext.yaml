@@ -1,0 +1,129 @@
+version: 3
+suite: m4-fulltext
+# Live public sources: no supplied abstract or cached DOI for the HTML-only cases.
+cases:
+  - id: M4-FT-001
+    title: Keep the available abstract when arXiv lookup is disabled
+    mode: live
+    steps:
+      - name: Analyze Attention Is All You Need without downloading from arXiv
+        service: ai
+        method: POST
+        path: /api/v1/papers/analyze
+        body:
+          title: Attention Is All You Need
+          sourceUrl: https://arxiv.org/abs/1706.03762
+          abstractText: The Transformer replaces recurrence and convolution with attention mechanisms for sequence transduction.
+          allowFullText: true
+        checks:
+          - {path: scope, op: eq, value: ABSTRACT}
+          - {path: fields.methodology.evidence.0.location, op: eq, value: Abstract}
+    rubric:
+      - Does the cited methodology describe the attention-based architecture of the requested paper?
+
+  - id: M4-FT-002
+    title: Discover the PDF from an ACL Anthology landing page
+    mode: live
+    steps:
+      - name: Analyze BERT from the article page
+        service: ai
+        method: POST
+        path: /api/v1/papers/analyze
+        body: &bert_input
+          title: 'BERT: Pre-training of Deep Bidirectional Transformers for Language Understanding'
+          sourceUrl: https://aclanthology.org/N19-1423/
+          allowFullText: true
+        checks: &cited_fulltext
+          - {path: scope, op: eq, value: FULL_TEXT}
+          - {path: fields.methodology.evidence.0.location, op: regex, value: '^PDF p\. [1-9][0-9]*$'}
+    rubric:
+      - Does the extraction describe the requested paper's bidirectional pretraining approach with a PDF citation?
+
+  - id: M4-FT-003
+    title: Accept a direct publisher PDF without a landing page
+    mode: live
+    steps:
+      - name: Analyze BERT from the direct ACL PDF
+        service: ai
+        method: POST
+        path: /api/v1/papers/analyze
+        body:
+          <<: *bert_input
+          sourceUrl: https://aclanthology.org/N19-1423.pdf
+        checks: *cited_fulltext
+
+  - id: M4-FT-004
+    title: Discover the PDF from a PMLR proceedings page
+    mode: live
+    steps:
+      - name: Analyze SimCLR from the article page
+        service: ai
+        method: POST
+        path: /api/v1/papers/analyze
+        body:
+          title: A Simple Framework for Contrastive Learning of Visual Representations
+          sourceUrl: https://proceedings.mlr.press/v119/chen20j.html
+          allowFullText: true
+        checks: *cited_fulltext
+    rubric:
+      - Does the extraction describe contrastive learning rather than website content?
+
+  - id: M4-FT-005
+    title: Discover a CVF PDF and preserve its page citations in table mode
+    mode: live
+    steps:
+      - name: Analyze AFA-DLA from a CVF landing page with table reading enabled
+        service: ai
+        method: POST
+        path: /api/v1/papers/analyze
+        body:
+          title: Dense Prediction With Attentive Feature Aggregation
+          sourceUrl: https://openaccess.thecvf.com/content/WACV2023/html/Yang_Dense_Prediction_With_Attentive_Feature_Aggregation_WACV_2023_paper.html
+          allowFullText: true
+          readPdfTables: true
+        checks: *cited_fulltext
+    rubric:
+      - Is the finding about the requested AFA-DLA paper and cited to the original PDF page?
+
+  - id: M4-FT-006
+    title: Find the conference PDF when a DOI does not serve PDF and arXiv is disabled
+    mode: live
+    steps:
+      - name: Analyze IDRNet from the NeurIPS landing page
+        service: ai
+        method: POST
+        path: /api/v1/papers/analyze
+        body:
+          title: 'IDRNet: Intervention-Driven Relation Network for Semantic Segmentation'
+          doi: 10.52202/075280-2247
+          sourceUrl: https://proceedings.neurips.cc/paper_files/paper/2023/hash/a216c27f2f3160b1785c057fa510fdf1-Abstract-Conference.html
+          allowFullText: true
+        checks: *cited_fulltext
+    rubric:
+      - Does the cited methodology refer to IDRNet rather than the DOI landing page?
+
+  - id: M4-FT-007
+    title: Use the available abstract when the publisher requires a subscription
+    mode: live
+    steps:
+      - name: Analyze the public Nature abstract when the publisher PDF is restricted
+        service: ai
+        method: POST
+        path: /api/v1/papers/analyze
+        body:
+          title: Deep learning
+          sourceUrl: https://www.nature.com/articles/nature14539
+          abstractText: >-
+            Deep learning allows computational models that are composed of multiple processing layers to learn
+            representations of data with multiple levels of abstraction.
+            Deep learning discovers intricate structure in large data sets by using the backpropagation algorithm
+            to indicate how a machine should change its internal parameters that are used to compute the representation
+            in each layer from the representation in the previous layer.
+          allowFullText: true
+          readPdfTables: true
+        checks:
+          - {path: scope, op: eq, value: ABSTRACT}
+          - {path: fields.methodology.evidence.0.location, op: eq, value: Abstract}
+    rubric:
+      - Does the analysis use only the supplied public abstract when the publisher PDF is unavailable?
+      - This isolates publisher access by omitting DOI lookup; it does not test alternate repository copies.

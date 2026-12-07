@@ -394,10 +394,14 @@ async function linkCandidates(bundle: ProjectBundle, ids: string[]): Promise<{ a
   return { added, failed: linked.filter((r) => r.status === 'rejected').length }
 }
 
-/** Extracts the matrix fields of every included paper that has not been analysed yet, one at a time. */
-async function analysePapers(bundle: ProjectBundle, update?: UpdateAgent): Promise<{ done: number; failed: string[]; skipped: boolean }> {
+export function analyzePaper(projectId: string, paperId: string, readPdfTables = false): Promise<AnalysisDto> {
+  return apiRequest('POST', `/projects/${projectId}/papers/${paperId}/analyze${readPdfTables ? '?readPdfTables=true' : ''}`)
+}
+
+/** Extracts included papers one at a time. Table mode can re-read already compared papers. */
+async function analysePapers(bundle: ProjectBundle, update?: UpdateAgent, readPdfTables = false): Promise<{ done: number; failed: string[]; skipped: boolean }> {
   const analysed = new Set(bundle.analyses.map((a) => a.paperId))
-  const todo = bundle.papers.filter((p) => p.selection === 'selected' && !analysed.has(p.id))
+  const todo = bundle.papers.filter((p) => p.selection === 'selected' && (readPdfTables || !analysed.has(p.id)))
   if (todo.length === 0) return { done: 0, failed: [], skipped: true }
   let done = 0
   const failed: string[] = []
@@ -405,7 +409,7 @@ async function analysePapers(bundle: ProjectBundle, update?: UpdateAgent): Promi
     const progress = index > 0 ? ` · ${done} done` : ''
     update?.({ type: 'status', text: `Analysing paper ${index + 1}/${todo.length}${progress}…` })
     try {
-      await apiRequest('POST', `/projects/${bundle.project.id}/papers/${p.id}/analyze`)
+      await analyzePaper(bundle.project.id, p.id, readPdfTables)
       done++
     } catch (e) {
       failed.push(e instanceof ApiError ? e.message : 'unknown error')
@@ -428,7 +432,8 @@ export function describeError(e: unknown): string {
 
 /** Exact labels used by buttons and saved suggestions. */
 const COMMAND_INTENT: Record<string, Intent> = {
-  'find papers': 'papers', 'compare methods': 'compare', 'show research gaps': 'gaps', 'suggest directions': 'directions',
+  'find papers': 'papers', 'compare methods': 'compare', 'compare methods with pdf tables': 'compare',
+  'show research gaps': 'gaps', 'suggest directions': 'directions',
   'tìm bài báo': 'papers', 'so sánh bài báo': 'compare', 'tìm khoảng trống nghiên cứu': 'gaps', 'gợi ý hướng nghiên cứu': 'directions',
 }
 const COMMANDS = new Set(Object.keys(COMMAND_INTENT))
@@ -489,14 +494,17 @@ async function executeAgent(bundle: ProjectBundle, text: string, requestedGapId?
     }
   }
   if (intent === 'compare') {
+    const readPdfTables = t === 'compare methods with pdf tables'
     const included = bundle.papers.filter((paper) => paper.selection === 'selected')
     const hasAnalyzed = included.some((paper) => bundle.analyses.some((analysis) => analysis.paperId === paper.id))
-    const r = await analysePapers(bundle, update)
+    const r = await analysePapers(bundle, update, readPdfTables)
     let summaryNote = ''
-    if (r.done > 0 || hasAnalyzed) {
+    if (readPdfTables && r.failed.length) {
+      summaryNote = ' Benchmark key findings were not updated because some papers could not be re-read.'
+    } else if (r.done > 0 || hasAnalyzed) {
       update?.({ type: 'status', text: 'Writing cited key findings…' })
       try {
-        await apiRequest('POST', `/projects/${bundle.project.id}/matrix/key-findings`)
+        await apiRequest('POST', `/projects/${bundle.project.id}/matrix/key-findings${readPdfTables ? '?benchmarkEvidence=true' : ''}`)
       } catch (error) {
         summaryNote = ` Key findings could not be updated. ${describeError(error)}`
       }
@@ -786,11 +794,12 @@ export function getPaperPdfFile(projectId: string, uploadId: string): Promise<Bl
 
 export interface StoredPaperPdf { uploadId: string; paperId: string; title: string }
 
-export function uploadPaperPdf(projectId: string, file: File, title?: string): Promise<StoredPaperPdf> {
+export function uploadPaperPdf(projectId: string, file: File, title?: string, paperId?: string): Promise<StoredPaperPdf> {
   if (demoEnabled()) throw new Error('PDF uploads are available in your own projects.')
   const body = new FormData()
   body.set('file', file)
   if (title?.trim()) body.set('title', title.trim())
+  if (paperId) body.set('paperId', paperId)
   return apiRequest('POST', paperPdfPath(projectId), body)
 }
 

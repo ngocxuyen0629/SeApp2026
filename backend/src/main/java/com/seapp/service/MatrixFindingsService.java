@@ -34,22 +34,27 @@ public class MatrixFindingsService {
                 (result, row) -> decode(result.getString(1)), projectId).stream().findFirst().orElse(null);
     }
 
-    public MatrixFindings generate(UUID userId, UUID projectId) {
+    public MatrixFindings generate(UUID userId, UUID projectId, boolean benchmarkEvidence) {
         var sources = new ArrayList<MatrixFindings.Source>();
         var references = new ArrayList<MatrixFindings.Reference>();
         for (var paper : papers.list(userId, projectId)) {
             var analysis = paper.analysis();
             if (paper.relevanceStatus() != RelevanceStatus.SELECTED || analysis == null) continue;
-            for (String key : PaperAnalysisService.FIELDS) {
+            var fields = benchmarkEvidence ? List.of("main_findings", "evaluation_metrics", "methodology")
+                    : PaperAnalysisService.FIELDS;
+            for (String key : fields) {
                 var field = analysis.fields().get(key);
                 if (field == null || !field.reported()) continue;
                 for (var evidence : field.evidence()) {
                     if (sources.size() >= MAX_SOURCES || evidence.verificationStatus() == EvidenceVerificationStatus.REJECTED
                             || evidence.text() == null || evidence.text().isBlank()) continue;
+                    if (benchmarkEvidence && (evidence.location() == null
+                            || !evidence.location().matches("PDF p\\. [1-9][0-9]*"))) continue;
                     String label = "E" + (sources.size() + 1);
                     String scope = analysis.analysisScope() == null ? "UNKNOWN" : analysis.analysisScope().name();
                     var title = paper.paper().title();
-                    sources.add(new MatrixFindings.Source(label, title, scope, key, field.value(), evidence.text()));
+                    sources.add(new MatrixFindings.Source(label, title, scope, key,
+                            benchmarkEvidence ? "" : field.value(), evidence.text()));
                     String url = evidence.sourceUrl() != null ? evidence.sourceUrl() : paper.paper().sourceUrl();
                     references.add(new MatrixFindings.Reference(label, evidence.id(), title, evidence.text(), evidence.location(), url));
                 }
@@ -58,7 +63,7 @@ public class MatrixFindingsService {
         String analysis = NO_FINDINGS;
         if (!sources.isEmpty()) {
             try {
-                var response = ai.writeMatrixFindings(new MatrixFindings.Request(sources));
+                var response = ai.writeMatrixFindings(new MatrixFindings.Request(sources, benchmarkEvidence));
                 if (response == null || response.analysis() == null || response.analysis().isBlank()) {
                     throw new RestClientException("Empty findings");
                 }

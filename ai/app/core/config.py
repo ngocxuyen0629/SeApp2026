@@ -12,6 +12,7 @@ class Settings(BaseSettings):
     llm_api_key: SecretStr | None = None
     llm_model: str = "gpt-6-luna"
     m4_llm_model: str = "cx/gpt-6.1-terra"
+    m4_arxiv_fallback: bool = False
     llm_max_tokens: int = 4096
     llm_timeout_seconds: float = 90
     m5_llm_timeout_seconds: float = 240
@@ -33,8 +34,9 @@ class Settings(BaseSettings):
     max_chunks: int = 5
     fulltext_cache_path: Path | None = None
     fulltext_cache_ttl_seconds: int = 7 * 24 * 60 * 60
+    pdf_docling_models_path: Path | None = None
     # Time budget of one paper analysis. The backend's read timeout (seapp.ai.analysis-timeout-seconds)
-    # must stay above fulltext_fetch + fulltext_analysis + llm_timeout (the abstract fallback).
+    # must stay above max(fulltext_fetch, 45s for uploaded PDF tables) + analysis + abstract fallback.
     fulltext_fetch_timeout_seconds: float = 40
     fulltext_analysis_timeout_seconds: float = 150
 

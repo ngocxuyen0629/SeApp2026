@@ -6,8 +6,10 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.client.RestClientException;
@@ -25,12 +27,16 @@ import com.seapp.enums.EvidenceType;
 import com.seapp.enums.ExtractionStatus;
 import com.seapp.enums.JourneyStage;
 import com.seapp.exception.AiServiceException;
+import com.seapp.exception.ApiException;
+import com.seapp.exception.ErrorCode;
 import com.seapp.exception.ResourceNotFoundException;
 import com.seapp.repository.EvidenceRepository;
 import com.seapp.repository.PaperAnalysisRepository;
 import com.seapp.repository.ProjectPaperPdfRepository;
 import com.seapp.repository.ProjectPaperRepository;
 
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.LockModeType;
 import lombok.RequiredArgsConstructor;
 
 @Service
@@ -53,6 +59,7 @@ public class PaperAnalysisService {
     private final PaperMapper mapper;
     private final TransactionTemplate tx;
     private final WorkflowEngineService workflow;
+    private final EntityManager entityManager;
 
     private record AnalysisInput(AiPaperAnalysis.Request request, String sourcePdfSha256) {}
 
@@ -60,7 +67,7 @@ public class PaperAnalysisService {
      * Runs the AI extraction for a paper in the project and stores it as a new analysis version.
      * The AI call happens outside any DB transaction because it can be slow.
      */
-    public PaperAnalysisDto analyze(UUID userId, UUID projectId, UUID paperId) {
+    public PaperAnalysisDto analyze(UUID userId, UUID projectId, UUID paperId, boolean readPdfTables) {
         AnalysisInput input = tx.execute(status -> {
             projectAccess.requireOwned(userId, projectId);
             Paper paper = requirePaperInProject(projectId, paperId);
@@ -69,14 +76,15 @@ public class PaperAnalysisService {
                             projectId, paperId, ProjectPaperPdfRepository.Reading.class);
             String fullText = upload.map(ProjectPaperPdfRepository.Reading::getFullText)
                     .filter(text -> !text.isBlank()).orElse(null);
-            byte[] pdf = fullText == null ? upload.map(ProjectPaperPdfRepository.Reading::getPdf).orElse(null) : null;
+            byte[] pdf = fullText == null || readPdfTables
+                    ? upload.map(ProjectPaperPdfRepository.Reading::getPdf).orElse(null) : null;
             boolean hasAbstract = paper.getAbstractText() != null && !paper.getAbstractText().isBlank();
             AnalysisScope scope = fullText != null ? AnalysisScope.FULL_TEXT
                     : hasAbstract ? AnalysisScope.ABSTRACT : AnalysisScope.METADATA;
             var request = new AiPaperAnalysis.Request(paper.getId(), paper.getTitle(), paper.getAbstractText(),
                     mapper.readStringList(paper.getAuthors()), paper.getPublicationYear(),
                     paper.getPublicationVenue(), paper.getDoi(), fullText, paper.getSourceUrl(), upload.isEmpty(),
-                    scope.name(), pdf);
+                    scope.name(), pdf, readPdfTables);
             return new AnalysisInput(request, upload.map(ProjectPaperPdfRepository.Reading::getSha256).orElse(null));
         });
 
@@ -96,7 +104,16 @@ public class PaperAnalysisService {
     private PaperAnalysisDto save(UUID userId, UUID projectId, UUID paperId, AnalysisInput input,
             AiPaperAnalysis.Response response) {
         ResearchProject project = projectAccess.requireOwned(userId, projectId);
+        entityManager.lock(project, LockModeType.PESSIMISTIC_WRITE);
         Paper paper = requirePaperInProject(projectId, paperId);
+        String currentSha = uploadedPdfs
+                .findFirstByProjectIdAndPaperIdAndConfirmedAtIsNotNullOrderByConfirmedAtDescIdDesc(
+                        projectId, paperId, ProjectPaperPdfRepository.Revision.class)
+                .map(ProjectPaperPdfRepository.Revision::getSha256).orElse(null);
+        if (!Objects.equals(currentSha, input.sourcePdfSha256())) {
+            throw new ApiException(ErrorCode.INVALID_REQUEST, "The PDF changed during analysis. Analyze the paper again.",
+                    HttpStatus.CONFLICT);
+        }
         Map<String, AiPaperAnalysis.Field> ai = response.fields();
 
         PaperAnalysis analysis = PaperAnalysis.builder()

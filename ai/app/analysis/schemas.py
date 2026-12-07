@@ -37,6 +37,7 @@ class AnalyzeRequest(_Model):
     source_url: str | None = None
     # When true and no full_text is supplied, try to fetch an open-access PDF by DOI / source_url.
     allow_full_text: bool = False
+    read_pdf_tables: bool = False
     scope: Literal["METADATA", "ABSTRACT", "FULL_TEXT"] = "ABSTRACT"
 
 
