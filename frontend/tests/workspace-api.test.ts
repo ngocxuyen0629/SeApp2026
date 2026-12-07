@@ -110,7 +110,7 @@ it('analyses selected papers without writing a workspace report', async () => {
   const selected = { ...bundle, papers: [{ id: 'selected', selection: 'selected' }] } as ProjectBundle
   vi.mocked(apiRequest).mockResolvedValueOnce(undefined)
   expect(await askAgent(selected, 'Compare methods', undefined, vi.fn())).toMatchObject({ tab: 'matrix', reload: true })
-  expect(apiRequest.mock.calls.map(([, path]) => path)).toEqual(['/projects/p/papers/selected/analyze'])
+  expect(apiRequest.mock.calls.map(([, path]) => path)).toEqual(['/projects/p/papers/selected/analyze', '/projects/p/matrix/key-findings'])
   expect(apiEventStream).not.toHaveBeenCalled()
 })
 

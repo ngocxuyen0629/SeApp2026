@@ -6,7 +6,7 @@ import socket
 from urllib.parse import quote, urlparse
 
 import httpx
-from pdf_reader import extract_text
+from pdf_reader import PdfText, extract_pdf_text
 
 from .config import settings
 from .paper_identity import arxiv_id
@@ -69,7 +69,7 @@ async def download_pdf(client: httpx.AsyncClient, url: str) -> bytes | None:
     return bytes(buf) if buf[:5] == b"%PDF-" else None
 
 
-async def fetch_full_text(doi: str | None, source_url: str | None) -> str | None:
+async def fetch_full_text(doi: str | None, source_url: str | None) -> PdfText | None:
     """Best effort: returns None whenever no readable open-access PDF is found."""
     try:
         async with httpx.AsyncClient(timeout=30, headers={"User-Agent": "Scholia/0.1"}) as client:
@@ -79,8 +79,8 @@ async def fetch_full_text(doi: str | None, source_url: str | None) -> str | None
             pdf = await download_pdf(client, url)
             if not pdf:
                 return None
-        text = extract_text(pdf)
-        return text if len(text) > 2000 else None
+        document = extract_pdf_text(pdf)
+        return document if len(document.text) > 2000 else None
     except Exception as e:  # network, parsing or PDF errors must not fail the analysis
         log.warning("full text unavailable: %s", e)
         return None

@@ -43,7 +43,7 @@ Browser component → project store / API client → Spring controller/service �
 
 - Display problems: inspect `AgentText.tsx`, `ChatPanel.tsx` and `api/mappers.ts` first. Project views (`VIEW_TABS` in `dockLayout.ts`): Overview (default when no `?tab=`; a brand-new project starting clarification opens Clarify), Clarify, Papers, Compare, Gaps, Directions, Evidence, plus a separate Activity button. Overview only navigates. Clarification chat sits beside the research profile in the Clarify tab (view id `profile`); later tabs call their feature workflows directly and show their own progress, errors and replies. Retain pending-turn recovery/guards and clarification draft persistence.
 - Preserve both live response mapping and saved-message/reload behavior when changing chat rendering.
-- Historical workspace reports remain in PostgreSQL. The application no longer creates or loads these reports. Evidence/review controls open current data separately.
+- Historical workspace reports remain in PostgreSQL; the application no longer creates or loads them. Compare saves its cited Key findings separately through the matrix API. Evidence views open current data separately.
 - Keep all quick-reply button text and send the complete selected value. Render the original agent text, including numbered suggestions even when full-text buttons repeat them. Historical messages retain the original content.
 - Supplemental `explain` content appears as the first paragraph in the same agent message, without a disclosure. Do not repeat it if it already appears in the message.
 - Reuse the Markdown/math renderer for agent text. Keep raw HTML disabled and existing URL/KaTeX protections. Presentation changes must not silently rewrite stored messages or alter AI prompts/contracts.

@@ -1,6 +1,7 @@
-"""PDF reading primitives for paper analysis."""
+"""Standalone PDF reading primitives for paper analysis and comparison."""
 
 import re
+from dataclasses import dataclass
 
 import pymupdf
 
@@ -21,6 +22,17 @@ def clean_pdf_text(text: str) -> str:
     return text.strip()
 
 
-def extract_text(pdf: bytes) -> str:
+@dataclass
+class PdfText:
+    text: str
+    pages: list[str]
+
+
+def extract_pdf_text(pdf: bytes) -> PdfText:
     with open_pdf(pdf) as document:
-        return clean_pdf_text("\n".join(page.get_text() for page in document))
+        pages = [page.get_text() for page in document]
+    return PdfText(clean_pdf_text("\n".join(pages)), [clean_pdf_text(page) for page in pages])
+
+
+def extract_text(pdf: bytes) -> str:
+    return extract_pdf_text(pdf).text

@@ -42,12 +42,14 @@ def test_analysis_reads_uploaded_pdf(monkeypatch):
     calls = []
     monkeypatch.setattr(extraction, "_call_tool", _fake_tool(calls))
     with pymupdf.open() as document:
+        document.new_page().insert_text((72, 72), "First page without the quoted result.")
         document.new_page().insert_text((72, 72), "Sentence about SQuAD.")
         pdf = base64.b64encode(document.tobytes()).decode("ascii")
     request = AnalyzeRequest.model_validate({"title": "Uploaded study", "pdfBase64": pdf})
     result = asyncio.run(workflow.analyze_paper(request))
     assert result.scope == "FULL_TEXT"
     assert result.fields["methodology"].evidence[0].text == "Sentence about SQuAD."
+    assert result.fields["methodology"].evidence[0].location == "PDF p. 2"
 
 
 def _fake_tool(calls):
@@ -160,7 +162,8 @@ def test_fulltext_chunked_flow(monkeypatch):
     monkeypatch.setattr(extraction, "_call_tool", _fake_tool(calls))
 
     async def fake_fetch(doi, url):
-        return "\n\n".join("Sentence about SQuAD. " + "y" * 900 for _ in range(150))
+        pages = ["Sentence about SQuAD. " + "y" * 900 for _ in range(150)]
+        return workflow.PdfText("\n\n".join(pages), pages)
 
     monkeypatch.setattr(workflow, "fetch_full_text", fake_fetch)
     req = AnalyzeRequest(title="T", abstract_text="abs", doi="10.1/x", allow_full_text=True)
@@ -169,6 +172,7 @@ def test_fulltext_chunked_flow(monkeypatch):
     assert len(calls) > 2  # several chunk calls plus the merge call
     assert out.fields["methodology"].value == "BERT"
     assert [q.text for q in out.fields["methodology"].evidence] == ["Sentence about SQuAD."]
+    assert out.fields["methodology"].evidence[0].location is None
 
 
 def test_falls_back_to_abstract_then_metadata(monkeypatch):
@@ -180,6 +184,7 @@ def test_falls_back_to_abstract_then_metadata(monkeypatch):
     monkeypatch.setattr(workflow, "fetch_full_text", none)
     out = asyncio.run(workflow.analyze_paper(AnalyzeRequest(title="T", abstract_text="Sentence about SQuAD.", allow_full_text=True)))
     assert out.scope == "ABSTRACT"
+    assert out.fields["methodology"].evidence[0].location == "Abstract"
     out = asyncio.run(workflow.analyze_paper(AnalyzeRequest(title="T", allow_full_text=True)))
     assert out.scope == "METADATA" and out.confidence == 0
 
@@ -208,7 +213,8 @@ def test_slow_fulltext_analysis_falls_back_to_abstract(monkeypatch):
         return await _fake_tool([])(system, prompt)
 
     async def fetch(doi, url):
-        return "Sentence about SQuAD. " + "y" * 3000
+        text = "Sentence about SQuAD. " + "y" * 3000
+        return workflow.PdfText(text, [text])
 
     monkeypatch.setattr(extraction, "_call_tool", tool)
     monkeypatch.setattr(workflow, "fetch_full_text", fetch)
@@ -223,7 +229,8 @@ def test_fulltext_failure_without_abstract_is_reported(monkeypatch):
         raise workflow.HTTPException(502, "LLM gateway error")
 
     async def fetch(doi, url):
-        return "Sentence about SQuAD. " + "y" * 3000
+        text = "Sentence about SQuAD. " + "y" * 3000
+        return workflow.PdfText(text, [text])
 
     monkeypatch.setattr(extraction, "_call_tool", failing)
     monkeypatch.setattr(workflow, "fetch_full_text", fetch)

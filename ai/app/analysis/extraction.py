@@ -91,14 +91,21 @@ def _clamp(x: float | None) -> float | None:
     return None if x is None else max(0.0, min(1.0, float(x)))
 
 
-def validate_evidence(raw: dict, source: str) -> AnalyzeResponse:
+def validate_evidence(raw: dict, source: str, *, abstract_only: bool = False,
+                      pdf_pages: list[str] | None = None) -> AnalyzeResponse:
     """Drops quotes that are not verbatim in the source so fabricated evidence never reaches the DB."""
     haystack = _norm(source)
+    pages = [_norm(page) for page in pdf_pages or ()]
     fields: dict[str, FieldResult] = {}
     for key in FIELDS:
         f = FieldResult.model_validate((raw.get("fields") or {}).get(key) or {})
         f.confidence = _clamp(f.confidence)
         f.evidence = [q for q in f.evidence if q.text.strip() and _norm(q.text) in haystack]
+        for quote in f.evidence:
+            excerpt = _norm(quote.text)
+            matches = [number for number, page in enumerate(pages, 1) if excerpt in page]
+            quote.location = ("Abstract" if abstract_only else f"PDF p. {matches[0]}"
+                              if len(matches) == 1 else None)
         if not (f.value or "").strip() and not any(i.strip() for i in f.items):
             f = FieldResult()
         fields[key] = f

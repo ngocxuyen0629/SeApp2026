@@ -48,11 +48,11 @@ interface EvidenceDto {
   verificationStatus: string; paperId: string
 }
 interface FieldDto { value: string; reported: boolean; evidence: EvidenceDto[] }
-interface AnalysisDto { createdAt: string; fields: Record<string, FieldDto> }
+interface AnalysisDto { createdAt: string; fields: Record<string, FieldDto>; analysisScope?: PaperAnalysis['scope'] }
 interface PaperDetailDto {
   paper: PaperDto; relevanceStatus: string; readingStatus: string; userNote: string | null; analysis: AnalysisDto | null
 }
-interface MatrixDto { rows: { paper: { id: string }; rank: PaperRank | null }[] }
+interface MatrixDto { rows: { paper: { id: string }; rank: PaperRank | null }[]; comparison?: ProjectBundle['comparison'] | null }
 type FullTextSource = 'semantic_scholar_pdf' | 'semantic_scholar_html' | 'openalex_pdf' | 'openalex_html'
   | 'arxiv_html' | 'arxiv_pdf' | 'paperswithcode_markdown' | 'abstract_only' | 'unavailable'
 interface LeaderboardEvidence { entry: string; paperUrl: string; sourceUrl: string; relation?: 'evaluation' | 'reference' | null }
@@ -140,7 +140,7 @@ function toAnalysis(paperId: string, a: AnalysisDto, evidence: Evidence[]): Pape
   for (const [name, f] of Object.entries(a.fields)) {
     const key = FIELD_KEYS[name]
     if (!key) continue
-    cells[key] = { value: f.reported ? f.value : null, origin: 'extracted', evidenceId: f.evidence?.[0]?.id }
+    cells[key] = { value: f.reported ? f.value : null, origin: 'extracted', evidenceId: f.evidence?.[0]?.id, evidenceIds: f.evidence?.map((item) => item.id) }
     for (const e of f.evidence ?? []) {
       evidence.push({
         id: e.id, paperId, quote: e.text, location: e.location ?? undefined,
@@ -148,7 +148,7 @@ function toAnalysis(paperId: string, a: AnalysisDto, evidence: Evidence[]): Pape
       })
     }
   }
-  return { paperId, cells, extractedAt: a.createdAt }
+  return { paperId, cells, extractedAt: a.createdAt, scope: a.analysisScope }
 }
 
 // ---- projects -------------------------------------------------------------------------------
@@ -220,6 +220,7 @@ export async function getProject(id: string): Promise<ProjectBundle | null> {
   const items = messages?.items ?? []
   return {
     loadErrors,
+    comparison: matrix?.comparison ?? undefined,
     automaticSearchRequested: project.automaticSearchRequested,
     automaticSearchCompleted: searches?.some(search => search.afterClarification && search.status === 'COMPLETED'),
     project: summary,
@@ -488,17 +489,28 @@ async function executeAgent(bundle: ProjectBundle, text: string, requestedGapId?
     }
   }
   if (intent === 'compare') {
+    const included = bundle.papers.filter((paper) => paper.selection === 'selected')
+    const hasAnalyzed = included.some((paper) => bundle.analyses.some((analysis) => analysis.paperId === paper.id))
     const r = await analysePapers(bundle, update)
+    let summaryNote = ''
+    if (r.done > 0 || hasAnalyzed) {
+      update?.({ type: 'status', text: 'Writing cited key findings…' })
+      try {
+        await apiRequest('POST', `/projects/${bundle.project.id}/matrix/key-findings`)
+      } catch (error) {
+        summaryNote = ` Key findings could not be updated. ${describeError(error)}`
+      }
+    }
     if (r.skipped) {
-      return bundle.analyses.length
-        ? reply('The analysed papers are shown side by side in the comparison table.', 'matrix')
+      return hasAnalyzed
+        ? reply(`The analysed papers are shown side by side in the comparison table.${summaryNote}`, 'matrix', undefined, true)
         : reply('Include the papers you want to compare first.', 'papers', ['Find papers'])
     }
     const note = r.failed.length ? ` ${r.failed.length} ${r.failed.length === 1 ? 'paper' : 'papers'} could not be analysed (${r.failed[0]}).` : ''
     return reply(
       r.done > 0
-        ? `Analysed ${r.done} ${r.done === 1 ? 'paper' : 'papers'}. An empty cell means the paper does not report that information.${note}`
-        : `The papers could not be analysed.${note}`,
+        ? `Analysed ${r.done} ${r.done === 1 ? 'paper' : 'papers'}.${note}${summaryNote}`
+        : `The papers could not be analysed.${note}${summaryNote}`,
       'matrix', undefined, true,
     )
   }

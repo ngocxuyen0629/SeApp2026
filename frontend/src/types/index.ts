@@ -34,6 +34,8 @@ export interface ProfileField {
 
 export interface EvidenceReference {
   label: string
+  evidenceId?: string | null
+  location?: string | null
   title: string
   claim?: string | null
   quote?: string | null
@@ -98,6 +100,7 @@ export interface MatrixCell {
   value: string | null
   origin: 'extracted' | 'user_edited'
   evidenceId?: string
+  evidenceIds?: string[]
 }
 
 export interface Evidence {
@@ -114,6 +117,7 @@ export interface Evidence {
 }
 
 export interface PaperAnalysis {
+  scope?: 'FULL_TEXT' | 'ABSTRACT' | 'METADATA'
   paperId: string
   cells: Record<MatrixFieldKey, MatrixCell>
   extractedAt: string
@@ -250,6 +254,7 @@ export interface Clarification {
 }
 
 export interface ProjectBundle {
+  comparison?: { keyFindings: string; evidenceReferences: EvidenceReference[] }
   automaticSearchRequested?: boolean
   automaticSearchCompleted?: boolean
   loadErrors?: { matrix?: boolean; gaps?: boolean; gapsReason?: string; verification?: boolean }
