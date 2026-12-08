@@ -1,0 +1,38 @@
+version: 1
+suite: m6-validate
+cases:
+  - id: M6-VAL-001
+    title: Validate SegFormer against the ar5iv training section
+    mode: live
+    steps:
+      - name: Verify the optimizer for Cityscapes
+        service: ai
+        method: POST
+        path: /api/v1/verification/gaps/verify
+        body:
+          gap:
+            title: The SegFormer paper (DOI 10.48550/arXiv.2105.15203) does not report using AdamW to train on Cityscapes.
+            description: Verify the original paper's training settings.
+        evidence_judge: m6
+        checks:
+          - {path: verdict, op: eq, value: CONTRADICTED}
+          - {path: papers.0.sectionUrl, op: eq, value: 'https://ar5iv.labs.arxiv.org/html/2105.15203#S4.SS1'}
+          - {path: papers.0.quote, op: regex, value: '(?s)AdamW.*Cityscapes'}
+
+  - id: M6-VAL-002
+    title: Keep the exact ACL identity in a BERT verification
+    mode: live
+    steps:
+      - name: Verify whether BERT conditions on both context directions
+        service: ai
+        method: POST
+        path: /api/v1/verification/gaps/verify
+        body:
+          gap:
+            title: The BERT paper (DOI 10.18653/v1/N19-1423) does not report conditioning on both left and right context.
+            description: Verify the ACL publication identified by the DOI.
+        evidence_judge: m6
+        checks:
+          - {path: verdict, op: eq, value: CONTRADICTED}
+          - {path: papers.0.doi, op: regex, value: '(?i)^10\.18653/v1/n19-1423$'}
+          - {path: papers.0.quote, op: regex, value: '(?is)left.*right'}
