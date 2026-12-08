@@ -1,5 +1,7 @@
 """Shared clarification priorities and open questions for the literature handoff."""
 
+import re
+
 from .models import FieldValue, Profile
 
 EXPLORATION_FIELDS = (
@@ -69,9 +71,29 @@ def clarification_reason(name: str, value: FieldValue) -> str | None:
     return None
 
 
+_SURVEY_OR_DESCRIPTIVE = re.compile(
+    r"\b(?:survey|overview|landscape|taxonomy|review|benchmark(?:s)?\s+(?:evaluat|catalog|survey)|"
+    r"khảo sát|tổng quan|phân loại|mô tả)\b",
+    re.IGNORECASE,
+)
+
+
+def is_survey_or_descriptive(profile: Profile) -> bool:
+    """Return True when the profile describes a survey, overview, or descriptive study."""
+    fields = profile.profile_data.fields
+    if fields.comparison.not_applicable:
+        return True
+    return any(
+        _SURVEY_OR_DESCRIPTIVE.search(field.value)
+        for field in (fields.research_objective, fields.research_problem)
+        if field.value and not field.deferred and not field.not_applicable
+    )
+
+
 def open_questions(profile: Profile) -> list[str]:
     """Refresh field-derived questions while retaining pre-existing free-text notes."""
     prefixes = tuple(f"[{name}]" for name in QUESTIONS)
+    skip_empty = {"comparison", "outcome_measure"} if is_survey_or_descriptive(profile) else set()
     questions = []
     for name, question in ENGLISH_OPEN_QUESTIONS.items():
         value = getattr(profile.profile_data.fields, name)
@@ -82,6 +104,8 @@ def open_questions(profile: Profile) -> list[str]:
         elif reason := clarification_reason(name, value):
             questions.append(f"[{name}] {_ENGLISH_REASONS.get(reason, reason)}")
         elif value.status != "CONFIRMED":
+            if name in skip_empty and not value.value:
+                continue
             detail = f" Clarify the choice “{value.value}”." if value.value else ""
             questions.append(f"[{name}] {question}{detail}")
     questions.extend(

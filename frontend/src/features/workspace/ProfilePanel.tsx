@@ -12,6 +12,7 @@ import { SECTION } from './shared'
 
 const CARD = 'rounded-xl border border-line bg-surface p-4'
 const LIST_FIELDS = new Set(['constraints'])
+const CORE_FIELDS = new Set(['topic', 'domain', 'research_problem', 'target', 'context'])
 
 /**
  * The problem profile: what is known about the idea, who said it, and how sure the system is. Nothing here is
@@ -72,6 +73,63 @@ export function ProfilePanel({ onAsk, onAutomaticSearch, onGoTo, compact = false
     ? (meta?.blocking.length ? null : 'Keep answering in the chat until the key details are filled in.')
     : thinking || clarification?.pendingTurn ? 'Wait for the current reply to finish.' : null
 
+  const visibleFields = compact
+    ? profile.filter((f) => CORE_FIELDS.has(f.key) || !!f.value || editing === f.key)
+    : profile
+  const hiddenOptional = compact
+    ? profile.filter((f) => !CORE_FIELDS.has(f.key) && !f.value && editing !== f.key)
+    : []
+
+  const renderFieldItem = (f: ProfileField, i: number) => {
+    const st = FIELD_STATUS[f.status]
+    const isEditing = editing === f.key
+    return (
+      <li key={f.key} className={clsx(CARD, 'flex gap-3')}>
+        {!compact && <span aria-hidden className="tabular mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-full bg-sunken font-mono text-[0.7rem] font-semibold text-ink-soft">{i + 1}</span>}
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <h3 className="font-sans text-sm font-semibold tracking-normal">{f.label}</h3>
+            <Badge tone={st.tone}>{st.label}</Badge>
+            {f.value && <span className="text-xs text-ink-faint">from {PROVENANCE[f.source]}</span>}
+            <button type="button" onClick={() => (isEditing ? setEditing(null) : startEdit(f))} aria-label={`${isEditing ? 'Cancel editing' : 'Edit'} ${f.label}`}
+              className="ml-auto inline-flex size-8 items-center justify-center rounded-full text-ink-faint transition-colors hover:bg-sunken hover:text-brand">
+              <Pencil aria-hidden size={14} />
+            </button>
+          </div>
+          {isEditing ? (
+            <div className="mt-2">
+              <label htmlFor={`f-${f.key}`} className="sr-only">{f.label}</label>
+              <textarea id={`f-${f.key}`} rows={2} value={draft} onChange={(e) => setDraft(e.target.value)} autoFocus
+                className="w-full resize-none rounded-lg border border-line-strong bg-canvas px-3 py-2 text-sm outline-none focus:border-brand" />
+              {LIST_FIELDS.has(f.key) && <p className="text-xs text-ink-faint">Separate items with “;”.</p>}
+              <div className="mt-2 flex gap-2">
+                <button type="button" disabled={busy !== null} onClick={() => save(f)}
+                  className="btn-aurora inline-flex h-8 items-center gap-1.5 rounded-full px-3.5 text-xs font-semibold text-night disabled:opacity-50">
+                  {busy === f.key && <Loader2 aria-hidden size={13} className="animate-spin" />}Save
+                </button>
+                <button type="button" onClick={() => setEditing(null)}
+                  className="inline-flex h-8 items-center rounded-full border border-line-strong px-3.5 text-xs font-medium text-ink-soft hover:border-brand hover:text-brand">
+                  Cancel
+                </button>
+              </div>
+            </div>
+          ) : f.value ? (
+            compact ? <details className="mt-1 text-sm text-ink-soft"><summary className="cursor-pointer list-none [&::-webkit-details-marker]:hidden"><span className="line-clamp-2">{f.value}</span><span className="sr-only">Show full {f.label}</span></summary><p className="mt-2">{f.value}</p></details> : <p className="mt-1.5 text-sm text-ink-soft">{f.value}</p>
+          ) : (
+            <p className="mt-1.5 text-sm italic text-ink-faint">{f.hint ? `Not provided yet. ${f.hint}` : 'Not provided yet.'}</p>
+          )}
+        </div>
+      </li>
+    )
+  }
+
+  const missingFields = new Set(
+    (meta?.blocking ?? []).filter((code) => code.startsWith('MISSING:')).map((code) => code.slice('MISSING:'.length)),
+  )
+  const visibleBlocking = (meta?.blocking ?? []).filter(
+    (code) => !code.startsWith('UNCONFIRMED:') || !missingFields.has(code.slice('UNCONFIRMED:'.length)),
+  )
+
   return (
     <div className="space-y-3">
       <section aria-label="Profile status" className={CARD}>
@@ -93,11 +151,11 @@ export function ProfilePanel({ onAsk, onAutomaticSearch, onGoTo, compact = false
               </ul>
             </div>
           )}
-          {!confirmed && meta.blocking.length > 0 && (
+          {!confirmed && visibleBlocking.length > 0 && (
             <div className="mt-2.5">
               <p className="text-xs font-semibold">Before you can confirm</p>
               <ul className="mt-0.5 list-disc space-y-0.5 pl-5 text-sm text-ink-soft">
-                {meta.blocking.map((code) => {
+                {visibleBlocking.map((code) => {
                   const issue = meta.issues?.find(({ id }) => code === `CONFLICT:${id}` || code === `SCOPE:${id}`)
                   if (!issue) return <li key={code}>{describeBlocking(code)}</li>
                   return <li key={code}>
@@ -163,52 +221,20 @@ export function ProfilePanel({ onAsk, onAutomaticSearch, onGoTo, compact = false
       </ul>}
 
       <ol className="space-y-2" aria-label="Profile details">
-        {profile.map((f, i) => {
-          const st = FIELD_STATUS[f.status]
-          const isEditing = editing === f.key
-          return (
-            <li key={f.key} className={clsx(CARD, 'flex gap-3')}>
-              {!compact && <span aria-hidden className="tabular mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-full bg-sunken font-mono text-[0.7rem] font-semibold text-ink-soft">{i + 1}</span>}
-              <div className="min-w-0 flex-1">
-                <div className="flex flex-wrap items-center gap-1.5">
-                   <h3 className="font-sans text-sm font-semibold tracking-normal">{f.label}</h3>
-                    <Badge tone={st.tone}>{st.label}</Badge>
-                   {f.value && <span className="text-xs text-ink-faint">from {PROVENANCE[f.source]}</span>}
-                  <button type="button" onClick={() => (isEditing ? setEditing(null) : startEdit(f))} aria-label={`${isEditing ? 'Cancel editing' : 'Edit'} ${f.label}`}
-                    className="ml-auto inline-flex size-8 items-center justify-center rounded-full text-ink-faint transition-colors hover:bg-sunken hover:text-brand">
-                    <Pencil aria-hidden size={14} />
-                  </button>
-                </div>
-                {isEditing ? (
-                  <div className="mt-2">
-                    <label htmlFor={`f-${f.key}`} className="sr-only">{f.label}</label>
-                    <textarea id={`f-${f.key}`} rows={2} value={draft} onChange={(e) => setDraft(e.target.value)} autoFocus
-                      className="w-full resize-none rounded-lg border border-line-strong bg-canvas px-3 py-2 text-sm outline-none focus:border-brand" />
-                    {LIST_FIELDS.has(f.key) && <p className="text-xs text-ink-faint">Separate items with “;”.</p>}
-                    <div className="mt-2 flex gap-2">
-                      <button type="button" disabled={busy !== null} onClick={() => save(f)}
-                        className="btn-aurora inline-flex h-8 items-center gap-1.5 rounded-full px-3.5 text-xs font-semibold text-night disabled:opacity-50">
-                        {busy === f.key && <Loader2 aria-hidden size={13} className="animate-spin" />}Save
-                      </button>
-                      <button type="button" onClick={() => setEditing(null)}
-                        className="inline-flex h-8 items-center rounded-full border border-line-strong px-3.5 text-xs font-medium text-ink-soft hover:border-brand hover:text-brand">
-                        Cancel
-                      </button>
-                    </div>
-                  </div>
-                ) : f.value ? (
-                  compact ? <details className="mt-1 text-sm text-ink-soft"><summary className="cursor-pointer list-none [&::-webkit-details-marker]:hidden"><span className="line-clamp-2">{f.value}</span><span className="sr-only">Show full {f.label}</span></summary><p className="mt-2">{f.value}</p></details> : <p className="mt-1.5 text-sm text-ink-soft">{f.value}</p>
-                ) : (
-                  <p className="mt-1.5 text-sm italic text-ink-faint">{f.hint ? `Not provided yet. ${f.hint}` : 'Not provided yet.'}</p>
-                )}
-              </div>
-            </li>
-          )
-        })}
+        {visibleFields.map(renderFieldItem)}
       </ol>
 
+      {hiddenOptional.length > 0 && (
+        <details>
+          <summary className="cursor-pointer py-2 text-xs font-medium text-ink-soft">Optional details ({hiddenOptional.length})</summary>
+          <ol className="space-y-2" aria-label="Optional profile details">
+            {hiddenOptional.map(renderFieldItem)}
+          </ol>
+        </details>
+      )}
+
       {(hasTerms || clarification?.searchQuery) && (
-        <details open={!compact}>
+        <details open={!compact || !!meta?.canConfirm}>
         <summary className="cursor-pointer py-2 text-xs font-medium text-ink-soft">Search keywords &amp; query</summary>
         <section aria-label="Search terms" className={CARD}>
           <h3 className="font-sans text-sm font-semibold tracking-normal">Search keywords</h3>

@@ -66,7 +66,12 @@ export function ChatPanel({ onSend, onStartIdea, retryStart }: {
   const completed = paragraphEnd < 0 ? '' : liveText.slice(0, paragraphEnd)
   const writing = paragraphEnd < 0 ? liveText : liveText.slice(paragraphEnd + 2)
   const last = messages[messages.length - 1]
-  const reviewing = clarifying && !thinking && !pendingTurn && (bundle?.profileMeta?.canConfirm || (last?.role === 'user' && messages.some((m) => m.role === 'agent')))
+  const lastAlreadyPromptsConfirm = last?.role === 'agent'
+    && /Confirm & find papers|Xác nhận hồ sơ và tìm bài|\*\*Confirm\*\*|\*\*Xác nhận\*\*/i.test(last.text)
+  const reviewing = clarifying && !thinking && !pendingTurn && (
+    (bundle?.profileMeta?.canConfirm && !lastAlreadyPromptsConfirm)
+    || (last?.role === 'user' && messages.some((m) => m.role === 'agent'))
+  )
   const send = (text: string) => {
     if (text.trim() && !busy && !pendingTurn) {
       onSend(text)
@@ -105,15 +110,7 @@ export function ChatPanel({ onSend, onStartIdea, retryStart }: {
             {m.role === 'agent' && <Avatar />}
             <div className={m.role === 'user' ? 'bg-brand max-w-[85%] whitespace-pre-wrap rounded-2xl rounded-br-md px-4 py-2.5 text-sm font-medium leading-relaxed text-white' : 'min-w-0 flex-1 py-1 text-base text-ink'}>
               {m.role === 'agent' ? <AgentText text={m.explain && !m.text.includes(m.explain) ? `${m.explain}\n\n${m.text}` : m.text}
-                options={m === last && !thinking ? undefined : m.options} evidenceReferences={m.evidenceReferences} /> : m.text}
-              {m === last && m.role === 'agent' && !thinking && !!m.options?.length && (
-                <ul className="mt-3 flex flex-wrap gap-2" aria-label="Suggested replies">
-                  {m.options.map((option) => <li key={option} className="max-w-full">
-                    <button type="button" disabled={!!pendingTurn} onClick={() => send(option)}
-                      className="min-h-10 whitespace-pre-wrap break-words rounded-lg border border-brand/30 bg-brand-soft px-3 py-1 text-left text-xs font-medium text-brand hover:underline disabled:opacity-50">{option}</button>
-                  </li>)}
-                </ul>
-              )}
+                options={m.options} evidenceReferences={m.evidenceReferences} /> : m.text}
             </div>
           </div>
         ))}
