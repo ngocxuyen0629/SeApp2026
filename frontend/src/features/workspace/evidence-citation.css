@@ -19,6 +19,7 @@
 }
 
 .evidence-citation:focus-visible,
+.evidence-citation-source:focus-visible,
 .evidence-citation-card :focus-visible,
 .evidence-citation-card:focus-visible {
   outline: 2px solid var(--color-focus);

@@ -1,10 +1,9 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from 'react'
 import {
   askAgent, cancelClarification as cancelClarificationApi, confirmProfile, describeError, getProject, patchPaper, persistDirection,
-  retryClarification as retryClarificationApi, reviewGap as reviewGapApi, selectDirection,
+  retryClarification as retryClarificationApi, selectDirection,
   searchAfterClarification, type AgentUpdate, type ResultsTab,
 } from '@/api/client'
-import type { GAP_VERDICT } from '@/api/mappers'
 import type { ChatMessage, Direction, Paper, ProjectBundle } from '@/types'
 
 /** Window event (detail: project id) sent after a project is renamed outside its own page. */
@@ -86,7 +85,6 @@ interface ProjectApi {
   /** Re-reads the project from the server, keeping the conversation on screen. Call after any change made outside the store. */
   refresh: () => Promise<void>
   /** Records the user's verdict on a gap and refreshes the project (stage progress changes with it). */
-  reviewGap: (id: string, verdict: keyof typeof GAP_VERDICT) => Promise<void>
   retryClarification: (clientTurnId: string) => Promise<void>
   cancelClarification: () => Promise<void>
   confirmProfileAndSearch: (version: number, onSearchStart: () => void) => Promise<void>
@@ -203,11 +201,6 @@ export function ProjectProvider({ projectId, children }: { projectId: string; ch
     await refresh()
   }, [projectId, refresh])
 
-  const reviewGap = useCallback<ProjectApi['reviewGap']>(async (id, verdict) => {
-    await reviewGapApi(projectId, id, verdict)
-    await refresh()
-  }, [projectId, refresh])
-
   const reloadClarification = useCallback(async () => {
     dispatch({ type: 'loaded', bundle: await getProject(projectId) })
   }, [projectId])
@@ -273,8 +266,8 @@ export function ProjectProvider({ projectId, children }: { projectId: string; ch
   }, [projectId, refreshBundle, runAutomaticSearch])
 
   const api = useMemo<ProjectApi>(
-    () => ({ status, loadError, reload, bundle: state.bundle, thinking: state.thinking, liveReply: state.liveReply, refresh, updatePaper, setDirection, reviewGap, retryClarification, cancelClarification, sendMessage, confirmProfileAndSearch, automaticSearchError: automaticSearchNotice, retryAutomaticSearch }),
-    [status, loadError, reload, state.bundle, state.thinking, state.liveReply, refresh, updatePaper, setDirection, reviewGap, retryClarification, cancelClarification, sendMessage, confirmProfileAndSearch, automaticSearchNotice, retryAutomaticSearch],
+    () => ({ status, loadError, reload, bundle: state.bundle, thinking: state.thinking, liveReply: state.liveReply, refresh, updatePaper, setDirection, retryClarification, cancelClarification, sendMessage, confirmProfileAndSearch, automaticSearchError: automaticSearchNotice, retryAutomaticSearch }),
+    [status, loadError, reload, state.bundle, state.thinking, state.liveReply, refresh, updatePaper, setDirection, retryClarification, cancelClarification, sendMessage, confirmProfileAndSearch, automaticSearchNotice, retryAutomaticSearch],
   )
   return <Ctx.Provider value={api}>{children}</Ctx.Provider>
 }

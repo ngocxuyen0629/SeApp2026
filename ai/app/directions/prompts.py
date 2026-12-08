@@ -50,7 +50,9 @@ def synthesis_prompt(gap: str, items: str, project_evidence: str) -> str:
         "rationale grounded in the evidence above. List the honest limitations of this check "
         "(abstract-only evidence, few papers, topic drift...). If a promising paper's abstract is missing a "
         "specific detail that its methods or results might settle, set pdf_candidate_id to its listed ID. "
-        "Omit it when the evidence already resolves the gap, the paper explicitly uses the wrong setup, or none fits."
+        "Omit it when the evidence already resolves the gap, the paper explicitly uses the wrong setup, or none fits. "
+        "In reasoning_summary and each known_limitations item, use Markdown **bold** for at most one or two "
+        "short phrases that convey the main finding or a decisive caveat. Keep quotes and other fields plain."
     )
 
 

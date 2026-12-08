@@ -112,10 +112,11 @@ const UNSCORED = { value: 0, rationale: 'Not assessed yet' }
 
 export function toDirection(d: DirectionDto, rank: number): Direction {
   const details = d.details
+  const problemStatement = (d.problemStatement ?? '').replace(/\*\*([^*\n]+)\*\*/g, '$1')
   const assessed = details?.novelty != null && details.feasibility != null && details.impact != null
   return {
-    id: d.id, gapId: d.gapId ?? '', rank, title: d.title, problemStatement: d.problemStatement ?? '',
-    researchQuestion: details?.researchQuestion ?? d.problemStatement ?? '', rationale: d.rationale ?? '', method: d.proposedMethod ?? '',
+    id: d.id, gapId: d.gapId ?? '', rank, title: d.title, problemStatement,
+    researchQuestion: details?.researchQuestion ?? problemStatement, rationale: d.rationale ?? '', method: d.proposedMethod ?? '',
     resources: details?.resources ?? [], contribution: details?.contribution ?? '', counterEvidence: [],
     uncertainties: details?.uncertainties ?? [],
     novelty: details?.novelty == null ? UNSCORED : { value: details.novelty, rationale: details.noveltyRationale },

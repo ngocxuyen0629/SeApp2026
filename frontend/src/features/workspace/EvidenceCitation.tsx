@@ -1,4 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import type { ReactNode } from 'react'
 import { apiBlob } from '@/api/http'
 import type { EvidenceReference } from '@/types'
 import './evidence-citation.css'
@@ -61,7 +62,7 @@ export function EvidenceSourceLink({ source, location, className }: {
   </span>
 }
 
-function positionPreview(trigger: HTMLButtonElement, panel: HTMLSpanElement) {
+function positionPreview(trigger: HTMLButtonElement, panel: HTMLElement) {
   const anchor = trigger.getBoundingClientRect()
   const viewport = document.documentElement
   const edge = 8
@@ -77,16 +78,20 @@ function positionPreview(trigger: HTMLButtonElement, panel: HTMLSpanElement) {
   panel.style.left = `${Math.max(edge, Math.min(anchor.left, viewport.clientWidth - panel.offsetWidth - edge))}px`
 }
 
-export function EvidenceCitation({ reference }: { reference: EvidenceReference }) {
+export function EvidenceCitation({ reference, showTitle = false, children }: {
+  reference: EvidenceReference; showTitle?: boolean; children?: ReactNode
+}) {
   const [mode, setMode] = useState<'preview' | 'pinned' | null>(null)
-  const container = useRef<HTMLSpanElement>(null)
+  const container = useRef<HTMLElement>(null)
   const trigger = useRef<HTMLButtonElement>(null)
-  const panel = useRef<HTMLSpanElement>(null)
+  const panel = useRef<HTMLElement>(null)
   const closeTimer = useRef<number>(undefined)
   const id = useId()
   const open = mode !== null
   const hasSource = Boolean(evidenceSourceUrl(reference.url, reference.location)
     || reference.url && archivedPdf.test(reference.url))
+  const label = showTitle ? reference.title : `[${reference.label}]`
+  const Wrapper = showTitle ? 'div' : 'span'
 
   useEffect(() => () => window.clearTimeout(closeTimer.current), [])
 
@@ -143,48 +148,53 @@ export function EvidenceCitation({ reference }: { reference: EvidenceReference }
   }
 
   return (
-    <span ref={container}
+    <Wrapper ref={(node) => { container.current = node }} className={showTitle ? 'min-w-0' : undefined}
       onBlur={(event) => {
         if (!event.currentTarget.contains(event.relatedTarget)) setMode(null)
       }}
       onPointerLeave={(event) => {
         if (event.pointerType !== 'touch') leavePreview()
       }}>
-      <button ref={trigger} type="button" className="evidence-citation" aria-expanded={open}
+      <button ref={trigger} type="button" className={showTitle
+        ? 'evidence-citation-source min-h-11 rounded text-left text-sm leading-snug font-semibold break-words text-brand underline decoration-brand/40 underline-offset-2 hover:decoration-brand'
+        : 'evidence-citation'} aria-expanded={open}
         aria-controls={open ? id : undefined}
         onPointerEnter={(event) => {
           if (event.pointerType !== 'touch' && !document.querySelector('[data-evidence-pinned]')) preview()
         }}
         onFocus={preview}
         onClick={() => setMode((current) => current === 'pinned' ? null : 'pinned')}>
-        [{reference.label}]
+        {label}
       </button>
       {open && (
-        <span ref={panel} id={id} popover="manual" role="region" aria-label={`Evidence [${reference.label}]`}
+        <Wrapper ref={(node) => { panel.current = node }} id={id} popover="manual" role="region" aria-label={`Evidence ${label}`}
           data-evidence-pinned={mode === 'pinned' ? '' : undefined}
           tabIndex={hasSource ? undefined : 0}
           className="evidence-citation-card" onPointerEnter={() => window.clearTimeout(closeTimer.current)}>
           <strong className="evidence-citation-title">{reference.title}</strong>
-          {hasSource ? <EvidenceSourceLink source={reference.url} location={reference.location} /> : <span>No link to the source yet.</span>}
-          {reference.location && <span>Location: {reference.location}</span>}
-          {reference.claim?.trim() && (
+          {hasSource ? <EvidenceSourceLink source={reference.url} location={reference.location}
+            className={showTitle ? 'text-brand underline underline-offset-2' : undefined} /> : <span>No link to the source yet.</span>}
+          {children ?? <>
+            {reference.location && <span>Location: {reference.location}</span>}
+            {reference.claim?.trim() && (
+              <span className="evidence-citation-section">
+                <strong>AI assessment</strong>
+                <span>{reference.claim}</span>
+              </span>
+            )}
             <span className="evidence-citation-section">
-              <strong>AI assessment</strong>
-              <span>{reference.claim}</span>
+              <strong>Exact quote</strong>
+              <span>{reference.quote?.trim() ? <q>{reference.quote}</q> : 'No exact quote saved yet.'}</span>
             </span>
-          )}
-          <span className="evidence-citation-section">
-            <strong>Exact quote</strong>
-            <span>{reference.quote?.trim() ? <q>{reference.quote}</q> : 'No exact quote saved yet.'}</span>
-          </span>
-          {reference.protocolQuote?.trim() && (
-            <span className="evidence-citation-section">
-              <strong>Evaluation protocol quote</strong>
-              <span><q>{reference.protocolQuote}</q></span>
-            </span>
-          )}
-        </span>
+            {reference.protocolQuote?.trim() && (
+              <span className="evidence-citation-section">
+                <strong>Evaluation protocol quote</strong>
+                <span><q>{reference.protocolQuote}</q></span>
+              </span>
+            )}
+          </>}
+        </Wrapper>
       )}
-    </span>
+    </Wrapper>
   )
 }
