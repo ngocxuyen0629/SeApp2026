@@ -41,7 +41,7 @@ services:
       # Override only when the local LLM gateway needs the Docker host address.
       LLM_BASE_URL: ${DOCKER_LLM_BASE_URL:-${LLM_BASE_URL}}
       SCHOLAR_GATEWAY_URL: http://scholar-gateway:8000
-      M4_ARXIV_FALLBACK: ${M4_ARXIV_FALLBACK:-true}
+      M4_ARXIV_FALLBACK: ${M4_ARXIV_FALLBACK:-false}
       CLARIFICATION_SERVICE_KEY: ${CLARIFICATION_SERVICE_KEY:-}
       CLARIFICATION_DATA_DIR: /var/lib/clarification
       FULLTEXT_CACHE_PATH: ${FULLTEXT_CACHE_PATH:-/var/lib/paper-cache/fulltext.sqlite}

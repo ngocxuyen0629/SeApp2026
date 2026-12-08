@@ -1,6 +1,7 @@
 """Open-access PDF lookup, download, and text extraction shared by paper workflows."""
 import asyncio
 import ipaddress
+import re
 import socket
 from email.utils import parsedate_to_datetime
 from html.parser import HTMLParser
@@ -46,20 +47,25 @@ def is_public_http_url(url: str) -> bool:
 
 
 async def _openalex_locations(client, doi):
-    if not doi:
-        return [], []
+    bare = normalize_doi(doi).removeprefix("https://dx.doi.org/").removeprefix("http://dx.doi.org/")
+    if not bare:
+        return [], [], None
     try:
-        bare = normalize_doi(doi).removeprefix("https://dx.doi.org/").removeprefix("http://dx.doi.org/")
         response = await client.get(f"{settings.openalex_base_url}/works/doi:{quote(bare, safe='/')}")
         response.raise_for_status()
         work = response.json()
     except (httpx.HTTPError, ValueError):
-        return [], []
+        return [], [], None
     locations = [work.get("best_oa_location") or {}]
     locations.extend(loc for loc in work.get("locations") or [] if loc.get("is_oa"))
+    cached_pdf = (work.get("content_urls") or {}).get("pdf")
+    work_id = (work.get("id") or "").rsplit("/", 1)[-1]
+    if (normalize_doi(work.get("doi")) != bare or not re.fullmatch(r"W[0-9]+", work_id)
+            or cached_pdf != f"https://content.openalex.org/works/{work_id}.pdf"):
+        cached_pdf = None
     return ([loc.get("pdf_url") for loc in locations if loc.get("pdf_url")],
             [loc.get("landing_page_url") for loc in locations if loc.get("landing_page_url")]
-            + [(work.get("open_access") or {}).get("oa_url")])
+            + [(work.get("open_access") or {}).get("oa_url")], cached_pdf)
 
 
 class _ArticlePdfLinks(HTMLParser):
@@ -91,7 +97,7 @@ class _ArticlePdfLinks(HTMLParser):
             self.href = None
 
 
-async def _download(client, url, *, allow_html=False, deferred_arxiv=None, max_requests=5):
+async def _download(client, url, *, allow_html=False, deferred_arxiv=None, max_requests=5, headers=None):
     # Follow a bounded chain and apply the same public-address policy to each hop.
     try:
         for _ in range(max_requests):
@@ -101,9 +107,10 @@ async def _download(client, url, *, allow_html=False, deferred_arxiv=None, max_r
                 return None
             if not await asyncio.to_thread(is_public_http_url, url):
                 return None
-            async with client.stream("GET", url, follow_redirects=False) as response:
+            async with client.stream("GET", url, headers=headers, follow_redirects=False) as response:
                 if response.next_request is not None:
                     url = str(response.next_request.url)
+                    headers = None  # The OpenAlex key belongs only on the first request.
                     continue
                 if is_arxiv(url) and response.status_code in {429, 503}:
                     _respect_arxiv_retry_after(response.headers.get("Retry-After"))
@@ -224,12 +231,23 @@ async def fetch_full_text(doi: str | None, source_url: str | None, *, title: str
         if document := await read_download(await fetch_once(client, direct)):
             return document
 
-        pdf_urls, landing_urls = await _openalex_locations(client, doi)
+        pdf_urls, landing_urls, cached_pdf = await _openalex_locations(client, doi)
         for url in filter(None, (*pdf_urls, *landing_urls)):
             if is_arxiv(url) and (identifier := arxiv_id(url)):
                 arxiv_candidates.setdefault(identifier)
+        pdf_urls.extend(url for url in landing_urls
+                        if (parsed := public_web_url(url)) and parsed.path.lower().endswith(".pdf"))
         for url in list(dict.fromkeys(url for url in pdf_urls if not is_arxiv(url)))[:4]:
             if document := await read_download(await fetch_once(client, url)):
+                return document
+        if cached_pdf and expected_title and (key := settings.openalex_api_key):
+            try:
+                async with asyncio.timeout(8):
+                    result = await _download(client, cached_pdf, deferred_arxiv=arxiv_candidates,
+                                             headers={"Authorization": f"Bearer {key.get_secret_value()}"})
+            except TimeoutError:
+                result = None
+            if document := await read_download(result, verify_title=True):
                 return document
 
         # shortcut: one HTML hop on curated landing pages only; expand if full-text coverage needs it.

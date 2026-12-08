@@ -6,6 +6,7 @@ import pymupdf
 import pytest
 from fastapi import HTTPException
 from processed_pdf import PdfText, open_access
+from pydantic import SecretStr
 
 from app.analysis import workflow
 from app.analysis.schemas import AnalyzeRequest
@@ -20,14 +21,18 @@ def mock_downloads(monkeypatch, handler):
 
 def test_openalex_tries_another_pdf_before_the_publisher_page(monkeypatch):
     requested = []
+    monkeypatch.setattr(open_access.settings, "openalex_api_key", SecretStr("test-key"))
 
     def respond(request):
         requested.append(request.url.path)
         if request.url.path.startswith("/works/"):
             return httpx.Response(200, json={
+                "id": "https://openalex.org/W123",
+                "doi": "https://doi.org/10.1234/example",
+                "content_urls": {"pdf": "https://content.openalex.org/works/W123.pdf"},
                 "best_oa_location": {"pdf_url": "https://publisher.test/first.pdf",
                                      "landing_page_url": "https://publisher.test/article"},
-                "locations": [{"is_oa": True, "pdf_url": "https://repository.test/second.pdf"}],
+                "open_access": {"oa_url": "https://repository.test/second.pdf"},
             })
         if request.url.path == "/first.pdf":
             return httpx.Response(200, text="<html>Publisher</html>")
@@ -40,9 +45,54 @@ def test_openalex_tries_another_pdf_before_the_publisher_page(monkeypatch):
 
     mock_downloads(monkeypatch, respond)
     monkeypatch.setattr(open_access, "read_pdf", read)
-    result = asyncio.run(open_access.fetch_full_text("10.1234/example", None))
+    result = asyncio.run(open_access.fetch_full_text("10.1234/example", None, title="full paper"))
     assert result and result.pages == ["full paper"]
     assert requested[1:] == ["/first.pdf", "/second.pdf"]
+
+
+@pytest.mark.parametrize("cached_result", ["available", "quota", "wrong_title", "wrong_doi", "untrusted_url", "no_key"])
+def test_cached_openalex_pdf_is_attempted_before_landing_page(monkeypatch, cached_result):
+    requested = []
+    key = None if cached_result == "no_key" else SecretStr("test-key")
+    monkeypatch.setattr(open_access.settings, "openalex_api_key", key)
+
+    def respond(request):
+        host = request.url.host
+        requested.append(host)
+        if host == "content.openalex.org":
+            assert request.headers["Authorization"] == "Bearer test-key"
+            if cached_result == "quota":
+                return httpx.Response(429)
+            return httpx.Response(302, headers={"Location": "https://files.test/paper.pdf"})
+        assert "Authorization" not in request.headers
+        if request.url.path.startswith("/works/"):
+            cached_host = "untrusted.test" if cached_result == "untrusted_url" else "content.openalex.org"
+            record_doi = "10.1234/other" if cached_result == "wrong_doi" else "10.1234/example"
+            return httpx.Response(200, json={
+                "id": "https://openalex.org/W123",
+                "doi": f"https://doi.org/{record_doi}",
+                "content_urls": {"pdf": f"https://{cached_host}/works/W123.pdf"},
+                "best_oa_location": {"landing_page_url": "https://publisher.test/article"},
+            })
+        if host == "files.test":
+            return httpx.Response(200, content=b"%PDF- cached")
+        assert host == "publisher.test"
+        return httpx.Response(200, content=b"%PDF- publisher")
+
+    async def read(pdf, **kwargs):
+        title = "Different paper" if cached_result == "wrong_title" and pdf == b"%PDF- cached" else "Example title"
+        return PdfText("full paper " * 300, [title])
+
+    mock_downloads(monkeypatch, respond)
+    monkeypatch.setattr(open_access, "read_pdf", read)
+    result = asyncio.run(open_access.fetch_full_text("10.1234/example", None, title="Example title"))
+    assert result and result.pages == ["Example title"]
+    expected = {
+        "available": ["content.openalex.org", "files.test"],
+        "quota": ["content.openalex.org", "publisher.test"],
+        "wrong_title": ["content.openalex.org", "files.test", "publisher.test"],
+    }
+    assert requested[1:] == expected.get(cached_result, ["publisher.test"])
 
 
 def test_openalex_publisher_page_wins_over_arxiv_source(monkeypatch):
