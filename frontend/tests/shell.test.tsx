@@ -8,7 +8,7 @@ import { papers as samplePapers } from '../src/api/mock-data'
 
 const client = vi.hoisted(() => ({
   listProjects: vi.fn(), getProject: vi.fn(), askAgent: vi.fn(), patchPaper: vi.fn(),
-  advanceStage: vi.fn(), reviewGap: vi.fn(), selectDirection: vi.fn(), setProfileField: vi.fn(), reviewProfile: vi.fn(),
+  advanceStage: vi.fn(), selectDirection: vi.fn(), setProfileField: vi.fn(), reviewProfile: vi.fn(),
   confirmProfile: vi.fn(), searchAfterClarification: vi.fn(), verifyEvidence: vi.fn(), saveNote: vi.fn(), removePaper: vi.fn(), renameProject: vi.fn(), deleteProject: vi.fn(),
   createProject: vi.fn(), describeError: (e: unknown) => (e instanceof Error ? e.message : 'failed'),
   listSearches: vi.fn(), getSearchStage: vi.fn(), linkSearchPaper: vi.fn(), listAgentRuns: vi.fn(), getAgentSteps: vi.fn(),
@@ -692,7 +692,7 @@ describe('project page in the frame', () => {
     expect(client.searchOpenAlexPapers).toHaveBeenCalledExactlyOnceWith('p1', P1.originalIdea, undefined)
   })
 
-  it('opens saved gaps from a deep link and verifies the explicitly selected gap once', async () => {
+  it('opens details directly below the selected gap row and verifies that gap once', async () => {
     let finish!: (value: unknown) => void
     client.askAgent.mockReturnValueOnce(new Promise((resolve) => { finish = resolve }))
     app('/projects/p1?tab=gaps')
@@ -702,6 +702,7 @@ describe('project page in the frame', () => {
     const open = within(inline).getByRole('button', { name: 'View details: Missing populations' })
     await userEvent.click(open)
     const detail = within(inline).getByRole('region', { name: 'Details: Missing populations' })
+    expect(detail.closest('tr')).toBe(open.closest('tr')?.nextElementSibling)
     expect(detail).toHaveFocus()
     await userEvent.click(within(detail).getByRole('button', { name: 'Validate this gap' }))
     const running = within(detail).getByRole('button', { name: 'Validating…' })

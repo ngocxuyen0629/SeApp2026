@@ -28,6 +28,12 @@ Separate factual premises from unchecked assumptions. SUPPORTING supports a prem
 CONTRADICTING must oppose the gap claim; differing outcomes under different conditions are not automatically contradictions.
 Prefer zero gaps with a specific noGapReason over an unsupported candidate. Return only the required structured tool output.
 Store brief business reasons and observable criteria, not private reasoning or verbatim snapshot quotes.
+Use Markdown **bold** for at most one or two short, decision-relevant phrases per item in claim,
+assumptions[].statement, knownLimitations, reasoningSummary, evidenceLinks[].explanation, questions[].text,
+verificationQuestions[].question, and refutationCriteria[].observation only. Highlight the key condition,
+uncertainty, or evidence requirement rather than the whole sentence. Keep every check specific to the
+gap, combine redundant wording where the schema allows, and keep source titles, quotes, IDs, scope
+values and all other fields plain. Do not add Markdown headings, lists, links or HTML inside field values.
 """
 
 NODE_INSTRUCTIONS = {

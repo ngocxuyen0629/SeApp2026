@@ -16,7 +16,7 @@ const client = vi.hoisted(() => ({
 }))
 vi.mock('../src/api/client', () => client)
 
-const store = vi.hoisted(() => ({ bundle: null as unknown, refresh: vi.fn(), updatePaper: vi.fn(), reviewGap: vi.fn(), setDirection: vi.fn() }))
+const store = vi.hoisted(() => ({ bundle: null as unknown, refresh: vi.fn(), updatePaper: vi.fn(), setDirection: vi.fn() }))
 vi.mock('../src/store/project', () => ({
   useProject: () => ({ status: 'ready', bundle: store.bundle, thinking: false, ...store }),
 }))
@@ -591,25 +591,31 @@ describe('GapsPanel and DirectionsPanel', () => {
     expect(screen.getByText(/candidates, not confirmed gaps/)).toBeInTheDocument()
   })
 
-  it('opens the first gap with its quote, the paper it came from and what is still to check', () => {
+  it('previews a gap source on hover and dismisses it with Escape', async () => {
     set(withGaps())
     renderGaps(false)
     const detail = screen.getByRole('region', { name: /Details: No long-term data/ })
-    expect(within(detail).getByText(/Follow-up lasted two weeks/)).toBeInTheDocument()
-    expect(within(detail).getByText('Tutoring study')).toBeInTheDocument()
-    expect(within(detail).getByText('Supports')).toBeInTheDocument()
+    const source = within(detail).getByRole('button', { name: 'Tutoring study' })
+    expect(within(detail).queryByText(/Follow-up lasted two weeks/)).not.toBeInTheDocument()
+    expect(within(detail).getByRole('heading', { name: 'Evidence' })).toBeInTheDocument()
     expect(within(detail).getByText('Author-stated limitation')).toBeInTheDocument()
     expect(within(detail).getByText('Is there a six-month study?')).toBeInTheDocument()
     expect(within(detail).getByText('Does it last six months?')).toBeInTheDocument()
+    await userEvent.hover(source)
+    const preview = within(detail).getByRole('region', { name: 'Evidence Tutoring study' })
+    expect(within(preview).getByText('Follow-up lasted two weeks.')).toBeVisible()
+    expect(within(preview).getByText('stated', { exact: true })).toBeVisible()
+    await userEvent.keyboard('{Escape}')
+    expect(preview).not.toBeInTheDocument()
   })
 
-  it('switches the detail when another gap is picked, and records the user verdict', async () => {
+  it('switches gap details without offering manual verdicts', async () => {
     set(withGaps())
     renderGaps(true)
     await userEvent.click(screen.getByRole('button', { name: /Missing populations/ }))
     const detail = screen.getByRole('region', { name: /Details: Missing populations/ })
-    await userEvent.click(within(detail).getByRole('button', { name: 'Not supported' }))
-    expect(store.reviewGap).toHaveBeenCalledWith('g2', 'refuted')
+    expect(within(detail).getByRole('button', { name: 'Validate this gap' })).toBeVisible()
+    expect(within(detail).queryByRole('button', { name: /^(Not )?Supported$/ })).not.toBeInTheDocument()
   })
 
   it('in the narrow layout the detail sits under the picked gap and collapses on a second click', async () => {
@@ -650,15 +656,15 @@ describe('GapsPanel and DirectionsPanel', () => {
     expect(store.setDirection).toHaveBeenCalledWith('d1', 'selected')
   })
 
-  it('filters gaps by type and search and resets both', async () => {
+  it('filters gaps by type and status and resets both', async () => {
     const b = withGaps()
     b.gaps[1].type = 'Population'
     set(b)
     renderGaps(true)
     await userEvent.selectOptions(screen.getByLabelText('Gap type'), 'Population')
     expect(screen.getByRole('list', { name: 'Candidate gaps' }).children).toHaveLength(1)
-    await userEvent.type(screen.getByLabelText('Search gaps'), 'absent')
-    expect(screen.getByText('No gap in this group.')).toBeInTheDocument()
+    await userEvent.click(within(screen.getByRole('group', { name: 'Show gaps' })).getByRole('button', { name: 'To review 1' }))
+    expect(screen.getByText('No gaps match these filters.')).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'Clear filters' }))
     expect(screen.getByRole('list', { name: 'Candidate gaps' }).children).toHaveLength(3)
   })
@@ -667,38 +673,43 @@ describe('GapsPanel and DirectionsPanel', () => {
     const b = withGaps()
     b.gaps[1].claimOrigin = 'system_inference'
     b.gaps[1].verificationBrief = {
-      claim: 'Rural settings are underrepresented', scope: { problem: 'Retention', population: 'Rural students', dataset: null },
-      assumptions: [{ id: 'a1', statement: 'Existing samples are urban' }],
-      refutationCriteria: [{ questionId: 'q1', observation: 'A rural multi-site study exists', effect: 'REFUTE', scopeMatch: 'Same intervention' }],
+      claim: 'Rural settings are **underrepresented**', scope: { problem: 'Retention', population: 'Rural students', dataset: null },
+      assumptions: [{ id: 'a1', statement: 'Existing samples are **urban**' }],
+      refutationCriteria: [{ questionId: 'q1', observation: 'A **rural multi-site study** exists', effect: 'REFUTE', scopeMatch: 'Same intervention' }],
     }
     set(b)
     renderGaps(true)
     await userEvent.click(screen.getByRole('button', { name: /Missing populations/ }))
     expect(screen.getByText(/AI-inferred opportunity/)).toBeInTheDocument()
+    expect(screen.getByText('underrepresented', { selector: 'strong' })).toBeVisible()
+    await userEvent.click(screen.getByText('Research details and limitations'))
     expect(screen.getByText('Rural students')).toBeInTheDocument()
-    expect(screen.getByText('Existing samples are urban')).toBeInTheDocument()
-    expect(screen.getByText('A rural multi-site study exists')).toBeInTheDocument()
+    expect(screen.getByText('urban', { selector: 'strong' })).toBeVisible()
+    expect(screen.getByText('rural multi-site study', { selector: 'strong' })).toBeVisible()
   })
 
-  it('shows a failed gap review and can retry without changing the selected gap', async () => {
-    store.reviewGap.mockRejectedValueOnce(new Error('Could not save verdict')).mockResolvedValueOnce(undefined)
-    set(withGaps())
-    renderGaps(true)
-    await userEvent.click(screen.getByRole('button', { name: 'Not supported' }))
-    expect(await screen.findByRole('alert')).toHaveTextContent('Could not save verdict')
-    await userEvent.click(screen.getByRole('button', { name: 'Not supported' }))
-    expect(await screen.findByText('Gap review saved.')).toBeInTheDocument()
-    expect(store.reviewGap).toHaveBeenLastCalledWith('g1', 'refuted')
-  })
-
-  it('separates evidence by its relation', () => {
+  it('shows quotes of the same paper and relation in one popover', async () => {
     const b = withGaps()
-    b.gaps[0].links.push({ evidenceId: 'e2', relation: 'contradicting', explanation: 'A longer study exists', claimKind: 'system_inference' })
-    b.evidence.push({ ...quote, id: 'e2', quote: 'A six-month follow-up was reported.' })
+    b.gaps[0].links.push(
+      { ...b.gaps[0].links[0], evidenceId: 'e2' },
+      { evidenceId: 'e3', relation: 'contradicting', explanation: 'A longer study exists', claimKind: 'system_inference' },
+    )
+    b.evidence.push(
+      { ...quote, id: 'e2', quote: 'No later outcomes were recorded.' },
+      { ...quote, id: 'e3', quote: 'A six-month follow-up was reported.' },
+    )
     set(b)
     renderGaps(true)
-    expect(screen.getByText('Supports · 1 quotes')).toBeInTheDocument()
-    expect(screen.getByText('Contradicts · 1 quotes')).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: /Supports|Contradicts/ })).not.toBeInTheDocument()
+    expect(screen.getByText('Supports', { exact: true })).toBeVisible()
+    expect(screen.getByText('Contradicts', { exact: true })).toBeVisible()
+    const supportCard = screen.getByText('Supports', { exact: true }).closest('li')!
+    await userEvent.click(within(supportCard).getByRole('button', { name: 'Tutoring study' }))
+    expect(within(supportCard).getByText('No later outcomes were recorded.')).toBeVisible()
+    expect(within(supportCard).getByText('Follow-up lasted two weeks.')).toBeVisible()
+    expect(within(supportCard).queryByText('A six-month follow-up was reported.')).not.toBeInTheDocument()
+    const contradictCard = screen.getByText('Contradicts', { exact: true }).closest('li')!
+    await userEvent.click(within(contradictCard).getByRole('button', { name: 'Tutoring study' }))
     expect(screen.getByText(/A six-month follow-up was reported/)).toBeInTheDocument()
   })
 
@@ -737,14 +748,15 @@ describe('filters and actions on the tabs', () => {
   })
 
   it('sorts gaps by title', async () => {
-    set(bundle({ gaps: [g('g1', 'Zebra', 'candidate'), g('g2', 'Apple', 'candidate')] }))
+    set(bundle({ gaps: [g('g1', 'Apple', 'candidate'), g('g2', 'Zebra', 'candidate')] }))
     view('gaps')
     const order = () => within(screen.getByRole('list', { name: 'Candidate gaps' })).getAllByRole('button').map((b) => b.textContent)
-    expect(order()[0]).toContain('Apple') // newest first: g2 is newer
-    await userEvent.selectOptions(screen.getByLabelText('Sort'), 'title')
+    const sort = screen.getByRole('combobox', { name: 'Sort gaps' })
+    expect(order()[0]).toContain('Zebra') // newest first: g2 is newer
+    await userEvent.selectOptions(sort, 'title')
     expect(order()[0]).toContain('Apple')
-    await userEvent.selectOptions(screen.getByLabelText('Sort'), 'new')
-    expect(order()[0]).toContain('Apple')
+    await userEvent.selectOptions(sort, 'new')
+    expect(order()[0]).toContain('Zebra')
   })
 
   it('filters papers by decision and by a search term, and says when none match', async () => {
