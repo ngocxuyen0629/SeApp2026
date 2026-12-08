@@ -35,7 +35,7 @@ class AnalyzeRequest(_Model):
     full_text: str | None = None
     pdf_base64: str | None = Field(default=None, max_length=4 * ((20 * 1024 * 1024 + 2) // 3))
     source_url: str | None = None
-    # When true and no full_text is supplied, try to fetch an open-access PDF by DOI / source_url.
+    # When true and no full_text is supplied, try to fetch open-access full text.
     allow_full_text: bool = False
     read_pdf_tables: bool = False
     scope: Literal["METADATA", "ABSTRACT", "FULL_TEXT"] = "ABSTRACT"
@@ -44,6 +44,8 @@ class AnalyzeRequest(_Model):
 class Quote(BaseModel):
     text: str
     location: str | None = None
+    section_url: str | None = Field(default=None, serialization_alias="sectionUrl", exclude_if=lambda value: value is None)
+    source_url: str | None = Field(default=None, serialization_alias="sourceUrl", exclude_if=lambda value: value is None)
 
 
 class FieldResult(BaseModel):
@@ -58,3 +60,4 @@ class AnalyzeResponse(BaseModel):
     confidence: float
     # What the extraction was really based on (lower than requested when no full text was found).
     scope: Literal["METADATA", "ABSTRACT", "FULL_TEXT"] = "ABSTRACT"
+    pdf_sha256: str | None = Field(default=None, serialization_alias="pdfSha256")

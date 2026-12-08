@@ -1,13 +1,13 @@
 import { useCallback, useId, useLayoutEffect, useRef, useState } from 'react'
 import clsx from 'clsx'
-import { ArrowRight, ArrowUpRight, CheckCircle2, FileUp, Quote, X } from 'lucide-react'
+import { ArrowRight, CheckCircle2, FileUp, Quote, X } from 'lucide-react'
 import { analyzePaper, describeError, uploadPaperPdf } from '@/api/client'
 import { demoEnabled } from '@/api/demo'
 import { DEFAULT_MATRIX_FIELDS, FIELDS, authorsShort } from '@/lib/labels'
 import { useProject } from '@/store/project'
 import type { Evidence, MatrixFieldKey, Paper } from '@/types'
 import { AgentText } from './AgentText'
-import { evidenceSourceUrl } from './EvidenceCitation'
+import { EvidenceSourceLink } from './EvidenceCitation'
 import { NextStep } from './GapsPanel'
 import { AskButton, BusyNotice, RankBadge, SECTION, Toolbar, byRank } from './shared'
 
@@ -307,7 +307,6 @@ function CellQuotePopover({ id, cellQuote, citations, value, paper, field, trigg
 }) {
   const { evidence } = cellQuote
   const panel = useRef<HTMLElement>(null)
-  const url = evidenceSourceUrl(cellQuote.url || paper.url, evidence.location)
 
   useLayoutEffect(() => {
     const card = panel.current
@@ -372,7 +371,8 @@ function CellQuotePopover({ id, cellQuote, citations, value, paper, field, trigg
           <blockquote className="rounded-lg bg-canvas px-3 py-2.5 text-base leading-relaxed text-ink sm:text-sm"><q>{evidence.quote}</q></blockquote>
           <div className="mt-2 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 text-xs leading-relaxed">
             <span>{evidence.location ? `Location: ${evidence.location}` : 'No location was reported for this quote.'}</span>
-            {url && <a href={url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-0.5 font-medium text-brand underline decoration-brand/40 underline-offset-2 hover:decoration-brand">Open source<ArrowUpRight aria-hidden size={12} /></a>}
+            <EvidenceSourceLink source={evidence.sourceUrl || cellQuote.url || paper.url} sectionUrl={evidence.sectionUrl} location={evidence.location}
+              className="font-medium text-brand underline decoration-brand/40 underline-offset-2 hover:decoration-brand" />
           </div>
         </div>
         <details className="mt-2 text-xs text-ink-soft">

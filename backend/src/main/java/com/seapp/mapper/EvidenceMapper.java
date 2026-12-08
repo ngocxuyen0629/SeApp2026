@@ -1,6 +1,7 @@
 package com.seapp.mapper;
 
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import org.springframework.stereotype.Component;
@@ -34,9 +35,18 @@ public class EvidenceMapper {
         }
     }
 
+    public static String archivedPdfUrl(Evidence evidence, Map<String, Object> location) {
+        return location.get("pdfSha256") instanceof String digest && digest.matches("[0-9a-f]{64}")
+                ? "/projects/" + evidence.getProject().getId() + "/evidence/" + evidence.getId() + "/pdf"
+                : null;
+    }
+
     public EvidenceSummaryDto toSummaryDto(Evidence e, int gapLinksCount, int directionLinksCount) {
         if (e == null) return null;
         Paper paper = e.getPaper();
+        var location = new LinkedHashMap<>(parseLocation(e.getSourceLocation()));
+        String pdfUrl = archivedPdfUrl(e, location);
+        if (pdfUrl != null) location.put("url", pdfUrl);
         return new EvidenceSummaryDto(
                 e.getId(),
                 e.getProject() != null ? e.getProject().getId() : null,
@@ -46,7 +56,7 @@ public class EvidenceMapper {
                 e.getDocument() != null ? e.getDocument().getId() : null,
                 e.getChunk() != null ? e.getChunk().getId() : null,
                 e.getEvidenceText(),
-                parseLocation(e.getSourceLocation()),
+                location,
                 e.getEvidenceType(),
                 e.getOriginType(),
                 e.getVerificationStatus(),
@@ -60,17 +70,20 @@ public class EvidenceMapper {
     public EvidenceDetailDto toDetailDto(Evidence e, List<GapEvidenceLinkDto> gapLinks, List<DirectionEvidenceLinkDto> directionLinks) {
         if (e == null) return null;
         Paper paper = e.getPaper();
+        var location = parseLocation(e.getSourceLocation());
+        String pdfUrl = archivedPdfUrl(e, location);
+        String sourceUrl = location.get("url") instanceof String url ? url : null;
         return new EvidenceDetailDto(
                 e.getId(),
                 e.getProject() != null ? e.getProject().getId() : null,
                 paper != null ? paper.getId() : null,
                 paper != null ? paper.getTitle() : null,
                 paper != null ? paper.getDoi() : null,
-                paper != null ? paper.getSourceUrl() : null,
+                pdfUrl != null ? pdfUrl : sourceUrl != null ? sourceUrl : paper != null ? paper.getSourceUrl() : null,
                 e.getDocument() != null ? e.getDocument().getId() : null,
                 e.getChunk() != null ? e.getChunk().getId() : null,
                 e.getEvidenceText(),
-                parseLocation(e.getSourceLocation()),
+                location,
                 e.getEvidenceType(),
                 e.getOriginType(),
                 e.getVerificationStatus(),

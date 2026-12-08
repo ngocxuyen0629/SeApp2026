@@ -52,7 +52,7 @@ class MatrixFindingsServiceTest {
         var evidence = IntStream.rangeClosed(1, 25)
                 .mapToObj(index -> new EvidenceDto(UUID.randomUUID(), "main_findings", "Excerpt " + index,
                         "PDF p. 1", null, null, EvidenceVerificationStatus.UNVERIFIED, null,
-                        id, title, null, null, null, null))
+                        id, title, null, null, null, null, null))
                 .toList();
         var analysis = new PaperAnalysisDto(UUID.randomUUID(), 1, null, null, AnalysisScope.FULL_TEXT, null, null,
                 Map.of("main_findings", new AnalysisFieldDto("Cited results", true, evidence)));

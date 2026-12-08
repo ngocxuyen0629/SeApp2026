@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useRef, useState, type ReactNode, type Ref } from 'react'
 import clsx from 'clsx'
 import { ArrowRight, CheckCheck, ChevronRight, CircleHelp, Lightbulb, Quote } from 'lucide-react'
-import { describeError, type ResultsTab } from '@/api/client'
+import { describeError, getVerificationProgress, type ResultsTab } from '@/api/client'
 import { Badge } from '@/components/ui'
 import { GapStatusBadge } from '@/components/badges'
 import { useProject } from '@/store/project'
@@ -9,7 +9,7 @@ import type { Gap } from '@/types'
 import { AskButton, BusyNotice, Chips, H3, SECTION, Stat, StatRow, Toolbar, stagger } from './shared'
 import { M6Report } from './M6Report'
 import { AgentText } from './AgentText'
-import { EvidenceCitation } from './EvidenceCitation'
+import { EvidenceCitation, EvidenceSourceLink } from './EvidenceCitation'
 
 /** Plain words for the AI's refutation-criteria effects and scope keys; unknown codes fall back to sentence case. */
 const EFFECT: Record<string, string> = { REFUTE: 'Would refute the gap', NARROW: 'Would narrow the gap', WEAKEN: 'Would weaken the gap' }
@@ -216,10 +216,40 @@ export function GapsPanel({ wide, onAsk, onNavigate, compact = false }: {
   )
 }
 
+const VERIFICATION_PROGRESS: Record<string, string> = {
+  finding_pdf: 'Looking for an open-access PDF…',
+  downloading_pdf: 'Downloading the PDF…',
+  reading_html: 'Checking evidence in the HTML full text…',
+  slow_pdf: 'Still downloading the PDF. The source is responding slowly…',
+  reading_pdf: 'PDF downloaded. Checking the evidence…',
+}
+
 function GapDetail({ gap: g, onAsk, detailRef }: { gap: Gap; onAsk: AskAboutGap; detailRef?: Ref<HTMLElement> }) {
   const { bundle, thinking } = useProject()
+  const projectId = bundle?.project?.id
   const [verifying, setVerifying] = useState(false)
+  const [phase, setPhase] = useState('')
   const [verificationError, setVerificationError] = useState<string | null>(null)
+  useEffect(() => {
+    if (!verifying || !projectId) return
+    let active = true
+    let timer: ReturnType<typeof setTimeout>
+    const poll = async () => {
+      try {
+        const result = await getVerificationProgress(projectId, g.id)
+        if (active) setPhase(result?.phase ?? '')
+      } catch {
+        if (active) setPhase('')
+      } finally {
+        if (active) timer = setTimeout(poll, 2000)
+      }
+    }
+    timer = setTimeout(poll, 1500)
+    return () => {
+      active = false
+      clearTimeout(timer)
+    }
+  }, [verifying, projectId, g.id])
   const origin = g.claimOrigin ?? g.links[0]?.claimKind
   const brief = g.verificationBrief
   const hasResearchDetails = brief?.scope || brief?.assumptions?.length || brief?.refutationCriteria?.length
@@ -240,6 +270,7 @@ function GapDetail({ gap: g, onAsk, detailRef }: { gap: Gap; onAsk: AskAboutGap;
   }
   const verify = async () => {
     setVerifying(true)
+    setPhase('')
     setVerificationError(null)
     try { await onAsk(`Verify “${g.title}”`, g.id) }
     catch (e) { setVerificationError(describeError(e)) }
@@ -260,8 +291,8 @@ function GapDetail({ gap: g, onAsk, detailRef }: { gap: Gap; onAsk: AskAboutGap;
             className="btn-aurora min-h-11 rounded-full px-4 py-2 text-sm font-semibold disabled:opacity-50">
             {verifying ? 'Validating…' : 'Validate this gap'}
           </button>
-          <p className="mt-2 text-sm leading-snug text-ink-soft">Checks new sources. It can’t prove that no study exists.</p>
-          {verifying && <p role="status" className="mt-2 text-sm text-ink-soft">Searching for sources and checking the evidence…</p>}
+          <p className="mt-2 text-sm leading-snug text-ink-soft">Checks new sources and may read an open-access PDF. It can’t prove that no study exists.</p>
+          {verifying && <p role="status" className="mt-2 text-sm text-ink-soft">{VERIFICATION_PROGRESS[phase] ?? 'Searching for sources and checking the evidence…'}</p>}
           {verificationError && <p role="alert" className="mt-2 text-sm text-bad">{verificationError}</p>}
         </div>
       </header>
@@ -288,9 +319,11 @@ function GapDetail({ gap: g, onAsk, detailRef }: { gap: Gap; onAsk: AskAboutGap;
                      {links.map((link, index) => {
                        const excerpt = quote.get(link.evidenceId)
                        return <div key={link.evidenceId} className="py-2 first:pt-0 last:pb-0">
-                         <strong>{links.length === 1 ? 'Exact quote' : `Quote ${index + 1}`}</strong>
-                         {excerpt?.location && <p className="text-xs">Location: {excerpt.location}</p>}
-                         <q className="mt-1 block text-ink">{excerpt?.quote || 'Quote not available'}</q>
+                          <strong>{links.length === 1 ? 'Exact quote' : `Quote ${index + 1}`}</strong>
+                          {excerpt?.location && <p className="text-xs">Location: {excerpt.location}</p>}
+                           {(excerpt?.sectionUrl || excerpt?.sourceUrl?.startsWith('/projects/')) && <EvidenceSourceLink
+                             source={excerpt.sourceUrl} sectionUrl={excerpt.sectionUrl} location={excerpt.location} className="text-brand underline underline-offset-2" />}
+                          <q className="mt-1 block text-ink">{excerpt?.quote || 'Quote not available'}</q>
                          {link.explanation && <div className="mt-2"><strong>AI assessment</strong><AgentText text={link.explanation} /></div>}
                        </div>
                      })}

@@ -5,11 +5,10 @@ from threading import Event
 from types import SimpleNamespace
 
 import pymupdf
-from pdf_reader import read_pdf
+from processed_pdf import markdown_tables, read_pdf
 
 from app.analysis import extraction, workflow
 from app.analysis.schemas import AnalyzeRequest
-from pdf_reader import markdown_tables
 
 
 def test_opt_in_selects_numeric_table_pages_and_only_keeps_original_quotes(monkeypatch):

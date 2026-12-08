@@ -31,12 +31,14 @@ export function M6Report({ report }: { report: NonNullable<Gap['verification']> 
     {report.papers.length > 0 ? <details className="rounded-xl border border-line">
       <summary className="cursor-pointer rounded-xl px-4 py-3 text-base font-semibold text-ink hover:bg-sunken focus-visible:outline-2 focus-visible:outline-brand">Sources checked · {report.papers.length}</summary>
       <ul className="divide-y divide-line px-4 pb-2">
-        {report.papers.map((paper, index) => {
-          const url = evidenceSourceUrl(paper.url) ?? (paper.doi ? `https://doi.org/${paper.doi}` : undefined)
-          const id = paper.evidenceId ?? `${paper.externalId}-${index}`
-          return <li key={id} className="flex flex-wrap items-baseline gap-x-3">
-            <EvidenceCitation showTitle reference={{ label: id, title: paper.title, url, quote: paper.quote, claim: paper.claim }} />
-            <p className="pb-1 text-xs text-ink-soft">{[paper.provider, paper.stance && words(STANCE, paper.stance)].filter(Boolean).join(' · ')}</p>
+         {report.papers.map((paper, index) => {
+           const url = evidenceSourceUrl(paper.url) ?? (paper.doi ? `https://doi.org/${paper.doi}` : undefined)
+           const id = paper.evidenceId ?? `${paper.externalId}-${index}`
+           const location = paper.pdfPage ? `PDF p. ${paper.pdfPage}` : paper.location
+           return <li key={id} className="flex flex-wrap items-baseline gap-x-3">
+             <EvidenceCitation showTitle reference={{ label: id, title: paper.title, url, location, sectionUrl: paper.sectionUrl,
+               quote: paper.quote, claim: location ? undefined : paper.claim }} />
+             <p className="pb-1 text-xs text-ink-soft">{[paper.provider, paper.stance && words(STANCE, paper.stance), location].filter(Boolean).join(' · ')}</p>
           </li>
         })}
       </ul>

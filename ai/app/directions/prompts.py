@@ -9,11 +9,13 @@ GAP_VERIFY_SYSTEM = (
 )
 
 
-def query_prompt(gap: str, evidence: str, profile: str, max_queries: int) -> str:
+def query_prompt(gap: str, evidence: str, profile: str, max_queries: int, follow_up: str = "") -> str:
+    follow_up_context = f"{follow_up}\n\n" if follow_up else ""
     return (
         f"Research gap to verify:\n{gap}\n\n"
         f"Evidence the project already has (may be incomplete):\n{evidence or '(none)'}\n\n"
         f"Project profile summary:\n{profile or '(none)'}\n\n"
+        f"{follow_up_context}"
         f"Design up to {max_queries} distinct scholarly search queries that would find papers "
         "likely to CHALLENGE this gap: papers that address the topic, solved it, or contradict its assumptions. "
         "Also consider queries that confirm the gap. For each query give its purpose in one short phrase. "
@@ -41,12 +43,47 @@ def synthesis_prompt(gap: str, items: str, project_evidence: str) -> str:
         "retrieved in the new search. Original excerpts alone do not establish independent corroboration. "
         "Synthesize the verification result: set verdict to EVIDENCE_SUPPORTED, UNSUPPORTED, "
         "CONTRADICTED or NEEDS_REVIEW. Set insufficient_evidence=true when almost nothing relevant "
-        "was found and the verdict would rest on abstracts alone. Rate the gap itself on "
+        "was found and the verdict would rest on abstracts alone. Use multiple statements from the same source "
+        "when they establish the same scoped result. Use the DOI from metadata only to identify a paper, never as "
+        "proof of a scientific claim. Rate the gap itself on "
         "novelty (is pursuing it still new?), feasibility and impact, each 1-5 with a one-line "
         "rationale grounded in the evidence above. List the honest limitations of this check "
-        "(abstract-only evidence, few papers, topic drift...). In reasoning_summary and each "
-        "known_limitations item, use Markdown **bold** for at most one or two short phrases that convey "
-        "the main finding or a decisive caveat. Keep quotes and other fields plain."
+        "(abstract-only evidence, few papers, topic drift...). If a promising paper's abstract is missing a "
+        "specific detail that its methods or results might settle, set pdf_candidate_id to its listed ID. "
+        "Omit it when the evidence already resolves the gap, the paper explicitly uses the wrong setup, or none fits. "
+        "In reasoning_summary and each known_limitations item, use Markdown **bold** for at most one or two "
+        "short phrases that convey the main finding or a decisive caveat. Keep quotes and other fields plain."
+    )
+
+
+def scope_prompt(gap: str, verdict: str, excerpts: str, named_doi: str | None = None) -> str:
+    identity = (
+        f"Every source below was matched to the exact DOI {named_doi} in search metadata. "
+        "The paper identity is already checked; do not include it in the evidence conditions or require it in a quote.\n\n"
+        if named_doi else ""
+    )
+    return (
+        f"Research gap:\n{gap}\n\n"
+        f"Proposed verdict to check: {verdict}\n\n"
+        f"{identity}"
+        f"Verbatim abstract, HTML section, or single-page PDF text from the new search:\n{excerpts or '(none)'}\n\n"
+        "If a source is marked 'arXiv identity verified', its preprint ID and title have already been checked. "
+        "Do not make that paper identity a condition or require the title inside its excerpt. "
+        "Still verify every scientific condition using verbatim text from the excerpt. "
+        "List the distinct conditions needed to establish this verdict separately, such as the task, method, population, "
+        "dataset, split, metric or evaluation setup if specified. Do not add a checklist item that restates the "
+        "whole claim or combines conditions already listed. Do not add criteria absent from the gap or turn an "
+        "undefined adjective into a new threshold. Accept equivalent wording for the same condition. "
+        "For an absence-of-prior-work claim, check whether a counterexample actually does the scoped work. "
+        "Pick the ID of the single source that comes closest to establishing the verdict, or null when none is relevant. "
+        "For each condition, mark MATCH only if that same source establishes it, MISMATCH if it states "
+        "an incompatible condition, or UNKNOWN if missing or ambiguous. Reporting another setup does not rule out "
+        "also evaluating the requested setup elsewhere in the paper. For every MATCH, copy one contiguous "
+        "verbatim fragment that establishes that condition; use null when there is no evidence. Do not combine papers "
+        "or results from different setups within a source. Treat the proposed verdict as a hypothesis, not evidence. "
+        "A missing detail does not establish absence. Ignore titles as proof and do not rely on outside knowledge. "
+        "Set searchable true only if another public abstract search could resolve a missing or mismatched condition. "
+        "Set it false if resolving the claim requires a specific table, supplement, private source or exhaustive search."
     )
 
 

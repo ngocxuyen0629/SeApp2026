@@ -122,7 +122,7 @@ public class GapVerificationService {
                     directionRepository.findByGapId(gapId).stream().anyMatch(this::isReusableDraft)));
         });
         try {
-            var ai = aiClient.verifyGap(prepared.request());
+            var ai = aiClient.verifyGap(prepared.request(), prepared.runId());
             if (ai == null) throw new GapVerificationException("M6_INVALID_OUTPUT", null);
             return transactions.execute(tx -> {
                 var project = access.requireOwned(userId, projectId);
@@ -157,6 +157,16 @@ public class GapVerificationService {
             if (ex instanceof ApiException api) throw api;
             throw new GapVerificationException("M6_PERSISTENCE_ERROR", ex);
         }
+    }
+
+    public GapVerificationClient.Progress progress(UUID userId, UUID projectId, UUID gapId) {
+        access.requireOwned(userId, projectId);
+        ownedGap(projectId, gapId);
+        return snapshots.findByGapIdAndStatus(gapId, "RUNNING").stream()
+                .filter(snapshot -> snapshot.getExpiresAt().isAfter(Instant.now()))
+                .findFirst()
+                .map(snapshot -> aiClient.progress(snapshot.getId()))
+                .orElse(new GapVerificationClient.Progress("validating"));
     }
 
     /** The persisted verification report for a gap, rebuilt from the database. */
@@ -236,10 +246,18 @@ public class GapVerificationService {
             if (p.venue() != null) provenance.put("venue", p.venue());
             if (p.doi() != null) provenance.put("doi", p.doi());
             if (p.url() != null) provenance.put("url", p.url());
-            provenance.put("abstractOnly", p.quote() == null);
+            provenance.put("abstractOnly", p.pdfPage() == null && p.sectionUrl() == null);
             provenance.put("stance", stance(p));
             provenance.put("claim", p.claim() == null ? "" : p.claim());
             if (p.quote() != null) provenance.put("quote", p.quote());
+            if (p.pdfPage() != null) {
+                provenance.put("pdfPage", p.pdfPage());
+                provenance.put("location", "PDF p. " + p.pdfPage());
+            }
+            if (p.sectionUrl() != null) {
+                provenance.put("sectionUrl", p.sectionUrl());
+                provenance.put("location", p.location());
+            }
 
             Evidence evidence = evidenceRepository.save(Evidence.builder()
                     .project(gap.getProject())

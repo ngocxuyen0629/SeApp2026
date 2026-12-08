@@ -92,10 +92,11 @@ def _clamp(x: float | None) -> float | None:
 
 
 def validate_evidence(raw: dict, source: str, *, abstract_only: bool = False,
-                      pdf_pages: list[str] | None = None, require_pdf_page: bool = False) -> AnalyzeResponse:
+                      pdf_pages: list[str] | None = None, require_pdf_page: bool = False, html=None) -> AnalyzeResponse:
     """Drops quotes that are not verbatim in the source so fabricated evidence never reaches the DB."""
     haystack = _norm(source)
     pages = [_norm(page) for page in pdf_pages or ()]
+    sections = [(section, _norm(section.text)) for section in html.sections] if html else []
     fields: dict[str, FieldResult] = {}
     for key in FIELDS:
         f = FieldResult.model_validate((raw.get("fields") or {}).get(key) or {})
@@ -106,9 +107,14 @@ def validate_evidence(raw: dict, source: str, *, abstract_only: bool = False,
             matches = [number for number, page in enumerate(pages, 1) if excerpt in page]
             quote.location = ("Abstract" if abstract_only else f"PDF p. {matches[0]}"
                               if len(matches) == 1 else None)
-        if require_pdf_page:
+            quote.section_url = quote.source_url = None
+            html_matches = [section for section, text in sections if excerpt in text]
+            if len(html_matches) == 1:
+                section = html_matches[0]
+                quote.location, quote.section_url, quote.source_url = section.location, section.url, html.pdf_url
+        if require_pdf_page or html:
             f.evidence = [q for q in f.evidence if q.location is not None]
-        if not (f.value or "").strip() and not any(i.strip() for i in f.items):
+        if (html and not f.evidence) or (not (f.value or "").strip() and not any(i.strip() for i in f.items)):
             f = FieldResult()
         fields[key] = f
     return AnalyzeResponse(fields=fields, confidence=_clamp(raw.get("confidence")) or 0.0)

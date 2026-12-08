@@ -7,9 +7,9 @@ from typing import TypedDict
 
 import httpx
 from openai import APIConnectionError, APIStatusError
+from processed_pdf.open_access import public_web_url
 
 from ..core.llm.factory import create_chat_model
-from ..core.open_access import public_web_url
 from ..core.paper_identity import arxiv_id, benchmark_pattern, normalize_doi, title_key
 from .openalex_client import OpenAlexClient
 from .schemas import BenchmarkOrigin, ProfileBenchmarkEvidence, ProfileBenchmarkQuote, ProfileBenchmarkSuggestion

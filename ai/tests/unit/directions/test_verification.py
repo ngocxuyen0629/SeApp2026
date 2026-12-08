@@ -2,9 +2,14 @@
 
 import asyncio
 
+import httpx
+import pytest
+
 from app.directions import service as svc
 from app.directions.schemas import GapInput, GapEvidenceInput, VerifyGapRequest, VerifyGapResponse
 from app.papers.schemas import PaperMetadata
+from processed_pdf import PdfText
+from processed_pdf.ar5iv import HtmlDocument, HtmlSection
 
 GAP_TITLE = "No LLM used for literature review"
 
@@ -28,13 +33,21 @@ class SeqModel:
 
 
 class FakeOpenAlex:
-    def __init__(self, results):
+    def __init__(self, results, exact=None):
         self.results = results
+        self.exact = exact
         self.queries = []
+        self.lookups = []
 
     async def search(self, query, per_page=0, page=1):
         self.queries.append(query)
         return list(self.results)
+
+    async def get(self, identifier):
+        self.lookups.append(identifier)
+        if isinstance(self.exact, Exception):
+            raise self.exact
+        return self.exact
 
 
 def gap_req():
@@ -62,6 +75,103 @@ def run(responses, results):
         req, model_factory=lambda **kw: SeqModel(it), searcher=FakeOpenAlex(results)))
 
 
+def scope_match(quote, source_id="P1"):
+    return {"source_id": source_id, "searchable": False,
+            "conditions": [{"condition": "study matches the gap", "status": "MATCH", "evidence": quote}]}
+
+
+@pytest.mark.parametrize("case", ["matched", "insufficient", "unavailable"])
+def test_m6_only_loads_pdf_when_html_is_unavailable(monkeypatch, case):
+    source = paper(doi="10.48550/arxiv.2105.15203")
+    req = gap_req()
+    quote = "We automate literature screening with an LLM."
+    section_url = "https://ar5iv.labs.arxiv.org/html/2105.15203#S4.SS1"
+    pdf_url = "https://arxiv.org/pdf/2105.15203"
+    calls = []
+
+    async def html(*args):
+        calls.append("html")
+        if case != "unavailable":
+            return HtmlDocument([HtmlSection("HTML · 4.1 Methods", section_url, quote)], pdf_url)
+
+    async def pdf(*args, **kwargs):
+        calls.append("pdf")
+        return PdfText(f"{source.title}\n{quote}", [source.title, quote])
+
+    decisive = {"verdict": "CONTRADICTED", "reasoning_summary": quote}
+    responses = [
+        {"queries": [{"query": "screening"}]},
+        {"stance": "CONTEXTUAL", "claim": "", "quote": None, "confidence": 0},
+        {"verdict": "NEEDS_REVIEW", "reasoning_summary": "details needed", "pdf_candidate_id": "P1"},
+    ]
+    if case == "unavailable":
+        responses += [{"page": 2, "stance": "CONTRADICTING", "quote": quote}, decisive.copy(), scope_match(quote)]
+    else:
+        responses += [
+            {"section": 1, "stance": "CONTRADICTING", "quote": quote}, decisive.copy(),
+            scope_match(quote if case == "matched" else "Unverified additional condition."),
+        ]
+    responses.append({"directions": []})
+    monkeypatch.setattr(svc, "fetch_ar5iv", html)
+    monkeypatch.setattr(svc, "fetch_full_text", pdf)
+    output = iter(responses)
+    result = asyncio.run(svc.verify_gap(req, model_factory=lambda **_: SeqModel(output), searcher=FakeOpenAlex([source])))
+    cited = result.papers[0]
+    if case == "matched":
+        assert result.verdict == "CONTRADICTED" and cited.quote == quote
+        assert calls == ["html"] and cited.pdf_page is None
+        assert (cited.location, cited.section_url, cited.url) == ("HTML · 4.1 Methods", section_url, pdf_url)
+    elif case == "insufficient":
+        assert calls == ["html"]
+        assert result.verdict == "NEEDS_REVIEW" and cited.pdf_page is None
+        assert any("ar5iv HTML did not provide enough" in x for x in result.known_limitations)
+    else:
+        assert result.verdict == "CONTRADICTED" and cited.quote == quote
+        assert calls == ["html", "pdf"] and cited.pdf_page == 2 and cited.section_url is None
+
+
+@pytest.mark.parametrize("verdict", ["CONTRADICTED", "NEEDS_REVIEW"])
+def test_m6_resolves_explicit_doi_without_keyword_search_or_pdf(verdict):
+    req = gap_req()
+    req.gap.title = "The paper https://doi.org/10.18653/v1/N19-1423?ref=example does not use bidirectional pre-training."
+    quote = "BERT uses bidirectional pre-training."
+    source = paper(title="BERT", external_id="W2963341956", doi="10.18653/v1/N19-1423", abstract_text=quote)
+    searcher = FakeOpenAlex([], exact=source)
+    responses = [
+        {"stance": "CONTRADICTING", "quote": quote, "claim": quote, "confidence": 1},
+        {"verdict": verdict, "reasoning_summary": quote, "insufficient_evidence": verdict == "NEEDS_REVIEW"},
+    ]
+    if verdict == "CONTRADICTED":
+        responses.append(scope_match(quote))
+    responses.append({"directions": []})
+    tools = iter(responses)
+    result = asyncio.run(svc.verify_gap(req, searcher=searcher, model_factory=lambda **_: SeqModel(tools)))
+
+    assert searcher.lookups == ["https://doi.org/10.18653/v1/n19-1423"]
+    assert searcher.queries == []
+    assert [q.query for q in result.queries] == ["doi:10.18653/v1/n19-1423"]
+    assert [(p.external_id, p.pdf_page) for p in result.papers] == [("W2963341956", None)]
+    assert result.verdict == verdict and result.iterations == 1
+
+
+@pytest.mark.parametrize("lookup", [None, "wrong_doi", httpx.ConnectError("unavailable")])
+def test_failed_exact_doi_lookup_searches_keywords_but_excludes_other_versions(lookup):
+    req = gap_req()
+    req.gap.description = "The subject is the paper with DOI 10.18653/v1/N19-1423."
+    source = paper(title="BERT", external_id="W2963341956", doi="10.18653/v1/n19-1423")
+    preprint = paper(title="BERT", external_id="W2896457183", doi="10.48550/arxiv.1810.04805")
+    searcher = FakeOpenAlex([preprint, source], exact=preprint if lookup == "wrong_doi" else lookup)
+    responses = iter([{"queries": [{"query": "BERT ACL", "purpose": "Find the ACL paper"}]}])
+    engine = svc.VerificationEngine(lambda **_: SeqModel(responses), searcher)
+    plan = asyncio.run(engine.plan({"req": req}))
+    result = asyncio.run(engine.search({"req": req, **plan}))
+
+    assert searcher.lookups == ["https://doi.org/10.18653/v1/n19-1423"]
+    assert searcher.queries == ["BERT ACL"]
+    assert [match[2] for match in result["matches"]] == [source]
+    assert [q.query for q in result["queries"]] == ["doi:10.18653/v1/n19-1423", "BERT ACL"]
+
+
 def test_synthesis_identifies_original_project_evidence_separately(monkeypatch):
     captured = []
 
@@ -76,6 +186,29 @@ def test_synthesis_identifies_original_project_evidence_separately(monkeypatch):
     assert "found during verification" in captured[0]
 
 
+def test_synthesis_passes_the_other_relevant_sentence_and_metadata_doi(monkeypatch):
+    captured = []
+
+    async def tool_call(_factory, _tool, _schema, prompt):
+        captured.append(prompt)
+        return {"verdict": "CONTRADICTED"}
+
+    monkeypatch.setattr(svc, "_tool_call", tool_call)
+    quote = "The classifier scores 76.5% top-1."
+    found = svc.FoundPaper(provider="openalex", title="Example", doi="10.1000/paper",
+                           stance="CONTRADICTING", quote=quote)
+    asyncio.run(svc._synthesize(None, gap_req(), [found], [f"We evaluate on ImageNet. {quote}"]))
+    assert "DOI from search metadata: 10.1000/paper" in captured[0]
+    assert f"Context from the same source: We evaluate on ImageNet. {quote}" in captured[0]
+
+
+def test_scope_excerpt_keeps_a_contiguous_passage_with_both_fragments():
+    passage = "We evaluate on ImageNet.\nThe classifier scores 76.5% top-1."
+    assert svc._scope_excerpt("Background. " + passage + " Further details.",
+                              "The classifier scores 76.5% top-1.",
+                              [{"evidence": "We evaluate on ImageNet."}]) == passage
+
+
 def test_full_pipeline_maps_and_hardens_output():
     results = [paper(), paper(title="Another work", doi=None, external_id="W2")]
     responses = [
@@ -84,6 +217,7 @@ def test_full_pipeline_maps_and_hardens_output():
         {"stance": "CONTRADICTING", "claim": "LLM cuts effort", "quote": "We automate literature screening with an LLM", "confidence": 0.9},
         {"verdict": "CONTRADICTED", "reasoning_summary": "automation exists",
          "insufficient_evidence": False, "known_limitations": ["abstracts only"]},
+        scope_match("automate literature screening with an LLM"),
         {"directions": [{"title": "Benchmark LLM screening", "research_question": "Can LLMs match humans?",
                          "novelty": {"value": 4, "rationale": "r"}, "feasibility": {"value": 3},
                          "impact": {"value": 5}}]},
@@ -166,6 +300,7 @@ def test_insufficient_first_round_triggers_second_search():
          "quote": "We externally validate screening classifiers", "confidence": 0.9},
         {"verdict": "CONTRADICTED", "reasoning_summary": "validation found",
          "insufficient_evidence": False, "known_limitations": []},
+        scope_match("externally validate", "P2"),
         {"directions": []},
     ]
     req = gap_req()
@@ -178,10 +313,228 @@ def test_insufficient_first_round_triggers_second_search():
     assert len(res.queries) == 2
 
 
-def test_dedupe():
-    a = paper()
-    b = paper(title="  LLM screening of reviews  ")  # same title, no doi
-    assert len(svc._dedupe([a, b])) == 1
+def test_scope_mismatch_reopens_search_with_the_missing_condition(monkeypatch):
+    async def fail_if_pdf_is_fetched(*args, **kwargs):
+        raise AssertionError("A known scope mismatch should go to new search, not the PDF")
+
+    monkeypatch.setattr(svc, "fetch_full_text", fail_if_pdf_is_fetched)
+    req = VerifyGapRequest(gap=GapInput(title="No zero-shot arithmetic reasoning", description="No worked examples"))
+    few_shot = paper(abstract_text="We evaluate arithmetic reasoning with eight worked examples.")
+    zero_shot = paper(doi=None, external_id="W2", title="Zero-shot arithmetic reasoning",
+                      abstract_text="We evaluate arithmetic reasoning. The prompt contains no worked examples.")
+
+    class Searcher:
+        async def search(self, query, per_page):
+            return [few_shot] if query == "arithmetic" else [zero_shot]
+
+    prompts = []
+
+    class Model(SeqModel):
+        async def ainvoke(self, messages):
+            prompts.append(messages[-1].content)
+            return await super().ainvoke(messages)
+
+    proposed = {"verdict": "CONTRADICTED", "reasoning_summary": "possible counterexample"}
+    responses = iter([
+        {"queries": [{"query": "arithmetic"}]},
+        {"stance": "CONTRADICTING", "claim": "studied", "quote": few_shot.abstract_text, "confidence": 0.9},
+        proposed.copy(),
+        {"source_id": "P1", "searchable": True,
+         "conditions": [{"condition": "no worked examples", "status": "MISMATCH", "evidence": "eight worked examples"}]},
+        {"queries": [{"query": "zero-shot arithmetic"}]},
+        {"stance": "CONTRADICTING", "claim": "studied", "quote": "We evaluate arithmetic reasoning.", "confidence": 0.9},
+        proposed.copy(),
+        scope_match("The prompt contains no worked examples.", "P2"),
+        {"directions": []},
+    ])
+    result = asyncio.run(svc.verify_gap(req, model_factory=lambda **kw: Model(responses), searcher=Searcher()))
+
+    assert result.iterations == 2 and result.verdict == "CONTRADICTED"
+    assert result.papers[1].quote == zero_shot.abstract_text
+    assert "Previous queries (do not repeat): arithmetic" in prompts[4]
+    assert "unresolved conditions: no worked examples" in prompts[4]
+
+
+@pytest.mark.parametrize("check", [
+    scope_match("made-up text"),
+    scope_match("literature screening", "P99"),
+    {"source_id": "P1", "conditions": [], "searchable": False},
+    {"source_id": "P1", "searchable": False,
+     "conditions": [{"condition": "supplement details", "status": "UNKNOWN", "evidence": None}]},
+    {"source_id": "P1"},  # an invalid provider response cannot release the gate
+])
+def test_scope_gate_keeps_incomplete_or_ungrounded_checks_unverified(check, monkeypatch):
+    async def missing_pdf(*args, **kwargs):
+        return None
+
+    monkeypatch.setattr(svc, "fetch_full_text", missing_pdf)
+    result = run([
+        {"queries": [{"query": "q"}]},
+        {"stance": "CONTRADICTING", "claim": "automated", "quote": "literature screening", "confidence": 0.9},
+        {"verdict": "CONTRADICTED", "reasoning_summary": "provisional verdict"},
+        check,
+        {"directions": []},
+    ], [paper()])
+
+    assert result.verdict == "NEEDS_REVIEW" and result.insufficient_evidence
+    assert result.iterations == 1
+    assert "provisional verdict" not in result.reasoning_summary
+
+
+@pytest.mark.parametrize("reported_page", [None, 1, 2])
+def test_pdf_fallback_requires_a_verbatim_quote_on_the_reported_page(reported_page, monkeypatch):
+    from processed_pdf import PdfText
+
+    source = paper()
+    quote = "We automate literature screening with an LLM in the same controlled workflow."
+    pages = [f"{source.title}\nIntroduction", f"Methods\n{quote}"]
+    downloads = []
+
+    async def fetch(doi, url, *, title, native_pages_only, landing_pdf_timeout, raise_on_timeout, progress):
+        assert landing_pdf_timeout > 8 and raise_on_timeout
+        downloads.append((doi, title, native_pages_only))
+        if reported_page is None:
+            raise svc.PdfFetchTimeout()
+        return PdfText("\n".join(pages), pages)
+
+    monkeypatch.setattr(svc, "fetch_full_text", fetch)
+    responses = [
+        {"queries": [{"query": "screening automation"}]},
+        {"stance": "CONTEXTUAL", "claim": "related work", "quote": "literature screening", "confidence": .1},
+        {"verdict": "NEEDS_REVIEW", "reasoning_summary": "details missing", "pdf_candidate_id": "P1",
+         "insufficient_evidence": reported_page != 2},
+    ]
+    if reported_page is not None:
+        responses.append({"page": reported_page, "stance": "CONTRADICTING", "quote": quote})
+    if reported_page == 2:
+        responses += [
+            {"verdict": "CONTRADICTED", "reasoning_summary": "confirmed in methods"},
+            scope_match(quote),
+        ]
+    else:
+        responses += [
+            {"queries": [{"query": "screening automation methods"}]},
+            {"verdict": "NEEDS_REVIEW", "reasoning_summary": "still missing", "pdf_candidate_id": "P1"},
+        ]
+    responses.append({"directions": []})
+    result = run(responses, [source])
+
+    assert downloads == [(source.doi, source.title, True)]
+    if reported_page == 2:
+        assert result.verdict == "CONTRADICTED"
+        assert result.papers[0].pdf_page == 2
+        assert result.papers[0].quote == quote
+        assert result.papers[0].claim == quote
+    else:
+        assert result.verdict == "NEEDS_REVIEW"
+        assert result.papers[0].pdf_page is None
+        assert result.iterations == 2
+        diagnostic = "PDF retrieval timed out" if reported_page is None else "targeted PDF check"
+        assert any(diagnostic in item for item in result.known_limitations)
+
+
+def test_scope_gate_uses_full_abstract_without_combining_papers():
+    first = svc.FoundPaper(provider="test", title="First", stance="CONTRADICTING", quote="We use a Transformer.")
+    second = svc.FoundPaper(provider="test", title="Second", stance="CONTRADICTING", quote="We evaluate on validation.")
+    check = {
+        "source_id": "P1", "searchable": True,
+        "conditions": [
+            {"condition": "Transformer", "status": "MATCH", "evidence": first.quote},
+            {"condition": "validation split", "status": "MATCH", "evidence": second.quote},
+        ],
+    }
+    for first_abstract, accepted in ((first.quote, False), (f"{first.quote} {second.quote}", True)):
+        model = SeqModel(iter([{
+            **check, "conditions": [condition.copy() for condition in check["conditions"]],
+        }]))
+        result = asyncio.run(svc._check_scope(
+            lambda **_: model, gap_req(), [(first, first_abstract), (second, second.quote)], "CONTRADICTED"))
+        assert result["accepted"] is accepted
+
+
+def test_scope_uses_exact_metadata_doi_and_excludes_same_title_preprint(monkeypatch):
+    req = gap_req()
+    req.gap.title = "Paper 10.18653/v1/N19-1423 does not use bidirectional pre-training."
+    correct = svc.FoundPaper(provider="openalex", title="BERT", doi="10.18653/v1/n19-1423",
+                             stance="CONTRADICTING", quote="We use bidirectional pre-training.")
+    preprint = correct.model_copy(update={"doi": "10.48550/arxiv.1810.04805", "quote": "Preprint-only text."})
+    prompts = []
+
+    async def tool_call(_factory, _tool, _schema, prompt):
+        prompts.append(prompt)
+        return scope_match(correct.quote, "P2")
+
+    monkeypatch.setattr(svc, "_tool_call", tool_call)
+    result = asyncio.run(svc._check_scope(None, req, [(preprint, None), (correct, None)], "CONTRADICTED"))
+    assert result["accepted"]
+    assert "exact DOI 10.18653/v1/n19-1423 in search metadata" in prompts[0]
+    assert preprint.quote not in prompts[0]
+    assert not asyncio.run(svc._check_scope(None, req, [(preprint, None)], "CONTRADICTED"))["accepted"]
+    assert len(prompts) == 1
+
+
+def test_search_balances_queries_and_reserves_slots_for_second_round():
+    batches = {
+        query: [paper(doi=None, external_id=f"{query}-{rank}", title=f"{query} paper {rank}") for rank in range(1, 7)]
+        for query in ("first", "second", "third", "follow-up")
+    }
+    batches["second"][0] = batches["first"][0]
+    batches["follow-up"][0] = paper(external_id="different-id", title=" FIRST paper 1 ", doi="10.1000/reprint")
+
+    class Searcher:
+        async def search(self, query, per_page):
+            return batches[query]
+
+    contextual = {"stance": "CONTEXTUAL", "claim": "", "quote": None, "confidence": 0}
+    responses = iter([
+        {"queries": [{"query": q} for q in ("first", "second", "third")]},
+        *[contextual] * 6,
+        {"verdict": "NEEDS_REVIEW", "reasoning_summary": "thin evidence", "insufficient_evidence": True},
+        {"queries": [{"query": "follow-up"}]},
+        *[contextual] * 2,
+        {"verdict": "NEEDS_REVIEW", "reasoning_summary": "still thin"},
+        {"directions": []},
+    ])
+    result = asyncio.run(svc.verify_gap(
+        gap_req(), model_factory=lambda **kw: SeqModel(responses), searcher=Searcher()))
+
+    assert result.iterations == 2
+    assert [p.external_id for p in result.papers] == [
+        "first-1", "third-1", "first-2", "second-2", "third-2", "first-3",
+        "follow-up-2", "follow-up-3",
+    ]
+
+
+def test_same_title_uses_one_source_and_prefers_publisher_across_queries():
+    preprint = paper(title="SimCLR: A Framework", external_id="W1", doi="10.48550/arxiv.2002.05709",
+                     authors=["A"], source_url="https://arxiv.org/abs/2002.05709")
+    published = paper(title="  simclr: a framework ", external_id="W2", doi=None,
+                      authors=["B"], source_url="https://proceedings.mlr.press/article")
+
+    class Searcher:
+        async def search(self, query, per_page):
+            return [preprint if query == "first" else published]
+
+    contextual = {"stance": "CONTEXTUAL", "claim": "", "quote": None, "confidence": 0}
+    responses = iter([
+        {"queries": [{"query": q} for q in ("first", "second")]},
+        contextual,
+        {"verdict": "NEEDS_REVIEW", "reasoning_summary": "thin evidence"},
+        {"directions": []},
+    ])
+    result = asyncio.run(svc.verify_gap(
+        gap_req(), model_factory=lambda **kw: SeqModel(responses), searcher=Searcher()))
+    assert [p.external_id for p in result.papers] == ["W2"]
+
+
+def test_distinct_full_titles_and_empty_titles_are_not_grouped():
+    candidates = [paper(title=title, external_id=f"W{i}", doi=None)
+                  for i, title in enumerate(("Method: Part One", "Method: Part Two", None, ""), 1)]
+    engine = svc.VerificationEngine(None, FakeOpenAlex(candidates))
+    result = asyncio.run(engine.search({
+        "req": gap_req(), "rounds": 1, "round_queries": [svc.QueryItem(query="method")],
+    }))
+    assert [record.external_id for _, _, record in result["matches"]] == ["W1", "W2", "W3", "W4"]
 
 
 def test_absent_scores_stay_unknown():
@@ -261,9 +614,10 @@ def test_partial_classification_failure_is_visible():
         {'stance': 'CONTRADICTING', 'claim': 'c', 'quote': 'We automate literature screening with an LLM', 'confidence': .9},
         {'stance': 'WRONG', 'claim': 'c', 'confidence': .9},
         {'verdict': 'CONTRADICTED', 'reasoning_summary': 'ok'},
+        scope_match("automate literature screening with an LLM"),
         {'directions': []},
     ]
-    res = run(responses, [paper(), paper(doi='10.2/other', external_id='W2')])
+    res = run(responses, [paper(), paper(title="Another screening study", doi='10.2/other', external_id='W2')])
     assert len(res.papers) == 1
     assert any('classification' in s.lower() for s in res.known_limitations)
 
@@ -309,11 +663,6 @@ def test_whitespace_quote_cannot_support_a_verdict():
     assert res.papers[0].stance == 'CONTEXTUAL'
     assert res.verdict == 'NEEDS_REVIEW' and res.insufficient_evidence
 
-
-def test_same_title_different_provider_ids_are_not_deduplicated():
-    a = paper(doi=None, external_id='W1')
-    b = paper(doi=None, external_id='W2')
-    assert len(svc._dedupe([a, b, a])) == 2
 
 def test_unknown_score_value_preserves_rationale_from_live_output():
     unknown = {'value': None, 'rationale': 'Novelty cannot be established from abstracts alone.'}

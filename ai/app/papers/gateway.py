@@ -1,4 +1,4 @@
-"""Internal, single-worker gateway for shared paper discovery."""
+"""Internal, single-worker gateway for shared paper discovery and retrieval."""
 
 import asyncio
 from contextlib import asynccontextmanager
@@ -8,6 +8,8 @@ from urllib.parse import quote, unquote
 
 import httpx
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response
+from processed_pdf.ar5iv import Ar5ivFetcher, is_unversioned_id
+from processed_pdf.open_access import fetch_arxiv_pdf
 
 from ..core.config import settings
 from ..core.paper_identity import arxiv_id, source_identifier
@@ -26,6 +28,8 @@ _READ_POST_FIELDS = {
 async def lifespan(app: FastAPI):
     app.state.scholar_queue = asyncio.Lock()
     app.state.openalex_queue = asyncio.Lock()
+    app.state.arxiv_queue = asyncio.Lock()
+    app.state.ar5iv = Ar5ivFetcher()
     async with httpx.AsyncClient(timeout=30) as client:
         app.state.scholar_http = client
         yield
@@ -107,3 +111,27 @@ async def openalex(request: Request, x_request_timeout: Annotated[float, Header(
     except httpx.TransportError as exc:
         raise HTTPException(502, "OpenAlex is unavailable") from exc
     return Response(upstream.content, status_code=upstream.status_code, media_type="application/json")
+
+
+@app.get("/arxiv/pdf", dependencies=[Depends(require_service_key)])
+async def arxiv_pdf(request: Request, identifier: Annotated[str, Query(max_length=100)]):
+    if arxiv_id(identifier) != identifier:
+        raise HTTPException(400, "Invalid arXiv identifier")
+    try:
+        async with asyncio.timeout(30), request.app.state.arxiv_queue:
+            document = await fetch_arxiv_pdf(identifier, wait=True)
+    except TimeoutError as exc:
+        raise HTTPException(504, "arXiv download exceeded its time budget") from exc
+    if document is None:
+        raise HTTPException(502, "arXiv PDF is unavailable")
+    return Response(document[1], media_type="application/pdf")
+
+
+@app.get("/ar5iv/html", dependencies=[Depends(require_service_key)])
+async def ar5iv_html(request: Request, identifier: Annotated[str, Query(max_length=100)]):
+    if not is_unversioned_id(identifier):
+        raise HTTPException(400, "Invalid unversioned arXiv identifier")
+    body = await request.app.state.ar5iv.fetch(request.app.state.scholar_http, identifier)
+    if body is None:
+        raise HTTPException(502, "ar5iv HTML is unavailable")
+    return Response(body, media_type="text/html")

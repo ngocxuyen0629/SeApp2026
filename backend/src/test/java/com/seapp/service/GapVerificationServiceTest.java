@@ -129,9 +129,9 @@ class GapVerificationServiceTest {
                 List.of(
                         new AiGapVerification.FoundPaper("openalex", "W1", "LLM screening", 2024, "Venue",
                                 "10.1/x", "https://openalex.org/W1", "CONTRADICTING",
-                                "LLM automates screening", "We automate screening.", 0.9),
+                                  "LLM automates screening", "We automate screening.", 0.9, 4, null, null),
                         new AiGapVerification.FoundPaper("openalex", "W2", "Manual study", 2003, "Venue",
-                                null, null, "CONTEXTUAL", "manual context", null, 0.4)),
+                                  null, null, "CONTEXTUAL", "manual context", null, 0.4, null, null, null)),
                 "CONTRADICTED", "automation exists", List.of("abstract-only evidence"),
                 false,
                 new AiGapVerification.Assessment(4, "novel"), new AiGapVerification.Assessment(3, ""),
@@ -173,7 +173,7 @@ class GapVerificationServiceTest {
     void verifyPersistsReport() {
         when(gapRepository.findById(gapId)).thenReturn(Optional.of(gap));
         savesReturnTheirArgument();
-        when(aiClient.verifyGap(any())).thenReturn(cannedResponse());
+        when(aiClient.verifyGap(any(), any())).thenReturn(cannedResponse());
 
         var report = service.verify(userId, projectId, gapId);
 
@@ -182,12 +182,14 @@ class GapVerificationServiceTest {
         assertThat(report.gapType()).isEqualTo("METHODOLOGICAL");
         assertThat(report.papers()).hasSize(2);
         assertThat(report.papers().get(0).evidenceId()).isNotNull();
+        assertThat(report.papers().get(0).pdfPage()).isEqualTo(4);
         assertThat(report.directions()).hasSize(1);
         assertThat(report.directions().get(0).researchQuestion()).isEqualTo("Can LLMs match humans?");
         assertThat(report.directions().get(0).novelty()).isEqualTo(4);
 
         ArgumentCaptor<Evidence> evidence = ArgumentCaptor.forClass(Evidence.class);
         verify(evidenceRepository, times(2)).save(evidence.capture());
+        assertThat(evidence.getAllValues().getFirst().getSourceLocation()).contains("\"pdfPage\":4", "PDF p. 4");
         assertThat(evidence.getAllValues())
                 .extracting(Evidence::getEvidenceType)
                 .containsExactly(EvidenceType.CONTRADICTING_EVIDENCE, EvidenceType.CONTEXTUAL_EVIDENCE);
@@ -221,14 +223,14 @@ class GapVerificationServiceTest {
 
         assertThatThrownBy(() -> service.verify(userId, projectId, gapId))
                 .isInstanceOf(ResourceNotFoundException.class);
-        verify(aiClient, never()).verifyGap(any());
+        verify(aiClient, never()).verifyGap(any(), any());
     }
 
     @Test
     @DisplayName("verify: lỗi AI service → AgentRun FAILED + AiServiceException")
     void verifyMarksFailedRun() {
         when(gapRepository.findById(gapId)).thenReturn(Optional.of(gap));
-        when(aiClient.verifyGap(any())).thenThrow(new RestClientException("boom"));
+        when(aiClient.verifyGap(any(), any())).thenThrow(new RestClientException("boom"));
 
         assertThatThrownBy(() -> service.verify(userId, projectId, gapId))
                 .isInstanceOf(AiServiceException.class);
@@ -265,12 +267,12 @@ class GapVerificationServiceTest {
     void rerunPreservesDirectionsAndDoesNotReuseVerificationEvidence() {
         when(gapRepository.findById(gapId)).thenReturn(Optional.of(gap));
         savesReturnTheirArgument();
-        when(aiClient.verifyGap(any())).thenReturn(cannedResponse());
+        when(aiClient.verifyGap(any(), any())).thenReturn(cannedResponse());
         service.verify(userId, projectId, gapId);
         var second = service.verify(userId, projectId, gapId);
         verify(directionRepository, never()).deleteAll(any());
         ArgumentCaptor<AiGapVerification.Request> requests = ArgumentCaptor.forClass(AiGapVerification.Request.class);
-        verify(aiClient, times(2)).verifyGap(requests.capture());
+        verify(aiClient, times(2)).verifyGap(requests.capture(), any());
         assertThat(requests.getAllValues().get(1).gapEvidence()).hasSize(1);
         assertThat(second.papers()).hasSize(2);
         assertThat(second.directions()).hasSize(1);
@@ -281,7 +283,7 @@ class GapVerificationServiceTest {
         when(gapRepository.findById(gapId)).thenReturn(Optional.of(gap));
         savesDirections();
         var c = cannedResponse();
-        when(aiClient.verifyGap(any())).thenAnswer(invocation -> {
+        when(aiClient.verifyGap(any(), any(UUID.class))).thenAnswer(invocation -> {
             AiGapVerification.Request request = invocation.getArgument(0);
             return new AiGapVerification.Response(c.queries(), List.of(), "NEEDS_REVIEW", "No papers",
                     List.of(), true, null, null, null, request.hasDirectionDrafts() ? List.of() : c.directions(),
@@ -304,13 +306,13 @@ class GapVerificationServiceTest {
         var draft = ResearchDirection.builder().id(UUID.randomUUID()).title("Original draft").build();
         when(directionRepository.findByGapId(gapId)).thenReturn(List.of(draft));
         var c = cannedResponse();
-        when(aiClient.verifyGap(any())).thenReturn(new AiGapVerification.Response(c.queries(), List.of(),
+        when(aiClient.verifyGap(any(), any(UUID.class))).thenReturn(new AiGapVerification.Response(c.queries(), List.of(),
                 "NEEDS_REVIEW", "No papers", List.of(), true, null, null, null,
                 List.of(), 1, "NO_SEARCH_RESULTS"));
 
         var report = service.verify(userId, projectId, gapId);
         var request = ArgumentCaptor.forClass(AiGapVerification.Request.class);
-        verify(aiClient).verifyGap(request.capture());
+        verify(aiClient).verifyGap(request.capture(), any(UUID.class));
         assertThat(request.getValue().hasDirectionDrafts()).isTrue();
         assertThat(report.directions()).singleElement().satisfies(d -> {
             assertThat(d.id()).isEqualTo(draft.getId());
@@ -326,8 +328,8 @@ class GapVerificationServiceTest {
         var c = cannedResponse();
         var p = c.papers().get(0);
         var duplicate = new AiGapVerification.FoundPaper(p.provider(), "different-id", p.title(), p.year(),
-                p.venue(), "different-doi", p.url(), p.stance(), p.claim(), p.quote(), p.confidence());
-        when(aiClient.verifyGap(any())).thenReturn(new AiGapVerification.Response(c.queries(), List.of(p, duplicate),
+                 p.venue(), "different-doi", p.url(), p.stance(), p.claim(), p.quote(), p.confidence(), null, null, null);
+        when(aiClient.verifyGap(any(), any())).thenReturn(new AiGapVerification.Response(c.queries(), List.of(p, duplicate),
                 "NEEDS_REVIEW", c.reasoningSummary(), c.knownLimitations(), true, null, null, null,
                 c.directions(), 1, "COMPLETED"));
         var report = service.verify(userId, projectId, gapId);
@@ -350,7 +352,7 @@ class GapVerificationServiceTest {
         var d = c.directions().getFirst();
         var direction = new AiGapVerification.Direction(d.title(), d.researchQuestion(), d.rationale(), d.method(),
                 d.resources(), d.contribution(), d.uncertainties(), unknown, d.feasibility(), d.impact());
-        when(aiClient.verifyGap(any())).thenReturn(new AiGapVerification.Response(c.queries(), c.papers(),
+        when(aiClient.verifyGap(any(), any())).thenReturn(new AiGapVerification.Response(c.queries(), c.papers(),
                 "NEEDS_REVIEW", c.reasoningSummary(), c.knownLimitations(), true, unknown, c.feasibility(), c.impact(),
                 List.of(direction), 1, "COMPLETED"));
         var report = service.verify(userId, projectId, gapId);
@@ -366,7 +368,7 @@ class GapVerificationServiceTest {
     void rerunReloadPreservesSnapshotOrderWithPreviouslySelectedDirection() {
         when(gapRepository.findById(gapId)).thenReturn(Optional.of(gap));
         savesReturnTheirArgument();
-        when(aiClient.verifyGap(any())).thenReturn(cannedResponse());
+        when(aiClient.verifyGap(any(), any())).thenReturn(cannedResponse());
         service.verify(userId, projectId, gapId);
         var old = savedDirections.getFirst();
         old.setSelectionStatus(com.seapp.enums.DirectionStatus.SELECTED);

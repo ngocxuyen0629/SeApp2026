@@ -7,6 +7,8 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.web.PageableDefault;
+import org.springframework.http.CacheControl;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -16,7 +18,9 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.client.HttpClientErrorException;
 
+import com.seapp.client.AiScholarClient;
 import com.seapp.dto.ApiResponse;
 import com.seapp.dto.evidence.DirectionEvidenceLinkDto;
 import com.seapp.dto.evidence.EvidenceDetailDto;
@@ -28,6 +32,7 @@ import com.seapp.dto.evidence.VerifyEvidenceRequest;
 import com.seapp.enums.EvidenceOrigin;
 import com.seapp.enums.EvidenceType;
 import com.seapp.enums.EvidenceVerificationStatus;
+import com.seapp.exception.ResourceNotFoundException;
 import com.seapp.security.CustomUserDetails;
 import com.seapp.service.EvidenceService;
 
@@ -40,6 +45,7 @@ import lombok.RequiredArgsConstructor;
 public class EvidenceController {
 
     private final EvidenceService evidenceService;
+    private final AiScholarClient aiScholarClient;
 
     @GetMapping("/evidence")
     public ResponseEntity<ApiResponse<Page<EvidenceSummaryDto>>> list(
@@ -71,6 +77,18 @@ public class EvidenceController {
             @PathVariable UUID projectId,
             @PathVariable UUID evidenceId) {
         return ApiResponse.success(evidenceService.getDetail(user.getId(), projectId, evidenceId));
+    }
+
+    @GetMapping("/evidence/{evidenceId}/pdf")
+    public ResponseEntity<byte[]> citationPdf(@AuthenticationPrincipal CustomUserDetails user,
+            @PathVariable UUID projectId, @PathVariable UUID evidenceId) {
+        var digest = evidenceService.citationPdfDigest(user.getId(), projectId, evidenceId);
+        try {
+            return ResponseEntity.ok().contentType(MediaType.APPLICATION_PDF).cacheControl(CacheControl.noStore())
+                    .body(aiScholarClient.citationPdf(digest));
+        } catch (HttpClientErrorException.NotFound ex) {
+            throw new ResourceNotFoundException("The analyzed PDF is unavailable.");
+        }
     }
 
     @PatchMapping("/evidence/{evidenceId}/verify")
