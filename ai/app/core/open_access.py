@@ -136,7 +136,7 @@ def _respect_arxiv_retry_after(value):
     _arxiv_next_start = max(_arxiv_next_start, until)
 
 
-async def _fetch_arxiv(identifier):
+async def fetch_arxiv_pdf(identifier, *, wait=False):
     global _arxiv_next_start, _arxiv_download
 
     async def download():
@@ -149,20 +149,43 @@ async def _fetch_arxiv(identifier):
         finally:
             _arxiv_next_start = max(_arxiv_next_start, perf_counter() + _ARXIV_INTERVAL_SECONDS)
 
-    # shortcut: the AI service runs one worker; share this limiter before running multiple replicas.
-    now = perf_counter()
-    if _arxiv_download is not None:
-        previous, pending = _arxiv_download
-        if previous == identifier and (not pending.done() or now < _arxiv_next_start):
-            return await asyncio.shield(pending)
-        if not pending.done():
+    while True:
+        now = perf_counter()
+        if _arxiv_download is not None:
+            previous, pending = _arxiv_download
+            if previous == identifier and (not pending.done() or now < _arxiv_next_start):
+                return await asyncio.shield(pending)
+            if not pending.done():
+                if not wait:
+                    return None
+                await asyncio.shield(pending)
+                continue
+        if now >= _arxiv_next_start:
+            break
+        if not wait:
             return None
-    if now < _arxiv_next_start:
-        return None  # A different paper can fall back to its abstract rather than waiting.
-    _arxiv_next_start = now + _ARXIV_INTERVAL_SECONDS
+        await asyncio.sleep(_arxiv_next_start - now)
+    _arxiv_next_start = perf_counter() + _ARXIV_INTERVAL_SECONDS
     task = asyncio.create_task(download())
     _arxiv_download = (identifier, task)
     return await asyncio.shield(task)
+
+
+async def _fetch_arxiv(identifier):
+    if not (gateway := settings.scholar_gateway_url.rstrip("/")):
+        return await fetch_arxiv_pdf(identifier)
+    key = settings.clarification_service_key
+    try:
+        async with httpx.AsyncClient(timeout=31) as client:
+            response = await client.get(
+                f"{gateway}/arxiv/pdf", params={"identifier": identifier},
+                headers={"X-Service-Key": key.get_secret_value() if key else ""},
+            )
+            if response.status_code == 200:
+                return str(response.url), response.content
+    except httpx.HTTPError:
+        pass
+    return None
 
 
 async def fetch_full_text(doi: str | None, source_url: str | None, *, title: str = "",
