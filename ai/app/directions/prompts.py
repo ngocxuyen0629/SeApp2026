@@ -44,7 +44,9 @@ def synthesis_prompt(gap: str, items: str, project_evidence: str) -> str:
         "was found and the verdict would rest on abstracts alone. Rate the gap itself on "
         "novelty (is pursuing it still new?), feasibility and impact, each 1-5 with a one-line "
         "rationale grounded in the evidence above. List the honest limitations of this check "
-        "(abstract-only evidence, few papers, topic drift...)."
+        "(abstract-only evidence, few papers, topic drift...). In reasoning_summary and each "
+        "known_limitations item, use Markdown **bold** for at most one or two short phrases that convey "
+        "the main finding or a decisive caveat. Keep quotes and other fields plain."
     )
 
 

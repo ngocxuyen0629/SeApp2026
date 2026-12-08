@@ -98,6 +98,12 @@ describe('toDirection', () => {
     expect(d.novelty.value).toBe(0)
   })
 
+  it('keeps the direction question plain when it comes from a highlighted gap question', () => {
+    const d = toDirection({ ...dto, problemStatement: 'Does **retention** last?' }, 1)
+    expect(d.problemStatement).toBe('Does retention last?')
+    expect(d.researchQuestion).toBe('Does retention last?')
+  })
+
   it('maps selection states', () => {
     expect(toDirection({ ...dto, selectionStatus: 'SELECTED' }, 1).selection).toBe('selected')
     expect(toDirection({ ...dto, selectionStatus: 'REJECTED' }, 1).selection).toBe('dismissed')

@@ -58,6 +58,7 @@
 /* The panel takes focus only so screen readers land in the new view; it is not a control. Its outline would sit outside
    the panel and be clipped by the dock's overflow, leaving blue arcs at the rounded corners. */
 .dock-panel:focus { outline: none; }
+#dock-panel-gaps { scrollbar-gutter: stable; }
 @media (max-width: 1023px) {
   .workspace-dock { margin: 0 0.75rem 0.75rem; }
 }
