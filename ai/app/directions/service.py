@@ -17,7 +17,7 @@ import httpx
 from fastapi import HTTPException
 from langchain_core.messages import HumanMessage, SystemMessage
 from langgraph.graph import END, START, StateGraph
-from processed_pdf.open_access import fetch_full_text
+from processed_pdf.open_access import PdfFetchTimeout, fetch_full_text
 
 from ..core.config import settings
 from ..core.llm.factory import create_chat_model
@@ -53,6 +53,8 @@ class VerificationError(HTTPException):
 logger = logging.getLogger(__name__)
 
 MAX_SEARCH_ROUNDS = 2  # one deliberate second round when evidence stays thin
+PDF_FETCH_SECONDS = 75
+PDF_CHECK_SECONDS = PDF_FETCH_SECONDS + 45
 
 SCORE_SCHEMA = {"type": ["object", "null"], "properties": {"value": {"type": ["integer", "null"], "minimum": 1, "maximum": 5}, "rationale": {"type": "string"}},
                 "required": ["value"]}
@@ -299,8 +301,16 @@ async def _check_scope(model_factory, req: VerifyGapRequest,
 
 async def _check_pdf(model_factory, req: VerifyGapRequest, paper: FoundPaper,
                      focus: str) -> tuple[FoundPaper, str] | None:
-    async with asyncio.timeout(12):
-        document = await fetch_full_text(paper.doi, paper.url, title=paper.title, native_pages_only=True)
+    try:
+        async with asyncio.timeout(PDF_FETCH_SECONDS):
+            document = await fetch_full_text(
+                paper.doi, paper.url, title=paper.title, native_pages_only=True,
+                landing_pdf_timeout=25, raise_on_timeout=True,
+            )
+    except PdfFetchTimeout:
+        raise
+    except TimeoutError as error:
+        raise PdfFetchTimeout("PDF retrieval exceeded its time budget") from error
     title = title_key(paper.title)
     if not document or not title or title not in title_key(" ".join(document.pages[:2])):
         return None
@@ -513,8 +523,9 @@ class VerificationEngine:
         if not (paper.doi or paper.url):
             return result
         focus = "; ".join(item["condition"] for item in conditions if item["status"] == "UNKNOWN")
+        limitation = "The targeted PDF check did not provide enough evidence to resolve the gap."
         try:
-            async with asyncio.timeout(45):
+            async with asyncio.timeout(PDF_CHECK_SECONDS):
                 pdf = await _check_pdf(self.model_factory, state["req"], paper, focus)
                 if pdf:
                     checked_paper, page_text = pdf
@@ -524,9 +535,10 @@ class VerificationEngine:
                     if not checked["insufficient"] and checked["scope_check"]["source_id"] == candidate:
                         return {**checked, "classified": updated["classified"],
                                 "pdf_text": updated["pdf_text"], "pdf_attempted": True}
+        except PdfFetchTimeout:
+            limitation = "PDF retrieval timed out before a readable copy was available."
         except (TimeoutError, VerificationError):
             pass  # The abstract-based verdict and search decision are still usable.
-        limitation = "The targeted PDF check did not provide enough evidence to resolve the gap."
         return {**result, "pdf_attempted": True, "limitations": [*state.get("limitations", []), limitation]}
 
     async def _assess(self, state: GraphState) -> dict:

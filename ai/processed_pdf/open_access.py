@@ -27,6 +27,10 @@ _arxiv_download: tuple[str, asyncio.Task] | None = None
 log = logging.getLogger(__name__)
 
 
+class PdfFetchTimeout(TimeoutError):
+    """A download timed out and no fallback provided a readable PDF."""
+
+
 def public_web_url(url):
     try:
         parsed = httpx.URL(url)
@@ -131,6 +135,8 @@ async def _download(client, url, *, allow_html=False, deferred_arxiv=None, max_r
                         if (not pdf and not html) or len(body) > (MAX_PDF_BYTES if pdf else MAX_HTML_BYTES):
                             return None
                 return str(response.url), bytes(body)
+    except httpx.TimeoutException:
+        raise
     except (httpx.HTTPError, httpx.InvalidURL, ValueError):
         return None
     return None
@@ -158,7 +164,7 @@ async def fetch_arxiv_pdf(identifier, *, wait=False):
         try:
             async with asyncio.timeout(8), httpx.AsyncClient(timeout=8, headers={"User-Agent": "Scholia/0.1"}) as client:
                 return await _download(client, f"https://arxiv.org/pdf/{identifier}", max_requests=1)
-        except TimeoutError:
+        except (TimeoutError, httpx.TimeoutException):
             return None
         finally:
             _arxiv_next_start = max(_arxiv_next_start, perf_counter() + _ARXIV_INTERVAL_SECONDS)
@@ -204,11 +210,13 @@ async def _fetch_arxiv(identifier):
 
 async def fetch_full_text(doi: str | None, source_url: str | None, *, title: str = "",
                           read_pdf_tables: bool = False, retain_pdf: bool = False,
-                          native_pages_only: bool = False) -> PdfText | None:
-    """Best effort: returns None whenever no readable open-access PDF is found."""
+                          native_pages_only: bool = False, landing_pdf_timeout: float | None = None,
+                          raise_on_timeout: bool = False) -> PdfText | None:
+    """Return a readable PDF, or optionally report a timeout after trying the fallbacks."""
     started = perf_counter()
     expected_title = title_key(title)
     seen = set()
+    timed_out = False
     arxiv_candidates = dict.fromkeys(filter(None, (arxiv_id(source_url), arxiv_id(doi))))
 
     async def read_download(result, *, verify_title=False):
@@ -232,17 +240,18 @@ async def fetch_full_text(doi: str | None, source_url: str | None, *, title: str
                 log.warning("Could not archive PDF used for a citation", exc_info=True)
         return document
 
-    async def fetch_once(client, url, *, allow_html=False, headers=None, budget=None):
+    async def fetch_once(client, url, *, allow_html=False, headers=None, timeout=None):
+        nonlocal timed_out
         request = (url, allow_html, bool(headers))
         if not url or request in seen:
             return None
         seen.add(request)
-        timeout = _PDF_ATTEMPT_SECONDS if budget is None else min(budget, _PDF_ATTEMPT_SECONDS)
         try:
-            async with asyncio.timeout(timeout):
+            async with asyncio.timeout(_PDF_ATTEMPT_SECONDS if timeout is None else timeout):
                 return await _download(client, url, allow_html=allow_html, deferred_arxiv=arxiv_candidates,
                                        headers=headers)
-        except TimeoutError:
+        except (TimeoutError, httpx.TimeoutException):
+            timed_out = True
             return None
 
     async with httpx.AsyncClient(timeout=8, headers={"User-Agent": "Scholia/0.1"}) as client:
@@ -262,7 +271,7 @@ async def fetch_full_text(doi: str | None, source_url: str | None, *, title: str
             remaining = publisher_deadline - perf_counter()
             if remaining <= 0:
                 break
-            if document := await read_download(await fetch_once(client, url, budget=remaining)):
+            if document := await read_download(await fetch_once(client, url, timeout=min(remaining, _PDF_ATTEMPT_SECONDS))):
                 return document
         if cached_pdf and expected_title and (key := settings.openalex_api_key):
             result = await fetch_once(client, cached_pdf, headers={"Authorization": f"Bearer {key.get_secret_value()}"})
@@ -286,10 +295,15 @@ async def fetch_full_text(doi: str | None, source_url: str | None, *, title: str
                     url = urljoin(final_url, href)
                 except ValueError:
                     continue
-                if document := await read_download(
-                    await fetch_once(client, url), verify_title=True,
-                ):
+                if document := await read_download(await fetch_once(
+                    client, url, timeout=landing_pdf_timeout,
+                ), verify_title=True):
                     return document
     if settings.m4_arxiv_fallback and arxiv_candidates:
-        return await read_download(await _fetch_arxiv(next(iter(arxiv_candidates))), verify_title=bool(expected_title))
+        if document := await read_download(
+            await _fetch_arxiv(next(iter(arxiv_candidates))), verify_title=bool(expected_title),
+        ):
+            return document
+    if timed_out and raise_on_timeout:
+        raise PdfFetchTimeout("PDF download timed out")
     return None

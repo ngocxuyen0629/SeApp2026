@@ -3,7 +3,7 @@ import asyncio
 from time import perf_counter
 
 from app.directions.schemas import FoundPaper, GapInput, VerifyGapRequest
-from app.directions.service import VerificationEngine, VerificationError, _check_pdf
+from app.directions.service import PDF_CHECK_SECONDS, VerificationEngine, VerificationError, _check_pdf
 from app.papers.schemas import PaperMetadata
 from evals.m6_clef_triage import READ_PDF, REFUTE, SUPPORT
 
@@ -28,7 +28,7 @@ async def verify_named_action(model_factory, case, picked, papers):
     pdf_attempted = decision == READ_PDF
     state = {"req": req, "rounds": 1, "matches": [(paper_id, None, meta)]}
     try:
-        async with asyncio.timeout(45):
+        async with asyncio.timeout(PDF_CHECK_SECONDS if pdf_attempted else 45):
             if pdf_attempted:
                 checked = await _check_pdf(model_factory, req, found, row["detail"]["condition"])
                 if checked is None:

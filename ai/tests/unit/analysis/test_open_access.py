@@ -74,6 +74,41 @@ def test_openalex_tries_another_pdf_before_the_publisher_page(monkeypatch):
     assert requested[1:] == ["/first.pdf", "/second.pdf"]
 
 
+def test_landing_pdf_gets_its_own_budget_after_cached_download_times_out(monkeypatch):
+    monkeypatch.setattr(open_access, "_PDF_ATTEMPT_SECONDS", 0.05)
+    monkeypatch.setattr(open_access.settings, "openalex_api_key", SecretStr("test-key"))
+    article = "https://publisher.test/article"
+
+    async def respond(request):
+        if request.url.path.startswith("/works/doi:"):
+            return httpx.Response(200, json={
+                "id": "https://openalex.org/W123",
+                "doi": "https://doi.org/10.1234/example",
+                "content_urls": {"pdf": "https://content.openalex.org/works/W123.pdf"},
+            })
+        if request.url.host == "content.openalex.org":
+            await asyncio.Event().wait()
+        if request.url.path == "/article":
+            return httpx.Response(200, headers={"Content-Type": "text/html"}, text='<a href="/paper.pdf">Paper</a>')
+        assert request.url.path == "/paper.pdf"
+        await asyncio.sleep(0.1)
+        return httpx.Response(200, content=b"%PDF- publisher")
+
+    async def read(pdf, **kwargs):
+        assert pdf == b"%PDF- publisher"
+        return PdfText("Example title " * 300, ["Example title"])
+
+    mock_downloads(monkeypatch, respond)
+    monkeypatch.setattr(open_access, "read_pdf", read)
+
+    with pytest.raises(open_access.PdfFetchTimeout):
+        asyncio.run(open_access.fetch_full_text("10.1234/example", article, title="Example title",
+                                               raise_on_timeout=True))
+    result = asyncio.run(open_access.fetch_full_text("10.1234/example", article, title="Example title",
+                                                    landing_pdf_timeout=1, raise_on_timeout=True))
+    assert result and result.pages == ["Example title"]
+
+
 @pytest.mark.parametrize("cached_result", [
     "available", "quota", "wrong_title", "wrong_doi", "untrusted_url", "no_key", "slow_publisher", "slow_links",
 ])

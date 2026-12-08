@@ -314,7 +314,7 @@ def test_scope_gate_keeps_incomplete_or_ungrounded_checks_unverified(check, monk
     assert "provisional verdict" not in result.reasoning_summary
 
 
-@pytest.mark.parametrize("reported_page", [1, 2])
+@pytest.mark.parametrize("reported_page", [None, 1, 2])
 def test_pdf_fallback_requires_a_verbatim_quote_on_the_reported_page(reported_page, monkeypatch):
     from processed_pdf import PdfText
 
@@ -323,8 +323,11 @@ def test_pdf_fallback_requires_a_verbatim_quote_on_the_reported_page(reported_pa
     pages = [f"{source.title}\nIntroduction", f"Methods\n{quote}"]
     downloads = []
 
-    async def fetch(doi, url, *, title, native_pages_only):
+    async def fetch(doi, url, *, title, native_pages_only, landing_pdf_timeout, raise_on_timeout):
+        assert landing_pdf_timeout > 8 and raise_on_timeout
         downloads.append((doi, title, native_pages_only))
+        if reported_page is None:
+            raise svc.PdfFetchTimeout()
         return PdfText("\n".join(pages), pages)
 
     monkeypatch.setattr(svc, "fetch_full_text", fetch)
@@ -332,9 +335,10 @@ def test_pdf_fallback_requires_a_verbatim_quote_on_the_reported_page(reported_pa
         {"queries": [{"query": "screening automation"}]},
         {"stance": "CONTEXTUAL", "claim": "related work", "quote": "literature screening", "confidence": .1},
         {"verdict": "NEEDS_REVIEW", "reasoning_summary": "details missing", "pdf_candidate_id": "P1",
-         "insufficient_evidence": reported_page == 1},
-        {"page": reported_page, "stance": "CONTRADICTING", "quote": quote},
+         "insufficient_evidence": reported_page != 2},
     ]
+    if reported_page is not None:
+        responses.append({"page": reported_page, "stance": "CONTRADICTING", "quote": quote})
     if reported_page == 2:
         responses += [
             {"verdict": "CONTRADICTED", "reasoning_summary": "confirmed in methods"},
@@ -358,7 +362,8 @@ def test_pdf_fallback_requires_a_verbatim_quote_on_the_reported_page(reported_pa
         assert result.verdict == "NEEDS_REVIEW"
         assert result.papers[0].pdf_page is None
         assert result.iterations == 2
-        assert any("targeted PDF check" in item for item in result.known_limitations)
+        diagnostic = "PDF retrieval timed out" if reported_page is None else "targeted PDF check"
+        assert any(diagnostic in item for item in result.known_limitations)
 
 
 def test_scope_gate_uses_full_abstract_without_combining_papers():
