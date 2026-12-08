@@ -22,7 +22,7 @@ from processed_pdf.open_access import fetch_full_text
 from ..core.config import settings
 from ..core.llm.factory import create_chat_model
 from ..core.llm.structured import tool_arguments
-from ..core.paper_identity import normalize_doi, title_key
+from ..core.paper_identity import normalize_doi, source_identifier, title_key
 from ..papers.openalex_client import OpenAlexClient
 from ..papers.schemas import PaperMetadata
 from .prompts import (
@@ -231,7 +231,7 @@ async def _classify(model_factory, req: VerifyGapRequest, paper: PaperMetadata) 
 
 def _named_doi(req: VerifyGapRequest) -> str | None:
     matches = {normalize_doi(doi.rstrip(".,;:)]}")) for doi in re.findall(
-        r'(?i)\b10\.\d{4,9}/[^\s<>\"\]]+', f"{req.gap.title}\n{req.gap.description}",
+        r'(?i)\b10\.\d{4,9}/[^\s<>\"?#\]]+', f"{req.gap.title}\n{req.gap.description}",
     )}
     return next(iter(matches)) if len(matches) == 1 else None
 
@@ -388,6 +388,9 @@ class VerificationEngine:
         self.searcher = searcher
 
     async def plan(self, state: GraphState) -> dict:
+        if not state.get("rounds") and (doi := _named_doi(state["req"])):
+            query = QueryItem(query=f"doi:{doi}", purpose="Look up the exact DOI in OpenAlex")
+            return {"queries": [query], "round_queries": [query], "rounds": 1}
         scope = state.get("scope_check")
         follow_up = ""
         if scope and not scope["accepted"]:
@@ -401,8 +404,27 @@ class VerificationEngine:
 
     async def search(self, state: GraphState) -> dict:
         req, matches, seen = state["req"], state.get("matches", []), state.get("match_keys", set())
+        doi = _named_doi(req)
+        history = state.get("queries", [])
+        round_queries = state.get("round_queries", [])
+        limitations = list(state.get("limitations", []))
+        if doi and state["rounds"] == 1 and round_queries and round_queries[0].query == f"doi:{doi}":
+            try:
+                async with asyncio.timeout(8):
+                    exact = await self.searcher.get(source_identifier("openalex", doi))
+            except (httpx.HTTPError, TimeoutError, ValueError) as error:
+                logger.warning("M6 exact DOI lookup unavailable: %s", type(error).__name__)
+                exact = None
+            if exact is not None and normalize_doi(exact.doi) == doi:
+                key = _key(exact)
+                return {"matches": [(key, round_queries[0], exact)], "match_keys": {key},
+                        "queries": history, "limitations": limitations}
+            limitations.append("The direct OpenAlex lookup did not return the exact DOI; trying keyword search")
+            round_queries = await _generate_queries(self.model_factory, req, f"Find the exact DOI {doi}.")
+            history = history + round_queries
+
         batches = []
-        for q in state.get("round_queries", []):
+        for q in round_queries:
             try:
                 for attempt in range(2):
                     try:
@@ -413,15 +435,15 @@ class VerificationEngine:
                             raise
                         logger.warning("M6 stage=search attempt=1 retrying type=%s", type(error).__name__)
                         await asyncio.sleep(0.5)
-                batches.append([(_key(paper), q, paper) for paper in _dedupe(results)])
+                matching = [paper for paper in results if not doi or normalize_doi(paper.doi) == doi]
+                batches.append([(_key(paper), q, paper) for paper in _dedupe(matching)])
             except Exception as error:  # partial results remain usable, with an explicit limitation
                 logger.warning("M6 stage=search code=M6_PROVIDER_UNAVAILABLE type=%s status=%s",
                                type(error).__name__, getattr(getattr(error, "response", None), "status_code", None))
                 q.purpose = "Search unavailable for this query"
         if not batches:
             raise VerificationError(502, "M6_PROVIDER_UNAVAILABLE", "Paper search provider unavailable")
-        limitations = list(state.get("limitations", []))
-        if len(batches) < len(state.get("round_queries", [])):
+        if len(batches) < len(round_queries):
             limitations.append("Some paper searches failed; evidence coverage is incomplete")
 
         # Leave room for a second search when the first synthesis finds thin evidence.
@@ -434,7 +456,7 @@ class VerificationEngine:
             if match is not None and match[0] not in seen:
                 seen.add(match[0])
                 new.append(match)
-        return {"matches": matches + new, "match_keys": seen, "limitations": limitations}
+        return {"matches": matches + new, "match_keys": seen, "queries": history, "limitations": limitations}
 
     async def classify(self, state: GraphState) -> dict:
         req = state["req"]
@@ -534,6 +556,9 @@ class VerificationEngine:
                 "needs_more_search": needs_more_search, "reasoning": reasoning, "scope_check": scope}
 
     def route_after_synthesize(self, state: GraphState):
+        # Another keyword search cannot add an independent source about an exact publication's contents.
+        if _named_doi(state["req"]):
+            return "directions"
         if state.get("needs_more_search") and state.get("rounds", 0) < MAX_SEARCH_ROUNDS:
             return "plan"  # fresh queries for a second, differently-targeted round
         return "directions"

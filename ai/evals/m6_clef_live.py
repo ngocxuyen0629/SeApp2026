@@ -141,7 +141,7 @@ async def capture_case(engine, case):
     ]
     return {
         **case, **scope, "papers": papers,
-        "queries": [query.model_dump() for query in plan["round_queries"]],
+        "queries": [query.model_dump() for query in result["queries"]],
         "search_rounds": plan["rounds"],
         "search_limitations": result["limitations"],
         "preparation_seconds": round(perf_counter() - start, 3),

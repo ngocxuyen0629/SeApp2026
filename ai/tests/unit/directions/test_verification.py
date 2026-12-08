@@ -2,6 +2,7 @@
 
 import asyncio
 
+import httpx
 import pytest
 
 from app.directions import service as svc
@@ -30,13 +31,21 @@ class SeqModel:
 
 
 class FakeOpenAlex:
-    def __init__(self, results):
+    def __init__(self, results, exact=None):
         self.results = results
+        self.exact = exact
         self.queries = []
+        self.lookups = []
 
     async def search(self, query, per_page=0, page=1):
         self.queries.append(query)
         return list(self.results)
+
+    async def get(self, identifier):
+        self.lookups.append(identifier)
+        if isinstance(self.exact, Exception):
+            raise self.exact
+        return self.exact
 
 
 def gap_req():
@@ -67,6 +76,48 @@ def run(responses, results):
 def scope_match(quote, source_id="P1"):
     return {"source_id": source_id, "searchable": False,
             "conditions": [{"condition": "study matches the gap", "status": "MATCH", "evidence": quote}]}
+
+
+@pytest.mark.parametrize("verdict", ["CONTRADICTED", "NEEDS_REVIEW"])
+def test_m6_resolves_explicit_doi_without_keyword_search_or_pdf(verdict):
+    req = gap_req()
+    req.gap.title = "The paper https://doi.org/10.18653/v1/N19-1423?ref=example does not use bidirectional pre-training."
+    quote = "BERT uses bidirectional pre-training."
+    source = paper(title="BERT", external_id="W2963341956", doi="10.18653/v1/N19-1423", abstract_text=quote)
+    searcher = FakeOpenAlex([], exact=source)
+    responses = [
+        {"stance": "CONTRADICTING", "quote": quote, "claim": quote, "confidence": 1},
+        {"verdict": verdict, "reasoning_summary": quote, "insufficient_evidence": verdict == "NEEDS_REVIEW"},
+    ]
+    if verdict == "CONTRADICTED":
+        responses.append(scope_match(quote))
+    responses.append({"directions": []})
+    tools = iter(responses)
+    result = asyncio.run(svc.verify_gap(req, searcher=searcher, model_factory=lambda **_: SeqModel(tools)))
+
+    assert searcher.lookups == ["https://doi.org/10.18653/v1/n19-1423"]
+    assert searcher.queries == []
+    assert [q.query for q in result.queries] == ["doi:10.18653/v1/n19-1423"]
+    assert [(p.external_id, p.pdf_page) for p in result.papers] == [("W2963341956", None)]
+    assert result.verdict == verdict and result.iterations == 1
+
+
+@pytest.mark.parametrize("lookup", [None, "wrong_doi", httpx.ConnectError("unavailable")])
+def test_failed_exact_doi_lookup_searches_keywords_but_excludes_other_versions(lookup):
+    req = gap_req()
+    req.gap.description = "The subject is the paper with DOI 10.18653/v1/N19-1423."
+    source = paper(title="BERT", external_id="W2963341956", doi="10.18653/v1/n19-1423")
+    preprint = paper(title="BERT", external_id="W2896457183", doi="10.48550/arxiv.1810.04805")
+    searcher = FakeOpenAlex([preprint, source], exact=preprint if lookup == "wrong_doi" else lookup)
+    responses = iter([{"queries": [{"query": "BERT ACL", "purpose": "Find the ACL paper"}]}])
+    engine = svc.VerificationEngine(lambda **_: SeqModel(responses), searcher)
+    plan = asyncio.run(engine.plan({"req": req}))
+    result = asyncio.run(engine.search({"req": req, **plan}))
+
+    assert searcher.lookups == ["https://doi.org/10.18653/v1/n19-1423"]
+    assert searcher.queries == ["BERT ACL"]
+    assert [match[2] for match in result["matches"]] == [source]
+    assert [q.query for q in result["queries"]] == ["doi:10.18653/v1/n19-1423", "BERT ACL"]
 
 
 def test_synthesis_identifies_original_project_evidence_separately(monkeypatch):
