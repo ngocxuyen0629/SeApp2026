@@ -13,7 +13,7 @@ public final class AiGapVerification {
     }
 
     public record Request(GapInput gap, List<EvidenceIn> gapEvidence,
-            String profileSummary, int maxQueries, int maxPapers) {
+            String profileSummary, int maxQueries, int maxPapers, boolean hasDirectionDrafts) {
     }
 
     public record GapInput(String title, String description, String gapType) {

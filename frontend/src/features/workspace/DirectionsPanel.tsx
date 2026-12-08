@@ -79,7 +79,7 @@ export function DirectionsPanel({ compact = false, onNavigate }: { compact?: boo
       {compact && <>
         <header className="mb-3">
           <h2 className="font-sans text-lg font-semibold tracking-normal text-ink">Choose direction</h2>
-          <p className="mt-0.5 text-sm text-ink-soft">Directions proposed from validated gaps, scored for novelty, feasibility and impact.</p>
+          <p className="mt-0.5 text-sm text-ink-soft">Review research directions and drafts. Scores are shown where available.</p>
         </header>
         {list.length > 0 && <p className="mb-3 text-sm text-ink-soft">Open a direction to see its research question, assessment and selection controls.</p>}
         {list.length > 0 && <div role="region" aria-label="Research directions table" data-dock-focus tabIndex={0}
@@ -94,9 +94,12 @@ export function DirectionsPanel({ compact = false, onNavigate }: { compact?: boo
                   onClick={() => setPicked(picked === d.id ? null : d.id)}
                   className="min-h-11 rounded-sm text-left focus-visible:outline-2 focus-visible:outline-brand">
                   <span className="block text-ink">{d.title}</span>
-                  <span className="mt-1 block text-xs text-ink-soft">{d.source === 'verification' ? 'Proposed after validating the gap' : 'Early draft from gap search'}</span>
+                  {(d.unverifiedDraft || d.source === 'verification') && (
+                    <span className="mt-1 block text-xs text-ink-soft">{d.unverifiedDraft ? 'Unverified draft — no papers found' : 'Proposed after validating the gap'}</span>
+                  )}
                   <span className="mt-1 block text-xs text-brand underline underline-offset-2">{picked === d.id ? 'Hide details' : 'View details'}</span>
                 </button>
+                {gapTitle.get(d.gapId) && <span className="mt-1 block text-xs font-normal text-ink-soft">From gap: {gapTitle.get(d.gapId)}</span>}
                 {d.selection === 'selected' && <span className="mt-1 block text-xs text-ok">Your direction</span>}
               </th>
               {[d.novelty, d.feasibility, d.impact].map((score, i) => <td key={i} className="p-3 text-ink-soft">{d.assessed === false || score.value === null ? 'Not assessed' : score.value}</td>)}
@@ -123,6 +126,7 @@ export function DirectionsPanel({ compact = false, onNavigate }: { compact?: boo
                 aria-label={`Details: ${d.title}`} className="rounded-sm focus-visible:outline-2 focus-visible:outline-brand">
                 {isChosen && <p className="mb-2 text-xs font-medium text-ok">Your direction</p>}
                 <h3 className={H3}>{d.title}</h3>
+                {!compact && d.unverifiedDraft && <p className="mt-1 text-xs text-ink-soft">Unverified draft — no papers found</p>}
                 {d.researchQuestion && <p className="mt-2 rounded-lg border-l-[3px] border-brand bg-canvas px-3 py-2 font-serif text-sm italic text-ink">{d.researchQuestion}</p>}
                 {gapTitle.get(d.gapId) && <p className="mt-1.5 text-xs text-ink-faint">From gap: {gapTitle.get(d.gapId)}</p>}
                 <button type="button" onClick={() => void choose(d)} aria-pressed={isChosen} disabled={saving !== null}

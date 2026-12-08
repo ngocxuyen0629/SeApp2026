@@ -205,6 +205,7 @@ export interface Direction {
   /** false when the novelty/feasibility/impact scores are placeholders because nothing has scored this direction yet. */
   assessed?: boolean
   source?: 'verification'
+  unverifiedDraft?: boolean
 }
 
 export interface HistoryEvent {

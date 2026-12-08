@@ -30,6 +30,16 @@ it('shows unknown direction scores without inventing a numeric value', () => {
   expect(screen.getByText(/Unknown novelty/)).toBeVisible()
 })
 
+it('labels fallback directions as unverified drafts and shows only available scores', async () => {
+  const bundle = store.bundle as { directions: { unverifiedDraft?: boolean }[] }
+  bundle.directions[0].unverifiedDraft = true
+  render(<DirectionsPanel compact />)
+  expect(screen.getByText('Unverified draft — no papers found')).toBeVisible()
+  await userEvent.click(screen.getByRole('button', { name: 'View details: Replication' }))
+  expect(screen.getByRole('img', { name: 'Novelty: Not assessed' })).toBeVisible()
+  expect(screen.getByRole('img', { name: 'Feasibility: 4 out of 5' })).toBeVisible()
+})
+
 it('shows a concise M6 summary and keeps the full report available on demand', async () => {
   render(<GapsPanel wide={true} onAsk={vi.fn()} />)
   expect(screen.getByText('Delayed retention is rarely measured.')).toBeVisible()

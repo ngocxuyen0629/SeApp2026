@@ -23,6 +23,7 @@ export interface DirectionDto {
     researchQuestion: string | null; resources: string[]; contribution: string | null; uncertainties: string[]
     novelty: number | null; noveltyRationale: string; feasibility: number | null; feasibilityRationale: string
     impact: number | null; impactRationale: string
+    unverifiedDraft?: boolean
   }
 }
 
@@ -114,15 +115,18 @@ export function toDirection(d: DirectionDto, rank: number): Direction {
   const details = d.details
   const problemStatement = (d.problemStatement ?? '').replace(/\*\*([^*\n]+)\*\*/g, '$1')
   const assessed = details?.novelty != null && details.feasibility != null && details.impact != null
+  const unknown = details?.unverifiedDraft ? { value: null, rationale: '' } : UNSCORED
   return {
     id: d.id, gapId: d.gapId ?? '', rank, title: d.title, problemStatement,
     researchQuestion: details?.researchQuestion ?? problemStatement, rationale: d.rationale ?? '', method: d.proposedMethod ?? '',
     resources: details?.resources ?? [], contribution: details?.contribution ?? '', counterEvidence: [],
     uncertainties: details?.uncertainties ?? [],
-    novelty: details?.novelty == null ? UNSCORED : { value: details.novelty, rationale: details.noveltyRationale },
-    feasibility: details?.feasibility == null ? UNSCORED : { value: details.feasibility, rationale: details.feasibilityRationale },
-    impact: details?.impact == null ? UNSCORED : { value: details.impact, rationale: details.impactRationale },
-    feasibilityFactors: [], selection: DIRECTION_STATUS[d.selectionStatus] ?? 'proposed', assessed,
+    novelty: details?.novelty == null ? unknown : { value: details.novelty, rationale: details.noveltyRationale },
+    feasibility: details?.feasibility == null ? unknown : { value: details.feasibility, rationale: details.feasibilityRationale },
+    impact: details?.impact == null ? unknown : { value: details.impact, rationale: details.impactRationale },
+    feasibilityFactors: [], selection: DIRECTION_STATUS[d.selectionStatus] ?? 'proposed',
+    assessed: details?.unverifiedDraft || assessed, unverifiedDraft: details?.unverifiedDraft,
+    source: details?.unverifiedDraft ? 'verification' : undefined,
   }
 }
 

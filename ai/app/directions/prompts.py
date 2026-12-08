@@ -50,13 +50,18 @@ def synthesis_prompt(gap: str, items: str, project_evidence: str) -> str:
     )
 
 
-def directions_prompt(gap: str, verdict: str, reasoning: str) -> str:
+def directions_prompt(gap: str, verdict: str, reasoning: str, *, draft: bool = False) -> str:
+    assessment = (
+        "Treat these as unverified drafts. Do not infer novelty from an empty search; omit novelty scores. "
+        "If you can justify feasibility or impact, score them from 1 (low) to 5 (high) with a one-line rationale. "
+        if draft else
+        "Score each on novelty, feasibility and impact from 1 (low) to 5 (high) with a one-line rationale. "
+    )
     return (
         f"Research gap:\n{gap}\n\n"
         f"Verification outcome: {verdict} — {reasoning}\n\n"
         "Propose up to 3 concrete research directions that address this gap, each with its own "
         "research question, a one-paragraph rationale, a feasible method outline, required data "
         "and resources, the expected contribution, and honest remaining uncertainties. "
-        "Score each on novelty, feasibility and impact from 1 (low) to 5 (high) with a one-line rationale. "
-        "Keep the directions anchored to the verification result; do not propose work the evidence contradicts."
+        f"{assessment}Keep the directions anchored to the verification result; do not propose work the evidence contradicts."
     )

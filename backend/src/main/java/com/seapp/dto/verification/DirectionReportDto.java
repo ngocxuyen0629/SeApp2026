@@ -23,7 +23,8 @@ public record DirectionReportDto(
         Integer impact,
         String impactRationale,
         String selection,
-        Boolean verificationProposal) {
+        Boolean verificationProposal,
+        boolean unverifiedDraft) {
 
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final TypeReference<List<String>> LIST = new TypeReference<>() { };
@@ -38,7 +39,12 @@ public record DirectionReportDto(
                 score(d.getFeasibilityScore()), rationale(d.getScoreMethod(), "feasibility"),
                 score(d.getImpactScore()), rationale(d.getScoreMethod(), "impact"),
                 d.getSelectionStatus() == null ? "PROPOSED" : d.getSelectionStatus().name(),
-                d.getScoreMethod() != null);
+                d.getScoreMethod() != null,
+                isUnverifiedDraft(d));
+    }
+
+    public static boolean isUnverifiedDraft(ResearchDirection d) {
+        return Boolean.parseBoolean(rationale(d.getScoreMethod(), "unverifiedDraft"));
     }
 
     private static List<String> list(String json) {

@@ -125,10 +125,25 @@ def test_metadata_only_paper_cannot_take_a_stance():
     assert res.insufficient_evidence
 
 
-def test_no_search_results_stays_insufficient():
-    res = run([{"queries": [{"query": "q"}]}], [])
+def test_no_search_results_proposes_unverified_drafts_without_novelty():
+    res = run([
+        {"queries": [{"query": "q"}]},
+        {"directions": [{"title": "Replication", "research_question": "Does it replicate?",
+                         "novelty": {"value": 5}, "feasibility": {"value": 4}}]},
+    ], [])
     assert res.insufficient_evidence and res.stop_reason == "NO_SEARCH_RESULTS"
+    assert res.verdict == "NEEDS_REVIEW"
     assert res.papers == []
+    assert res.directions[0].novelty is None
+    assert res.directions[0].feasibility.value == 4
+
+
+def test_no_search_results_with_existing_drafts_skips_direction_generation():
+    req = gap_req().model_copy(update={"has_direction_drafts": True})
+    responses = iter([{"queries": [{"query": "q"}]}])
+    res = asyncio.run(svc.verify_gap(req, model_factory=lambda **kw: SeqModel(responses), searcher=FakeOpenAlex([])))
+    assert res.stop_reason == "NO_SEARCH_RESULTS"
+    assert res.directions == []
 
 
 def test_insufficient_first_round_triggers_second_search():
@@ -340,7 +355,8 @@ def test_missing_or_truncated_tool_output_is_regenerated_once():
             async def ainvoke(self, messages):
                 calls.append(messages)
                 return first if len(calls) == 1 else FakeMessage({'queries': [{'query': 'valid query'}]})
-        result = asyncio.run(svc.verify_gap(gap_req(), model_factory=lambda **kw: Model(), searcher=FakeOpenAlex([])))
+        req = gap_req().model_copy(update={"has_direction_drafts": True})
+        result = asyncio.run(svc.verify_gap(req, model_factory=lambda **kw: Model(), searcher=FakeOpenAlex([])))
         assert result.queries[0].query == 'valid query'
         assert len(calls) == 2
         assert 'private bad output' not in str(calls[1])
@@ -390,7 +406,8 @@ def test_transient_connection_failure_recovers_within_same_two_attempt_budget():
                 try: raise httpx.ConnectError('private gateway')
                 except httpx.ConnectError as e: raise RuntimeError('wrapped transport failure') from e
             return FakeMessage({'queries':[{'query':'valid'}]})
-    result=asyncio.run(svc.verify_gap(gap_req(),model_factory=lambda **kw:Model(),searcher=FakeOpenAlex([])))
+    req = gap_req().model_copy(update={"has_direction_drafts": True})
+    result=asyncio.run(svc.verify_gap(req,model_factory=lambda **kw:Model(),searcher=FakeOpenAlex([])))
     assert result.queries[0].query=='valid' and len(calls)==2
 
 
@@ -418,7 +435,7 @@ def test_transient_search_failure_recovers_without_restarting_verification():
             calls.append(query)
             if len(calls) == 1: raise httpx.ConnectError('private search URL')
             return []
-    responses = iter([{'queries': [{'query': 'q'}]}])
+    responses = iter([{'queries': [{'query': 'q'}]}, {'directions': []}])
     result = asyncio.run(svc.verify_gap(gap_req(), model_factory=lambda **kw: SeqModel(responses), searcher=Search()))
     assert result.stop_reason == 'NO_SEARCH_RESULTS'
     assert calls == ['q', 'q']

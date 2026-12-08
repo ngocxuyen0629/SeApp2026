@@ -38,7 +38,7 @@ class GapVerificationClientContractTest {
             var client = new GapVerificationClient("http://127.0.0.1:" + server.getAddress().getPort(), "test-service-key");
             var service = mock(GapVerificationService.class);
             when(service.verify(any(), any(), any())).thenAnswer(i -> {
-                client.verifyGap(new AiGapVerification.Request(new AiGapVerification.GapInput("Gap", "Description", "OTHER"), List.of(), "", 1, 1));
+                client.verifyGap(new AiGapVerification.Request(new AiGapVerification.GapInput("Gap", "Description", "OTHER"), List.of(), "", 1, 1, true));
                 return null;
             });
             var mvc = MockMvcBuilders.standaloneSetup(new GapVerificationController(service))

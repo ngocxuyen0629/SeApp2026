@@ -530,13 +530,20 @@ async function executeAgent(bundle: ProjectBundle, text: string, requestedGapId?
         return reply('This gap is no longer available. Reload the project and choose another gap.', 'gaps', undefined, true)
       }
       const res = await verifyGap(bundle.project.id, requestedGapId, update)
-      const proposals = res.directions.filter((direction) => direction.source === 'verification' && direction.selection === 'proposed').length
+      const proposals = res.directions.filter((direction) =>
+        direction.source === 'verification' && !direction.unverifiedDraft && direction.selection === 'proposed').length
+      const hasDrafts = res.paperCount === 0 && res.directions.some((d) => d.unverifiedDraft || d.source !== 'verification')
       const extra = proposals
         ? ` ${proposals} research ${proposals === 1 ? 'direction was' : 'directions were'} proposed.`
-        : ' No research directions were proposed from this result.'
+        : hasDrafts
+          ? ' Unverified direction drafts are available in Directions.'
+          : ' No research directions were proposed from this result.'
       const status = { candidate: 'not verified yet', needs_verification: 'needs more verification', evidence_supported: 'supported by evidence', refuted: 'not supported by evidence' }[res.gap.status]
+      const summary = res.paperCount === 0
+        ? `No papers were found to verify “${res.gap.title}”: ${status}.`
+        : `Checked “${res.gap.title}” against ${res.paperCount} ${res.paperCount === 1 ? 'paper' : 'papers'}: ${status}.`
       return reply(
-        `Checked “${res.gap.title}” against ${res.paperCount} ${res.paperCount === 1 ? 'paper' : 'papers'}: ${status}.${extra}`,
+        `${summary}${extra}`,
         'gaps', undefined, true)
     } catch (e) {
       const why = e instanceof ApiError && e.message ? ` (${e.message})` : ' because of the AI service or the literature source'
@@ -636,7 +643,7 @@ export async function deleteProject(projectId: string): Promise<void> {
 interface GapSummaryDto { id: string; title: string; description: string; gapType: string; verificationStatus: string; createdAt: string }
 interface AssessmentDto { value: number | null; rationale: string }
 interface ReportPaperDto { provider: string; externalId: string | null; title: string; year: number | null; venue: string | null; doi: string | null; url: string | null; stance: string; claim: string; quote: string | null; confidence: number | null; evidenceId: string | null }
-interface DirectionReportDto { id: string; title: string; researchQuestion: string; rationale: string; method: string; resources: string[]; contribution: string; uncertainties: string[]; novelty: number | null; noveltyRationale: string; feasibility: number | null; feasibilityRationale: string; impact: number | null; impactRationale: string; selection: string; verificationProposal?: boolean }
+interface DirectionReportDto { id: string; title: string; researchQuestion: string; rationale: string; method: string; resources: string[]; contribution: string; uncertainties: string[]; novelty: number | null; noveltyRationale: string; feasibility: number | null; feasibilityRationale: string; impact: number | null; impactRationale: string; selection: string; verificationProposal?: boolean; unverifiedDraft?: boolean }
 interface VerificationReportDto {
   snapshotId?: string; gapId: string; gapTitle: string; gapDescription: string; gapType?: string; status: string; reasoningSummary: string; knownLimitations: string[]
   insufficientEvidence: boolean; novelty: AssessmentDto | null; feasibility: AssessmentDto | null; impact: AssessmentDto | null
@@ -665,7 +672,7 @@ function mapReport(r: VerificationReportDto): { gap: Gap; directions: Direction[
       explanation: p.claim, claimKind: 'system_inference' as const,
     })),
     relatedPaperIds: [], checks: [], counterSearches: [],
-    knownLimitations: r.knownLimitations.filter(Boolean), questions: r.directions.map((d) => d.researchQuestion),
+    knownLimitations: r.knownLimitations.filter(Boolean), questions: r.directions.map((d) => d.researchQuestion).filter(Boolean),
     iterations: { used: 1, max: 1 }, stopReason: r.insufficientEvidence ? 'insufficient evidence' : undefined,
     updatedAt: new Date().toISOString(),
     verification: { status: r.status, insufficientEvidence: r.insufficientEvidence, novelty: r.novelty,
@@ -680,6 +687,8 @@ function mapReport(r: VerificationReportDto): { gap: Gap; directions: Direction[
     impact: { value: d.impact, rationale: d.impactRationale },
     feasibilityFactors: [], selection: DIRECTION_STATUS[d.selection] ?? 'proposed',
     source: d.verificationProposal === false ? undefined : 'verification',
+    unverifiedDraft: d.unverifiedDraft,
+    assessed: d.verificationProposal === false ? false : undefined,
   }))
   return { gap, directions, paperCount: r.papers.length }
 }

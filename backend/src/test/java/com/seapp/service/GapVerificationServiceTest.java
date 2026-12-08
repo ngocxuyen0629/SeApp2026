@@ -153,6 +153,10 @@ class GapVerificationServiceTest {
             linkedEvidence.add(i.getArgument(0));
             return i.getArgument(0);
         });
+        savesDirections();
+    }
+
+    private void savesDirections() {
         when(questionRepository.save(any())).thenAnswer(i -> i.getArgument(0));
         when(directionRepository.save(any())).thenAnswer(i -> {
             ResearchDirection d = i.getArgument(0);
@@ -270,6 +274,49 @@ class GapVerificationServiceTest {
         assertThat(requests.getAllValues().get(1).gapEvidence()).hasSize(1);
         assertThat(second.papers()).hasSize(2);
         assertThat(second.directions()).hasSize(1);
+    }
+
+    @Test
+    void noResultsPersistsUnverifiedDraftAndSuppressesNoveltyOnReload() {
+        when(gapRepository.findById(gapId)).thenReturn(Optional.of(gap));
+        savesDirections();
+        var c = cannedResponse();
+        when(aiClient.verifyGap(any())).thenAnswer(invocation -> {
+            AiGapVerification.Request request = invocation.getArgument(0);
+            return new AiGapVerification.Response(c.queries(), List.of(), "NEEDS_REVIEW", "No papers",
+                    List.of(), true, null, null, null, request.hasDirectionDrafts() ? List.of() : c.directions(),
+                    1, "NO_SEARCH_RESULTS");
+        });
+
+        var report = service.verify(userId, projectId, gapId);
+        var direction = service.getReport(userId, projectId, gapId).directions().getFirst();
+        assertThat(report.status()).isEqualTo("NEEDS_REVIEW");
+        assertThat(direction.unverifiedDraft()).isTrue();
+        assertThat(direction.novelty()).isNull();
+        assertThat(direction.feasibility()).isEqualTo(3);
+        assertThat(service.verify(userId, projectId, gapId).directions()).containsExactly(direction);
+        verify(directionRepository, times(1)).save(any());
+    }
+
+    @Test
+    void noResultsReusesExistingGapDiscoveryDraft() {
+        when(gapRepository.findById(gapId)).thenReturn(Optional.of(gap));
+        var draft = ResearchDirection.builder().id(UUID.randomUUID()).title("Original draft").build();
+        when(directionRepository.findByGapId(gapId)).thenReturn(List.of(draft));
+        var c = cannedResponse();
+        when(aiClient.verifyGap(any())).thenReturn(new AiGapVerification.Response(c.queries(), List.of(),
+                "NEEDS_REVIEW", "No papers", List.of(), true, null, null, null,
+                List.of(), 1, "NO_SEARCH_RESULTS"));
+
+        var report = service.verify(userId, projectId, gapId);
+        var request = ArgumentCaptor.forClass(AiGapVerification.Request.class);
+        verify(aiClient).verifyGap(request.capture());
+        assertThat(request.getValue().hasDirectionDrafts()).isTrue();
+        assertThat(report.directions()).singleElement().satisfies(d -> {
+            assertThat(d.id()).isEqualTo(draft.getId());
+            assertThat(d.verificationProposal()).isFalse();
+        });
+        verify(directionRepository, never()).save(any());
     }
 
     @Test

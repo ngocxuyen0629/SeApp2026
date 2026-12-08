@@ -237,7 +237,12 @@ async def _synthesize(model_factory, req: VerifyGapRequest, papers: list[FoundPa
     return raw
 
 
-async def _directions(model_factory, req: VerifyGapRequest, verdict: str, reasoning: str) -> list[DirectionItem]:
+NO_SEARCH_REASON = "No papers were found for the verification queries, so the gap stays unverified."
+
+
+async def _directions(
+    model_factory, req: VerifyGapRequest, verdict: str, reasoning: str, *, draft: bool = False,
+) -> list[DirectionItem]:
     direction = {"type": "object", "properties": {
         "title": {"type": "string"}, "research_question": {"type": "string"}, "rationale": {"type": "string"},
         "method": {"type": "string"}, "resources": {"type": "array", "items": {"type": "string"}},
@@ -247,7 +252,7 @@ async def _directions(model_factory, req: VerifyGapRequest, verdict: str, reason
     schema = _schema({"directions": {"type": "array", "items": direction}}, ["directions"])
     raw = await _tool_call(
         model_factory, "propose_research_directions", schema,
-        directions_prompt(f"{req.gap.title}\n{req.gap.description}", verdict, reasoning),
+        directions_prompt(f"{req.gap.title}\n{req.gap.description}", verdict, reasoning, draft=draft),
     )
     out = []
     for d in raw.get("directions", [])[:3]:
@@ -256,7 +261,7 @@ async def _directions(model_factory, req: VerifyGapRequest, verdict: str, reason
             rationale=d.get("rationale", ""), method=d.get("method", ""),
             resources=[r for r in d.get("resources", []) if r], contribution=d.get("contribution", ""),
             uncertainties=[u for u in d.get("uncertainties", []) if u],
-            novelty=_gap_score(d.get("novelty")), feasibility=_gap_score(d.get("feasibility")),
+            novelty=None if draft else _gap_score(d.get("novelty")), feasibility=_gap_score(d.get("feasibility")),
             impact=_gap_score(d.get("impact")),
         ))
     return out
@@ -346,9 +351,10 @@ class VerificationEngine:
             limitations.append("Some paper classifications failed; evidence coverage is incomplete")
         return {"classified": cmap, "limitations": limitations}
 
-    def skip_to_end(self, state: GraphState):
-        # nothing found at all: no verdict is possible, whatever the round was
-        return END if not state.get("matches") else "synthesize"
+    def route_after_classify(self, state: GraphState):
+        if state.get("matches"):
+            return "synthesize"
+        return END if state["req"].has_direction_drafts else "directions"
 
     async def synthesize(self, state: GraphState) -> dict:
         req = state["req"]
@@ -369,8 +375,15 @@ class VerificationEngine:
         return "directions"
 
     async def directions(self, state: GraphState) -> dict:
-        dirs = await _directions(
-            self.model_factory, state["req"], state.get("verdict", "NEEDS_REVIEW"), state.get("reasoning", ""))
+        draft = not state.get("matches")
+        try:
+            dirs = await _directions(
+                self.model_factory, state["req"], state.get("verdict", "NEEDS_REVIEW"),
+                NO_SEARCH_REASON if draft else state.get("reasoning", ""), draft=draft)
+        except VerificationError:
+            if not draft:
+                raise
+            return {"limitations": state.get("limitations", []) + ["Unverified direction drafts could not be generated"]}
         return {"direction_list": dirs}
 
     def ordered_papers(self, state: GraphState) -> list[FoundPaper]:
@@ -387,7 +400,7 @@ class VerificationEngine:
         graph.add_edge(START, "plan")
         graph.add_edge("plan", "search")
         graph.add_edge("search", "classify")
-        graph.add_conditional_edges("classify", self.skip_to_end)
+        graph.add_conditional_edges("classify", self.route_after_classify)
         graph.add_conditional_edges("synthesize", self.route_after_synthesize)
         graph.add_edge("directions", END)
         return graph.compile()
@@ -413,8 +426,9 @@ async def verify_gap(
     if not papers:
         return VerifyGapResponse(
             queries=queries, verdict="NEEDS_REVIEW", insufficient_evidence=True,
-            reasoning_summary="No papers were found for the verification queries, so the gap stays unverified.",
+            reasoning_summary=NO_SEARCH_REASON,
             known_limitations=["No counter-evidence search results"] + state.get("limitations", []),
+            directions=state.get("direction_list", []),
             iterations=state.get("rounds", 1), stop_reason="NO_SEARCH_RESULTS",
         )
 

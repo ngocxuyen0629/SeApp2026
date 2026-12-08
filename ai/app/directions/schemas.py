@@ -29,6 +29,7 @@ class VerifyGapRequest(CamelModel):
     profile_summary: str = ""
     max_queries: int = PydField(default=3, ge=1, le=6)
     max_papers: int = PydField(default=8, ge=1, le=30)
+    has_direction_drafts: bool = False
 
 
 STANCES = ("SUPPORTING", "CONTRADICTING", "CONTEXTUAL")
