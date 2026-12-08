@@ -4,9 +4,13 @@ import { describeError, getCitationNeighborhood, type CitationNeighborhood, type
 
 export type CitationRoot = Omit<CitationPaper, 'publicationPeriod'>
 type FocusPaper = Omit<CitationRoot, 'id'> & { openalexId?: string; publicationPeriod?: string | null }
+type TrailPaper = FocusPaper & { neighborhood?: CitationNeighborhood }
 type GraphState = { data?: CitationNeighborhood; error?: string }
 type CitationEdge = { from: string; to: string }
+type PlottedCitationEdge = CitationEdge & { age: number }
+type CitationDirection = 'both' | 'citations' | 'references'
 const action = 'inline-flex min-h-9 items-center gap-1 rounded-md px-2 text-sm font-medium text-brand hover:bg-brand-soft focus-visible:outline-2 focus-visible:outline-brand'
+const graphSelect = 'min-h-9 rounded-md border border-line-strong bg-surface px-2 text-sm text-ink focus-visible:outline-2 focus-visible:outline-brand'
 const monthAndYear = new Intl.DateTimeFormat('en', { month: 'short', year: 'numeric', timeZone: 'UTC' })
 
 function publicationLabel(paper: FocusPaper) {
@@ -15,31 +19,29 @@ function publicationLabel(paper: FocusPaper) {
   return month ? monthAndYear.format(Date.UTC(year, month - 1)) : `${year} (month unknown)`
 }
 
-function visibleNetwork(root: CitationPaper, neighborhoods: Map<string, CitationNeighborhood>, limit: number, maxDepth: number) {
-  const papers = new Map([[root.id, root]])
-  const paths = new Map<string, string[]>([[root.id, []]])
+function visibleNeighborhood(graph: CitationNeighborhood, direction: CitationDirection, limit: number, keepId?: string) {
+  return {
+    ...graph,
+    citations: graph.citations.filter((paper, index) => paper.id === keepId || (direction !== 'references' && index < limit)),
+    references: graph.references.filter((paper, index) => paper.id === keepId || (direction !== 'citations' && index < limit)),
+  }
+}
+
+function visibleBranch(focus: FocusPaper, graph: CitationNeighborhood) {
+  const id = graph.paperId
+  const papers = new Map<string, CitationPaper>([[id, {
+    ...focus, id, publicationPeriod: graph.publicationPeriod ?? focus.publicationPeriod ?? null,
+  }]])
   const edges = new Map<string, CitationEdge>()
-  const pending = [root.id]
-  let depth = 0
-  for (const id of pending) {
-    const path = paths.get(id)!
-    const links = neighborhoods.get(id)
-    if (!links || path.length >= maxDepth) continue
-    for (const [direction, neighbors] of [['in', links.citations], ['out', links.references]] as const) {
-      for (const paper of neighbors.slice(0, limit)) {
-        if (paper.id === id) continue
-        if (!papers.has(paper.id)) {
-          papers.set(paper.id, paper)
-          paths.set(paper.id, [...path, paper.id])
-          pending.push(paper.id)
-          depth = Math.max(depth, path.length + 1)
-        }
-        const edge = direction === 'in' ? { from: paper.id, to: id } : { from: id, to: paper.id }
-        edges.set(`${edge.from}:${edge.to}`, edge)
-      }
+  for (const [direction, neighbors] of [['in', graph.citations], ['out', graph.references]] as const) {
+    for (const paper of neighbors) {
+      if (paper.id === id) continue
+      papers.set(paper.id, paper)
+      const edge = direction === 'in' ? { from: paper.id, to: id } : { from: id, to: paper.id }
+      edges.set(`${edge.from}:${edge.to}`, edge)
     }
   }
-  return { papers, paths, edges: [...edges.values()], depth }
+  return { papers, edges }
 }
 
 export function CitationGraphButton({ paper, onOpen }: { paper: CitationRoot; onOpen: (paper: CitationRoot) => void }) {
@@ -54,7 +56,7 @@ export function PaperCitationGraph({ projectId, paper, onClose }: {
   projectId: string; paper: CitationRoot | null; onClose: () => void
 }) {
   const cache = useRef(new Map<string, Promise<CitationNeighborhood>>())
-  const [maxDepth, setMaxDepth] = useState(2)
+  const [hopsShown, setHopsShown] = useState(2)
   const [paperLimit, setPaperLimit] = useState(5)
   if (!paper) return null
 
@@ -74,12 +76,12 @@ export function PaperCitationGraph({ projectId, paper, onClose }: {
   }
 
   return <CitationDialog key={paper.id} paper={paper} load={load} onClose={onClose}
-    maxDepth={maxDepth} setMaxDepth={setMaxDepth} paperLimit={paperLimit} setPaperLimit={setPaperLimit} />
+    hopsShown={hopsShown} setHopsShown={setHopsShown} paperLimit={paperLimit} setPaperLimit={setPaperLimit} />
 }
 
-function CitationDialog({ paper, load, onClose, maxDepth, setMaxDepth, paperLimit, setPaperLimit }: {
+function CitationDialog({ paper, load, onClose, hopsShown, setHopsShown, paperLimit, setPaperLimit }: {
   paper: CitationRoot; load: (openalexId?: string) => Promise<CitationNeighborhood>; onClose: () => void
-  maxDepth: number; setMaxDepth: (depth: number) => void
+  hopsShown: number; setHopsShown: (count: number) => void
   paperLimit: number; setPaperLimit: (limit: number) => void
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
@@ -87,17 +89,38 @@ function CitationDialog({ paper, load, onClose, maxDepth, setMaxDepth, paperLimi
   const headingId = useId()
   const loadRef = useRef(load)
   const [rootId, setRootId] = useState<string>()
-  const [trail, setTrail] = useState<FocusPaper[]>([paper])
+  const [trail, setTrail] = useState<TrailPaper[]>([paper])
   const [attempt, setAttempt] = useState(0)
   const [state, setState] = useState<GraphState>({})
-  const [neighborhoods, setNeighborhoods] = useState(() => new Map<string, CitationNeighborhood>())
+  const [direction, setDirection] = useState<CitationDirection>('both')
   const focus = trail[trail.length - 1]!
-  const original = rootId ? neighborhoods.get(rootId) : undefined
-  const root = original && { ...paper, id: original.paperId, publicationPeriod: original.publicationPeriod }
-  const network = root ? visibleNetwork(root, neighborhoods, paperLimit, maxDepth) : undefined
-  const focusedId = focus.openalexId ?? root?.id
-  const graph = state.data && {
-    ...state.data, citations: state.data.citations.slice(0, paperLimit), references: state.data.references.slice(0, paperLimit),
+  const hop = trail.length
+  const firstShownHop = Math.max(1, hop - hopsShown + 1)
+  const graph = state.data && visibleNeighborhood(state.data, direction, paperLimit)
+  const branch = graph && visibleBranch(focus, graph)
+  const selectedPapers = new Map(trail.map(({ openalexId }, index) => [openalexId ?? rootId ?? paper.id, hop - index - 1]))
+  const sharedPapers = new Set<string>()
+  const plottedPapers = new Map(branch?.papers)
+  const paperAges = new Map([...plottedPapers.keys()].map((id) => [id, 0]))
+  const plottedEdges = new Map<string, PlottedCitationEdge>()
+  for (const [id, edge] of branch?.edges ?? []) plottedEdges.set(id, { ...edge, age: 0 })
+  for (let index = hop - 2; index >= firstShownHop - 1; index--) {
+    const previous = trail[index]!
+    if (!previous.neighborhood) continue
+    const nextId = trail[index + 1]?.openalexId
+    const context = visibleBranch(previous, visibleNeighborhood(previous.neighborhood, direction, paperLimit, nextId))
+    const age = hop - index - 1
+    for (const [id, paper] of context.papers) {
+      if (plottedPapers.has(id)) {
+        if (!selectedPapers.has(id)) sharedPapers.add(id)
+      } else {
+        plottedPapers.set(id, paper)
+        paperAges.set(id, age)
+      }
+    }
+    for (const [id, edge] of context.edges) {
+      if (!plottedEdges.has(id)) plottedEdges.set(id, { ...edge, age })
+    }
   }
 
   useEffect(() => {
@@ -109,7 +132,6 @@ function CitationDialog({ paper, load, onClose, maxDepth, setMaxDepth, paperLimi
     let current = true
     setState({})
     void loadRef.current(focus.openalexId).then((data) => {
-      setNeighborhoods((previous) => previous.has(data.paperId) ? previous : new Map(previous).set(data.paperId, data))
       if (current) {
         if (!focus.openalexId) setRootId(data.paperId)
         setState({ data })
@@ -120,33 +142,18 @@ function CitationDialog({ paper, load, onClose, maxDepth, setMaxDepth, paperLimi
     return () => { current = false }
   }, [focus, attempt])
 
-  function navigate(next: FocusPaper[]) {
+  function navigate(next: TrailPaper[]) {
     setState({})
     setTrail(next)
     heading.current?.focus()
     dialog.current?.scrollTo({ top: 0 })
   }
 
-  const canExplore = (node: CitationPaper) => {
-    const path = network?.paths.get(node.id)
-    return node.id !== focusedId && path !== undefined && path.length < maxDepth
-  }
+  const canExplore = (node: CitationPaper) => node.id !== graph?.paperId && !selectedPapers.has(node.id)
 
   function expand(node: CitationPaper) {
-    if (!network || !canExplore(node)) return
-    navigate([trail[0]!, ...network.paths.get(node.id)!.map((id) => ({ ...network.papers.get(id)!, openalexId: id }))])
-  }
-
-  function adjustGraph(limit: number, depth: number) {
-    if (!root || !focus.openalexId) return
-    const next = visibleNetwork(root, neighborhoods, limit, depth)
-    const remaining = [...trail].reverse().find(({ openalexId }) => {
-      const path = next.paths.get(openalexId ?? root.id)
-      return path !== undefined && path.length < depth
-    })
-    const path = next.paths.get(remaining?.openalexId ?? root.id)!
-    if (path.length !== trail.length - 1 || path.some((id, index) => id !== trail[index + 1]?.openalexId)) {
-      navigate([trail[0]!, ...path.map((id) => ({ ...next.papers.get(id)!, openalexId: id }))])
+    if (state.data && canExplore(node)) {
+      navigate([...trail.slice(0, -1), { ...focus, neighborhood: state.data }, { ...node, openalexId: node.id }])
     }
   }
 
@@ -162,38 +169,38 @@ function CitationDialog({ paper, load, onClose, maxDepth, setMaxDepth, paperLimi
     {state.data && <p className="mt-0.5 text-xs text-ink-soft">{publicationLabel({
       ...focus, publicationPeriod: state.data.publicationPeriod ?? focus.publicationPeriod,
     })}</p>}
-    <p className="mt-1 text-xs text-ink-soft">OpenAlex · Larger nodes have more citations. Arrows point to the cited paper.</p>
+    <p className="mt-1 text-xs text-ink-soft">OpenAlex · More-cited papers appear higher and larger. Arrows point to the cited paper.</p>
     <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1">
       <label className="flex items-center gap-2 text-xs font-medium text-ink-soft">
-        Max citation depth
-        <select value={maxDepth} onChange={(event) => {
-          const depth = Number(event.target.value)
-          setMaxDepth(depth)
-          adjustGraph(paperLimit, depth)
-        }} className="min-h-9 rounded-md border border-line-strong bg-surface px-2 text-sm text-ink focus-visible:outline-2 focus-visible:outline-brand">
-          <option value={1}>1 hop (direct)</option>
-          <option value={2}>2 hops</option>
-          <option value={3}>3 hops</option>
+        Hops shown
+        <select value={hopsShown} onChange={(event) => setHopsShown(Number(event.target.value))} className={graphSelect}>
+          <option value={1}>Current hop only</option>
+          <option value={2}>Last 2 hops</option>
+          <option value={3}>Last 3 hops</option>
+          <option value={4}>Last 4 hops</option>
+          <option value={5}>Last 5 hops</option>
         </select>
       </label>
       <label className="flex items-center gap-2 text-xs font-medium text-ink-soft">
         Papers per direction
-        <select value={paperLimit} onChange={(event) => {
-          const limit = Number(event.target.value)
-          setPaperLimit(limit)
-          adjustGraph(limit, maxDepth)
-        }}
-          className="min-h-9 rounded-md border border-line-strong bg-surface px-2 text-sm text-ink focus-visible:outline-2 focus-visible:outline-brand">
+        <select value={paperLimit} onChange={(event) => setPaperLimit(Number(event.target.value))} className={graphSelect}>
           <option value={5}>Top 5</option>
           <option value={10}>Top 10</option>
         </select>
       </label>
+      <label className="flex items-center gap-2 text-xs font-medium text-ink-soft">
+        Citation direction
+        <select value={direction} onChange={(event) => setDirection(event.target.value as CitationDirection)} className={graphSelect}>
+          <option value="both">Both</option>
+          <option value="references">References</option>
+          <option value="citations">Cited by</option>
+        </select>
+      </label>
       <p className="flex basis-full flex-wrap items-center gap-x-2 gap-y-1 text-xs text-ink-soft" aria-live="polite">
-        <span className="rounded-full bg-brand-soft px-2 py-0.5 font-medium text-brand">Hop {network?.depth || 1} of {maxDepth}</span>
-        {(network?.depth ?? 1) < maxDepth
-          ? `Click a paper to reveal hop ${(network?.depth || 1) + 1}.`
-          : maxDepth === 1 ? 'Increase the depth limit to expand a branch.' : 'Click another paper to explore its branch.'}
+        <span className="rounded-full bg-brand-soft px-2 py-0.5 font-medium text-brand">Hop {hop}</span>
+        {firstShownHop < hop && <span>Showing hops {firstShownHop}–{hop}. Older hops are faded.</span>}
       </p>
+      {firstShownHop < hop && direction !== 'both' && <p className="basis-full text-xs text-ink-soft">Connections along the visible path stay in view.</p>}
     </div>
     {trail.length > 1 && <nav aria-label="Citation graph navigation" className="mt-2 flex flex-wrap gap-2">
       <button type="button" className={action} onClick={() => navigate(trail.slice(0, -1))}><ArrowLeft aria-hidden size={15} />Back</button>
@@ -204,15 +211,23 @@ function CitationDialog({ paper, load, onClose, maxDepth, setMaxDepth, paperLimi
       <p role="alert" className="text-sm text-bad">{state.error}</p>
       <button type="button" className={action} onClick={() => { setState({}); setAttempt(attempt + 1) }}>Try again</button>
     </div>}
-    {root && network && network.edges.length > 0 && <div className="mt-4">
-      <CitationNetwork papers={[...network.papers.values()]} edges={network.edges}
-        rootId={root.id} focusedId={focusedId} expand={expand} canExplore={canExplore} />
+    {graph && branch && plottedEdges.size > 0 && <div className="mt-4">
+      <ul aria-label="Node colors" className="mb-2 flex flex-wrap gap-x-3 gap-y-1 text-xs text-ink-soft">
+        <li className="flex items-center gap-1.5"><span aria-hidden className="size-2.5 rounded-full bg-brand" /> Selected path</li>
+        {sharedPapers.size > 0 && <li className="flex items-center gap-1.5">
+          <span aria-hidden className="size-2.5 rounded-full border border-src-paper bg-src-paper-bg" /> Shared between visible hops
+        </li>}
+        <li className="flex items-center gap-1.5"><span aria-hidden className="size-2.5 rounded-full border border-ink-faint bg-surface" /> Other papers</li>
+      </ul>
+      <CitationNetwork key={`${graph.paperId}:${direction}:${hopsShown}`} papers={[...plottedPapers.values()]} edges={[...plottedEdges.values()].reverse()}
+        focusedId={graph.paperId} paperAges={paperAges} selectedPapers={selectedPapers} sharedPapers={sharedPapers}
+        expand={expand} canExplore={canExplore} />
     </div>}
     {graph && <div className="mt-3">
       <p className="mb-1 text-xs text-ink-soft">Connections for the selected paper</p>
-      <div className="grid gap-3 sm:grid-cols-2">
-        <CitationList heading="Cited by" papers={graph.citations} expand={expand} canExplore={canExplore} />
-        <CitationList heading="References" papers={graph.references} expand={expand} canExplore={canExplore} />
+      <div className={direction === 'both' ? 'grid gap-3 sm:grid-cols-2' : undefined}>
+        {direction !== 'references' && <CitationList heading="Cited by" papers={graph.citations} expand={expand} canExplore={canExplore} />}
+        {direction !== 'citations' && <CitationList heading="References" papers={graph.references} expand={expand} canExplore={canExplore} />}
       </div>
     </div>}
   </dialog>
@@ -240,12 +255,14 @@ function CitationList({ heading, papers, expand, canExplore }: {
   </section>
 }
 
-const compact = new Intl.NumberFormat('en', { notation: 'compact' })
-const plot = { left: 82, right: 724, top: 34, bottom: 284 }
+const plot = { left: 36, right: 724, top: 24 }
+const plotCenterX = (plot.left + plot.right) / 2
+const unknownDatePosition = plot.right - 43
 const fit = { x: 0, y: 0, scale: 1 }
 const minZoom = 0.75
 const maxZoom = 4
-const plotCenter = { x: (plot.left + plot.right) / 2, y: (plot.top + plot.bottom) / 2 }
+const verticalPadding = 40
+const rankGap = 5
 const panKeys: Record<string, [number, number]> = {
   ArrowLeft: [-28, 0], ArrowRight: [28, 0], ArrowUp: [0, -28], ArrowDown: [0, 28],
 }
@@ -257,41 +274,58 @@ function monthPosition(paper: FocusPaper): number | null {
   return year ? year * 12 + (month ? month - 1 : 5.5) : null
 }
 
+function hitRadius(radius: number) {
+  return Math.max(14, radius + 5)
+}
+
 function layoutCitationPlot(papers: CitationPaper[]) {
   const dates = papers.map(monthPosition).filter((value) => value != null)
   const firstMonth = dates.length ? Math.min(...dates) : 0
   const span = dates.length ? Math.max(...dates) - firstMonth : 0
   const unknownDate = dates.length < papers.length
-  const unknownCount = papers.some(({ citationCount }) => citationCount == null)
-  const dateEnd = plot.right - (unknownDate ? 100 : 22)
-  const dateWidth = dateEnd - plot.left - 20
-  const countBase = plot.bottom - (unknownCount ? 46 : 14)
+  const dateStart = plot.left + 24
+  const dateEnd = plot.right - (unknownDate ? 120 : 24)
   const countLog = (count: number) => Math.log10(count + 1)
-  const mostCitedLog = countLog(Math.max(...papers.map(({ citationCount }) => citationCount ?? 0)))
-  const maxLog = Math.max(1, Math.ceil(mostCitedLog))
+  const mostCitedLog = countLog(Math.max(...papers.map(({ citationCount }) => citationCount ?? 0))) || 1
   const dateX = (month: number) => span
-    ? plot.left + 20 + (month - firstMonth) / span * dateWidth
-    : (plot.left + dateEnd) / 2
-  const countY = (count: number) => countBase - countLog(count) / maxLog * (countBase - plot.top - 12)
-  const countTicks = [0, ...Array.from({ length: maxLog }, (_, i) => 10 ** (i + 1))]
+    ? dateStart + (month - firstMonth) / span * (dateEnd - dateStart)
+    : (dateStart + dateEnd) / 2
+  const ranked = [...papers].sort((a, b) => (b.citationCount ?? -1) - (a.citationCount ?? -1))
   const positions = new Map<string, { x: number; y: number; radius: number }>()
-  for (const paper of papers) {
+  let previousCount = Infinity
+  let previousY = -rankGap
+  for (const paper of ranked) {
     const month = monthPosition(paper)
-    const date = month == null ? plot.right - 43 : dateX(month)
-    const y = paper.citationCount == null ? plot.bottom - 13 : countY(paper.citationCount)
-    const radius = paper.citationCount == null ? 4 : 5 + 9 * countLog(paper.citationCount) / (mostCitedLog || 1)
-    const spread = month == null || span === 0 ? 39 : Math.min(39, dateWidth / span * 0.2)
-    // Offset crowded dots within their month, without moving a paper into another period.
-    const x = [0, -1, 1, -2, 2, -3, 3].map((offset) => date + offset * spread / 3)
-      .find((candidate) => candidate > plot.left + 9 && candidate < plot.right - 9 &&
-        [...positions.values()].every((point) => Math.hypot(point.x - candidate, point.y - y) > point.radius + radius + 4)) ?? date
+    const x = month == null ? unknownDatePosition : dateX(month)
+    const count = paper.citationCount ?? -1
+    const share = countLog(Math.max(count, 0)) / mostCitedLog
+    const radius = count < 0 ? 4 : 5 + 9 * share
+    const rankedY = previousY + (count < previousCount ? rankGap : 0)
+    let y = Math.max(130 * (1 - share), rankedY)
+    // Leave room for hit targets at minimum zoom without moving papers off their time coordinates.
+    for (const point of positions.values()) {
+      const dx = (point.x - x) * minZoom
+      const clearance = hitRadius(point.radius) + hitRadius(radius) + 2
+      if (Math.abs(dx) < clearance) {
+        y = Math.max(y, point.y + Math.sqrt(clearance ** 2 - dx ** 2))
+      }
+    }
     positions.set(paper.id, { x, y, radius })
+    previousCount = count
+    previousY = y
   }
-  return { positions, dateX, countY, dates, firstMonth, span, countTicks, unknownDate, unknownCount }
+  const topY = positions.get(ranked[0]!.id)!.y
+  const height = Math.max(250, previousY - topY + 2 * verticalPadding)
+  const offset = plot.top + (height - topY - previousY) / 2
+  for (const point of positions.values()) {
+    point.y += offset
+  }
+  return { positions, dateX, dates, firstMonth, span, unknownDate, bottom: plot.top + height }
 }
 
-function CitationNetwork({ papers, edges, rootId, focusedId, expand, canExplore }: {
-  papers: CitationPaper[]; edges: CitationEdge[]; rootId: string; focusedId?: string; expand: (paper: CitationPaper) => void
+function CitationNetwork({ papers, edges, focusedId, paperAges, selectedPapers, sharedPapers, expand, canExplore }: {
+  papers: CitationPaper[]; edges: PlottedCitationEdge[]; focusedId: string; expand: (paper: CitationPaper) => void
+  paperAges: ReadonlyMap<string, number>; selectedPapers: ReadonlyMap<string, number>; sharedPapers: ReadonlySet<string>
   canExplore: (paper: CitationPaper) => boolean
 }) {
   const marker = useId()
@@ -299,7 +333,7 @@ function CitationNetwork({ papers, edges, rootId, focusedId, expand, canExplore 
   const help = useId()
   const [view, setView] = useState(fit)
   const drag = useRef<{ id: number; x: number; y: number; ratio: number; start: typeof fit } | null>(null)
-  const { positions, dateX, countY, dates, firstMonth, span, countTicks, unknownDate, unknownCount } = useMemo(
+  const { positions, dateX, dates, firstMonth, span, unknownDate, bottom } = useMemo(
     () => layoutCitationPlot(papers), [papers],
   )
   const tickStep = Math.max(1, Math.ceil(span / (6 * view.scale)))
@@ -308,17 +342,14 @@ function CitationNetwork({ papers, edges, rootId, focusedId, expand, canExplore 
     ? Array.from({ length: 1 + Math.floor((firstMonth + span - firstTick) / tickStep) }, (_, i) => firstTick + i * tickStep)
     : dates.slice(0, 1)
   const projectX = (x: number) => x * view.scale + view.x
-  const projectY = (y: number) => y * view.scale + view.y
+  const projectY = (y: number) => y + view.y
   const onXAxis = (x: number) => x >= plot.left && x <= plot.right
-  const onYAxis = (y: number) => y >= plot.top && y <= plot.bottom
   const visibleDates = dateTicks.map((month) => ({ month, x: projectX(dateX(month)) })).filter(({ x }) => onXAxis(x))
-  const visibleCounts = countTicks.map((count) => ({ count, y: projectY(countY(count)) })).filter(({ y }) => onYAxis(y))
-  const unknownDateX = projectX(plot.right - 43)
-  const unknownCountY = projectY(plot.bottom - 13)
+  const unknownDateX = projectX(unknownDatePosition)
   const zoom = (factor: number) => setView(({ x, y, scale }) => {
     const next = Math.min(maxZoom, Math.max(minZoom, scale * factor))
     const ratio = next / scale
-    return { scale: next, x: plotCenter.x + (x - plotCenter.x) * ratio, y: plotCenter.y + (y - plotCenter.y) * ratio }
+    return { scale: next, x: plotCenterX + (x - plotCenterX) * ratio, y }
   })
 
   return <div className="overflow-hidden rounded-lg border border-line bg-canvas">
@@ -341,7 +372,7 @@ function CitationNetwork({ papers, edges, rootId, focusedId, expand, canExplore 
         event.preventDefault()
         setView((current) => ({ ...current, x: current.x + offset[0], y: current.y + offset[1] }))
       }}>
-      <svg aria-hidden="true" viewBox="0 0 760 336" data-citation-plot="date-citations"
+      <svg aria-hidden="true" viewBox={`0 0 760 ${bottom + 52}`} data-citation-plot="timeline"
         className="block w-full cursor-grab touch-none select-none active:cursor-grabbing"
         onPointerDown={(event) => {
           if (event.button !== 0 || (event.target as Element).closest('[data-paper-node]')) return
@@ -365,60 +396,70 @@ function CitationNetwork({ papers, edges, rootId, focusedId, expand, canExplore 
             <path d="M 0 0 L 10 5 L 0 10 z" fill="context-stroke" />
           </marker>
           <clipPath id={clip}>
-            <rect x={plot.left} y={plot.top} width={plot.right - plot.left} height={plot.bottom - plot.top} rx="4" />
+            <rect x={plot.left} y={plot.top} width={plot.right - plot.left} height={bottom - plot.top} rx="4" />
           </clipPath>
         </defs>
-        <rect x={plot.left} y={plot.top} width={plot.right - plot.left} height={plot.bottom - plot.top}
+        <rect x={plot.left} y={plot.top} width={plot.right - plot.left} height={bottom - plot.top}
           rx="4" className="fill-surface stroke-line" />
         <g className="fill-ink-soft text-[13px]">
           {visibleDates.map(({ month, x }) => <g key={month}>
-            <line x1={x} x2={x} y1={plot.top} y2={plot.bottom} className="stroke-line" />
-            <text x={x} y={plot.bottom + 17} textAnchor="middle">{Number.isInteger(month)
+            <line x1={x} x2={x} y1={plot.top} y2={bottom} className="stroke-line" />
+            <text x={x} y={bottom + 17} textAnchor="middle">{Number.isInteger(month)
               ? monthAndYear.format(Date.UTC(Math.floor(month / 12), month % 12))
               : Math.floor(month / 12)}</text>
           </g>)}
-          {visibleCounts.map(({ count, y }) => <g key={count}>
-            <line x1={plot.left} x2={plot.right} y1={y} y2={y} className="stroke-line" />
-            <text x={plot.left - 7} y={y + 4} textAnchor="end">{compact.format(count)}</text>
-          </g>)}
           {unknownDate && onXAxis(unknownDateX) &&
-            <text x={unknownDateX} y={plot.bottom + 17} textAnchor="middle">Unknown</text>}
-          {unknownCount && onYAxis(unknownCountY) &&
-            <text x={plot.left - 7} y={unknownCountY + 4} textAnchor="end">Unknown</text>}
-          <text x={plotCenter.x} y={324} textAnchor="middle" className="fill-ink font-semibold">Publication month and year</text>
-          <text transform="translate(20 159) rotate(-90)" textAnchor="middle" className="fill-ink font-semibold">Citations (log scale)</text>
+            <text x={unknownDateX} y={bottom + 17} textAnchor="middle">Unknown date</text>}
+          <text x={plotCenterX} y={bottom + 40} textAnchor="middle" className="fill-ink font-semibold">Publication month and year</text>
         </g>
         <g clipPath={`url(#${clip})`}>
-          <g data-citation-viewport transform={`translate(${view.x} ${view.y}) scale(${view.scale})`}>
+          <g data-citation-viewport>
             <g fill="none" className="stroke-ink-soft">
-              {edges.map(({ from, to }) => {
+              {edges.map(({ from, to, age }) => {
                 const a = positions.get(from)!
                 const b = positions.get(to)!
-                const dx = b.x - a.x
-                const dy = b.y - a.y
+                const ax = projectX(a.x)
+                const ay = projectY(a.y)
+                const bx = projectX(b.x)
+                const by = projectY(b.y)
+                const dx = bx - ax
+                const dy = by - ay
                 const length = Math.hypot(dx, dy)
-                const start = a.radius + 2
-                const end = b.radius + 4
-                const d = length <= start + end ? `M ${a.x} ${a.y - start} Q ${a.x + 34} ${a.y - 37} ${b.x + end} ${b.y}`
-                  : `M ${a.x + dx / length * start} ${a.y + dy / length * start} L ${b.x - dx / length * end} ${b.y - dy / length * end}`
-                return <path key={`${from}:${to}`} data-citation-edge={`${from}:${to}`} d={d} markerEnd={`url(#${marker})`} />
+                const start = a.radius + (from === focusedId ? 5 : 2)
+                const end = b.radius + (to === focusedId ? 7 : 4)
+                const move = `M ${ax + dx / length * start} ${ay + dy / length * start}`
+                const target = `${bx - dx / length * end} ${by - dy / length * end}`
+                // Arcs keep links between papers on the same row from reading as one citation chain.
+                const bend = Math.min(105, 14 + Math.sqrt(length) * 3)
+                const d = dy === 0
+                  ? `${move} Q ${(ax + bx) / 2} ${ay + (ay >= (plot.top + bottom) / 2 ? -bend : bend)} ${target}`
+                  : `${move} L ${target}`
+                return <path key={`${from}:${to}`} data-citation-edge={`${from}:${to}`} d={d} markerEnd={`url(#${marker})`}
+                  opacity={0.65 * 0.65 ** age} />
               })}
             </g>
             {papers.map((paper) => {
               const { x, y, radius } = positions.get(paper.id)!
+              const cx = projectX(x)
+              const cy = projectY(y)
+              const labelOnRight = cx < plotCenterX
               const active = paper.id === focusedId
-              const original = paper.id === rootId
-              const explorable = !active && canExplore(paper)
+              const age = paperAges.get(paper.id)!
+              const selectedAge = selectedPapers.get(paper.id)
+              const selected = selectedAge !== undefined
+              const shared = sharedPapers.has(paper.id)
+              const explorable = age === 0 && !active && canExplore(paper)
               const label = paper.title.length > 27 ? `${paper.title.slice(0, 26)}…` : paper.title
+              const dotStyle = selected ? 'fill-brand' : shared ? 'fill-src-paper-bg stroke-src-paper stroke-2'
+                : 'fill-surface stroke-ink-faint stroke-2 group-hover:fill-brand-soft'
               return <g key={paper.id} data-paper-node={paper.id} onClick={explorable ? () => expand(paper) : undefined}
-                className={explorable ? 'group cursor-pointer' : 'group'}>
-                <title>{paper.title} · {publicationLabel(paper)} · {paper.citationCount?.toLocaleString() ?? 'Unknown'} citations</title>
-                <circle cx={x} cy={y} r={Math.max(14, radius + 3)} fill="transparent" />
-                {active && <circle cx={x} cy={y} r={radius + 4} className="fill-brand-soft stroke-brand" />}
-                <circle cx={x} cy={y} r={radius}
-                  className={active || original ? 'fill-brand' : 'fill-surface stroke-brand stroke-2 group-hover:fill-brand'} />
-                <text x={x + (x < 390 ? 12 : -12)} y={y - radius - 5} textAnchor={x < 390 ? 'start' : 'end'} paintOrder="stroke"
-                  className={`pointer-events-none fill-ink stroke-surface stroke-4 text-[13px] ${active || original ? 'font-semibold' : 'opacity-0 group-hover:opacity-100'}`}>{label}</text>
+                opacity={Math.max(0.18, 0.65 ** (selectedAge ?? age))} className={explorable ? 'group cursor-pointer' : 'group'}>
+                <title>{paper.title} · {publicationLabel(paper)} · {paper.citationCount?.toLocaleString() ?? 'Unknown'} citations{selected ? ' · Selected path' : shared ? ' · Shared between visible hops' : ''}</title>
+                <circle cx={cx} cy={cy} r={hitRadius(radius)} fill="transparent" />
+                {active && <circle cx={cx} cy={cy} r={radius + 4} className="fill-brand-soft stroke-brand" />}
+                <circle cx={cx} cy={cy} r={radius} className={dotStyle} />
+                <text x={cx + (labelOnRight ? 12 : -12)} y={cy - radius - 5} textAnchor={labelOnRight ? 'start' : 'end'} paintOrder="stroke"
+                  className={`pointer-events-none fill-ink stroke-surface stroke-4 text-[13px] ${active ? 'font-semibold' : 'opacity-0 group-hover:opacity-100'}`}>{label}</text>
               </g>
             })}
           </g>
