@@ -64,7 +64,8 @@ def assessment(case, result, paper, seconds):
         "grade": grade(case, result["verdict"], paper),
         "reasoning": result["reasoning"],
         "would_search_again": result["needs_more_search"],
-        "pdf_attempted": result.get("pdf_attempted", False),
+        # This runner supplies publisher PDF URLs without arXiv identifiers.
+        "pdf_attempted": result.get("full_text_attempted", False),
         "pdf_page": paper.pdf_page,
         "quote": paper.quote,
         "scope_check": result.get("scope_check"),

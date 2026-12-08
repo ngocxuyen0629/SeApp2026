@@ -7,7 +7,7 @@ from app.directions.service import VerificationEngine
 from app.papers.schemas import PaperMetadata
 from evals.m6_clef_live import evaluate_named_case, matching_papers, replay_paper, score_review
 from evals.m6_clef_triage import READ_PDF, REFUTE, SKIP, SUPPORT, next_action, paper_route
-from evals.run_m6_validate import evaluate, grade, summarize
+from evals.run_m6_validate import assessment, evaluate, grade, summarize
 
 
 def test_validate_eval_requires_expected_verdict_page_and_evidence():
@@ -20,6 +20,8 @@ def test_validate_eval_requires_expected_verdict_page_and_evidence():
     assert grade(case, "EVIDENCE_SUPPORTED", paper) == "wrong_verdict"
     assert grade(case, "CONTRADICTED", paper.model_copy(update={"pdf_page": 9})) == "unsupported_citation"
     assert grade(case, "CONTRADICTED", paper.model_copy(update={"quote": "We use AdamW."})) == "unsupported_citation"
+    assert assessment(case, {"verdict": "CONTRADICTED", "reasoning": "", "needs_more_search": False,
+                             "full_text_attempted": True}, paper, 1)["pdf_attempted"]
 
 
 def test_validate_eval_counts_rescues_and_separates_pdf_cost_on_controls():
