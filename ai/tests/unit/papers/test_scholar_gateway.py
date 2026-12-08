@@ -14,7 +14,6 @@ from app.papers.workflow import search_profile
 def test_ar5iv_gateway_authenticates_clients_and_shares_one_paced_queue(monkeypatch):
     monkeypatch.setattr(gateway.settings, "scholar_gateway_url", "http://gateway")
     monkeypatch.setattr(gateway.settings, "clarification_service_key", SecretStr("test-key"))
-    monkeypatch.setattr(ar5iv, "_START_INTERVAL_SECONDS", 0.05)
     requests = []
 
     async def check():
@@ -53,7 +52,8 @@ def test_ar5iv_gateway_authenticates_clients_and_shares_one_paced_queue(monkeypa
 
     asyncio.run(check())
     assert [identifier for identifier, _ in requests] == ["2105.15203", "1706.03762"]
-    assert requests[1][1] - requests[0][1] >= 0.049
+    # MockTransport observes the request slightly after scheduling; Windows also quantizes its clock.
+    assert requests[1][1] - requests[0][1] >= 0.97
 
 
 def test_gateway_serializes_search_clients_without_blocking_openalex(monkeypatch):
