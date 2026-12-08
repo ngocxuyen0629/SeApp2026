@@ -255,10 +255,12 @@ export function toProfileMeta(view: ClarificationView | null): ProfileMeta | nul
   }
 }
 
-/** Blocking reasons come as codes such as "MISSING:domain"; say what is wrong in plain words. */
+/** Blocking reasons come as codes such as "MISSING:domain" or "MISSING:target|context"; say what is wrong in plain words. */
 export function describeBlocking(code: string): string {
   const [kind, field] = code.split(':')
-  const label = field ? (FIELD_LABELS[field]?.[0] ?? field) : ''
+  const label = field
+    ? field.split('|').map((part) => FIELD_LABELS[part]?.[0] ?? part).join(' or ')
+    : ''
   switch (kind) {
     case 'MISSING': return `${label || 'A required detail'} is still missing`
     case 'UNCONFIRMED': return `${label || 'A required detail'} has not been confirmed by you yet`
