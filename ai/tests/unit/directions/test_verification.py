@@ -80,8 +80,8 @@ def scope_match(quote, source_id="P1"):
             "conditions": [{"condition": "study matches the gap", "status": "MATCH", "evidence": quote}]}
 
 
-@pytest.mark.parametrize("html_matches", [True, False])
-def test_m6_checks_html_and_falls_back_to_pdf_if_scope_is_not_proven(monkeypatch, html_matches):
+@pytest.mark.parametrize("case", ["matched", "insufficient", "unavailable"])
+def test_m6_only_loads_pdf_when_html_is_unavailable(monkeypatch, case):
     source = paper(doi="10.48550/arxiv.2105.15203")
     req = gap_req()
     quote = "We automate literature screening with an LLM."
@@ -91,7 +91,8 @@ def test_m6_checks_html_and_falls_back_to_pdf_if_scope_is_not_proven(monkeypatch
 
     async def html(*args):
         calls.append("html")
-        return HtmlDocument([HtmlSection("HTML · 4.1 Methods", section_url, quote)], pdf_url)
+        if case != "unavailable":
+            return HtmlDocument([HtmlSection("HTML · 4.1 Methods", section_url, quote)], pdf_url)
 
     async def pdf(*args, **kwargs):
         calls.append("pdf")
@@ -102,23 +103,30 @@ def test_m6_checks_html_and_falls_back_to_pdf_if_scope_is_not_proven(monkeypatch
         {"queries": [{"query": "screening"}]},
         {"stance": "CONTEXTUAL", "claim": "", "quote": None, "confidence": 0},
         {"verdict": "NEEDS_REVIEW", "reasoning_summary": "details needed", "pdf_candidate_id": "P1"},
-        {"section": 1, "stance": "CONTRADICTING", "quote": quote},
-        decisive.copy(),
-        scope_match(quote if html_matches else "Unverified additional condition."),
     ]
-    if not html_matches:
+    if case == "unavailable":
         responses += [{"page": 2, "stance": "CONTRADICTING", "quote": quote}, decisive.copy(), scope_match(quote)]
+    else:
+        responses += [
+            {"section": 1, "stance": "CONTRADICTING", "quote": quote}, decisive.copy(),
+            scope_match(quote if case == "matched" else "Unverified additional condition."),
+        ]
     responses.append({"directions": []})
     monkeypatch.setattr(svc, "fetch_ar5iv", html)
     monkeypatch.setattr(svc, "fetch_full_text", pdf)
     output = iter(responses)
     result = asyncio.run(svc.verify_gap(req, model_factory=lambda **_: SeqModel(output), searcher=FakeOpenAlex([source])))
     cited = result.papers[0]
-    assert result.verdict == "CONTRADICTED" and cited.quote == quote
-    if html_matches:
+    if case == "matched":
+        assert result.verdict == "CONTRADICTED" and cited.quote == quote
         assert calls == ["html"] and cited.pdf_page is None
         assert (cited.location, cited.section_url, cited.url) == ("HTML · 4.1 Methods", section_url, pdf_url)
+    elif case == "insufficient":
+        assert calls == ["html"]
+        assert result.verdict == "NEEDS_REVIEW" and cited.pdf_page is None
+        assert any("ar5iv HTML did not provide enough" in x for x in result.known_limitations)
     else:
+        assert result.verdict == "CONTRADICTED" and cited.quote == quote
         assert calls == ["html", "pdf"] and cited.pdf_page == 2 and cited.section_url is None
 
 

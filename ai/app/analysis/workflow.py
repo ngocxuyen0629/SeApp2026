@@ -109,34 +109,20 @@ def _source_route(state: _AnalysisState) -> str:
 
 
 async def _analyze_full_text(state: _AnalysisState) -> dict:
-    async def analyze(text, timeout):
-        return await asyncio.wait_for(
-            _full_text_graph.ainvoke({"header": state["header"], "full_text": text}),
-            timeout,
+    html = state.get("html")
+    try:
+        # One budget covers splitting, extraction and merging together.
+        result = await asyncio.wait_for(
+            _full_text_graph.ainvoke({"header": state["header"], "full_text": state["full_text"]}),
+            settings.fulltext_analysis_timeout_seconds,
         )
-
-    source = {}
-    analysis_budget = settings.fulltext_analysis_timeout_seconds
-    if html := state.get("html"):
-        clock = asyncio.get_running_loop()
-        started = clock.time()
-        try:
-            result = await analyze(html.text, analysis_budget / 2)
+        if html:
             response = extraction.validate_evidence(result["raw"], html.text, html=html)
             if any(field.evidence for field in response.fields.values()):
                 response.scope = "FULL_TEXT"
                 return {"response": response}
-        except (asyncio.TimeoutError, HTTPException) as error:
-            log.warning("ar5iv analysis failed; trying PDF: %s", type(error).__name__)
-        analysis_budget -= clock.time() - started
-        pdf = await _fetch_full_text_bounded(state["request"])
-        if not pdf:
             return {"scope": "ABSTRACT"} if state["abstract"] else _metadata(state)
-        source = {"full_text": pdf.text, "pdf_pages": pdf.pages, "pdf_sha256": pdf.archive_sha256}
-    try:
-        # One budget covers splitting, extraction and merging together.
-        result = await analyze(source.get("full_text", state["full_text"]), analysis_budget)
-        return {**source, "raw": result["raw"], "scope": "FULL_TEXT"}
+        return {"raw": result["raw"], "scope": "FULL_TEXT"}
     except (asyncio.TimeoutError, HTTPException) as error:
         if not state["abstract"]:
             if isinstance(error, HTTPException):

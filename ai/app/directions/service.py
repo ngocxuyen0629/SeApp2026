@@ -17,7 +17,7 @@ import httpx
 from fastapi import HTTPException
 from langchain_core.messages import HumanMessage, SystemMessage
 from langgraph.graph import END, START, StateGraph
-from processed_pdf.ar5iv import fetch_ar5iv
+from processed_pdf.ar5iv import HtmlDocument, fetch_ar5iv
 from processed_pdf.open_access import PdfFetchTimeout, fetch_full_text
 
 from ..core.config import settings
@@ -285,8 +285,11 @@ async def _check_scope(model_factory, req: VerifyGapRequest,
         "conditions": {"type": "array", "items": condition},
         "searchable": {"type": "boolean"},
     }, ["source_id", "conditions", "searchable"])
+    labels = {f"P{i}": f"P{i} [arXiv identity verified: {paper.title}]" for i, (paper, _) in enumerate(papers, 1)
+              if paper.section_url}
     prompt = scope_prompt(f"{req.gap.title}\n{req.gap.description}", verdict,
-                           "\n".join(f"- {source_id}: {text}" for source_id, text in sources.items()), named_doi)
+                          "\n".join(f"- {labels.get(source_id, source_id)}: {text}" for source_id, text in sources.items()),
+                          named_doi)
     check = await _tool_call(model_factory, "check_verification_scope", schema, prompt)
     source_text = _norm(sources.get(check["source_id"], ""))
     conditions = check["conditions"]
@@ -306,13 +309,15 @@ def _rank_excerpts(req, focus, passages):
     return sorted(passages, key=lambda i: -len(terms & set(re.findall(r"\w{3,}", _norm(passages[i])))))[:6]
 
 
-async def _check_html(model_factory, req: VerifyGapRequest, paper: FoundPaper, focus: str, *, progress=None):
+async def _resolve_html(req: VerifyGapRequest, paper: FoundPaper) -> HtmlDocument | None:
     if re.search(r"\b(?:\d{4}\.\d{4,5}|[a-z][a-z.-]*/\d{7})v\d+\b",
                  f"{req.gap.title}\n{req.gap.description}", re.I):
         return None
-    document = await fetch_ar5iv(paper.doi, paper.url, paper.title)
-    if not document:
-        return None
+    return await fetch_ar5iv(paper.doi, paper.url, paper.title)
+
+
+async def _check_html(model_factory, req: VerifyGapRequest, paper: FoundPaper, focus: str,
+                      document: HtmlDocument, *, progress=None) -> tuple[FoundPaper, str] | None:
     passages = {i: section.text[:5000] for i, section in enumerate(document.sections, 1)}
     ranked = _rank_excerpts(req, focus, passages)
     excerpts = "\n\n".join(f"Section {i} ({document.sections[i - 1].location}):\n{passages[i]}"
@@ -566,13 +571,17 @@ class VerificationEngine:
         if not (paper.doi or paper.url):
             return result
         focus = "; ".join(item["condition"] for item in conditions if item["status"] == "UNKNOWN")
-        limitation = "The targeted PDF check did not provide enough evidence to resolve the gap."
-        for reader, timeout in ((_check_html, 35), (_check_pdf, PDF_CHECK_SECONDS)):
-            try:
-                async with asyncio.timeout(timeout):
-                    evidence = await reader(self.model_factory, state["req"], paper, focus, progress=self.progress)
-                    if not evidence:
-                        continue
+        html = await _resolve_html(state["req"], paper)
+        limitation = ("The ar5iv HTML did not provide enough verified evidence to resolve the gap."
+                      if html else "The targeted PDF check did not provide enough evidence to resolve the gap.")
+        try:
+            async with asyncio.timeout(45 if html else PDF_CHECK_SECONDS):
+                if html:
+                    evidence = await _check_html(self.model_factory, state["req"], paper, focus, html,
+                                                 progress=self.progress)
+                else:
+                    evidence = await _check_pdf(self.model_factory, state["req"], paper, focus, progress=self.progress)
+                if evidence:
                     if self.progress:
                         self.progress("validating")
                     checked_paper, passage = evidence
@@ -582,13 +591,13 @@ class VerificationEngine:
                     if not checked["insufficient"] and (checked["scope_check"] or {}).get("source_id") == candidate:
                         return {**checked, "classified": updated["classified"],
                                 "full_text_evidence": updated["full_text_evidence"], "full_text_attempted": True}
-            except PdfFetchTimeout:
-                limitation = "PDF retrieval timed out before a readable copy was available. The result uses abstracts and other evidence already available."
-            except (TimeoutError, VerificationError):
-                pass  # The abstract-based verdict and search decision are still usable.
-            finally:
-                if self.progress:
-                    self.progress("validating")
+        except PdfFetchTimeout:
+            limitation = "PDF retrieval timed out before a readable copy was available. The result uses abstracts and other evidence already available."
+        except (TimeoutError, VerificationError):
+            pass  # The abstract-based verdict and search decision are still usable.
+        finally:
+            if self.progress:
+                self.progress("validating")
         return {**result, "full_text_attempted": True, "limitations": [*state.get("limitations", []), limitation]}
 
     async def _assess(self, state: GraphState) -> dict:

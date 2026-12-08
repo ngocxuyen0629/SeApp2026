@@ -8,8 +8,8 @@ from app.analysis.schemas import AnalyzeRequest
 from processed_pdf import PdfText, ar5iv
 
 
-@pytest.mark.parametrize("matched", [True, False])
-def test_m4_grounds_html_quotes_and_only_downloads_pdf_on_fallback(monkeypatch, matched):
+@pytest.mark.parametrize("case", ["matched", "no_quote", "unavailable"])
+def test_m4_downloads_pdf_only_when_usable_html_is_unavailable(monkeypatch, case):
     identifier = "2105.15203"
     title = "Example paper"
     section_url = f"https://ar5iv.labs.arxiv.org/html/{identifier}#S1"
@@ -26,6 +26,8 @@ def test_m4_grounds_html_quotes_and_only_downloads_pdf_on_fallback(monkeypatch, 
     def respond(request):
         assert str(request.url) == section_url.split("#")[0]
         calls.append("html")
+        if case == "unavailable":
+            return httpx.Response(307, headers={"Location": f"https://arxiv.org/abs/{identifier}"})
         return httpx.Response(200, headers={"Content-Type": "text/html"}, text=html)
 
     async def no_cache(*args):
@@ -36,7 +38,7 @@ def test_m4_grounds_html_quotes_and_only_downloads_pdf_on_fallback(monkeypatch, 
         return PdfText(quote, [quote], archive_sha256="a" * 64)
 
     async def extract(header, text, *, source_label):
-        evidence = quote if matched or calls[-1] == "pdf" else "A sentence absent from the source."
+        evidence = "A sentence absent from the source." if case == "no_quote" and source_label == "Full text" else quote
         return {"fields": {"methodology": {"value": "AdamW", "evidence": [{"text": evidence}]}}}
 
     monkeypatch.setattr(ar5iv.httpx, "AsyncClient",
@@ -45,16 +47,21 @@ def test_m4_grounds_html_quotes_and_only_downloads_pdf_on_fallback(monkeypatch, 
     monkeypatch.setattr(workflow, "fetch_full_text", pdf)
     monkeypatch.setattr(extraction, "extract_source", extract)
     result = asyncio.run(workflow.analyze_paper(AnalyzeRequest(
-        title=title, doi=f"10.48550/arXiv.{identifier}", allow_full_text=True,
+        title=title, doi=f"10.48550/arXiv.{identifier}", allow_full_text=True, abstract_text=quote,
     )))
 
-    assert result.scope == "FULL_TEXT"
     evidence = result.fields["methodology"].evidence[0]
-    if matched:
+    if case == "matched":
+        assert result.scope == "FULL_TEXT"
         assert calls == ["html"]
         assert (evidence.location, evidence.section_url, evidence.source_url) == ("HTML · 1 Methods", section_url, pdf_url)
         assert result.pdf_sha256 is None
+    elif case == "no_quote":
+        assert result.scope == "ABSTRACT"
+        assert calls == ["html"]
+        assert evidence.location == "Abstract" and evidence.section_url is None
     else:
+        assert result.scope == "FULL_TEXT"
         assert calls == ["html", "pdf"]
         assert evidence.location == "PDF p. 1" and evidence.section_url is None
         assert result.pdf_sha256 == "a" * 64
