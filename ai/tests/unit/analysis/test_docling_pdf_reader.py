@@ -4,7 +4,7 @@ from threading import Event
 from types import SimpleNamespace
 
 from fastapi.testclient import TestClient
-from pdf_reader import docling_tables, read_pdf
+from processed_pdf import docling_tables, read_pdf
 import pymupdf
 import pytest
 

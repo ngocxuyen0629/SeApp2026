@@ -4,7 +4,7 @@ from time import monotonic
 import httpx
 from pydantic import SecretStr
 
-from app.core import open_access
+from processed_pdf import open_access
 from app.papers import gateway, search_nodes
 from app.papers.schemas import ProfileSearchRequest
 from app.papers.semantic_scholar_client import SemanticScholarClient

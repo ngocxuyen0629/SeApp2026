@@ -8,10 +8,11 @@ from time import perf_counter, time
 from urllib.parse import quote, urljoin
 
 import httpx
-from pdf_reader import PdfText, read_pdf
 
-from .config import settings
-from .paper_identity import arxiv_id, is_arxiv, normalize_doi, title_key
+from app.core.config import settings
+from app.core.paper_identity import arxiv_id, is_arxiv, normalize_doi, title_key
+
+from . import PdfText, read_pdf
 
 MAX_PDF_BYTES = 25 * 1024 * 1024
 MAX_HTML_BYTES = 512 * 1024

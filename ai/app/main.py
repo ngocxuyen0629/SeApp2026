@@ -1,7 +1,7 @@
 """Composition root for the Scholia AI service."""
 from contextlib import asynccontextmanager
 from fastapi import FastAPI
-from pdf_reader import preload_docling
+from processed_pdf import preload_docling
 from .api.analysis import router as analysis_router
 from .api.clarification import mount as mount_clarification
 from .api.verification import router as verification_router

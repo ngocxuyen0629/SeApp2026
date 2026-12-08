@@ -1,6 +1,6 @@
 """HTTP contract of the paper analysis endpoint."""
 from fastapi import APIRouter, HTTPException, Query, Request
-from pdf_reader import open_pdf
+from processed_pdf import open_pdf
 
 from ..analysis.key_findings import KeyFindingsRequest, KeyFindingsResponse, write_key_findings
 from ..analysis.schemas import AnalyzeRequest, AnalyzeResponse

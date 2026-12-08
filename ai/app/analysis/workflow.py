@@ -8,11 +8,11 @@ from typing import TypedDict
 from fastapi import HTTPException
 from langgraph.graph import END, START, StateGraph
 from langsmith import tracing_context
-from pdf_reader import PdfText, read_pdf
+from processed_pdf import PdfText, read_pdf
+from processed_pdf.open_access import fetch_full_text
 
 from ..core.config import settings
 from ..core.fulltext_cache import lookup_document
-from ..core.open_access import fetch_full_text
 from . import extraction
 from .schemas import FIELDS, AnalyzeRequest, AnalyzeResponse, FieldResult
 

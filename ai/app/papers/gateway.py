@@ -8,9 +8,9 @@ from urllib.parse import quote, unquote
 
 import httpx
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response
+from processed_pdf.open_access import fetch_arxiv_pdf
 
 from ..core.config import settings
-from ..core.open_access import fetch_arxiv_pdf
 from ..core.paper_identity import arxiv_id, source_identifier
 from .openalex_client import OpenAlexClient
 from .semantic_scholar_client import SemanticScholarBusy, SemanticScholarClient

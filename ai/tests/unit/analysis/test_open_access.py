@@ -5,11 +5,10 @@ import httpx
 import pymupdf
 import pytest
 from fastapi import HTTPException
-from pdf_reader import PdfText
+from processed_pdf import PdfText, open_access
 
 from app.analysis import workflow
 from app.analysis.schemas import AnalyzeRequest
-from app.core import open_access
 
 
 def mock_downloads(monkeypatch, handler):

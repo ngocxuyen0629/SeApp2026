@@ -1,4 +1,4 @@
-"""Standalone PDF reading primitives for paper analysis and comparison."""
+"""Shared PDF reading primitives for research workflows."""
 
 import asyncio
 import logging
