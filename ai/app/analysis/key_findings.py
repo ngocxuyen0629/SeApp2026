@@ -8,6 +8,7 @@ from langchain_core.output_parsers import JsonOutputParser
 from langsmith import tracing_context
 from pydantic import BaseModel, Field
 
+from ..core.config import settings
 from ..core.llm.factory import create_chat_model
 
 NO_FINDINGS = "Not enough cited evidence to summarize this comparison."
@@ -130,7 +131,7 @@ async def write_key_findings(request: KeyFindingsRequest) -> KeyFindingsResponse
         )
     with tracing_context(enabled=False):
         async with asyncio.timeout(60):
-            reply = await create_chat_model(max_tokens=2400).ainvoke(
+            reply = await create_chat_model(model=settings.m4_key_findings_llm_model, max_tokens=2400).ainvoke(
                 [SystemMessage(prompt), HumanMessage(request.model_dump_json(include={"sources"}))]
             )
     if reply.response_metadata.get("finish_reason") in {"length", "content_filter"}:

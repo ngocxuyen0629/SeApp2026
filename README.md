@@ -80,7 +80,7 @@ Phiên bản chính xác được khoá trong `frontend/package-lock.json`.
 | PostgreSQL + pgvector | 16 (`pgvector/pgvector:pg16`) | Lưu dữ liệu và vector embedding |
 | Docker Compose | v2 | Điều phối các service |
 | AI service | FastAPI (Python), xem `ai/requirements.txt` | Tìm bài (OpenAlex / Semantic Scholar), chuẩn hoá metadata, phân tích bài báo bằng LLM và làm rõ ý tưởng (M2 + SQLite) |
-| LLM | 9Router, OpenAI-compatible | Một model chung cấu hình bằng `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL` |
+| LLM | 9Router, OpenAI-compatible | Gateway chung qua `LLM_BASE_URL` và `LLM_API_KEY`; model riêng theo workflow |
 
 ## Mô hình dữ liệu
 
@@ -211,7 +211,7 @@ Toàn bộ biến môi trường được mô tả trong [`.env.example`](.env.e
 - **Backend**: `BACKEND_PORT`, `JWT_EXPIRATION_MINUTES`, `REFRESH_TOKEN_EXPIRATION_DAYS`, `SEED_USERS` (tạo tài khoản test; đặt `false` trên server dùng chung), `CORS_ALLOWED_ORIGINS`, `AI_SERVICE_URL`, `AI_SERVICE_TIMEOUT_SECONDS`, `AI_GAP_TIMEOUT_SECONDS`, `AI_ANALYSIS_TIMEOUT_SECONDS`
 - **Workflow**: `WORKFLOW_MAX_ITERATIONS`, `WORKFLOW_MAX_SEARCHES_PER_GAP`
 - **Nguồn học thuật**: `OPENALEX_BASE_URL`, `OPENALEX_API_KEY`, `SEMANTIC_SCHOLAR_BASE_URL`, `SEMANTIC_SCHOLAR_API_KEY` (nên có, thiếu key thì tìm bài báo hay lỗi 429)
-- **AI service**: `LLM_MODEL`, `LLM_MAX_TOKENS`, `LLM_TIMEOUT_SECONDS`, `DOCKER_LLM_BASE_URL`, `M4_LLM_MODEL`, `M5_*`, `CLOUDFLARE_ACCOUNT_ID`/`CLOUDFLARE_API_TOKEN` (kiểm chứng benchmark M3), `FULLTEXT_CACHE_*`, `LANGSMITH_*` (tracing, tuỳ chọn)
+- **AI service**: M2, M3, M4 phân tích paper, M5 và M6 mặc định dùng `cx/gpt-6.1-terra` (`M2_LLM_MODEL` đến `M6_LLM_MODEL`). M4 Key findings dùng `cx/gpt-6.2-sol` (`M4_KEY_FINDINGS_LLM_MODEL`). M3 chỉ gọi thêm `cx/gpt-6.2-sol` để tìm bài gốc cho benchmark chưa xác định được từ các nguồn đã tìm. Đặt biến model của workflow thành rỗng để dùng `LLM_MODEL`. Các giới hạn chung dùng `LLM_MAX_TOKENS` và `LLM_TIMEOUT_SECONDS`; xem `.env.example` cho `DOCKER_LLM_BASE_URL`, `M5_*`, `CLOUDFLARE_*`, `FULLTEXT_CACHE_*` và `LANGSMITH_*`.
 - **Đọc bảng PDF cho M4 (tuỳ chọn)**: tại **Compare**, bật **Read PDF tables for benchmark comparison** rồi bấm Compare để đọc lại các paper đã chọn. Luồng mặc định dùng PyMuPDF. Chế độ bảng bổ sung tối đa bốn trang ứng viên bằng PyMuPDF4LLM (CPU, không OCR); nếu không tìm được bảng hoặc hết giờ thì tiếp tục với văn bản gốc. Key findings của chế độ này yêu cầu trích dẫn từ trang PDF gốc. Chế độ Docling thử nghiệm qua `PDF_DOCLING_MODELS_PATH` vẫn cần cài thêm `ai/requirements-docling.txt` và mount các model đã tải sẵn.
 - **Clarification**: `M2_LLM_MODEL`, `CLARIFICATION_DATA_DIR`, `CLARIFICATION_OFFLINE`, `CLARIFICATION_TIMEOUT_SECONDS`, `CLARIFICATION_COMPOSE_QUESTIONS`, `CLARIFICATION_WEB_SEARCH_ENABLED`, `TAVILY_API_KEY`. Chạy trong service AI; Compose cố định data dir `/var/lib/clarification` cho volume, chạy local dùng `CLARIFICATION_DATA_DIR` trong `.env` root hoặc `ai/.env`.
 - **Frontend**: `FRONTEND_PORT`, `VITE_API_BASE_URL` (gắn vào lúc build, đổi xong phải build lại frontend)

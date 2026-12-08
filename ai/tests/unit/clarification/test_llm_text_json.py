@@ -14,7 +14,7 @@ from app.core.llm.structured import json_object_from_text, tool_arguments
 @pytest.mark.parametrize(
     ("file_model", "env_model", "expected"),
     [
-        (None, None, "shared-model"),
+        (None, None, "cx/gpt-6.1-terra"),
         ("file-m2", None, "file-m2"),
         ("file-m2", "env-m2", "env-m2"),
         ("file-m2", " ", "shared-model"),

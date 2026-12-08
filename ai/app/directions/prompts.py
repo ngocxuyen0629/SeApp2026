@@ -53,6 +53,11 @@ def synthesis_prompt(gap: str, items: str, project_evidence: str) -> str:
         "Omit it when the evidence already resolves the gap, the paper explicitly uses the wrong setup, or none fits. "
         "In reasoning_summary and each known_limitations item, use Markdown **bold** for at most one or two "
         "short phrases that convey the main finding or a decisive caveat. Keep quotes and other fields plain."
+        "\nWhen the claim is about what a named publication explicitly reports, a verbatim abstract excerpt "
+        "that establishes every condition is sufficient for this reporting claim. Use EVIDENCE_SUPPORTED or "
+        "CONTRADICTED as appropriate and set insufficient_evidence=false, even if there is no full text, "
+        "no pre-existing project evidence, or no basis for optional scores. This does not make abstract "
+        "silence evidence of absence or verify a broader claim about the literature."
     )
 
 
@@ -84,6 +89,13 @@ def scope_prompt(gap: str, verdict: str, excerpts: str, named_doi: str | None = 
         "A missing detail does not establish absence. Ignore titles as proof and do not rely on outside knowledge. "
         "Set searchable true only if another public abstract search could resolve a missing or mismatched condition. "
         "Set it false if resolving the claim requires a specific table, supplement, private source or exhaustive search."
+        "\nFor a CONTRADICTED verdict, a condition describes what must be true for the refutation to hold, "
+        "not a condition the original claim would need to be true. Keep all identity, dataset, split and "
+        "method conditions that identify the exact reported result. When that same result explicitly reports "
+        "a value different from the asserted value, or explicitly reports a detail the claim says it omits, "
+        "that verbatim counterevidence is a MATCH for the refutation. Do not require the claim's mistaken value, "
+        "an explicit denial of the claim, or evidence about other results or experiments. "
+        "Keep UNKNOWN when the excerpt cannot be tied to the exact scoped result or omits the decisive detail."
     )
 
 

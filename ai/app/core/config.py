@@ -11,7 +11,9 @@ class Settings(BaseSettings):
     llm_base_url: str = ""
     llm_api_key: SecretStr | None = None
     llm_model: str = "gpt-6-luna"
+    m3_llm_model: str = "cx/gpt-6.1-terra"
     m4_llm_model: str = "cx/gpt-6.1-terra"
+    m4_key_findings_llm_model: str = "cx/gpt-6.2-sol"
     m4_arxiv_fallback: bool = False
     llm_max_tokens: int = 4096
     llm_timeout_seconds: float = 90
@@ -19,8 +21,9 @@ class Settings(BaseSettings):
     m5_graph_timeout_seconds: float = 270
     m5_llm_max_tokens: int = 8192
     m5_prompt_version: str = "m5-gap-v3"
-    m5_llm_model: str | None = None
+    m5_llm_model: str = "cx/gpt-6.1-terra"
     m5_max_concurrent_runs: int = 2
+    m6_llm_model: str = "cx/gpt-6.1-terra"
     openalex_base_url: str = "https://api.openalex.org"
     openalex_api_key: SecretStr | None = None
     scholar_gateway_url: str = ""
