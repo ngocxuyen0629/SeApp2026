@@ -45,7 +45,7 @@ interface PaperDto {
 }
 interface EvidenceDto {
   id: string; field: string; text: string; location: string | null; type: string
-  verificationStatus: string; paperId: string
+  verificationStatus: string; paperId: string; sourceUrl?: string | null
 }
 interface FieldDto { value: string; reported: boolean; evidence: EvidenceDto[] }
 interface AnalysisDto { createdAt: string; fields: Record<string, FieldDto>; analysisScope?: PaperAnalysis['scope'] }
@@ -143,7 +143,7 @@ function toAnalysis(paperId: string, a: AnalysisDto, evidence: Evidence[]): Pape
     cells[key] = { value: f.reported ? f.value : null, origin: 'extracted', evidenceId: f.evidence?.[0]?.id, evidenceIds: f.evidence?.map((item) => item.id) }
     for (const e of f.evidence ?? []) {
       evidence.push({
-        id: e.id, paperId, quote: e.text, location: e.location ?? undefined,
+        id: e.id, paperId, quote: e.text, location: e.location ?? undefined, sourceUrl: e.sourceUrl ?? undefined,
         kind: EVIDENCE_KIND[e.type] ?? 'context', verification: VERIFICATION[e.verificationStatus] ?? 'unverifiable',
       })
     }
@@ -699,7 +699,7 @@ function toExtraEvidence(e: EvidenceSummaryDto): Evidence {
   const loc = e.sourceLocation ?? {}
   const kind = EVIDENCE_KIND[e.evidenceType] ?? 'context'
   const verification = VERIFICATION[e.verificationStatus] ?? 'unverifiable'
-  if (e.paperId) return { id: e.id, paperId: e.paperId, quote: e.evidenceText, location: str(loc.location), kind, verification }
+  if (e.paperId) return { id: e.id, paperId: e.paperId, quote: e.evidenceText, location: str(loc.location), sourceUrl: str(loc.url), kind, verification }
   const abstractOnly = loc.abstractOnly === true
   const provider = str(loc.provider) ?? 'External source'
   const quote = str(loc.quote) ?? ''

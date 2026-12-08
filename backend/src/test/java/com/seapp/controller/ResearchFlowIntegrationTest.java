@@ -36,6 +36,7 @@ import tools.jackson.databind.ObjectMapper;
 import com.seapp.ai.AiGapGeneration;
 import com.seapp.ai.AiGapVerification;
 import com.seapp.ai.AiPaperAnalysis;
+import com.seapp.client.AiScholarClient;
 import com.seapp.client.AiServiceClient;
 import com.seapp.client.GapVerificationClient;
 import com.seapp.entity.User;
@@ -63,6 +64,7 @@ class ResearchFlowIntegrationTest {
     @Autowired private AgentStepLogRepository stepLogRepository;
 
     @MockitoBean private AiServiceClient ai;
+    @MockitoBean private AiScholarClient scholar;
     @MockitoBean private GapVerificationClient verification;
 
     private MockMvc mvc;
@@ -117,7 +119,7 @@ class ResearchFlowIntegrationTest {
         AiPaperAnalysis.Field method = new AiPaperAnalysis.Field("Quasi-experiment", null,
                 List.of(new AiPaperAnalysis.Quote("We ran a quasi-experiment.", "Methods")), 0.9);
         when(ai.analyzePaper(any())).thenReturn(new AiPaperAnalysis.Response(
-                Map.of("limitations", limitations, "methodology", method), 0.9, "ABSTRACT"));
+                Map.of("limitations", limitations, "methodology", method), 0.9, "ABSTRACT", null));
         mvc.perform(post("/api/projects/{p}/papers/{id}/analyze", projectId, paperId)
                 .header("Authorization", "Bearer " + token)).andExpect(status().isOk());
     }
@@ -125,6 +127,30 @@ class ResearchFlowIntegrationTest {
     private JsonNode journey() throws Exception {
         return body(mvc.perform(get("/api/projects/{p}/journey", projectId).header("Authorization", "Bearer " + token))
                 .andExpect(status().isOk()).andReturn()).at("/data");
+    }
+
+    @Test
+    void analyzedPdfCitationKeepsItsFileAndChecksProjectAccess() throws Exception {
+        String paperId = addPaper("Citation provenance");
+        String digest = "a".repeat(64);
+        byte[] pdf = "%PDF- archived copy".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        var method = new AiPaperAnalysis.Field("Quasi-experiment", null,
+                List.of(new AiPaperAnalysis.Quote("We ran a quasi-experiment.", "PDF p. 4")), 0.9);
+        when(ai.analyzePaper(any())).thenReturn(new AiPaperAnalysis.Response(
+                Map.of("methodology", method), 0.9, "FULL_TEXT", digest));
+        when(scholar.citationPdf(digest)).thenReturn(pdf);
+
+        var analysis = body(mvc.perform(post("/api/projects/{p}/papers/{id}/analyze", projectId, paperId)
+                .header("Authorization", "Bearer " + token)).andExpect(status().isOk()).andReturn());
+        var evidence = analysis.at("/data/fields/methodology/evidence/0");
+        String path = evidence.get("sourceUrl").asText();
+        assertThat(path).isEqualTo("/projects/" + projectId + "/evidence/" + evidence.get("id").asText() + "/pdf");
+        assertThat(evidence.get("location").asText()).isEqualTo("PDF p. 4");
+        var downloaded = mvc.perform(get("/api" + path).header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk()).andReturn();
+        assertThat(downloaded.getResponse().getContentAsByteArray()).isEqualTo(pdf);
+        mvc.perform(get("/api" + path).header("Authorization", "Bearer " + strangerToken))
+                .andExpect(status().isNotFound());
     }
 
     private String stageStatus(JsonNode journey, String stage) {

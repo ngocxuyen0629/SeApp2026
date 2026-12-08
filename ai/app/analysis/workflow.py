@@ -22,7 +22,8 @@ log = logging.getLogger(__name__)
 async def _fetch_full_text_bounded(req: AnalyzeRequest) -> PdfText | None:
     """The PDF lookup and download are best effort, so a slow host only costs the fetch budget."""
     try:
-        source = fetch_full_text(req.doi, req.source_url, title=req.title, read_pdf_tables=req.read_pdf_tables)
+        source = fetch_full_text(req.doi, req.source_url, title=req.title,
+                                 read_pdf_tables=req.read_pdf_tables, retain_pdf=True)
         return await asyncio.wait_for(source, settings.fulltext_fetch_timeout_seconds)
     except asyncio.TimeoutError:
         log.warning("full text fetch timed out for %r", req.title)
@@ -42,6 +43,7 @@ class _AnalysisState(TypedDict, total=False):
     header: str
     full_text: str
     pdf_pages: list[str]
+    pdf_sha256: str | None
     abstract: str
     scope: str
     raw: dict
@@ -90,8 +92,8 @@ async def _resolve_source(state: _AnalysisState) -> dict:
     if req.read_pdf_tables:
         header += ("\nFor benchmark scores, retain the model, metric, split and reported evaluation conditions. "
                    "Use extracted tables as reading aids and quote the original PDF text as evidence.")
-    return {"header": header, "full_text": full,
-            "abstract": (req.abstract_text or "").strip(), "pdf_pages": pdf.pages if pdf else []}
+    return {"header": header, "full_text": full, "abstract": (req.abstract_text or "").strip(),
+            "pdf_pages": pdf.pages if pdf else [], "pdf_sha256": pdf.archive_sha256 if pdf else None}
 
 
 def _source_route(state: _AnalysisState) -> str:
@@ -133,6 +135,8 @@ def _validate_evidence(state: _AnalysisState) -> dict:
     response = extraction.validate_evidence(state["raw"], source, abstract_only=abstract_only, pdf_pages=pdf_pages,
                                             require_pdf_page=bool(pdf_pages and state["request"].read_pdf_tables))
     response.scope = state["scope"]
+    if not abstract_only:
+        response.pdf_sha256 = state.get("pdf_sha256")
     return {"response": response}
 
 

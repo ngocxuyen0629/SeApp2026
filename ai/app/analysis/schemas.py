@@ -58,3 +58,4 @@ class AnalyzeResponse(BaseModel):
     confidence: float
     # What the extraction was really based on (lower than requested when no full text was found).
     scope: Literal["METADATA", "ABSTRACT", "FULL_TEXT"] = "ABSTRACT"
+    pdf_sha256: str | None = Field(default=None, serialization_alias="pdfSha256")

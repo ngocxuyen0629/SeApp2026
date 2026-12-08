@@ -1,15 +1,18 @@
 import asyncio
 import base64
+from hashlib import sha256
 
 import httpx
 import pymupdf
 import pytest
 from fastapi import HTTPException
+from fastapi.testclient import TestClient
 from processed_pdf import PdfText, open_access
 from pydantic import SecretStr
 
 from app.analysis import workflow
 from app.analysis.schemas import AnalyzeRequest
+from app.main import app
 
 
 def mock_downloads(monkeypatch, handler):
@@ -17,6 +20,27 @@ def mock_downloads(monkeypatch, handler):
     monkeypatch.setattr(open_access.httpx, "AsyncClient",
                         lambda **kwargs: client(transport=httpx.MockTransport(handler), **kwargs))
     monkeypatch.setattr(open_access, "is_public_http_url", lambda url: "private.test" not in url)
+
+
+def test_fetched_pdf_is_archived_byte_for_byte_and_served_only_with_service_key(monkeypatch, tmp_path):
+    payload = b"%PDF- exact file from the source"
+    monkeypatch.setattr(open_access.settings, "fulltext_cache_path", tmp_path / "fulltext.sqlite")
+    monkeypatch.setattr(open_access.settings, "clarification_service_key", SecretStr("test-key"))
+    mock_downloads(monkeypatch, lambda request: httpx.Response(200, content=payload))
+
+    async def read(pdf, **kwargs):
+        return PdfText("full paper " * 300, ["Example title"])
+
+    monkeypatch.setattr(open_access, "read_pdf", read)
+    result = asyncio.run(open_access.fetch_full_text(None, "https://publisher.test/paper.pdf", retain_pdf=True))
+    assert result and result.archive_sha256 == sha256(payload).hexdigest()
+
+    with TestClient(app) as api:
+        path = f"/api/v1/papers/citation-pdfs/{result.archive_sha256}/file"
+        assert api.get(path).status_code == 401
+        response = api.get(path, headers={"X-Service-Key": "test-key"})
+        assert response.status_code == 200 and response.content == payload
+        assert api.get("/api/v1/papers/citation-pdfs/invalid/file", headers={"X-Service-Key": "test-key"}).status_code == 422
 
 
 def test_openalex_tries_another_pdf_before_the_publisher_page(monkeypatch):

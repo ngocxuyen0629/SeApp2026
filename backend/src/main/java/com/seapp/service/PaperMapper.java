@@ -14,6 +14,7 @@ import com.seapp.dto.paper.PaperDto;
 import com.seapp.entity.Evidence;
 import com.seapp.entity.Paper;
 import com.seapp.entity.PaperAnalysis;
+import com.seapp.mapper.EvidenceMapper;
 
 import lombok.RequiredArgsConstructor;
 import tools.jackson.core.type.TypeReference;
@@ -107,12 +108,13 @@ public class PaperMapper {
                 : objectMapper.readValue(e.getSourceLocation(), OBJECT_MAP);
         Paper paper = e.getPaper();
         boolean verification = loc.containsKey("m6RunId");
+        String pdfUrl = EvidenceMapper.archivedPdfUrl(e, loc);
         return new EvidenceDto(e.getId(), (String) loc.get("field"), e.getEvidenceText(),
                 (String) loc.get("location"), e.getEvidenceType(), e.getOriginType(), e.getVerificationStatus(),
                 e.getConfidenceScore(),
                 paper == null ? null : paper.getId(),
                 paper == null ? stringValue(loc.get("title")) : paper.getTitle(),
-                paper == null ? stringValue(loc.get("url")) : paper.getSourceUrl(),
+                pdfUrl != null ? pdfUrl : paper == null ? stringValue(loc.get("url")) : paper.getSourceUrl(),
                 paper == null ? stringValue(loc.get("doi")) : paper.getDoi(),
                 verification ? e.getEvidenceText() : null,
                 verification ? stringValue(loc.get("quote")) : null);

@@ -1,11 +1,14 @@
 """HTTP contract of the paper analysis endpoint."""
-from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi import APIRouter, Header, HTTPException, Path, Query, Request
+from fastapi.responses import FileResponse
 from processed_pdf import open_pdf
+from processed_pdf.archive import archived_pdf_path
 
 from ..analysis.key_findings import KeyFindingsRequest, KeyFindingsResponse, write_key_findings
 from ..analysis.schemas import AnalyzeRequest, AnalyzeResponse
 from ..analysis.workflow import analyze_paper
 from ..core.paper_identity import title_key
+from .papers import _require_service_key
 
 router = APIRouter(prefix="/api/v1/papers", tags=["papers"])
 
@@ -21,6 +24,15 @@ async def key_findings(req: KeyFindingsRequest) -> KeyFindingsResponse:
         return await write_key_findings(req)
     except Exception as exc:
         raise HTTPException(502, "Could not write cited key findings.") from exc
+
+
+@router.get("/citation-pdfs/{digest}/file")
+async def citation_pdf(digest: str = Path(pattern=r"^[0-9a-f]{64}$"), x_service_key: str = Header(default="")):
+    _require_service_key(x_service_key)
+    path = archived_pdf_path(digest)
+    if path is None or not path.is_file():
+        raise HTTPException(404, "The analyzed PDF is unavailable.")
+    return FileResponse(path, media_type="application/pdf")
 
 
 @router.post("/pdf-metadata")

@@ -33,6 +33,7 @@ def clean_pdf_text(text: str) -> str:
 class PdfText:
     text: str
     pages: list[str]
+    archive_sha256: str | None = None
 
 
 def extract_pdf_text(pdf: bytes) -> PdfText:

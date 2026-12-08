@@ -84,6 +84,16 @@ public class EvidenceService {
         return mapper.toDetailDto(e, gapLinks, directionLinks);
     }
 
+    @Transactional(readOnly = true)
+    public String citationPdfDigest(UUID userId, UUID projectId, UUID evidenceId) {
+        projectAccess.requireOwned(userId, projectId);
+        var location = mapper.parseLocation(requireEvidence(projectId, evidenceId).getSourceLocation());
+        if (location.get("pdfSha256") instanceof String digest && digest.matches("[0-9a-f]{64}")) {
+            return digest;
+        }
+        throw new ResourceNotFoundException("The analyzed PDF is unavailable.");
+    }
+
     @Transactional
     public EvidenceDetailDto verify(UUID userId, UUID projectId, UUID evidenceId, VerifyEvidenceRequest request) {
         projectAccess.requireOwned(userId, projectId);

@@ -1,6 +1,7 @@
 """Open-access PDF lookup, download, and text extraction shared by paper workflows."""
 import asyncio
 import ipaddress
+import logging
 import re
 import socket
 from email.utils import parsedate_to_datetime
@@ -14,6 +15,7 @@ from app.core.config import settings
 from app.core.paper_identity import arxiv_id, is_arxiv, normalize_doi, title_key
 
 from . import PdfText, read_pdf
+from .archive import archive_pdf
 
 MAX_PDF_BYTES = 25 * 1024 * 1024
 MAX_HTML_BYTES = 512 * 1024
@@ -22,6 +24,7 @@ _OPENALEX_PDF_LINKS_SECONDS = 12
 _ARXIV_INTERVAL_SECONDS = 15
 _arxiv_next_start = 0.0
 _arxiv_download: tuple[str, asyncio.Task] | None = None
+log = logging.getLogger(__name__)
 
 
 def public_web_url(url):
@@ -200,7 +203,7 @@ async def _fetch_arxiv(identifier):
 
 
 async def fetch_full_text(doi: str | None, source_url: str | None, *, title: str = "",
-                          read_pdf_tables: bool = False) -> PdfText | None:
+                          read_pdf_tables: bool = False, retain_pdf: bool = False) -> PdfText | None:
     """Best effort: returns None whenever no readable open-access PDF is found."""
     started = perf_counter()
     expected_title = title_key(title)
@@ -219,7 +222,14 @@ async def fetch_full_text(doi: str | None, source_url: str | None, *, title: str
             return None
         if verify_title and (not expected_title or expected_title not in title_key(" ".join(document.pages[:2]))):
             return None
-        return document if len(document.text) > 2000 else None
+        if len(document.text) <= 2000:
+            return None
+        if retain_pdf:
+            try:
+                document.archive_sha256 = await asyncio.to_thread(archive_pdf, result[1])
+            except OSError:
+                log.warning("Could not archive PDF used for a citation", exc_info=True)
+        return document
 
     async def fetch_once(client, url, *, allow_html=False, headers=None, budget=None):
         request = (url, allow_html, bool(headers))
