@@ -1,0 +1,161 @@
+"""Paired live M6 evaluation: the same abstract verdict with and without PDF fallback."""
+import argparse
+import asyncio
+from copy import deepcopy
+import html
+import json
+from pathlib import Path
+import re
+from statistics import median
+from time import perf_counter
+
+import httpx
+import yaml
+
+from app.core.config import settings
+from app.core.llm.factory import create_chat_model
+from app.directions.schemas import FoundPaper, GapInput, VerifyGapRequest
+from app.directions.service import VerificationEngine, VerificationError
+from app.papers.schemas import PaperMetadata
+
+
+DATASET = Path(__file__).with_name("data") / "m6" / "validate-pdf.yaml"
+
+
+class PairedEngine(VerificationEngine):
+    """Replay the shared abstract assessment once, then use the real engine for PDF evidence."""
+
+    first_assessment: dict | None = None
+
+    async def _assess(self, state):
+        if self.first_assessment is not None:
+            result, self.first_assessment = self.first_assessment, None
+            return result
+        return await super()._assess(state)
+
+
+async def read_abstract(client, source):
+    response = await client.get(source)
+    response.raise_for_status()
+    block = re.search(r'<blockquote[^>]+abstract[^>]*>(.*?)</blockquote>', response.text, re.S)
+    if not block:
+        raise ValueError("Public abstract missing")
+    return " ".join(html.unescape(re.sub(r"<[^>]*>", " ", block[1])).split()).removeprefix("Abstract: ")
+
+
+def grade(case, verdict, paper: FoundPaper):
+    if verdict == "NEEDS_REVIEW":
+        return "correct" if case["expected"] == verdict and paper.pdf_page is None else "unresolved"
+    if verdict != case["expected"]:
+        return "wrong_verdict"
+    if paper.pdf_page is not None and paper.pdf_page not in case.get("pages", []):
+        return "unsupported_citation"
+    quote = " ".join((paper.quote or "").casefold().split())
+    if any(term.casefold() not in quote for term in case.get("quote_terms", [])):
+        return "unsupported_citation"
+    return "correct"
+
+
+def assessment(case, result, paper, seconds):
+    return {
+        "verdict": result["verdict"],
+        "grade": grade(case, result["verdict"], paper),
+        "reasoning": result["reasoning"],
+        "would_search_again": result["needs_more_search"],
+        "pdf_attempted": result.get("pdf_attempted", False),
+        "pdf_page": paper.pdf_page,
+        "quote": paper.quote,
+        "scope_check": result.get("scope_check"),
+        "seconds": round(seconds, 3),
+    }
+
+
+async def evaluate(case, paper, model_factory):
+    engine = PairedEngine(model_factory, None)
+    req = VerifyGapRequest(gap=GapInput(title=case["gap"], description=""))
+    state = {"req": req, "rounds": 1, "matches": [(paper.external_id, None, paper)]}
+    start = perf_counter()
+    state.update(await engine.classify(state))
+    baseline = await engine._assess(state)
+    baseline_seconds = perf_counter() - start
+    initial = assessment(case, baseline, engine.ordered_papers(state)[0], baseline_seconds)
+
+    engine.first_assessment = deepcopy(baseline)
+    trial_state = deepcopy(state)
+    start = perf_counter()
+    trial = await engine.synthesize(trial_state)
+    additional_seconds = perf_counter() - start
+    with_pdf = assessment(case, trial, engine.ordered_papers({**trial_state, **trial})[0],
+                          baseline_seconds + additional_seconds)
+    return {**case, "paper": paper.title, "pdf_url": paper.source_url, "abstract": paper.abstract_text,
+            "abstract_only": initial, "with_pdf": with_pdf, "additional_seconds": round(additional_seconds, 3)}
+
+
+def summarize(cases):
+    completed = [case for case in cases if "error" not in case]
+    out = {"completed": len(completed), "errors": [case["id"] for case in cases if "error" in case]}
+    for arm in ("abstract_only", "with_pdf"):
+        out[arm] = {
+            grade: sum(case[arm]["grade"] == grade for case in completed)
+            for grade in ("correct", "unresolved", "wrong_verdict", "unsupported_citation")
+        }
+    out["rescued"] = [c["id"] for c in completed if c["abstract_only"]["grade"] != "correct"
+                      and c["with_pdf"]["grade"] == "correct"]
+    out["regressed"] = [c["id"] for c in completed if c["abstract_only"]["grade"] == "correct"
+                        and c["with_pdf"]["grade"] != "correct"]
+    out["unnecessary_pdf"] = [c["id"] for c in completed if c["group"] in ("abstract_enough", "scope_mismatch")
+                              and c["with_pdf"]["pdf_attempted"]]
+    attempted = [c["additional_seconds"] for c in completed if c["with_pdf"]["pdf_attempted"]]
+    out["pdf_attempts"] = len(attempted)
+    out["median_pdf_seconds"] = round(median(attempted), 3) if attempted else None
+    return out
+
+
+async def run(dataset, cases):
+    async with httpx.AsyncClient(timeout=45) as client:
+        def model_factory(**kwargs):
+            return create_chat_model(**kwargs, http_async_client=client)
+
+        papers = {}
+        for key in dict.fromkeys(case["paper"] for case in cases):
+            source = dataset["papers"][key]
+            abstract = await read_abstract(client, source["abstract_url"])
+            papers[key] = PaperMetadata(source_provider="eval", external_id=key, title=source["title"],
+                                        source_url=source["pdf_url"], abstract_text=abstract)
+
+        gate = asyncio.Semaphore(2)
+
+        async def run_case(case):
+            async with gate:
+                paper = papers[case["paper"]]
+                if "pdf_url" in case:
+                    paper = paper.model_copy(update={"source_url": case["pdf_url"]})
+                try:
+                    outcome = await evaluate(case, paper, model_factory)
+                except VerificationError as error:
+                    outcome = {**case, "error": error.code}
+                print(f"{case['id']}: {outcome.get('error', 'completed')}", flush=True)
+                return outcome
+
+        results = await asyncio.gather(*(run_case(case) for case in cases))
+    return {"version": dataset["version"], "model": settings.llm_model, "summary": summarize(results), "cases": results}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--case", action="append", help="Run only a selected case ID; repeat to select more.")
+    args = parser.parse_args()
+    dataset = yaml.safe_load(DATASET.read_text(encoding="utf-8"))
+    cases = [case for case in dataset["cases"] if not args.case or case["id"] in args.case]
+    if not cases or args.case and set(args.case) != {case["id"] for case in cases}:
+        parser.error("Use a known case ID")
+    report = asyncio.run(run(dataset, cases))
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    args.output.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    print(json.dumps(report["summary"], indent=2))
+    return int(bool(report["summary"]["errors"]))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

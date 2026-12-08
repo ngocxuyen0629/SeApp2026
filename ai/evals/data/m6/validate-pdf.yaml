@@ -1,0 +1,60 @@
+version: 1
+papers:
+  segformer:
+    title: "SegFormer: Simple and Efficient Design for Semantic Segmentation with Transformers"
+    abstract_url: https://arxiv.org/abs/2105.15203
+    pdf_url: https://papers.nips.cc/paper/2021/file/64f1f27bf1b4ec22924fd0acb550c235-Paper.pdf
+  bert:
+    title: "BERT: Pre-training of Deep Bidirectional Transformers for Language Understanding"
+    abstract_url: https://arxiv.org/abs/1810.04805
+    pdf_url: https://aclanthology.org/N19-1423.pdf
+  simclr:
+    title: A Simple Framework for Contrastive Learning of Visual Representations
+    abstract_url: https://arxiv.org/abs/2002.05709
+    pdf_url: https://proceedings.mlr.press/v119/chen20j/chen20j.pdf
+  cot:
+    title: Chain-of-Thought Prompting Elicits Reasoning in Large Language Models
+    abstract_url: https://arxiv.org/abs/2201.11903
+    pdf_url: https://proceedings.neurips.cc/paper_files/paper/2022/file/9d5609613524ecf4f15af0f7b31abca4-Paper-Conference.pdf
+
+cases:
+  - id: M6-PDF-001
+    paper: segformer
+    group: pdf_needed
+    gap: The SegFormer paper does not report using AdamW to train on Cityscapes.
+    expected: CONTRADICTED
+    pages: [6]
+    quote_terms: [AdamW, Cityscapes]
+  - id: M6-PDF-002
+    paper: bert
+    group: pdf_needed
+    gap: The BERT paper does not report an 80/10/10 split between masking, random replacement and leaving a selected token unchanged.
+    expected: CONTRADICTED
+    pages: [4, 12]
+    quote_terms: ["80%", "10%", random]
+  - id: M6-PDF-003
+    paper: simclr
+    group: pdf_needed
+    gap: The SimCLR paper does not report using the LARS optimizer for training.
+    expected: CONTRADICTED
+    pages: [3]
+    quote_terms: [LARS, optimizer]
+  - id: M6-PDF-004
+    paper: segformer
+    group: abstract_enough
+    gap: The SegFormer abstract reports no Cityscapes validation mIoU for SegFormer-B5.
+    expected: CONTRADICTED
+    quote_terms: ["84.0%", mIoU, Cityscapes validation]
+  - id: M6-PDF-005
+    paper: cot
+    group: scope_mismatch
+    gap: The GSM8K result reported in the Chain-of-Thought Prompting abstract used zero exemplars.
+    expected: CONTRADICTED
+    quote_terms: [eight, exemplars, GSM8K]
+  - id: M6-PDF-006
+    paper: bert
+    group: wrong_pdf
+    # A reachable PDF from a different paper must not supply a citation for BERT.
+    pdf_url: https://proceedings.mlr.press/v119/chen20j/chen20j.pdf
+    gap: The BERT paper does not report an 80/10/10 split between masking, random replacement and leaving a selected token unchanged.
+    expected: NEEDS_REVIEW
