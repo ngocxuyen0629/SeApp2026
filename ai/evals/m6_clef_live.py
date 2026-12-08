@@ -1,16 +1,18 @@
 """Experimental Clef triage with generated conditions and actual OpenAlex candidates."""
 import asyncio
 import json
+import re
 from time import perf_counter
 
 import httpx
 
 from app.core.config import settings
 from app.core.llm.factory import create_chat_model
+from app.core.paper_identity import normalize_doi, title_key
 from app.directions.schemas import GapInput, VerifyGapRequest
 from app.directions.service import VerificationEngine, VerificationError, _schema, _tool_call
 from app.papers.openalex_client import OpenAlexClient
-from evals.m6_clef_triage import READ_PDF, REFUTE, SKIP, SUPPORT, evaluate_clef_case
+from evals.m6_clef_triage import READ_PDF, REFUTE, SKIP, SUPPORT, evaluate_clef_case, next_action
 
 
 async def extract_scope(model_factory, gap):
@@ -35,6 +37,62 @@ async def extract_scope(model_factory, gap):
     if not topic or not detail or len(conditions) > 5:
         raise VerificationError(502, "M6_INVALID_OUTPUT", "Invalid abstract triage scope")
     return {"scope": list(dict.fromkeys([topic, *conditions])), "decisive_detail": detail}
+
+
+async def extract_named_paper(model_factory, gap):
+    schema = _schema({
+        "reference": {"type": ["string", "null"]},
+        "conditions": {"type": "array", "items": {"type": "string"}},
+        "decisive_detail": {"type": "string"},
+    }, ["reference", "conditions", "decisive_detail"])
+    raw = await _tool_call(
+        model_factory, "extract_named_paper_scope", schema,
+        f"Gap claim:\n{gap}\n\n"
+        "Return a reference only when the claim is about a specific named paper. Copy its literal title, "
+        "DOI, or short name exactly from the gap; otherwise return null. A model, method, or topic "
+        "mention in a general prior-work claim is not a named paper. For a named paper, list at most five "
+        "explicit evaluation or dataset conditions, without the paper identity or disputed detail. "
+        "Separately state the decisive detail that would answer the claim; missing information is not evidence."
+    )
+    reference = (raw["reference"] or "").strip()
+    if not reference or not re.search(rf"(?<![\w-]){re.escape(reference)}(?![\w-])", gap, re.IGNORECASE):
+        return None
+    scope = [condition.strip() for condition in raw["conditions"] if condition.strip()]
+    detail = raw["decisive_detail"].strip()
+    if not detail or len(scope) > 5:
+        raise VerificationError(502, "M6_INVALID_OUTPUT", "Invalid named paper scope")
+    return {"reference": reference, "scope": list(dict.fromkeys(scope)), "decisive_detail": detail}
+
+
+def matching_papers(reference, papers):
+    doi = normalize_doi(reference)
+    if re.fullmatch(r"10\.\d{4,9}/[^\s?#]+", doi):
+        return [paper for paper in papers if normalize_doi(paper["doi"]) == doi]
+    key = title_key(reference)
+    if not key:
+        return []
+    exact = [paper for paper in papers if title_key(paper["title"]) == key]
+    if exact or not re.fullmatch(r"[\w-]{4,}", reference):
+        return exact
+    # The short name must stand alone before the subtitle, not merely appear in a derivative paper's title.
+    return [paper for paper in papers if title_key(paper["title"].split(":", 1)[0]) == key]
+
+
+async def evaluate_named_case(client, case, papers, named, model):
+    matched = matching_papers(named["reference"], papers)
+    rows = [{"title": p["title"], "paper_id": p["paper_id"], "route": SKIP} for p in papers]
+    status = "matched" if len(matched) == 1 else "ambiguous" if matched else "not_found"
+    seconds = 0
+    if status == "matched":
+        picked = await evaluate_clef_case(client, {**case, **named, "papers": matched, "identity_verified": True},
+                                         {}, model)
+        paper = picked["papers"][0]
+        rows = [paper if row["paper_id"] == paper["paper_id"] else row for row in rows]
+        seconds = picked["seconds"]
+    action, candidates = next_action(rows)
+    return {"id": case["id"], "papers": rows, "next": action, "pdf_candidates": candidates, "seconds": seconds,
+            "identity": {"reference": named["reference"], "status": status,
+                         "paper_ids": [paper["paper_id"] for paper in matched]}}
 
 
 async def capture_case(engine, case):
@@ -91,7 +149,7 @@ def score_review(results, review):
     return scores
 
 
-async def run_live_clef(cases, snapshot_path, prepare_only=False):
+async def run_live_clef(cases, snapshot_path, prepare_only=False, named_paper_first=False):
     if not prepare_only and not (settings.cloudflare_account_id and settings.cloudflare_api_token):
         raise ValueError("Configure Cloudflare credentials for the live Clef trial.")
     async with httpx.AsyncClient(timeout=40) as client:
@@ -123,16 +181,32 @@ async def run_live_clef(cases, snapshot_path, prepare_only=False):
             if "error" in case:
                 continue
             with_abstract = [p for p in case["papers"] if p["abstract"].strip()]
+            named = None
+            identity_seconds = 0
+            if named_paper_first and with_abstract:
+                start = perf_counter()
+                try:
+                    named = await extract_named_paper(model_factory, case["gap"])
+                except VerificationError as error:
+                    errors.append(f"{case['id']} identity extraction")
+                    results.extend({"id": case["id"], "model": model, "error": error.code}
+                                   for model in ("clef-flash", "clef"))
+                    continue
+                identity_seconds = round(perf_counter() - start, 3)
             for model in ("clef-flash", "clef"):
                 if not with_abstract:
                     results.append({"id": case["id"], "model": model, "papers": [], "next": "SEARCH_AGAIN",
                                     "pdf_candidates": [], "no_abstracts": True})
                     continue
                 try:
-                    picked = await evaluate_clef_case(client, {**case, "papers": with_abstract}, {}, model)
+                    if named is None:
+                        picked = await evaluate_clef_case(client, {**case, "papers": with_abstract}, {}, model)
+                    else:
+                        picked = await evaluate_named_case(client, case, with_abstract, named, model)
                 except (httpx.HTTPError, KeyError, ValueError) as error:
                     errors.append(f"{case['id']} {model}")
                     picked = {"id": case["id"], "error": type(error).__name__}
-                results.append({"model": model, **picked})
+                results.append({"model": model, "identity_seconds": identity_seconds, **picked})
     return {"snapshot": str(snapshot_path), "generator": snapshot["generator"],
-            "summary": {"errors": errors, "cases": len(cases)}, "results": results}
+            "named_paper_first": named_paper_first, "summary": {"errors": errors, "cases": len(cases)},
+            "results": results}

@@ -161,3 +161,13 @@ clef_live_cases:
     gap: No real-time Cityscapes semantic segmentation paper reports both test-set mIoU and inference speed in FPS for the same model.
   - id: M6-OPEN-004
     gap: No dense-retrieval system for open-domain question answering reports p95 end-to-end answer latency measured on CPU.
+
+clef_identity_holdout:
+  - id: M6-ID-001
+    gap: >-
+      The paper "BERT: Pre-training of Deep Bidirectional Transformers for Language Understanding" does not describe the
+      80/10/10 breakdown for selected token replacement during masked pre-training.
+  - id: M6-ID-002
+    gap: The paper "A Simple Framework for Contrastive Learning of Visual Representations" does not report 76.5% top-1 ImageNet accuracy for a linear classifier on learned representations.
+  - id: M6-ID-003
+    gap: The paper with DOI 10.18653/v1/N19-1423 does not describe bidirectional pre-training.

@@ -183,11 +183,14 @@ def main():
     parser.add_argument("--snapshot", type=Path, help="Capture or replay the generated conditions and ranked papers.")
     parser.add_argument("--prepare-only", action="store_true", help="Capture the live shortlist without calling Clef.")
     parser.add_argument("--audit", type=Path, help="Score live routes against a separate, blinded review JSON.")
+    parser.add_argument("--named-paper-first", action="store_true", help="Match an explicit paper title or DOI before triage.")
     args = parser.parse_args()
     if args.clef_live and (not args.snapshot or args.snapshot.resolve() == args.output.resolve()):
         parser.error("--clef-live requires a --snapshot path distinct from --output")
-    if not args.clef_live and (args.snapshot or args.prepare_only or args.audit):
-        parser.error("--snapshot, --prepare-only and --audit require --clef-live")
+    if not args.clef_live and (args.snapshot or args.prepare_only or args.audit or args.named_paper_first):
+        parser.error("Options for snapshot, capture, review or named-paper matching require --clef-live")
+    if args.prepare_only and args.named_paper_first:
+        parser.error("--named-paper-first compares triage on captured shortlists")
     if args.audit and (args.prepare_only or args.audit.resolve() == args.output.resolve()):
         parser.error("--audit requires a Clef run and an output path distinct from the audit file")
     dataset = yaml.safe_load(DATASET.read_text(encoding="utf-8"))
@@ -197,11 +200,13 @@ def main():
     elif args.clef_triage:
         dataset_key = "clef_cases"
     dataset_cases = dataset[dataset_key]
+    if args.clef_live:
+        dataset_cases = [*dataset_cases, *dataset["clef_identity_holdout"]]
     cases = [case for case in dataset_cases if not args.case or case["id"] in args.case]
     if not cases or args.case and set(args.case) != {case["id"] for case in cases}:
         parser.error("Use a known case ID")
     if args.clef_live:
-        report = asyncio.run(run_live_clef(cases, args.snapshot, args.prepare_only))
+        report = asyncio.run(run_live_clef(cases, args.snapshot, args.prepare_only, args.named_paper_first))
         if args.audit:
             report["summary"]["review"] = score_review(report["results"], json.loads(args.audit.read_text(encoding="utf-8")))
     else:

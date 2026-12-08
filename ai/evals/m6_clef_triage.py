@@ -31,10 +31,10 @@ def _evidence(answer, sentences, question):
     return {"label": label, "quote": sentences[sentence_id]}
 
 
-def paper_route(conditions, detail, stance):
+def paper_route(conditions, detail, stance, *, identity_verified=False):
     labels = [condition["label"] for condition in conditions]
     # The first condition is the topic anchor. A known scope mismatch is not a PDF candidate.
-    if not labels or labels[0] != "MATCH" or "MISMATCH" in labels:
+    if not identity_verified and (not labels or labels[0] != "MATCH" or "MISMATCH" in labels):
         return SKIP
     if (all(label == "MATCH" for label in labels) and detail["label"] == "MATCH"
             and stance["label"] in (SUPPORT, REFUTE) and stance["quote"]):
@@ -104,7 +104,8 @@ async def evaluate_clef_case(client, case, abstracts, model):
                       for j, condition in enumerate(case["scope"], 1)]
         detail = {"condition": case["decisive_detail"], **evidence(f"{key}_detail")}
         stance = evidence(f"{key}_stance")
-        rows.append({"title": paper["title"], "route": paper_route(conditions, detail, stance),
+        route = paper_route(conditions, detail, stance, identity_verified=case.get("identity_verified", False))
+        rows.append({"title": paper["title"], "route": route,
                      "paper_id": case["papers"][i].get("paper_id"), "expected": case["papers"][i].get("expected"),
                      "conditions": conditions, "detail": detail,
                      "stance": stance})

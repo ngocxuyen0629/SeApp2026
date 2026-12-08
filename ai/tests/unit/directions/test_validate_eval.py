@@ -3,7 +3,7 @@ import asyncio
 from app.directions.schemas import FoundPaper
 from app.directions.service import VerificationEngine
 from app.papers.schemas import PaperMetadata
-from evals.m6_clef_live import score_review
+from evals.m6_clef_live import evaluate_named_case, matching_papers, score_review
 from evals.m6_clef_triage import READ_PDF, REFUTE, SKIP, SUPPORT, next_action, paper_route
 from evals.run_m6_validate import evaluate, grade, summarize
 
@@ -93,3 +93,26 @@ def test_live_review_counts_missed_and_unnecessary_pdf_candidates():
     assert [p["title"] for p in score["missed_pdf"]] == ["Needs PDF"]
     assert [p["title"] for p in score["wrong_decisive"]] == ["Needs PDF"]
     assert [p["title"] for p in score["extra_pdf"]] == ["Outside scope"]
+
+
+def test_named_paper_matching_uses_full_title_short_name_or_doi_without_substring_matches():
+    original = {"title": "SegFormer: Simple and Efficient Design", "doi": "10.1000/paper", "paper_id": "W1"}
+    derivative = {"title": "DWR-SegFormer for Kidney Segmentation", "doi": "10.1000/other", "paper_id": "W2"}
+    papers = [original, derivative]
+
+    assert matching_papers("SegFormer", papers) == [original]
+    assert matching_papers("SegFormer: Simple and Efficient Design", papers) == [original]
+    assert matching_papers("https://doi.org/10.1000/PAPER", papers) == [original]
+    assert matching_papers("SegFormer", [derivative]) == []
+
+
+def test_named_paper_ambiguity_does_not_triage_a_similar_candidate():
+    papers = [
+        {"title": "Method: One", "doi": None, "paper_id": "W1"},
+        {"title": "Method: Two", "doi": None, "paper_id": "W2"},
+    ]
+    result = asyncio.run(evaluate_named_case(None, {"id": "case"}, papers, {"reference": "Method"}, "clef"))
+
+    assert result["identity"]["status"] == "ambiguous"
+    assert result["next"] == "SEARCH_AGAIN"
+    assert result["pdf_candidates"] == []
