@@ -1,5 +1,4 @@
 """Internal M5 endpoint: accepts snapshots, returns candidates or a safe trace-bearing failure."""
-import json
 import asyncio
 
 from fastapi import APIRouter, Request
@@ -27,10 +26,6 @@ def preserve_validation_contract(app):
 
 @router.post("/generate", response_model=GenerateGapsResponse)
 async def generate_gaps(request: GenerateGapsRequest, http_request: Request):
-    size = len(json.dumps(request.model_dump(mode="json", by_alias=True), ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
-    if size > 120000:
-        return JSONResponse(status_code=413, content={"runId": str(request.run_id), "errorCode": "GAP_INPUT_TOO_LARGE",
-            "message": "The snapshot exceeds 120000 UTF-8 bytes; select fewer papers.", "graphVersion": GRAPH_VERSION, "workflowTrace": []})
     try:
         if configuration_issues():
             raise GapWorkflowFailure(request.run_id, "GAP_ENGINE_NOT_READY", [])

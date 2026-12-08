@@ -70,7 +70,7 @@ class GenerateGapsRequest(Contract):
     run_id: UUID
     max_gaps: int = Field(default=5, ge=1, le=10)
     context: GapContext
-    papers: list[PaperInput] = Field(min_length=1, max_length=20)
+    papers: list[PaperInput] = Field(min_length=1, max_length=10)
 
     @model_validator(mode="after")
     def unique_sources(self):
