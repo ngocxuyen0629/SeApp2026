@@ -17,6 +17,7 @@ from app.core.llm.factory import create_chat_model
 from app.directions.schemas import FoundPaper, GapInput, VerifyGapRequest
 from app.directions.service import VerificationEngine, VerificationError
 from app.papers.schemas import PaperMetadata
+from evals.evidence_judge import DEFAULT_JUDGE_MODEL, build_evidence_judge, verification_input
 from evals.m6_clef_live import run_live_clef, score_review
 from evals.m6_clef_triage import REFUTE, SUPPORT, evaluate_clef_case
 
@@ -114,7 +115,8 @@ def summarize(cases):
     return out
 
 
-async def run(dataset, cases):
+async def run(dataset, cases, judge_model=DEFAULT_JUDGE_MODEL):
+    judge = build_evidence_judge(judge_model) if judge_model else None
     async with httpx.AsyncClient(timeout=45) as client:
         def model_factory(**kwargs):
             return create_chat_model(**kwargs, http_async_client=client)
@@ -137,11 +139,32 @@ async def run(dataset, cases):
                     outcome = await evaluate(case, paper, model_factory)
                 except VerificationError as error:
                     outcome = {**case, "error": error.code}
+                if judge and "error" not in outcome:
+                    for arm in ("abstract_only", "with_pdf"):
+                        assessment = outcome[arm]
+                        payload = verification_input(
+                            case["gap"], assessment["verdict"], assessment["reasoning"], [],
+                            [{"title": paper.title, "quote": assessment["quote"], "pdfPage": assessment["pdf_page"]}],
+                        )
+                        try:
+                            assessment["evidence_judge"] = await asyncio.to_thread(judge, "m6", payload)
+                        except ValueError as error:
+                            assessment["evidence_judge"] = {"error": str(error), "model": judge_model}
                 print(f"{case['id']}: {outcome.get('error', 'completed')}", flush=True)
                 return outcome
 
         results = await asyncio.gather(*(run_case(case) for case in cases))
-    return {"version": dataset["version"], "model": settings.llm_model, "summary": summarize(results), "cases": results}
+    summary = summarize(results)
+    if judge:
+        summary["evidence_judge"] = {}
+        for arm in ("abstract_only", "with_pdf"):
+            judgments = [case[arm]["evidence_judge"] for case in results if "error" not in case]
+            summary["evidence_judge"][arm] = {
+                verdict: sum(item.get("verdict", "ERROR") == verdict for item in judgments)
+                for verdict in ("PASS", "FAIL", "UNCLEAR", "ERROR")
+            }
+    return {"version": dataset["version"], "model": settings.llm_model,
+            "judge_model": judge_model, "summary": summary, "cases": results}
 
 
 async def run_clef(dataset, cases, model):
@@ -180,6 +203,9 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--clef-triage", action="store_true", help="Try four-way abstract triage on groups of papers.")
     mode.add_argument("--clef-live", action="store_true", help="Generate conditions and retrieve actual OpenAlex papers.")
+    judge = parser.add_mutually_exclusive_group()
+    judge.add_argument("--judge-model", help=f"Paired verification judge (default: {DEFAULT_JUDGE_MODEL}).")
+    judge.add_argument("--no-judge", action="store_true", help="Run only the existing code checks.")
     parser.add_argument("--clef-model", choices=("clef-flash", "clef"),
                         help="Run only this model (default: Flash for triage fixtures, both for live).")
     parser.add_argument("--snapshot", type=Path, help="Capture or replay the generated conditions and ranked papers.")
@@ -189,6 +215,8 @@ def main():
     parser.add_argument("--verify-named", action="store_true", help="Group same-title records and verify the selected evidence.")
     parser.add_argument("--replay-triage", type=Path, help="Use recorded Clef decisions for the identical gap and abstract.")
     args = parser.parse_args()
+    if (args.clef_live or args.clef_triage) and (args.judge_model or args.no_judge):
+        parser.error("Judge options apply only to paired verification, not to Clef trials")
     if args.clef_live and (not args.snapshot or args.snapshot.resolve() == args.output.resolve()):
         parser.error("--clef-live requires a --snapshot path distinct from --output")
     if not args.clef_live and (args.snapshot or args.prepare_only or args.audit or args.named_paper_first or args.verify_named):
@@ -222,11 +250,13 @@ def main():
             report["summary"]["review"] = score_review(report["results"], json.loads(args.audit.read_text(encoding="utf-8")))
     else:
         report = asyncio.run(run_clef(dataset, cases, args.clef_model or "clef-flash")
-                             if args.clef_triage else run(dataset, cases))
+                             if args.clef_triage else run(dataset, cases, None if args.no_judge else
+                                                           args.judge_model or DEFAULT_JUDGE_MODEL))
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     print(json.dumps(report["summary"], indent=2))
-    return int(bool(report["summary"]["errors"]))
+    judge_errors = sum(arm["ERROR"] for arm in report["summary"].get("evidence_judge", {}).values())
+    return int(bool(report["summary"]["errors"] or judge_errors))
 
 
 if __name__ == "__main__":

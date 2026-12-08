@@ -16,6 +16,7 @@ import httpx
 import yaml
 from dotenv import dotenv_values
 
+from evals.evidence_judge import DEFAULT_JUDGE_MODEL, analysis_input, build_evidence_judge, verification_input
 from evals.run_m2 import build_question_judge
 from evals.summary_judge import build_summary_judge
 from evals.run_m2 import run_case as run_m2_case
@@ -167,9 +168,21 @@ def retrieval_metrics(data, spec):
             "recall_at_k": len(seen) / len(gold), "reciprocal_rank_at_k": 1 / first_rank if first_rank else 0}
 
 
-def run_case(case, clients, service_keys=None, *, summary_judge=None):
+def run_case(case, clients, service_keys=None, *, summary_judge=None, evidence_judge=None, judge_analysis=False):
     result = {"id": case["id"], "title": case.get("title"), "status": "PASS",
               "rubric": case.get("rubric", []), "steps": []}
+    if control := case.get("evidence_control"):
+        try:
+            grade = evidence_judge(control["feature"], control["input"])
+            failures = [] if grade["verdict"] == control["expected"] else [
+                {"expected_verdict": control["expected"], "actual_verdict": grade["verdict"]},
+            ]
+            result["steps"].append({"name": "Grade fixed evidence", "evidence_judge": grade, "failures": failures})
+            if failures:
+                result["status"] = "FAIL"
+        except (ValueError, KeyError, TypeError) as error:
+            result.update(status="ERROR", reason=str(error))
+        return result
     if control := case.get("summary_control"):
         try:
             if summary_judge is None:
@@ -239,6 +252,17 @@ def run_case(case, clients, service_keys=None, *, summary_judge=None):
                                               "missing": actual is MISSING})
             if "retrieval" in step:
                 entry["retrieval"] = retrieval_metrics(data, step["retrieval"])
+            feature = step.get("evidence_judge")
+            if judge_analysis and path == "/api/v1/papers/analyze":
+                feature = "m4"
+            if feature:
+                entry["rule_status"] = "FAIL" if entry["failures"] else "PASS"
+                payload = analysis_input(body, data) if feature == "m4" else verification_input(
+                    body["gap"], data["verdict"], data["reasoningSummary"], data.get("knownLimitations", []), data["papers"],
+                )
+                grade = entry["evidence_judge"] = evidence_judge(feature, payload)
+                if grade["verdict"] != "PASS":
+                    entry["failures"].append({"evidence_judge": grade["verdict"]})
             if "summary_judge" in step and not entry["failures"]:
                 if summary_judge is None:
                     raise ValueError("This case requires a comparison judge.")
@@ -271,7 +295,7 @@ def main():
     parser.add_argument("--mode", choices=("all", "contract", "live", "replay"), default="all")
     parser.add_argument("--repeat", type=int, default=1)
     parser.add_argument("--label", help="Record the model or configuration label in the report")
-    parser.add_argument("--judge-model", help="M2 or M4 evaluation judge model, defaults to LLM_MODEL")
+    parser.add_argument("--judge-model", help=f"Judge override (M4/M6 default: {DEFAULT_JUDGE_MODEL}; M2: LLM_MODEL)")
     parser.add_argument("--list", action="store_true", help="List matching cases without sending requests")
     parser.add_argument("--timeout", type=float, default=300, help="Timeout per request in seconds")
     args = parser.parse_args()
@@ -304,7 +328,8 @@ def main():
 
     local = dotenv_values(HERE.parents[1] / ".env", encoding="utf-8-sig")
     judge = build_question_judge(local, args.judge_model)
-    summary_judge = build_summary_judge(local, args.judge_model)
+    summary_judge = build_summary_judge(local, args.judge_model or DEFAULT_JUDGE_MODEL)
+    evidence_judge = build_evidence_judge(args.judge_model or DEFAULT_JUDGE_MODEL, local)
     key = os.environ.get("CLARIFICATION_SERVICE_KEY") or local.get("CLARIFICATION_SERVICE_KEY")
     internal_keys = {"clarification": key, "verification": os.environ.get("SEAPP_SERVICE_KEY") or local.get("SEAPP_SERVICE_KEY")}
     started = datetime.now(timezone.utc)
@@ -325,7 +350,9 @@ def main():
                     finally:
                         ai.headers.pop("X-Service-Key", None)
                 else:
-                    result = run_case(case, clients, internal_keys, summary_judge=summary_judge)
+                    result = run_case(case, clients, internal_keys, summary_judge=summary_judge,
+                                      evidence_judge=evidence_judge,
+                                      judge_analysis=mode == "live" and suite in ("m4-analysis", "m4-fulltext"))
                 result.update(suite=suite, mode=mode, trial=trial)
                 results.append(result)
                 print(f"{suite} {case['id']} [{trial}/{args.repeat}] {result['status']}", flush=True)

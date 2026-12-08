@@ -93,6 +93,54 @@ def test_summary_control_requires_the_expected_kind_of_rejection(grade, status):
     assert run_case(case, {}, summary_judge=judge)["status"] == status
 
 
+@pytest.mark.parametrize(("expected_scope", "judge_verdict", "rule_status", "status"), [
+    ("FULL_TEXT", "PASS", "PASS", "PASS"),
+    ("ABSTRACT", "PASS", "FAIL", "FAIL"),
+    ("FULL_TEXT", "UNCLEAR", "PASS", "FAIL"),
+])
+def test_m4_semantic_grade_does_not_override_source_checks(expected_scope, judge_verdict, rule_status, status):
+    case = {"id": "fixture", "steps": [{
+        "name": "Analyze", "service": "ai", "path": "/api/v1/papers/analyze", "body": {"title": "Paper"},
+        "checks": [{"path": "scope", "op": "eq", "value": expected_scope}],
+    }]}
+    data = {"scope": "FULL_TEXT", "fields": {"methodology": {"value": "Uses LARS.",
+            "evidence": [{"text": "We use LARS.", "location": "PDF p. 3"}]}}}
+
+    def judge(feature, payload):
+        assert feature == "m4"
+        assert payload["fields"]["methodology"]["quotes"] == ["We use LARS."]
+        return {"verdict": judge_verdict, "reason": "Fixture"}
+
+    with httpx.Client(base_url="http://fixture", transport=httpx.MockTransport(
+        lambda _: httpx.Response(200, json=data)
+    )) as client:
+        result = run_case(case, {"ai": client}, evidence_judge=judge, judge_analysis=True)
+    assert result["status"] == status
+    assert result["steps"][0]["rule_status"] == rule_status
+
+
+def test_m6_judges_endpoint_evidence_without_source_arm_or_expected_verdict():
+    dataset = yaml.safe_load((HERE / "data" / "m6-validate.yaml").read_text(encoding="utf-8"))
+    case = dataset["cases"][0]
+    data = {"verdict": "CONTRADICTED", "reasoningSummary": "The paper reports AdamW.",
+            "papers": [{"title": "SegFormer", "quote": "We use AdamW for Cityscapes.",
+                        "sectionUrl": "https://ar5iv.labs.arxiv.org/html/2105.15203#S4.SS1"}]}
+
+    def judge(feature, payload):
+        assert feature == "m6"
+        assert set(payload) == {"gap", "verdict", "reasoning", "limitations", "excerpts"}
+        assert payload["excerpts"] == [
+            {"paper": "SegFormer", "doi": None, "quote": "We use AdamW for Cityscapes.", "scope": "full text"},
+        ]
+        return {"verdict": "PASS", "reason": "Fixture"}
+
+    with httpx.Client(base_url="http://fixture", transport=httpx.MockTransport(
+        lambda _: httpx.Response(200, json=data)
+    )) as client:
+        result = run_case(case, {"ai": client}, evidence_judge=judge)
+    assert result["status"] == result["steps"][0]["rule_status"] == "PASS"
+
+
 def m4_case(case_id):
     dataset = yaml.safe_load((HERE / "data" / "m4-analysis.yaml").read_text(encoding="utf-8"))
     return next(case for case in dataset["cases"] if case["id"] == case_id)
