@@ -54,6 +54,7 @@ class VerificationError(HTTPException):
 logger = logging.getLogger(__name__)
 
 MAX_SEARCH_ROUNDS = 2  # one deliberate second round when evidence stays thin
+HTML_CHECK_SECONDS = 60
 PDF_FETCH_SECONDS = 75
 PDF_CHECK_SECONDS = PDF_FETCH_SECONDS + 45
 
@@ -575,7 +576,7 @@ class VerificationEngine:
         limitation = ("The ar5iv HTML did not provide enough verified evidence to resolve the gap."
                       if html else "The targeted PDF check did not provide enough evidence to resolve the gap.")
         try:
-            async with asyncio.timeout(45 if html else PDF_CHECK_SECONDS):
+            async with asyncio.timeout(HTML_CHECK_SECONDS if html else PDF_CHECK_SECONDS):
                 if html:
                     evidence = await _check_html(self.model_factory, state["req"], paper, focus, html,
                                                  progress=self.progress)
