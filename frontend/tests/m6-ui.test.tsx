@@ -18,6 +18,8 @@ beforeEach(() => {
       verification: { insufficientEvidence: true, novelty: null, feasibility: null, impact: null, papers: [
         { title: 'Published source', provider: 'openalex', url: 'https://example.org/source', externalId: 'W1',
           stance: 'CONTEXTUAL', quote: 'Exact abstract quote.', claim: 'Limited evidence', evidenceId: 'e1' },
+        { title: 'PDF source', provider: 'openalex', url: 'https://example.org/pdf', externalId: 'W2',
+          stance: 'CONTRADICTING', quote: 'Verbatim PDF quote.', claim: 'Verbatim PDF quote.', pdfPage: 6, evidenceId: 'e2' },
       ] } }],
   }
 })
@@ -33,6 +35,8 @@ it('renders M6 source titles, links, real quotes and the evidence limitation', (
   render(<GapsPanel wide={true} onAsk={vi.fn()} />)
   expect(screen.getByRole('link', { name: 'Published source' })).toHaveAttribute('href', 'https://example.org/source')
   expect(screen.getByText('Exact abstract quote.')).toBeVisible()
+  expect(screen.getByText(/PDF p\. 6/)).toBeVisible()
+  expect(screen.getByText('Verbatim PDF quote.')).toBeVisible()
   expect(screen.getByText(/Insufficient evidence/)).toBeVisible()
 })
 

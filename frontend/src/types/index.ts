@@ -180,7 +180,7 @@ export interface Gap {
     insufficientEvidence: boolean
     novelty: ScoreItem | null; feasibility: ScoreItem | null; impact: ScoreItem | null
     papers: { provider: string; externalId: string | null; title: string; url: string | null; doi: string | null
-      stance: string; claim: string; quote: string | null; evidenceId: string | null }[]
+       stance: string; claim: string; quote: string | null; evidenceId: string | null; pdfPage?: number | null }[]
   }
 }
 

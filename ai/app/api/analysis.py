@@ -26,7 +26,7 @@ async def key_findings(req: KeyFindingsRequest) -> KeyFindingsResponse:
         raise HTTPException(502, "Could not write cited key findings.") from exc
 
 
-@router.get("/citation-pdfs/{digest}/file")
+@router.get("/citation-pdfs/{digest}/file", include_in_schema=False)
 async def citation_pdf(digest: str = Path(pattern=r"^[0-9a-f]{64}$"), x_service_key: str = Header(default="")):
     _require_service_key(x_service_key)
     path = archived_pdf_path(digest)

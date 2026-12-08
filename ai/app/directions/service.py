@@ -9,6 +9,7 @@ step is injectable so tests can run fully offline with fakes.
 import asyncio
 import logging
 import re
+from itertools import chain, zip_longest
 from typing import TypedDict
 
 import httpx
@@ -16,10 +17,12 @@ import httpx
 from fastapi import HTTPException
 from langchain_core.messages import HumanMessage, SystemMessage
 from langgraph.graph import END, START, StateGraph
+from processed_pdf.open_access import fetch_full_text
 
 from ..core.config import settings
 from ..core.llm.factory import create_chat_model
 from ..core.llm.structured import tool_arguments
+from ..core.paper_identity import normalize_doi, title_key
 from ..papers.openalex_client import OpenAlexClient
 from ..papers.schemas import PaperMetadata
 from .prompts import (
@@ -27,6 +30,7 @@ from .prompts import (
     classification_prompt,
     directions_prompt,
     query_prompt,
+    scope_prompt,
     synthesis_prompt,
 )
 from .schemas import (
@@ -56,6 +60,17 @@ SCORE_SCHEMA = {"type": ["object", "null"], "properties": {"value": {"type": ["i
 
 def _norm(s: str) -> str:
     return re.sub(r"\s+", " ", s).strip().lower()
+
+
+def _scope_excerpt(source: str, quote: str, conditions: list[dict]) -> str:
+    fragments = [quote, *(condition["evidence"] for condition in conditions)]
+    spans = []
+    for fragment in fragments:
+        pattern = r"\s+".join(re.escape(word) for word in fragment.split())
+        if not (match := re.search(pattern, source, re.IGNORECASE)):
+            return source.strip()
+        spans.append(match.span())
+    return source[min(start for start, _ in spans):max(end for _, end in spans)]
 
 
 def _key(paper: PaperMetadata) -> str:
@@ -168,10 +183,10 @@ def _gap_score(v) -> ScoreItem | None:
     return ScoreItem(**v) if v is not None else None
 
 
-async def _generate_queries(model_factory, req: VerifyGapRequest) -> list[QueryItem]:
+async def _generate_queries(model_factory, req: VerifyGapRequest, follow_up: str = "") -> list[QueryItem]:
     evidence = "\n".join(f"- {e.text}" for e in req.gap_evidence)
     prompt = query_prompt(
-        f"{req.gap.title}\n{req.gap.description}", evidence, req.profile_summary, req.max_queries
+        f"{req.gap.title}\n{req.gap.description}", evidence, req.profile_summary, req.max_queries, follow_up
     )
     schema = _schema(
         {"queries": {"type": "array", "items": {"type": "object", "properties": {
@@ -214,10 +229,22 @@ async def _classify(model_factory, req: VerifyGapRequest, paper: PaperMetadata) 
     )
 
 
-async def _synthesize(model_factory, req: VerifyGapRequest, papers: list[FoundPaper]) -> dict:
+def _named_doi(req: VerifyGapRequest) -> str | None:
+    matches = {normalize_doi(doi.rstrip(".,;:)]}")) for doi in re.findall(
+        r'(?i)\b10\.\d{4,9}/[^\s<>\"\]]+', f"{req.gap.title}\n{req.gap.description}",
+    )}
+    return next(iter(matches)) if len(matches) == 1 else None
+
+
+async def _synthesize(model_factory, req: VerifyGapRequest, papers: list[FoundPaper],
+                      texts: list[str | None] | None = None) -> dict:
     items = "\n".join(
-        f"- [{p.stance}] {p.title} ({p.year or '?'}): {p.claim} "
-        f"({p.quote or 'no verbatim quote'})" for p in papers
+        f"- P{i} [{p.stance}] {p.title} ({p.year or '?'}): {p.claim} "
+        f"({'PDF p. ' + str(p.pdf_page) if p.pdf_page else 'Abstract'} quote: {p.quote or 'no verbatim quote'})"
+        + (f"\n  DOI from search metadata: {p.doi}" if p.doi else "")
+        + (f"\n  Context from the same source: {text[:6000]}"
+           if p.stance != "CONTEXTUAL" and p.quote and text and _norm(text) != _norm(p.quote) else "")
+        for i, (p, text) in enumerate(zip_longest(papers, texts or []), 1)
     )
     schema = _schema({
         "verdict": {"type": "string", "enum": list(VERDICTS)},
@@ -227,6 +254,7 @@ async def _synthesize(model_factory, req: VerifyGapRequest, papers: list[FoundPa
         "feasibility": SCORE_SCHEMA,
         "impact": SCORE_SCHEMA,
         "known_limitations": {"type": "array", "items": {"type": "string"}},
+        "pdf_candidate_id": {"type": ["string", "null"]},
     }, ["verdict", "reasoning_summary"])
     project_evidence = "\n".join(
         f"- {item.paper_title or 'Source title unavailable'}: {item.text}" for item in req.gap_evidence
@@ -235,6 +263,76 @@ async def _synthesize(model_factory, req: VerifyGapRequest, papers: list[FoundPa
     raw = await _tool_call(model_factory, "synthesize_verification", schema, prompt)
     raw.setdefault("known_limitations", [])
     return raw
+
+
+async def _check_scope(model_factory, req: VerifyGapRequest,
+                       papers: list[tuple[FoundPaper, str | None]], verdict: str) -> dict:
+    stance = "SUPPORTING" if verdict == "EVIDENCE_SUPPORTED" else "CONTRADICTING"
+    named_doi = _named_doi(req)
+    sources = {f"P{i}": abstract or paper.quote for i, (paper, abstract) in enumerate(papers, 1)
+               if paper.stance == stance and paper.quote
+               and (not named_doi or normalize_doi(paper.doi) == named_doi)}
+    if named_doi and not sources:
+        return {"source_id": None, "conditions": [], "searchable": True, "accepted": False}
+    condition = _schema({
+        "condition": {"type": "string"},
+        "status": {"type": "string", "enum": ["MATCH", "MISMATCH", "UNKNOWN"]},
+        "evidence": {"type": ["string", "null"]},
+    }, ["condition", "status", "evidence"])
+    schema = _schema({
+        "source_id": {"type": ["string", "null"]},
+        "conditions": {"type": "array", "items": condition},
+        "searchable": {"type": "boolean"},
+    }, ["source_id", "conditions", "searchable"])
+    prompt = scope_prompt(f"{req.gap.title}\n{req.gap.description}", verdict,
+                           "\n".join(f"- {source_id}: {text}" for source_id, text in sources.items()), named_doi)
+    check = await _tool_call(model_factory, "check_verification_scope", schema, prompt)
+    source_text = _norm(sources.get(check["source_id"], ""))
+    conditions = check["conditions"]
+    for item in conditions:
+        evidence = _norm(item["evidence"] or "")
+        if item["status"] == "MATCH" and (not evidence or evidence not in source_text):
+            item["status"] = "UNKNOWN"
+    accepted = check["source_id"] in sources and bool(conditions) and all(
+        c["condition"].strip() and c["status"] == "MATCH" for c in conditions
+    )
+    return {**check, "accepted": accepted}
+
+
+async def _check_pdf(model_factory, req: VerifyGapRequest, paper: FoundPaper,
+                     focus: str) -> tuple[FoundPaper, str] | None:
+    async with asyncio.timeout(12):
+        document = await fetch_full_text(paper.doi, paper.url, title=paper.title, native_pages_only=True)
+    title = title_key(paper.title)
+    if not document or not title or title not in title_key(" ".join(document.pages[:2])):
+        return None
+    terms = set(re.findall(r"\w{3,}", _norm(focus or f"{req.gap.title} {req.gap.description}")))
+    pages = {i: text[:5000] for i, text in enumerate(document.pages, 1) if text.strip()}
+    # shortcut: rank a few native-text pages; expand if evidence is regularly missed in long papers.
+    page_terms = {i: set(re.findall(r"\w{3,}", _norm(text))) for i, text in pages.items()}
+    ranked = sorted(pages, key=lambda i: -len(terms & page_terms[i]))[:6]
+    excerpts = "\n\n".join(f"PDF page {i}:\n{pages[i]}" for i in sorted(ranked))
+    if not excerpts:
+        return None
+    schema = _schema({
+        "page": {"type": ["integer", "null"]},
+        "stance": {"type": "string", "enum": ["SUPPORTING", "CONTRADICTING", "CONTEXTUAL"]},
+        "quote": {"type": ["string", "null"]},
+    }, ["page", "stance", "quote"])
+    prompt = (
+        f"Gap:\n{req.gap.title}\n{req.gap.description}\n\nUnresolved conditions:\n{focus or '(see gap)'}\n\n"
+        f"{excerpts}\n\nFind evidence that addresses the unresolved conditions and this exact gap. "
+        "Return a contiguous verbatim quote and the numbered page it came from. "
+        "Use CONTEXTUAL and a null quote if the page does not establish the scoped claim or its counterexample."
+    )
+    result = await _tool_call(model_factory, "read_gap_pdf_evidence", schema, prompt)
+    number, quote = result["page"], result["quote"]
+    if number not in ranked or not quote or not _norm(quote) or _norm(quote) not in _norm(pages[number]):
+        return None
+    if result["stance"] == "CONTEXTUAL":
+        return None
+    return paper.model_copy(update={"quote": quote, "pdf_page": number, "stance": result["stance"],
+                                    "claim": quote, "confidence": 0}), pages[number]
 
 
 async def _directions(model_factory, req: VerifyGapRequest, verdict: str, reasoning: str) -> list[DirectionItem]:
@@ -274,7 +372,10 @@ class GraphState(TypedDict, total=False):
     verdict: str
     reasoning: str
     insufficient: bool              # drives the response (hardened)
-    needs_more_search: bool         # the model itself called the evidence thin
+    needs_more_search: bool
+    scope_check: dict | None
+    pdf_attempted: bool
+    pdf_text: dict
     direction_list: list
     limitations: list[str]
 
@@ -287,14 +388,20 @@ class VerificationEngine:
         self.searcher = searcher
 
     async def plan(self, state: GraphState) -> dict:
-        queries = await _generate_queries(self.model_factory, state["req"])
+        scope = state.get("scope_check")
+        follow_up = ""
+        if scope and not scope["accepted"]:
+            focus = "; ".join(c["condition"] for c in scope["conditions"] if c["status"] != "MATCH")
+            earlier = "; ".join(q.query for q in state["queries"])
+            follow_up = (f"Previous queries (do not repeat): {earlier}\n"
+                         f"Find new evidence for these unresolved conditions: {focus or 'the exact gap'}")
+        queries = await _generate_queries(self.model_factory, state["req"], follow_up)
         return {"queries": state.get("queries", []) + queries, "round_queries": queries,
                 "rounds": state.get("rounds", 0) + 1}
 
     async def search(self, state: GraphState) -> dict:
         req, matches, seen = state["req"], state.get("matches", []), state.get("match_keys", set())
-        new = []
-        successes = 0
+        batches = []
         for q in state.get("round_queries", []):
             try:
                 for attempt in range(2):
@@ -306,24 +413,27 @@ class VerificationEngine:
                             raise
                         logger.warning("M6 stage=search attempt=1 retrying type=%s", type(error).__name__)
                         await asyncio.sleep(0.5)
-                successes += 1
-                for paper in _dedupe(results):
-                    key = _key(paper)
-                    if not key or key in seen:
-                        continue
-                    if len(matches) + len(new) >= req.max_papers:
-                        break
-                    seen.add(key)
-                    new.append((key, q, paper))
+                batches.append([(_key(paper), q, paper) for paper in _dedupe(results)])
             except Exception as error:  # partial results remain usable, with an explicit limitation
                 logger.warning("M6 stage=search code=M6_PROVIDER_UNAVAILABLE type=%s status=%s",
                                type(error).__name__, getattr(getattr(error, "response", None), "status_code", None))
                 q.purpose = "Search unavailable for this query"
-        if not successes:
+        if not batches:
             raise VerificationError(502, "M6_PROVIDER_UNAVAILABLE", "Paper search provider unavailable")
         limitations = list(state.get("limitations", []))
-        if successes < len(state.get("round_queries", [])):
+        if len(batches) < len(state.get("round_queries", [])):
             limitations.append("Some paper searches failed; evidence coverage is incomplete")
+
+        # Leave room for a second search when the first synthesis finds thin evidence.
+        reserved = req.max_papers // 4 if state["rounds"] < MAX_SEARCH_ROUNDS else 0
+        remaining = req.max_papers - reserved - len(matches)
+        new = []
+        for match in chain.from_iterable(zip_longest(*batches)):
+            if len(new) >= remaining:
+                break
+            if match is not None and match[0] not in seen:
+                seen.add(match[0])
+                new.append(match)
         return {"matches": matches + new, "match_keys": seen, "limitations": limitations}
 
     async def classify(self, state: GraphState) -> dict:
@@ -351,17 +461,77 @@ class VerificationEngine:
         return END if not state.get("matches") else "synthesize"
 
     async def synthesize(self, state: GraphState) -> dict:
+        result = await self._assess(state)
+        if state.get("pdf_attempted") or not result["insufficient"]:
+            return result
+        scope = result.get("scope_check") or {}
+        conditions = scope.get("conditions", [])
+        if any(item["status"] == "MISMATCH" for item in conditions):
+            return result
+        candidate = scope.get("source_id") or result["synthesis"].get("pdf_candidate_id")
+        classified_keys = [key for key, _, _ in state["matches"] if key in state["classified"]]
+        keys = {f"P{i}": key for i, key in enumerate(classified_keys, 1)}
+        if candidate not in keys:
+            return result
+        key = keys[candidate]
+        paper = state["classified"][key]
+        if (named_doi := _named_doi(state["req"])) and normalize_doi(paper.doi) != named_doi:
+            return result
+        if not (paper.doi or paper.url):
+            return result
+        focus = "; ".join(item["condition"] for item in conditions if item["status"] == "UNKNOWN")
+        try:
+            async with asyncio.timeout(45):
+                pdf = await _check_pdf(self.model_factory, state["req"], paper, focus)
+                if pdf:
+                    checked_paper, page_text = pdf
+                    updated = {**state, "classified": {**state["classified"], key: checked_paper},
+                               "pdf_text": {key: page_text}}
+                    checked = await self._assess(updated)
+                    if not checked["insufficient"] and checked["scope_check"]["source_id"] == candidate:
+                        return {**checked, "classified": updated["classified"],
+                                "pdf_text": updated["pdf_text"], "pdf_attempted": True}
+        except (TimeoutError, VerificationError):
+            pass  # The abstract-based verdict and search decision are still usable.
+        limitation = "The targeted PDF check did not provide enough evidence to resolve the gap."
+        return {**result, "pdf_attempted": True, "limitations": [*state.get("limitations", []), limitation]}
+
+    async def _assess(self, state: GraphState) -> dict:
         req = state["req"]
-        papers = self.ordered_papers(state)
-        raw = await _synthesize(self.model_factory, req, papers)
+        scope_papers = [(state["classified"][key], state.get("pdf_text", {}).get(key)
+                         or (metadata.abstract_text if metadata else None))
+                        for key, _, metadata in state["matches"] if key in state["classified"]]
+        papers = [p for p, _ in scope_papers]
+        raw = await _synthesize(self.model_factory, req, papers, [text for _, text in scope_papers])
         verdict = raw.get("verdict") if raw.get("verdict") in VERDICTS else "NEEDS_REVIEW"
         insufficient = bool(raw.get("insufficient_evidence")) or not any(
             p.stance in ("SUPPORTING", "CONTRADICTING") for p in papers)
+        needs_more_search = bool(raw.get("insufficient_evidence"))
+        reasoning = str(raw.get("reasoning_summary") or "")
+        scope = None
+        if not insufficient and verdict != "NEEDS_REVIEW":
+            try:
+                scope = await _check_scope(self.model_factory, req, scope_papers, verdict)
+                if scope["accepted"]:
+                    checked_paper, abstract = scope_papers[int(scope["source_id"][1:]) - 1]
+                    existing_quote = _norm(checked_paper.quote or "")
+                    if abstract and any(_norm(c["evidence"]) not in existing_quote for c in scope["conditions"]):
+                        checked_paper.quote = _scope_excerpt(abstract, checked_paper.quote, scope["conditions"])
+                else:
+                    insufficient = True
+                    needs_more_search = scope["searchable"]
+                    missing = "; ".join(c["condition"] for c in scope["conditions"] if c["status"] != "MATCH")
+                    reasoning = "The cited evidence does not establish every condition of the gap."
+                    if missing:
+                        reasoning += f" Still to check: {missing}."
+            except VerificationError:
+                insufficient = True
+                reasoning = "The scope check could not be completed, so the verdict remains unverified."
+                raw["known_limitations"].append("The verification scope check was unavailable.")
         if insufficient:
             verdict = "NEEDS_REVIEW"
         return {"synthesis": raw, "verdict": verdict, "insufficient": insufficient,
-                "needs_more_search": bool(raw.get("insufficient_evidence")),
-                "reasoning": str(raw.get("reasoning_summary") or "")}
+                "needs_more_search": needs_more_search, "reasoning": reasoning, "scope_check": scope}
 
     def route_after_synthesize(self, state: GraphState):
         if state.get("needs_more_search") and state.get("rounds", 0) < MAX_SEARCH_ROUNDS:

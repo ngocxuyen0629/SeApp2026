@@ -46,6 +46,7 @@ class FoundPaper(CamelModel):
     stance: str = "CONTEXTUAL"
     claim: str = ""
     quote: str | None = None
+    pdf_page: int | None = PydField(default=None, ge=1)
     confidence: float = 0.0
 
 

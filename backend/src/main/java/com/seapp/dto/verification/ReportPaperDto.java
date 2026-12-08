@@ -22,20 +22,21 @@ public record ReportPaperDto(
         String claim,
         String quote,
         Double confidence,
-        UUID evidenceId) {
+        UUID evidenceId,
+        Integer pdfPage) {
 
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final TypeReference<java.util.Map<String, Object>> MAP = new TypeReference<>() { };
 
     public static ReportPaperDto of(AiGapVerification.FoundPaper p, UUID evidenceId) {
         return new ReportPaperDto(p.provider(), p.externalId(), p.title(), p.year(), p.venue(),
-                p.doi(), p.url(), p.stance(), p.claim(), p.quote(), p.confidence(), evidenceId);
+                p.doi(), p.url(), p.stance(), p.claim(), p.quote(), p.confidence(), evidenceId, p.pdfPage());
     }
 
     public static ReportPaperDto fromEntity(Evidence e) {
         String provider = null, externalId = null, title = null, venue = null, doi = null, url = null,
                 stance = null, claim = e.getEvidenceText(), quote = null;
-        Integer year = null;
+        Integer year = null, pdfPage = null;
         Double confidence = e.getConfidenceScore() == null ? null : e.getConfidenceScore().doubleValue();
         try {
             var loc = JSON.readValue(e.getSourceLocation(), MAP);
@@ -48,11 +49,12 @@ public record ReportPaperDto(
             stance = str(loc.get("stance"));
             quote = str(loc.get("quote"));
             if (loc.get("year") instanceof Number n) year = n.intValue();
+            if (loc.get("pdfPage") instanceof Number n) pdfPage = n.intValue();
         } catch (Exception ignored) {
             // provenance jsonb is written by GapVerificationService; nothing else parses it
         }
         return new ReportPaperDto(provider, externalId, title, year, venue, doi, url,
-                stance, claim, quote, confidence, e.getId());
+                stance, claim, quote, confidence, e.getId(), pdfPage);
     }
 
     private static String str(Object v) {

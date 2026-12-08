@@ -40,10 +40,10 @@ export function M6Report({ report }: { report: NonNullable<Gap['verification']> 
           {url
             ? <a href={url} target="_blank" rel="noopener noreferrer" className="font-medium text-brand underline">{paper.title}</a>
             : <p className="font-medium text-ink">{paper.title}</p>}
-          <p className="mt-1 text-xs text-ink-faint">{[paper.provider, paper.stance && words(STANCE, paper.stance)].filter(Boolean).join(' · ')}</p>
+          <p className="mt-1 text-xs text-ink-faint">{[paper.provider, paper.stance && words(STANCE, paper.stance), paper.pdfPage && `PDF p. ${paper.pdfPage}`].filter(Boolean).join(' · ')}</p>
           {paper.quote ? <blockquote className="mt-2 font-serif text-sm text-ink-soft">{paper.quote}</blockquote>
-            : <p className="mt-2 text-xs text-ink-faint">No verified abstract quote is available.</p>}
-          {paper.claim && <p className="mt-2 text-sm text-ink-soft"><strong>AI assessment</strong> {paper.claim}</p>}
+            : <p className="mt-2 text-xs text-ink-faint">No verified quote is available.</p>}
+          {paper.claim && !paper.pdfPage && <p className="mt-2 text-sm text-ink-soft"><strong>AI assessment</strong> {paper.claim}</p>}
         </li>
       })}
     </ul>

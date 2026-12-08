@@ -232,7 +232,7 @@ function GapDetail({ gap: g, onAsk, detailRef }: { gap: Gap; onAsk: AskAboutGap;
         {verifying ? 'Validating…' : 'Validate this gap'}
       </button>
       {verifying && <p role="status" className="mt-2 text-sm text-ink-soft">Searching for sources and checking the evidence…</p>}
-      <p className="mt-2 text-xs text-ink-faint">This searches new sources for evidence for and against this gap. It can't prove that no one has studied it.</p>
+      <p className="mt-2 text-xs text-ink-faint">This searches new sources and may check an open-access PDF if an abstract leaves an important detail unclear. It can't prove that no one has studied the gap.</p>
       <p className="mt-1.5 text-sm text-ink-soft">{g.description}</p>
       <p className="mt-3 text-xs font-medium text-brand">{origin === 'explicit_limitation' ? 'Author-stated limitation' : origin === 'system_inference' ? 'AI-inferred opportunity · not a proven gap' : 'Claim origin not reported'}</p>
       {g.verificationBrief?.claim && <Block title="Claim to check"><p className="text-sm text-ink-soft">{g.verificationBrief.claim}</p></Block>}
