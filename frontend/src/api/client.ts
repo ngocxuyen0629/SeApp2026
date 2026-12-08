@@ -45,7 +45,7 @@ interface PaperDto {
 }
 interface EvidenceDto {
   id: string; field: string; text: string; location: string | null; type: string
-  verificationStatus: string; paperId: string; sourceUrl?: string | null
+  verificationStatus: string; paperId: string; sourceUrl?: string | null; sectionUrl?: string | null
 }
 interface FieldDto { value: string; reported: boolean; evidence: EvidenceDto[] }
 interface AnalysisDto { createdAt: string; fields: Record<string, FieldDto>; analysisScope?: PaperAnalysis['scope'] }
@@ -144,6 +144,7 @@ function toAnalysis(paperId: string, a: AnalysisDto, evidence: Evidence[]): Pape
     for (const e of f.evidence ?? []) {
       evidence.push({
         id: e.id, paperId, quote: e.text, location: e.location ?? undefined, sourceUrl: e.sourceUrl ?? undefined,
+        sectionUrl: e.sectionUrl ?? undefined,
         kind: EVIDENCE_KIND[e.type] ?? 'context', verification: VERIFICATION[e.verificationStatus] ?? 'unverifiable',
       })
     }
@@ -635,7 +636,7 @@ export async function deleteProject(projectId: string): Promise<void> {
 
 interface GapSummaryDto { id: string; title: string; description: string; gapType: string; verificationStatus: string; createdAt: string }
 interface AssessmentDto { value: number | null; rationale: string }
-interface ReportPaperDto { provider: string; externalId: string | null; title: string; year: number | null; venue: string | null; doi: string | null; url: string | null; stance: string; claim: string; quote: string | null; confidence: number | null; evidenceId: string | null; pdfPage?: number | null }
+interface ReportPaperDto { provider: string; externalId: string | null; title: string; year: number | null; venue: string | null; doi: string | null; url: string | null; stance: string; claim: string; quote: string | null; confidence: number | null; evidenceId: string | null; pdfPage?: number | null; location?: string | null; sectionUrl?: string | null }
 interface DirectionReportDto { id: string; title: string; researchQuestion: string; rationale: string; method: string; resources: string[]; contribution: string; uncertainties: string[]; novelty: number | null; noveltyRationale: string; feasibility: number | null; feasibilityRationale: string; impact: number | null; impactRationale: string; selection: string; verificationProposal?: boolean }
 interface VerificationReportDto {
   snapshotId?: string; gapId: string; gapTitle: string; gapDescription: string; gapType?: string; status: string; reasoningSummary: string; knownLimitations: string[]
@@ -699,7 +700,8 @@ function toExtraEvidence(e: EvidenceSummaryDto): Evidence {
   const loc = e.sourceLocation ?? {}
   const kind = EVIDENCE_KIND[e.evidenceType] ?? 'context'
   const verification = VERIFICATION[e.verificationStatus] ?? 'unverifiable'
-  if (e.paperId) return { id: e.id, paperId: e.paperId, quote: e.evidenceText, location: str(loc.location), sourceUrl: str(loc.url), kind, verification }
+  const sectionUrl = str(loc.sectionUrl)
+  if (e.paperId) return { id: e.id, paperId: e.paperId, quote: e.evidenceText, location: str(loc.location), sourceUrl: str(loc.url), sectionUrl, kind, verification }
   const abstractOnly = loc.abstractOnly === true
   const provider = str(loc.provider) ?? 'External source'
   const quote = str(loc.quote) ?? ''
@@ -707,7 +709,8 @@ function toExtraEvidence(e: EvidenceSummaryDto): Evidence {
   return {
     id: e.id, paperId: '', kind, verification, quote,
     claim: str(loc.claim) ?? (quote ? undefined : str(e.evidenceText)),
-    location: quote ? `${provider} · ${abstractOnly ? 'abstract only' : 'quote from the source'}` : undefined,
+    location: str(loc.location) ?? (quote ? `${provider} · ${abstractOnly ? 'abstract only' : 'quote from the source'}` : undefined),
+    sectionUrl,
     external: {
       title: str(loc.title) ?? 'Untitled source', provider, year: typeof loc.year === 'number' ? loc.year : undefined,
       venue: str(loc.venue), doi, url: str(loc.url) ?? (doi ? `https://doi.org/${doi}` : undefined), abstractOnly,

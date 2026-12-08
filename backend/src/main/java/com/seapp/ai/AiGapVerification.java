@@ -34,7 +34,8 @@ public final class AiGapVerification {
 
     @JsonIgnoreProperties(ignoreUnknown = true)
     public record FoundPaper(String provider, String externalId, String title, Integer year, String venue,
-            String doi, String url, String stance, String claim, String quote, Double confidence, Integer pdfPage) {
+            String doi, String url, String stance, String claim, String quote, Double confidence, Integer pdfPage,
+            String location, String sectionUrl) {
     }
 
     @JsonIgnoreProperties(ignoreUnknown = true)

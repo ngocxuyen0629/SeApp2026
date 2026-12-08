@@ -49,10 +49,10 @@ export function M6Report({ report }: { report: NonNullable<Gap['verification']> 
          {report.papers.map((paper, index) => {
            const url = evidenceSourceUrl(paper.url) ?? (paper.doi ? `https://doi.org/${paper.doi}` : undefined)
            const id = paper.evidenceId ?? `${paper.externalId}-${index}`
-           const location = paper.pdfPage ? `PDF p. ${paper.pdfPage}` : undefined
+           const location = paper.pdfPage ? `PDF p. ${paper.pdfPage}` : paper.location
            return <li key={id} className="flex flex-wrap items-baseline gap-x-3">
-             <EvidenceCitation showTitle reference={{ label: id, title: paper.title, url, location,
-               quote: paper.quote, claim: paper.pdfPage ? undefined : paper.claim }} />
+             <EvidenceCitation showTitle reference={{ label: id, title: paper.title, url, location, sectionUrl: paper.sectionUrl,
+               quote: paper.quote, claim: location ? undefined : paper.claim }} />
              <p className="pb-1 text-xs text-ink-soft">{[paper.provider, paper.stance && words(STANCE, paper.stance), location].filter(Boolean).join(' · ')}</p>
           </li>
         })}

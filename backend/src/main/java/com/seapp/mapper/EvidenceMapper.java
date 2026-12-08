@@ -72,13 +72,14 @@ public class EvidenceMapper {
         Paper paper = e.getPaper();
         var location = parseLocation(e.getSourceLocation());
         String pdfUrl = archivedPdfUrl(e, location);
+        String sourceUrl = location.get("url") instanceof String url ? url : null;
         return new EvidenceDetailDto(
                 e.getId(),
                 e.getProject() != null ? e.getProject().getId() : null,
                 paper != null ? paper.getId() : null,
                 paper != null ? paper.getTitle() : null,
                 paper != null ? paper.getDoi() : null,
-                pdfUrl != null ? pdfUrl : paper != null ? paper.getSourceUrl() : null,
+                pdfUrl != null ? pdfUrl : sourceUrl != null ? sourceUrl : paper != null ? paper.getSourceUrl() : null,
                 e.getDocument() != null ? e.getDocument().getId() : null,
                 e.getChunk() != null ? e.getChunk().getId() : null,
                 e.getEvidenceText(),

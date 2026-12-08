@@ -17,6 +17,7 @@ import httpx
 from fastapi import HTTPException
 from langchain_core.messages import HumanMessage, SystemMessage
 from langgraph.graph import END, START, StateGraph
+from processed_pdf.ar5iv import fetch_ar5iv
 from processed_pdf.open_access import PdfFetchTimeout, fetch_full_text
 
 from ..core.config import settings
@@ -240,7 +241,7 @@ async def _synthesize(model_factory, req: VerifyGapRequest, papers: list[FoundPa
                       texts: list[str | None] | None = None) -> dict:
     items = "\n".join(
         f"- P{i} [{p.stance}] {p.title} ({p.year or '?'}): {p.claim} "
-        f"({'PDF p. ' + str(p.pdf_page) if p.pdf_page else 'Abstract'} quote: {p.quote or 'no verbatim quote'})"
+        f"({p.location or ('PDF p. ' + str(p.pdf_page) if p.pdf_page else 'Abstract')} quote: {p.quote or 'no verbatim quote'})"
         + (f"\n  DOI from search metadata: {p.doi}" if p.doi else "")
         + (f"\n  Context from the same source: {text[:6000]}"
            if p.stance != "CONTEXTUAL" and p.quote and text and _norm(text) != _norm(p.quote) else "")
@@ -299,6 +300,48 @@ async def _check_scope(model_factory, req: VerifyGapRequest,
     return {**check, "accepted": accepted}
 
 
+def _rank_excerpts(req, focus, passages):
+    terms = set(re.findall(r"\w{3,}", _norm(focus or f"{req.gap.title} {req.gap.description}")))
+    # shortcut: rank a few excerpts by lexical overlap; expand if evidence is regularly missed.
+    return sorted(passages, key=lambda i: -len(terms & set(re.findall(r"\w{3,}", _norm(passages[i])))))[:6]
+
+
+async def _check_html(model_factory, req: VerifyGapRequest, paper: FoundPaper, focus: str, *, progress=None):
+    if re.search(r"\b(?:\d{4}\.\d{4,5}|[a-z][a-z.-]*/\d{7})v\d+\b",
+                 f"{req.gap.title}\n{req.gap.description}", re.I):
+        return None
+    document = await fetch_ar5iv(paper.doi, paper.url, paper.title)
+    if not document:
+        return None
+    passages = {i: section.text[:5000] for i, section in enumerate(document.sections, 1)}
+    ranked = _rank_excerpts(req, focus, passages)
+    excerpts = "\n\n".join(f"Section {i} ({document.sections[i - 1].location}):\n{passages[i]}"
+                          for i in sorted(ranked))
+    schema = _schema({
+        "section": {"type": ["integer", "null"]},
+        "stance": {"type": "string", "enum": ["SUPPORTING", "CONTRADICTING", "CONTEXTUAL"]},
+        "quote": {"type": ["string", "null"]},
+    }, ["section", "stance", "quote"])
+    if progress:
+        progress("reading_html")
+    result = await _tool_call(model_factory, "read_gap_html_evidence", schema, (
+        f"Gap:\n{req.gap.title}\n{req.gap.description}\n\nUnresolved conditions:\n{focus or '(see gap)'}\n\n"
+        f"{excerpts}\n\nReturn a contiguous verbatim quote and the numbered section it came from. "
+        "Use CONTEXTUAL and a null quote if the passage does not establish the claim or its counterexample. "
+        "Omission from these excerpts is not evidence that the paper omits a detail."
+    ))
+    index, quote = result["section"], result["quote"]
+    if result["stance"] == "CONTEXTUAL" or index not in ranked or not quote or not _norm(quote):
+        return None
+    if _norm(quote) not in _norm(passages[index]):
+        return None
+    section = document.sections[index - 1]
+    checked = paper.model_copy(update={"quote": quote, "stance": result["stance"], "claim": quote,
+                                       "confidence": 0, "location": section.location,
+                                       "section_url": section.url, "url": document.pdf_url})
+    return checked, passages[index]
+
+
 async def _check_pdf(model_factory, req: VerifyGapRequest, paper: FoundPaper,
                      focus: str, *, progress=None) -> tuple[FoundPaper, str] | None:
     try:
@@ -314,11 +357,8 @@ async def _check_pdf(model_factory, req: VerifyGapRequest, paper: FoundPaper,
     title = title_key(paper.title)
     if not document or not title or title not in title_key(" ".join(document.pages[:2])):
         return None
-    terms = set(re.findall(r"\w{3,}", _norm(focus or f"{req.gap.title} {req.gap.description}")))
     pages = {i: text[:5000] for i, text in enumerate(document.pages, 1) if text.strip()}
-    # shortcut: rank a few native-text pages; expand if evidence is regularly missed in long papers.
-    page_terms = {i: set(re.findall(r"\w{3,}", _norm(text))) for i, text in pages.items()}
-    ranked = sorted(pages, key=lambda i: -len(terms & page_terms[i]))[:6]
+    ranked = _rank_excerpts(req, focus, pages)
     excerpts = "\n\n".join(f"PDF page {i}:\n{pages[i]}" for i in sorted(ranked))
     if not excerpts:
         return None
@@ -384,8 +424,8 @@ class GraphState(TypedDict, total=False):
     insufficient: bool              # drives the response (hardened)
     needs_more_search: bool
     scope_check: dict | None
-    pdf_attempted: bool
-    pdf_text: dict
+    full_text_attempted: bool
+    full_text_evidence: dict
     direction_list: list
     limitations: list[str]
 
@@ -508,7 +548,7 @@ class VerificationEngine:
 
     async def synthesize(self, state: GraphState) -> dict:
         result = await self._assess(state)
-        if state.get("pdf_attempted") or not result["insufficient"]:
+        if state.get("full_text_attempted") or not result["insufficient"]:
             return result
         scope = result.get("scope_check") or {}
         conditions = scope.get("conditions", [])
@@ -527,31 +567,33 @@ class VerificationEngine:
             return result
         focus = "; ".join(item["condition"] for item in conditions if item["status"] == "UNKNOWN")
         limitation = "The targeted PDF check did not provide enough evidence to resolve the gap."
-        try:
-            async with asyncio.timeout(PDF_CHECK_SECONDS):
-                pdf = await _check_pdf(self.model_factory, state["req"], paper, focus, progress=self.progress)
-                if pdf:
+        for reader, timeout in ((_check_html, 35), (_check_pdf, PDF_CHECK_SECONDS)):
+            try:
+                async with asyncio.timeout(timeout):
+                    evidence = await reader(self.model_factory, state["req"], paper, focus, progress=self.progress)
+                    if not evidence:
+                        continue
                     if self.progress:
                         self.progress("validating")
-                    checked_paper, page_text = pdf
+                    checked_paper, passage = evidence
                     updated = {**state, "classified": {**state["classified"], key: checked_paper},
-                               "pdf_text": {key: page_text}}
+                               "full_text_evidence": {key: passage}}
                     checked = await self._assess(updated)
-                    if not checked["insufficient"] and checked["scope_check"]["source_id"] == candidate:
+                    if not checked["insufficient"] and (checked["scope_check"] or {}).get("source_id") == candidate:
                         return {**checked, "classified": updated["classified"],
-                                "pdf_text": updated["pdf_text"], "pdf_attempted": True}
-        except PdfFetchTimeout:
-            limitation = "PDF retrieval timed out before a readable copy was available. The result uses abstracts and other evidence already available."
-        except (TimeoutError, VerificationError):
-            pass  # The abstract-based verdict and search decision are still usable.
-        finally:
-            if self.progress:
-                self.progress("validating")
-        return {**result, "pdf_attempted": True, "limitations": [*state.get("limitations", []), limitation]}
+                                "full_text_evidence": updated["full_text_evidence"], "full_text_attempted": True}
+            except PdfFetchTimeout:
+                limitation = "PDF retrieval timed out before a readable copy was available. The result uses abstracts and other evidence already available."
+            except (TimeoutError, VerificationError):
+                pass  # The abstract-based verdict and search decision are still usable.
+            finally:
+                if self.progress:
+                    self.progress("validating")
+        return {**result, "full_text_attempted": True, "limitations": [*state.get("limitations", []), limitation]}
 
     async def _assess(self, state: GraphState) -> dict:
         req = state["req"]
-        scope_papers = [(state["classified"][key], state.get("pdf_text", {}).get(key)
+        scope_papers = [(state["classified"][key], state.get("full_text_evidence", {}).get(key)
                          or (metadata.abstract_text if metadata else None))
                         for key, _, metadata in state["matches"] if key in state["classified"]]
         papers = [p for p, _ in scope_papers]

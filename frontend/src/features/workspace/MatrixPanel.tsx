@@ -371,7 +371,7 @@ function CellQuotePopover({ id, cellQuote, citations, value, paper, field, trigg
           <blockquote className="rounded-lg bg-canvas px-3 py-2.5 text-base leading-relaxed text-ink sm:text-sm"><q>{evidence.quote}</q></blockquote>
           <div className="mt-2 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 text-xs leading-relaxed">
             <span>{evidence.location ? `Location: ${evidence.location}` : 'No location was reported for this quote.'}</span>
-            <EvidenceSourceLink source={evidence.sourceUrl || cellQuote.url || paper.url} location={evidence.location}
+            <EvidenceSourceLink source={evidence.sourceUrl || cellQuote.url || paper.url} sectionUrl={evidence.sectionUrl} location={evidence.location}
               className="font-medium text-brand underline decoration-brand/40 underline-offset-2 hover:decoration-brand" />
           </div>
         </div>

@@ -8,6 +8,8 @@ import pytest
 from app.directions import service as svc
 from app.directions.schemas import GapInput, GapEvidenceInput, VerifyGapRequest, VerifyGapResponse
 from app.papers.schemas import PaperMetadata
+from processed_pdf import PdfText
+from processed_pdf.ar5iv import HtmlDocument, HtmlSection
 
 GAP_TITLE = "No LLM used for literature review"
 
@@ -76,6 +78,48 @@ def run(responses, results):
 def scope_match(quote, source_id="P1"):
     return {"source_id": source_id, "searchable": False,
             "conditions": [{"condition": "study matches the gap", "status": "MATCH", "evidence": quote}]}
+
+
+@pytest.mark.parametrize("html_matches", [True, False])
+def test_m6_checks_html_and_falls_back_to_pdf_if_scope_is_not_proven(monkeypatch, html_matches):
+    source = paper(doi="10.48550/arxiv.2105.15203")
+    req = gap_req()
+    quote = "We automate literature screening with an LLM."
+    section_url = "https://ar5iv.labs.arxiv.org/html/2105.15203#S4.SS1"
+    pdf_url = "https://arxiv.org/pdf/2105.15203"
+    calls = []
+
+    async def html(*args):
+        calls.append("html")
+        return HtmlDocument([HtmlSection("HTML · 4.1 Methods", section_url, quote)], pdf_url)
+
+    async def pdf(*args, **kwargs):
+        calls.append("pdf")
+        return PdfText(f"{source.title}\n{quote}", [source.title, quote])
+
+    decisive = {"verdict": "CONTRADICTED", "reasoning_summary": quote}
+    responses = [
+        {"queries": [{"query": "screening"}]},
+        {"stance": "CONTEXTUAL", "claim": "", "quote": None, "confidence": 0},
+        {"verdict": "NEEDS_REVIEW", "reasoning_summary": "details needed", "pdf_candidate_id": "P1"},
+        {"section": 1, "stance": "CONTRADICTING", "quote": quote},
+        decisive.copy(),
+        scope_match(quote if html_matches else "Unverified additional condition."),
+    ]
+    if not html_matches:
+        responses += [{"page": 2, "stance": "CONTRADICTING", "quote": quote}, decisive.copy(), scope_match(quote)]
+    responses.append({"directions": []})
+    monkeypatch.setattr(svc, "fetch_ar5iv", html)
+    monkeypatch.setattr(svc, "fetch_full_text", pdf)
+    output = iter(responses)
+    result = asyncio.run(svc.verify_gap(req, model_factory=lambda **_: SeqModel(output), searcher=FakeOpenAlex([source])))
+    cited = result.papers[0]
+    assert result.verdict == "CONTRADICTED" and cited.quote == quote
+    if html_matches:
+        assert calls == ["html"] and cited.pdf_page is None
+        assert (cited.location, cited.section_url, cited.url) == ("HTML · 4.1 Methods", section_url, pdf_url)
+    else:
+        assert calls == ["html", "pdf"] and cited.pdf_page == 2 and cited.section_url is None
 
 
 @pytest.mark.parametrize("verdict", ["CONTRADICTED", "NEEDS_REVIEW"])

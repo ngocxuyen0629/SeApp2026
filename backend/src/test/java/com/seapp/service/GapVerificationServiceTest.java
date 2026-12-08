@@ -129,9 +129,9 @@ class GapVerificationServiceTest {
                 List.of(
                         new AiGapVerification.FoundPaper("openalex", "W1", "LLM screening", 2024, "Venue",
                                 "10.1/x", "https://openalex.org/W1", "CONTRADICTING",
-                                 "LLM automates screening", "We automate screening.", 0.9, 4),
+                                  "LLM automates screening", "We automate screening.", 0.9, 4, null, null),
                         new AiGapVerification.FoundPaper("openalex", "W2", "Manual study", 2003, "Venue",
-                                 null, null, "CONTEXTUAL", "manual context", null, 0.4, null)),
+                                  null, null, "CONTEXTUAL", "manual context", null, 0.4, null, null, null)),
                 "CONTRADICTED", "automation exists", List.of("abstract-only evidence"),
                 false,
                 new AiGapVerification.Assessment(4, "novel"), new AiGapVerification.Assessment(3, ""),
@@ -281,7 +281,7 @@ class GapVerificationServiceTest {
         var c = cannedResponse();
         var p = c.papers().get(0);
         var duplicate = new AiGapVerification.FoundPaper(p.provider(), "different-id", p.title(), p.year(),
-                 p.venue(), "different-doi", p.url(), p.stance(), p.claim(), p.quote(), p.confidence(), null);
+                 p.venue(), "different-doi", p.url(), p.stance(), p.claim(), p.quote(), p.confidence(), null, null, null);
         when(aiClient.verifyGap(any(), any())).thenReturn(new AiGapVerification.Response(c.queries(), List.of(p, duplicate),
                 "NEEDS_REVIEW", c.reasoningSummary(), c.knownLimitations(), true, null, null, null,
                 c.directions(), 1, "COMPLETED"));

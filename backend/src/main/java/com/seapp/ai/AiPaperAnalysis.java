@@ -31,6 +31,6 @@ public final class AiPaperAnalysis {
     }
 
     @JsonIgnoreProperties(ignoreUnknown = true)
-    public record Quote(String text, String location) {
+    public record Quote(String text, String location, String sectionUrl, String sourceUrl) {
     }
 }

@@ -151,6 +151,10 @@ public class PaperAnalysisService {
                     Map<String, String> location = new LinkedHashMap<>();
                     location.put("field", field);
                     location.put("location", q.location());
+                    if (q.sectionUrl() != null) {
+                        location.put("sectionUrl", q.sectionUrl());
+                        location.put("url", q.sourceUrl());
+                    }
                     if (response.pdfSha256() != null && response.pdfSha256().matches("[0-9a-f]{64}")
                             && q.location() != null && q.location().matches("PDF p\\. [1-9][0-9]*")) {
                         location.put("pdfSha256", response.pdfSha256());

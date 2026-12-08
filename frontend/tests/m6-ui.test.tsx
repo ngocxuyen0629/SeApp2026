@@ -61,3 +61,20 @@ it('verifies the open gap and shows an actionable failure on that gap', async ()
   expect(onAsk).toHaveBeenCalledWith('Verify “Candidate gap”', 'gap')
   expect(await screen.findByRole('alert')).toBeVisible()
 })
+
+it('opens the cited HTML section and the companion arXiv PDF separately', async () => {
+  const bundle = store.bundle as { gaps: { verification: { papers: object[] } }[] }
+  bundle.gaps[0].verification.papers.push({
+    title: 'ar5iv source', provider: 'openalex', externalId: 'W3', stance: 'CONTRADICTING',
+    quote: 'Exact quote from the HTML.', location: 'HTML · 4.1 Experimental Settings',
+    url: 'https://arxiv.org/pdf/2105.15203', sectionUrl: 'https://ar5iv.labs.arxiv.org/html/2105.15203#S4.SS1',
+  })
+  render(<GapsPanel wide onAsk={vi.fn()} />)
+  await userEvent.click(screen.getByText('Sources checked · 3'))
+  await userEvent.click(screen.getByRole('button', { name: 'ar5iv source' }))
+  expect(screen.getByText('Exact quote from the HTML.')).toBeVisible()
+  expect(screen.getByRole('link', { name: 'Open HTML excerpt' }))
+    .toHaveAttribute('href', 'https://ar5iv.labs.arxiv.org/html/2105.15203#S4.SS1')
+  expect(screen.getByRole('link', { name: 'Open arXiv PDF' }))
+    .toHaveAttribute('href', 'https://arxiv.org/pdf/2105.15203')
+})
