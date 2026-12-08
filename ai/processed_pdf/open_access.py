@@ -17,6 +17,8 @@ from . import PdfText, read_pdf
 
 MAX_PDF_BYTES = 25 * 1024 * 1024
 MAX_HTML_BYTES = 512 * 1024
+_PDF_ATTEMPT_SECONDS = 8
+_OPENALEX_PDF_LINKS_SECONDS = 12
 _ARXIV_INTERVAL_SECONDS = 15
 _arxiv_next_start = 0.0
 _arxiv_download: tuple[str, asyncio.Task] | None = None
@@ -51,10 +53,11 @@ async def _openalex_locations(client, doi):
     if not bare:
         return [], [], None
     try:
-        response = await client.get(f"{settings.openalex_base_url}/works/doi:{quote(bare, safe='/')}")
+        async with asyncio.timeout(_PDF_ATTEMPT_SECONDS):
+            response = await client.get(f"{settings.openalex_base_url}/works/doi:{quote(bare, safe='/')}")
         response.raise_for_status()
         work = response.json()
-    except (httpx.HTTPError, ValueError):
+    except (TimeoutError, httpx.HTTPError, ValueError):
         return [], [], None
     locations = [work.get("best_oa_location") or {}]
     locations.extend(loc for loc in work.get("locations") or [] if loc.get("is_oa"))
@@ -218,12 +221,18 @@ async def fetch_full_text(doi: str | None, source_url: str | None, *, title: str
             return None
         return document if len(document.text) > 2000 else None
 
-    async def fetch_once(client, url, *, allow_html=False):
-        request = (url, allow_html)
+    async def fetch_once(client, url, *, allow_html=False, headers=None, budget=None):
+        request = (url, allow_html, bool(headers))
         if not url or request in seen:
             return None
         seen.add(request)
-        return await _download(client, url, allow_html=allow_html, deferred_arxiv=arxiv_candidates)
+        timeout = _PDF_ATTEMPT_SECONDS if budget is None else min(budget, _PDF_ATTEMPT_SECONDS)
+        try:
+            async with asyncio.timeout(timeout):
+                return await _download(client, url, allow_html=allow_html, deferred_arxiv=arxiv_candidates,
+                                       headers=headers)
+        except TimeoutError:
+            return None
 
     async with httpx.AsyncClient(timeout=8, headers={"User-Agent": "Scholia/0.1"}) as client:
         parsed = public_web_url(source_url)
@@ -237,16 +246,15 @@ async def fetch_full_text(doi: str | None, source_url: str | None, *, title: str
                 arxiv_candidates.setdefault(identifier)
         pdf_urls.extend(url for url in landing_urls
                         if (parsed := public_web_url(url)) and parsed.path.lower().endswith(".pdf"))
+        publisher_deadline = perf_counter() + _OPENALEX_PDF_LINKS_SECONDS
         for url in list(dict.fromkeys(url for url in pdf_urls if not is_arxiv(url)))[:4]:
-            if document := await read_download(await fetch_once(client, url)):
+            remaining = publisher_deadline - perf_counter()
+            if remaining <= 0:
+                break
+            if document := await read_download(await fetch_once(client, url, budget=remaining)):
                 return document
         if cached_pdf and expected_title and (key := settings.openalex_api_key):
-            try:
-                async with asyncio.timeout(8):
-                    result = await _download(client, cached_pdf, deferred_arxiv=arxiv_candidates,
-                                             headers={"Authorization": f"Bearer {key.get_secret_value()}"})
-            except TimeoutError:
-                result = None
+            result = await fetch_once(client, cached_pdf, headers={"Authorization": f"Bearer {key.get_secret_value()}"})
             if document := await read_download(result, verify_title=True):
                 return document
 

@@ -50,15 +50,24 @@ def test_openalex_tries_another_pdf_before_the_publisher_page(monkeypatch):
     assert requested[1:] == ["/first.pdf", "/second.pdf"]
 
 
-@pytest.mark.parametrize("cached_result", ["available", "quota", "wrong_title", "wrong_doi", "untrusted_url", "no_key"])
+@pytest.mark.parametrize("cached_result", [
+    "available", "quota", "wrong_title", "wrong_doi", "untrusted_url", "no_key", "slow_publisher", "slow_links",
+])
 def test_cached_openalex_pdf_is_attempted_before_landing_page(monkeypatch, cached_result):
     requested = []
     key = None if cached_result == "no_key" else SecretStr("test-key")
     monkeypatch.setattr(open_access.settings, "openalex_api_key", key)
+    if cached_result == "slow_publisher":
+        monkeypatch.setattr(open_access, "_PDF_ATTEMPT_SECONDS", 0.05)
+    if cached_result == "slow_links":
+        monkeypatch.setattr(open_access, "_OPENALEX_PDF_LINKS_SECONDS", 0.05)
 
-    def respond(request):
+    async def respond(request):
         host = request.url.host
         requested.append(host)
+        if request.url.path == "/slow.pdf":
+            assert host == "publisher.test"
+            await asyncio.Event().wait()
         if host == "content.openalex.org":
             assert request.headers["Authorization"] == "Bearer test-key"
             if cached_result == "quota":
@@ -68,11 +77,18 @@ def test_cached_openalex_pdf_is_attempted_before_landing_page(monkeypatch, cache
         if request.url.path.startswith("/works/"):
             cached_host = "untrusted.test" if cached_result == "untrusted_url" else "content.openalex.org"
             record_doi = "10.1234/other" if cached_result == "wrong_doi" else "10.1234/example"
+            locations = []
+            if cached_result == "slow_links":
+                locations = [
+                    {"is_oa": True, "pdf_url": "https://publisher.test/slow.pdf"},
+                    {"is_oa": True, "pdf_url": "https://publisher.test/second.pdf"},
+                ]
             return httpx.Response(200, json={
                 "id": "https://openalex.org/W123",
                 "doi": f"https://doi.org/{record_doi}",
                 "content_urls": {"pdf": f"https://{cached_host}/works/W123.pdf"},
                 "best_oa_location": {"landing_page_url": "https://publisher.test/article"},
+                "locations": locations,
             })
         if host == "files.test":
             return httpx.Response(200, content=b"%PDF- cached")
@@ -85,14 +101,19 @@ def test_cached_openalex_pdf_is_attempted_before_landing_page(monkeypatch, cache
 
     mock_downloads(monkeypatch, respond)
     monkeypatch.setattr(open_access, "read_pdf", read)
-    result = asyncio.run(open_access.fetch_full_text("10.1234/example", None, title="Example title"))
+    source = "https://publisher.test/slow.pdf" if cached_result == "slow_publisher" else None
+    result = asyncio.run(open_access.fetch_full_text("10.1234/example", source, title="Example title"))
     assert result and result.pages == ["Example title"]
     expected = {
         "available": ["content.openalex.org", "files.test"],
         "quota": ["content.openalex.org", "publisher.test"],
         "wrong_title": ["content.openalex.org", "files.test", "publisher.test"],
+        "slow_publisher": ["content.openalex.org", "files.test"],
+        "slow_links": ["publisher.test", "content.openalex.org", "files.test"],
     }
-    assert requested[1:] == expected.get(cached_result, ["publisher.test"])
+    if source:
+        assert requested[0] == "publisher.test"
+    assert requested[(2 if source else 1):] == expected.get(cached_result, ["publisher.test"])
 
 
 def test_openalex_publisher_page_wins_over_arxiv_source(monkeypatch):
