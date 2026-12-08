@@ -1,5 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
-import { ArrowLeft, ExternalLink, Maximize, Minus, Network, Plus, X } from 'lucide-react'
+import { ArrowLeft, CircleHelp, ExternalLink, Maximize, Minus, Network, Plus, X } from 'lucide-react'
 import { describeError, getCitationNeighborhood, type CitationNeighborhood, type CitationPaper } from '@/api/client'
 
 export type CitationRoot = Omit<CitationPaper, 'publicationPeriod'>
@@ -158,67 +158,61 @@ function CitationDialog({ paper, load, onClose, hopsShown, setHopsShown, paperLi
   }
 
   return <dialog ref={dialog} aria-labelledby={headingId} onClose={onClose}
-    className="fixed inset-0 m-auto max-h-[90dvh] w-[min(58rem,calc(100%-1rem))] max-w-none overflow-y-auto rounded-xl border border-line bg-surface p-4 text-ink shadow-pop backdrop:bg-black/45 sm:p-6">
-    <div className="flex items-start justify-between gap-3">
-      <h2 id={headingId} ref={heading} tabIndex={-1} className="font-sans text-lg font-semibold tracking-normal">Citation graph</h2>
-      <button type="button" className={action} aria-label="Close citation graph" onClick={() => dialog.current?.close()}>
+    className="fixed inset-0 m-auto max-h-[90dvh] w-[min(58rem,calc(100%-1rem))] max-w-none overflow-y-auto rounded-xl border border-line bg-surface p-3 text-ink shadow-pop backdrop:bg-black/45 sm:p-5">
+    <div className="flex items-center gap-x-2">
+      <h2 id={headingId} ref={heading} tabIndex={-1} className="font-sans text-base font-semibold tracking-normal">Citation graph</h2>
+      <p className="rounded-full bg-brand-soft px-2 py-0.5 text-xs font-medium text-brand" aria-live="polite">
+        <span>Hop {hop}</span>
+        {firstShownHop < hop && <span className="hidden sm:inline"> · {firstShownHop}–{hop} shown</span>}
+      </p>
+      <button type="button" className={`${action} ml-auto`} aria-label="Close citation graph" onClick={() => dialog.current?.close()}>
         <X aria-hidden size={19} />
       </button>
     </div>
-    <p className="break-words text-sm font-medium">{focus.title}</p>
-    {state.data && <p className="mt-0.5 text-xs text-ink-soft">{publicationLabel({
-      ...focus, publicationPeriod: state.data.publicationPeriod ?? focus.publicationPeriod,
-    })}</p>}
-    <p className="mt-1 text-xs text-ink-soft">OpenAlex · More-cited papers appear higher and larger. Arrows point to the cited paper.</p>
-    <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1">
-      <label className="flex items-center gap-2 text-xs font-medium text-ink-soft">
-        Hops shown
-        <select value={hopsShown} onChange={(event) => setHopsShown(Number(event.target.value))} className={graphSelect}>
-          <option value={1}>Current hop only</option>
-          <option value={2}>Last 2 hops</option>
-          <option value={3}>Last 3 hops</option>
-          <option value={4}>Last 4 hops</option>
-          <option value={5}>Last 5 hops</option>
+    <p className="break-words text-sm font-medium">
+      {focus.title}
+      {state.data && <span className="ml-2 inline-block text-xs font-normal text-ink-soft">· {publicationLabel({
+        ...focus, publicationPeriod: state.data.publicationPeriod ?? focus.publicationPeriod,
+      })}</span>}
+    </p>
+    <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1">
+      <label className="flex items-center gap-1.5 text-xs font-medium text-ink-soft">
+        Hops
+        <select aria-label="Hops shown" value={hopsShown} onChange={(event) => setHopsShown(Number(event.target.value))} className={graphSelect}>
+          <option value={1}>Current only</option>
+          <option value={2}>Last 2</option>
+          <option value={3}>Last 3</option>
+          <option value={4}>Last 4</option>
+          <option value={5}>Last 5</option>
         </select>
       </label>
-      <label className="flex items-center gap-2 text-xs font-medium text-ink-soft">
-        Papers per direction
-        <select value={paperLimit} onChange={(event) => setPaperLimit(Number(event.target.value))} className={graphSelect}>
+      <label className="flex items-center gap-1.5 text-xs font-medium text-ink-soft">
+        Papers
+        <select aria-label="Papers per direction" value={paperLimit} onChange={(event) => setPaperLimit(Number(event.target.value))} className={graphSelect}>
           <option value={5}>Top 5</option>
           <option value={10}>Top 10</option>
         </select>
       </label>
-      <label className="flex items-center gap-2 text-xs font-medium text-ink-soft">
-        Citation direction
-        <select value={direction} onChange={(event) => setDirection(event.target.value as CitationDirection)} className={graphSelect}>
+      <label className="flex items-center gap-1.5 text-xs font-medium text-ink-soft">
+        Direction
+        <select aria-label="Citation direction" value={direction} onChange={(event) => setDirection(event.target.value as CitationDirection)} className={graphSelect}>
           <option value="both">Both</option>
           <option value="references">References</option>
           <option value="citations">Cited by</option>
         </select>
       </label>
-      <p className="flex basis-full flex-wrap items-center gap-x-2 gap-y-1 text-xs text-ink-soft" aria-live="polite">
-        <span className="rounded-full bg-brand-soft px-2 py-0.5 font-medium text-brand">Hop {hop}</span>
-        {firstShownHop < hop && <span>Showing hops {firstShownHop}–{hop}. Older hops are faded.</span>}
-      </p>
-      {firstShownHop < hop && direction !== 'both' && <p className="basis-full text-xs text-ink-soft">Connections along the visible path stay in view.</p>}
+      {hop > 1 && <nav aria-label="Citation graph navigation" className="ml-auto flex">
+        <button type="button" className={action} onClick={() => navigate(trail.slice(0, -1))}><ArrowLeft aria-hidden size={14} />Back</button>
+        {hop > 2 && <button type="button" className={action} aria-label="Back to original paper"
+          onClick={() => navigate(trail.slice(0, 1))}>Original</button>}
+      </nav>}
     </div>
-    {trail.length > 1 && <nav aria-label="Citation graph navigation" className="mt-2 flex flex-wrap gap-2">
-      <button type="button" className={action} onClick={() => navigate(trail.slice(0, -1))}><ArrowLeft aria-hidden size={15} />Back</button>
-      {trail.length > 2 && <button type="button" className={action} onClick={() => navigate(trail.slice(0, 1))}>Back to original paper</button>}
-    </nav>}
     {!state.data && !state.error && <p role="status" className="mt-4 text-sm text-ink-soft">Loading citations from OpenAlex…</p>}
     {state.error && <div className="mt-4">
       <p role="alert" className="text-sm text-bad">{state.error}</p>
       <button type="button" className={action} onClick={() => { setState({}); setAttempt(attempt + 1) }}>Try again</button>
     </div>}
-    {graph && branch && plottedEdges.size > 0 && <div className="mt-4">
-      <ul aria-label="Node colors" className="mb-2 flex flex-wrap gap-x-3 gap-y-1 text-xs text-ink-soft">
-        <li className="flex items-center gap-1.5"><span aria-hidden className="size-2.5 rounded-full bg-brand" /> Selected path</li>
-        {sharedPapers.size > 0 && <li className="flex items-center gap-1.5">
-          <span aria-hidden className="size-2.5 rounded-full border border-src-paper bg-src-paper-bg" /> Shared between visible hops
-        </li>}
-        <li className="flex items-center gap-1.5"><span aria-hidden className="size-2.5 rounded-full border border-ink-faint bg-surface" /> Other papers</li>
-      </ul>
+    {graph && branch && plottedEdges.size > 0 && <div className="mt-2">
       <CitationNetwork key={`${graph.paperId}:${direction}:${hopsShown}`} papers={[...plottedPapers.values()]} edges={[...plottedEdges.values()].reverse()}
         focusedId={graph.paperId} paperAges={paperAges} selectedPapers={selectedPapers} sharedPapers={sharedPapers}
         expand={expand} canExplore={canExplore} />
@@ -353,17 +347,37 @@ function CitationNetwork({ papers, edges, focusedId, paperAges, selectedPapers, 
   })
 
   return <div className="overflow-hidden rounded-lg border border-line bg-canvas">
-    <div role="group" aria-label="Graph view controls" className="flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-line px-2 py-1">
-      <button type="button" aria-label="Zoom out" title="Zoom out" disabled={view.scale <= minZoom}
-        className={viewButton} onClick={() => zoom(0.8)}><Minus aria-hidden size={16} /></button>
-      <span className="min-w-10 text-center text-xs tabular-nums text-ink-soft">{Math.round(view.scale * 100)}%</span>
-      <button type="button" aria-label="Zoom in" title="Zoom in" disabled={view.scale >= maxZoom}
-        className={viewButton} onClick={() => zoom(1.25)}><Plus aria-hidden size={16} /></button>
-      <button type="button" aria-label="Fit to view" title="Fit to view"
-        disabled={view.x === 0 && view.y === 0 && view.scale === 1}
-        className={viewButton} onClick={() => setView(fit)}><Maximize aria-hidden size={16} /></button>
-      <p id={help} className="text-xs text-ink-soft">Drag the plot or use arrow keys when it is focused.</p>
+    <div className="relative flex flex-wrap items-center gap-x-2 border-b border-line px-1 sm:px-2">
+      <div role="group" aria-label="Graph view controls" className="flex items-center">
+        <button type="button" aria-label="Zoom out" title="Zoom out" disabled={view.scale <= minZoom}
+          className={viewButton} onClick={() => zoom(0.8)}><Minus aria-hidden size={16} /></button>
+        <span className="min-w-8 text-center text-xs tabular-nums text-ink-soft">{Math.round(view.scale * 100)}%</span>
+        <button type="button" aria-label="Zoom in" title="Zoom in" disabled={view.scale >= maxZoom}
+          className={viewButton} onClick={() => zoom(1.25)}><Plus aria-hidden size={16} /></button>
+        <button type="button" aria-label="Fit to view" title="Fit to view"
+          disabled={view.x === 0 && view.y === 0 && view.scale === 1}
+          className={viewButton} onClick={() => setView(fit)}><Maximize aria-hidden size={16} /></button>
+      </div>
+      <ul aria-label="Node colors" className="ml-auto flex flex-wrap gap-x-2 gap-y-1 py-1 text-xs text-ink-soft">
+        <li className="flex items-center gap-1"><span aria-hidden className="size-2 rounded-full bg-brand" /> Path</li>
+        {sharedPapers.size > 0 && <li className="flex items-center gap-1">
+          <span aria-hidden className="size-2 rounded-full border border-src-paper bg-src-paper-bg" /> Shared
+        </li>}
+        <li className="flex items-center gap-1"><span aria-hidden className="size-2 rounded-full border border-ink-faint bg-surface" /> Other</li>
+      </ul>
+      <details>
+        <summary aria-label="Map guide" title="Map guide" className={`${viewButton} cursor-pointer list-none [&::-webkit-details-marker]:hidden`}>
+          <CircleHelp aria-hidden size={16} />
+        </summary>
+        <div className="absolute right-1 z-10 w-64 max-w-[calc(100%-0.5rem)] space-y-1.5 rounded-lg border border-line bg-surface p-3 text-xs text-ink-soft shadow-pop">
+          <p>Larger, higher dots have more citations. Arrows point to the cited paper.</p>
+          <p>Older hops fade. Shared papers appear in multiple visible hops. Links on the selected path stay visible within those hops.</p>
+          <p>Drag to pan, or focus the plot and use the arrow keys.</p>
+          <p>Source: OpenAlex</p>
+        </div>
+      </details>
     </div>
+    <p id={help} className="sr-only">Drag the plot or use arrow keys when it is focused.</p>
     <div role="group" aria-label="Citation plot view" aria-describedby={help} tabIndex={0}
       className="focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-brand"
       onKeyDown={(event) => {
