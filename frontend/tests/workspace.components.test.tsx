@@ -3,7 +3,7 @@ import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import type { Evidence, Journey, Paper, ProfileField, ProfileMeta, ProjectBundle } from '../src/types'
+import type { Direction, Evidence, Journey, Paper, ProfileField, ProfileMeta, ProjectBundle } from '../src/types'
 
 const client = vi.hoisted(() => ({
   advanceStage: vi.fn(), setProfileField: vi.fn(), reviewProfile: vi.fn(), confirmProfile: vi.fn(),
@@ -635,25 +635,40 @@ describe('GapsPanel and DirectionsPanel', () => {
     set(bundle({ gaps: [gap('g1', 'No long-term data', 'candidate')], directions: [d('d1', 'Six-month study', 'selected'), d('d2', 'Replicate abroad', 'proposed')] }))
     render(<MemoryRouter><DirectionsPanel onNavigate={() => undefined} /></MemoryRouter>)
     expect(screen.getByRole('button', { name: 'Chosen' })).toHaveAttribute('aria-pressed', 'true')
-    expect(screen.getAllByText(/Not scored yet/)).toHaveLength(2)
+    expect(screen.getAllByText('No AI assessment available.')).toHaveLength(2)
     expect(screen.getAllByText('From gap: No long-term data')).toHaveLength(2)
     await userEvent.click(screen.getByRole('button', { name: 'Choose this' }))
     expect(store.setDirection).toHaveBeenCalledWith('d2', 'selected')
   })
 
-  it('shows unassessed directions as an inline table and keeps selection behind expanded details', async () => {
-    set(bundle({ directions: [{
-      id: 'd1', gapId: 'g1', rank: 1, title: 'Six-month study', problemStatement: '', researchQuestion: 'Does it last?', rationale: '', method: '',
-      resources: [], contribution: '', counterEvidence: [], uncertainties: [], novelty: { value: 0, rationale: '' }, feasibility: { value: null, rationale: '' }, impact: { value: 0, rationale: '' }, feasibilityFactors: [], selection: 'proposed', assessed: false,
-    }] }))
+  it('opens each direction directly under its row and keeps secondary details collapsed', async () => {
+    const direction: Direction = {
+      id: 'd1', gapId: 'g1', rank: 1, title: 'Six-month study', problemStatement: '', researchQuestion: 'Does it last?', rationale: '', method: 'Follow one cohort.',
+      resources: [], contribution: '', counterEvidence: [], uncertainties: ['Attrition may bias results.'], novelty: { value: 0, rationale: '' }, feasibility: { value: null, rationale: '' }, impact: { value: 0, rationale: '' }, feasibilityFactors: [], selection: 'proposed', assessed: false,
+    }
+    set(bundle({ directions: [direction, { ...direction, id: 'd2', title: 'Replicate abroad' }] }))
     render(<ChatResults tab="directions" onAsk={vi.fn()} onNavigate={vi.fn()} />)
     expect(screen.getByRole('table')).toBeInTheDocument()
-    expect(screen.getAllByRole('cell', { name: 'Not assessed' })).toHaveLength(3)
+    expect(screen.queryByText('Not assessed')).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Choose this' })).toBeNull()
-    await userEvent.click(screen.getByRole('button', { name: 'View details: Six-month study' }))
-    expect(screen.getByText('Does it last?')).toBeInTheDocument()
+    const first = screen.getByRole('button', { name: 'View details: Six-month study' })
+    const second = screen.getByRole('button', { name: 'View details: Replicate abroad' })
+    await userEvent.click(first)
+    const detail = screen.getByRole('region', { name: 'Details: Six-month study' })
+    expect(first.closest('tr')?.nextElementSibling).toContainElement(detail)
+    expect(detail).toHaveFocus()
+    expect(screen.getByText('Does it last?')).toBeVisible()
+    expect(screen.getByText('Follow one cohort.')).toBeVisible()
+    expect(screen.getByText('No AI assessment available.')).toBeVisible()
+    expect(screen.getByText('Attrition may bias results.')).not.toBeVisible()
+    await userEvent.click(screen.getByText('Research details and limitations'))
+    expect(screen.getByText('Attrition may bias results.')).toBeVisible()
     await userEvent.click(screen.getByRole('button', { name: 'Choose this' }))
     expect(store.setDirection).toHaveBeenCalledWith('d1', 'selected')
+    await userEvent.click(second)
+    expect(detail).not.toBeInTheDocument()
+    await userEvent.click(second)
+    expect(screen.queryByRole('region', { name: 'Details: Replicate abroad' })).not.toBeInTheDocument()
   })
 
   it('filters gaps by type and status and resets both', async () => {

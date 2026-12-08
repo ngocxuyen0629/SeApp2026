@@ -58,7 +58,7 @@ export function LandingPage() {
           preview={<GapPreview />} />
         <FeatureRow id="directions" glow="255 196 164" step="Step 6 · Choose a direction" title="Directions you can *defend*"
           body="Gaps turn into research directions, each with a research question, a method and an honest list of what is still uncertain."
-          points={['Novelty, feasibility and impact scored out of 5, with the reasoning shown', 'Directions that were not scored say so, instead of posing as a ranking', 'Choose the direction to pursue — and change your mind later']}
+          points={['Review the research question and proposed method', 'Open the AI assessment for optional context', 'Choose the direction to pursue — and change your mind later']}
           preview={<DirectionPreview />} />
       </div>
 
@@ -103,7 +103,7 @@ const JOURNEY: { icon: LucideIcon; label: string; text: string; tint: string; in
   { icon: Table2, label: 'Compare papers', tint: 'bg-pink/25 border-pink/60', text: 'The AI reads each included paper into the same fields. Compare them in one matrix and open the quote behind any value.' },
   { icon: Target, label: 'Find gaps', tint: 'bg-lilac/20 border-lilac/50', text: 'Candidate gaps built from the papers, each labelled as an author-stated limitation or an AI inference.' },
   { icon: ShieldCheck, label: 'Validate gaps', tint: 'bg-periwinkle/15 border-periwinkle/40', text: 'Run a counter-evidence search on a gap, read what it found, then decide whether the evidence supports it.' },
-  { icon: Compass, label: 'Choose a direction', tint: 'bg-sky/25 border-sky/60', text: 'Validate a gap to get proposed directions, each with a question, a method and scores for novelty, feasibility and impact. The choice is yours.' },
+  { icon: Compass, label: 'Choose a direction', tint: 'bg-sky/25 border-sky/60', text: 'Validate a gap to get proposed directions with research questions and methods. The choice is yours.' },
 ]
 const STEP_COUNT = JOURNEY.filter((s) => !s.intro).length
 /** Step number of a card: the intro has none, so numbering starts at the first real step. */

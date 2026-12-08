@@ -23,11 +23,14 @@ beforeEach(() => {
   }
 })
 
-it('shows unknown direction scores without inventing a numeric value', () => {
+it('shows direction estimates only when requested, without inventing unknown scores', async () => {
   render(<DirectionsPanel />)
-  expect(screen.getByRole('img', { name: 'Novelty: Not assessed' })).toBeVisible()
-  expect(screen.getByRole('img', { name: 'Feasibility: 4 out of 5' })).toBeVisible()
+  expect(screen.getByText('feasibility: 4/5')).not.toBeVisible()
+  await userEvent.click(screen.getByText('AI assessment (for reference)'))
+  expect(screen.getByText('novelty: Not assessed')).toBeVisible()
+  expect(screen.getByText('feasibility: 4/5')).toBeVisible()
   expect(screen.getByText(/Unknown novelty/)).toBeVisible()
+  expect(screen.getByText(/without a validated scoring rubric/)).toBeVisible()
 })
 
 it('labels fallback directions as unverified drafts and shows only available scores', async () => {
@@ -35,16 +38,18 @@ it('labels fallback directions as unverified drafts and shows only available sco
   bundle.directions[0].unverifiedDraft = true
   render(<DirectionsPanel compact />)
   expect(screen.getByText('Unverified draft — no papers found')).toBeVisible()
+  expect(screen.queryByRole('columnheader', { name: /novelty|feasibility|impact/i })).not.toBeInTheDocument()
   await userEvent.click(screen.getByRole('button', { name: 'View details: Replication' }))
-  expect(screen.getByRole('img', { name: 'Novelty: Not assessed' })).toBeVisible()
-  expect(screen.getByRole('img', { name: 'Feasibility: 4 out of 5' })).toBeVisible()
+  await userEvent.click(screen.getByText('AI assessment (for reference)'))
+  expect(screen.getByText('novelty: Not assessed')).toBeVisible()
+  expect(screen.getByText('feasibility: 4/5')).toBeVisible()
 })
 
 it('shows a concise M6 summary and keeps the full report available on demand', async () => {
   render(<GapsPanel wide={true} onAsk={vi.fn()} />)
   expect(screen.getByText('Delayed retention is rarely measured.')).toBeVisible()
   expect(screen.getByText(/Insufficient evidence/)).toBeVisible()
-  expect(screen.getByText('4/5')).toBeVisible()
+  expect(screen.getByText('novelty: 4/5')).not.toBeVisible()
   expect(screen.queryByText('Exact abstract quote.')).not.toBeInTheDocument()
   expect(screen.getByText('Comparison is uncommon.')).not.toBeVisible()
   expect(screen.getByText('First-year students')).not.toBeVisible()
@@ -52,7 +57,8 @@ it('shows a concise M6 summary and keeps the full report available on demand', a
   await userEvent.click(screen.getByRole('button', { name: 'Published source' }))
   expect(screen.getByRole('link', { name: 'Open source' })).toHaveAttribute('href', 'https://example.org/source')
   expect(screen.getByText('Exact abstract quote.')).toBeVisible()
-  await userEvent.click(screen.getByText('Score explanations'))
+  await userEvent.click(screen.getByText('AI assessment (for reference)'))
+  expect(screen.getByText('novelty: 4/5')).toBeVisible()
   expect(screen.getByText('Comparison is uncommon.')).toBeVisible()
   await userEvent.click(screen.getByText('Research details and limitations'))
   expect(screen.getByText('First-year students')).toBeVisible()

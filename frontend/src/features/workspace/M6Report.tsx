@@ -1,4 +1,5 @@
 import type { Gap } from '@/types'
+import { AiAssessment } from './AiAssessment'
 import { EvidenceCitation, evidenceSourceUrl } from './EvidenceCitation'
 
 /** The AI's saved verdict in plain words. It is the AI's view only; the user's own verdict sets the gap status. */
@@ -19,7 +20,6 @@ function words(map: Record<string, string>, code: string): string {
 }
 
 export function M6Report({ report }: { report: NonNullable<Gap['verification']> }) {
-  const scores = ['novelty', 'feasibility', 'impact'] as const
   return <section aria-label="Source check" className="mt-6 space-y-4 border-t border-line pt-5">
     <div>
       <h4 className="text-lg leading-snug font-semibold text-ink">Source check</h4>
@@ -28,21 +28,6 @@ export function M6Report({ report }: { report: NonNullable<Gap['verification']> 
     {report.insufficientEvidence && <p className="rounded-lg bg-neutral-bg p-3 text-sm text-neutral">
       Insufficient evidence — this gap still needs review.
     </p>}
-    <dl className="flex flex-wrap gap-2">
-      {scores.map((key) => <div key={key} className="min-w-0 flex-1 basis-28 rounded-lg border border-line bg-canvas px-3 py-2">
-        <dt className="text-sm font-medium text-ink-soft capitalize">{key}</dt>
-        <dd className="tabular text-base font-semibold text-ink">{report[key]?.value == null ? 'Not assessed' : `${report[key]!.value}/5`}</dd>
-      </div>)}
-    </dl>
-    {scores.some((key) => report[key]?.rationale) && <details className="max-w-prose text-sm leading-relaxed">
-      <summary className="cursor-pointer rounded px-1 py-2 font-semibold text-brand hover:bg-sunken focus-visible:outline-2 focus-visible:outline-brand">Score explanations</summary>
-      <dl className="mt-2 space-y-3 px-1">
-        {scores.map((key) => report[key]?.rationale && <div key={key}>
-          <dt className="font-medium capitalize">{key}</dt>
-          <dd className="text-ink-soft">{report[key]?.rationale}</dd>
-        </div>)}
-      </dl>
-    </details>}
     {report.papers.length > 0 ? <details className="rounded-xl border border-line">
       <summary className="cursor-pointer rounded-xl px-4 py-3 text-base font-semibold text-ink hover:bg-sunken focus-visible:outline-2 focus-visible:outline-brand">Sources checked · {report.papers.length}</summary>
       <ul className="divide-y divide-line px-4 pb-2">
@@ -56,5 +41,6 @@ export function M6Report({ report }: { report: NonNullable<Gap['verification']> 
         })}
       </ul>
     </details> : <p className="text-sm text-ink-soft">No sources were checked.</p>}
+    <AiAssessment scores={report} />
   </section>
 }
