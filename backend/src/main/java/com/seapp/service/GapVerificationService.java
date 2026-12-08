@@ -240,13 +240,17 @@ public class GapVerificationService {
             if (p.venue() != null) provenance.put("venue", p.venue());
             if (p.doi() != null) provenance.put("doi", p.doi());
             if (p.url() != null) provenance.put("url", p.url());
-            provenance.put("abstractOnly", p.quote() == null);
+            provenance.put("abstractOnly", p.pdfPage() == null && p.sectionUrl() == null);
             provenance.put("stance", stance(p));
             provenance.put("claim", p.claim() == null ? "" : p.claim());
             if (p.quote() != null) provenance.put("quote", p.quote());
             if (p.pdfPage() != null) {
                 provenance.put("pdfPage", p.pdfPage());
                 provenance.put("location", "PDF p. " + p.pdfPage());
+            }
+            if (p.sectionUrl() != null) {
+                provenance.put("sectionUrl", p.sectionUrl());
+                provenance.put("location", p.location());
             }
 
             Evidence evidence = evidenceRepository.save(Evidence.builder()

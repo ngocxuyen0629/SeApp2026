@@ -109,15 +109,17 @@ public class PaperMapper {
         Paper paper = e.getPaper();
         boolean verification = loc.containsKey("m6RunId");
         String pdfUrl = EvidenceMapper.archivedPdfUrl(e, loc);
+        String sourceUrl = stringValue(loc.get("url"));
         return new EvidenceDto(e.getId(), (String) loc.get("field"), e.getEvidenceText(),
                 (String) loc.get("location"), e.getEvidenceType(), e.getOriginType(), e.getVerificationStatus(),
                 e.getConfidenceScore(),
                 paper == null ? null : paper.getId(),
                 paper == null ? stringValue(loc.get("title")) : paper.getTitle(),
-                pdfUrl != null ? pdfUrl : paper == null ? stringValue(loc.get("url")) : paper.getSourceUrl(),
+                pdfUrl != null ? pdfUrl : sourceUrl != null ? sourceUrl : paper == null ? null : paper.getSourceUrl(),
                 paper == null ? stringValue(loc.get("doi")) : paper.getDoi(),
                 verification ? e.getEvidenceText() : null,
-                verification ? stringValue(loc.get("quote")) : null);
+                verification ? stringValue(loc.get("quote")) : null,
+                stringValue(loc.get("sectionUrl")));
     }
 
     private static String stringValue(Object value) {

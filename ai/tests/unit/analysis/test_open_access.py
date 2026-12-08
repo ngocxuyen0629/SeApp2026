@@ -124,8 +124,6 @@ def test_cached_openalex_pdf_is_attempted_before_landing_page(monkeypatch, cache
     requested = []
     key = None if cached_result == "no_key" else SecretStr("test-key")
     monkeypatch.setattr(open_access.settings, "openalex_api_key", key)
-    if cached_result == "slow_publisher":
-        monkeypatch.setattr(open_access, "_PDF_ATTEMPT_SECONDS", 0.05)
     if cached_result == "slow_links":
         monkeypatch.setattr(open_access, "_OPENALEX_PDF_LINKS_SECONDS", 0.05)
 
@@ -134,6 +132,8 @@ def test_cached_openalex_pdf_is_attempted_before_landing_page(monkeypatch, cache
         requested.append(host)
         if request.url.path == "/slow.pdf":
             assert host == "publisher.test"
+            if cached_result == "slow_publisher":
+                raise httpx.ReadTimeout("Publisher response timed out", request=request)
             await asyncio.Event().wait()
         if host == "content.openalex.org":
             assert request.headers["Authorization"] == "Bearer test-key"

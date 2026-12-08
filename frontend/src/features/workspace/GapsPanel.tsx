@@ -219,6 +219,7 @@ export function GapsPanel({ wide, onAsk, onNavigate, compact = false }: {
 const VERIFICATION_PROGRESS: Record<string, string> = {
   finding_pdf: 'Looking for an open-access PDF…',
   downloading_pdf: 'Downloading the PDF…',
+  reading_html: 'Checking evidence in the HTML full text…',
   slow_pdf: 'Still downloading the PDF. The source is responding slowly…',
   reading_pdf: 'PDF downloaded. Checking the evidence…',
 }
@@ -320,8 +321,8 @@ function GapDetail({ gap: g, onAsk, detailRef }: { gap: Gap; onAsk: AskAboutGap;
                        return <div key={link.evidenceId} className="py-2 first:pt-0 last:pb-0">
                           <strong>{links.length === 1 ? 'Exact quote' : `Quote ${index + 1}`}</strong>
                           {excerpt?.location && <p className="text-xs">Location: {excerpt.location}</p>}
-                          {excerpt?.sourceUrl?.startsWith('/projects/') && <EvidenceSourceLink
-                            source={excerpt.sourceUrl} location={excerpt.location} className="text-brand underline underline-offset-2" />}
+                           {(excerpt?.sectionUrl || excerpt?.sourceUrl?.startsWith('/projects/')) && <EvidenceSourceLink
+                             source={excerpt.sourceUrl} sectionUrl={excerpt.sectionUrl} location={excerpt.location} className="text-brand underline underline-offset-2" />}
                           <q className="mt-1 block text-ink">{excerpt?.quote || 'Quote not available'}</q>
                          {link.explanation && <div className="mt-2"><strong>AI assessment</strong><AgentText text={link.explanation} /></div>}
                        </div>

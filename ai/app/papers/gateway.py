@@ -1,4 +1,4 @@
-"""Internal, single-worker gateway for shared paper discovery."""
+"""Internal, single-worker gateway for shared paper discovery and retrieval."""
 
 import asyncio
 from contextlib import asynccontextmanager
@@ -8,6 +8,7 @@ from urllib.parse import quote, unquote
 
 import httpx
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response
+from processed_pdf.ar5iv import Ar5ivFetcher, is_unversioned_id
 from processed_pdf.open_access import fetch_arxiv_pdf
 
 from ..core.config import settings
@@ -28,6 +29,7 @@ async def lifespan(app: FastAPI):
     app.state.scholar_queue = asyncio.Lock()
     app.state.openalex_queue = asyncio.Lock()
     app.state.arxiv_queue = asyncio.Lock()
+    app.state.ar5iv = Ar5ivFetcher()
     async with httpx.AsyncClient(timeout=30) as client:
         app.state.scholar_http = client
         yield
@@ -123,3 +125,13 @@ async def arxiv_pdf(request: Request, identifier: Annotated[str, Query(max_lengt
     if document is None:
         raise HTTPException(502, "arXiv PDF is unavailable")
     return Response(document[1], media_type="application/pdf")
+
+
+@app.get("/ar5iv/html", dependencies=[Depends(require_service_key)])
+async def ar5iv_html(request: Request, identifier: Annotated[str, Query(max_length=100)]):
+    if not is_unversioned_id(identifier):
+        raise HTTPException(400, "Invalid unversioned arXiv identifier")
+    body = await request.app.state.ar5iv.fetch(request.app.state.scholar_http, identifier)
+    if body is None:
+        raise HTTPException(502, "ar5iv HTML is unavailable")
+    return Response(body, media_type="text/html")

@@ -20,12 +20,17 @@ export function evidenceSourceUrl(value: string | null | undefined, location?: s
   }
 }
 
-export function EvidenceSourceLink({ source, location, className }: {
-  source?: string | null; location?: string | null; className?: string
+export function EvidenceSourceLink({ source, sectionUrl, location, className }: {
+  source?: string | null; sectionUrl?: string | null; location?: string | null; className?: string
 }) {
   const [error, setError] = useState('')
   const [opening, setOpening] = useState(false)
   const url = evidenceSourceUrl(source, location)
+  const section = evidenceSourceUrl(sectionUrl)
+  if (section) return <span className="inline-flex flex-wrap gap-x-3">
+    <a href={section} target="_blank" rel="noopener noreferrer" className={className}>Open HTML excerpt</a>
+    {url && <a href={url} target="_blank" rel="noopener noreferrer" className={className}>Open arXiv PDF</a>}
+  </span>
   if (url) return <a href={url} target="_blank" rel="noopener noreferrer" className={className}>Open source</a>
   if (!source || !archivedPdf.test(source)) return null
   const path = source
@@ -89,7 +94,7 @@ export function EvidenceCitation({ reference, showTitle = false, children }: {
   const id = useId()
   const open = mode !== null
   const hasSource = Boolean(evidenceSourceUrl(reference.url, reference.location)
-    || reference.url && archivedPdf.test(reference.url))
+    || evidenceSourceUrl(reference.sectionUrl) || reference.url && archivedPdf.test(reference.url))
   const label = showTitle ? reference.title : `[${reference.label}]`
   const Wrapper = showTitle ? 'div' : 'span'
 
@@ -172,7 +177,7 @@ export function EvidenceCitation({ reference, showTitle = false, children }: {
           tabIndex={hasSource ? undefined : 0}
           className="evidence-citation-card" onPointerEnter={() => window.clearTimeout(closeTimer.current)}>
           <strong className="evidence-citation-title">{reference.title}</strong>
-          {hasSource ? <EvidenceSourceLink source={reference.url} location={reference.location}
+          {hasSource ? <EvidenceSourceLink source={reference.url} sectionUrl={reference.sectionUrl} location={reference.location}
             className={showTitle ? 'text-brand underline underline-offset-2' : undefined} /> : <span>No link to the source yet.</span>}
           {children ?? <>
             {reference.location && <span>Location: {reference.location}</span>}

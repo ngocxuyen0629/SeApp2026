@@ -36,7 +36,7 @@ async def verify_named_action(model_factory, case, picked, papers):
                             "paper_id": paper_id, "reasoning": "No verified PDF evidence returned by the resolver and reader.",
                             "seconds": round(perf_counter() - started, 3)}
                 found, page_text = checked
-                state["pdf_text"] = {paper_id: page_text}
+                state["full_text_evidence"] = {paper_id: page_text}
             state["classified"] = {paper_id: found}
             result = await VerificationEngine(model_factory, None)._assess(state)
     except (TimeoutError, VerificationError) as error:

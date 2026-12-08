@@ -56,7 +56,7 @@ def synthesis_prompt(gap: str, items: str, project_evidence: str) -> str:
     )
 
 
-def scope_prompt(gap: str, verdict: str, abstracts: str, named_doi: str | None = None) -> str:
+def scope_prompt(gap: str, verdict: str, excerpts: str, named_doi: str | None = None) -> str:
     identity = (
         f"Every source below was matched to the exact DOI {named_doi} in search metadata. "
         "The paper identity is already checked; do not include it in the evidence conditions or require it in a quote.\n\n"
@@ -66,7 +66,10 @@ def scope_prompt(gap: str, verdict: str, abstracts: str, named_doi: str | None =
         f"Research gap:\n{gap}\n\n"
         f"Proposed verdict to check: {verdict}\n\n"
         f"{identity}"
-        f"Verbatim abstract or single-page PDF text from the new search:\n{abstracts or '(none)'}\n\n"
+        f"Verbatim abstract, HTML section, or single-page PDF text from the new search:\n{excerpts or '(none)'}\n\n"
+        "If a source is marked 'arXiv identity verified', its preprint ID and title have already been checked. "
+        "Do not make that paper identity a condition or require the title inside its excerpt. "
+        "Still verify every scientific condition using verbatim text from the excerpt. "
         "List the distinct conditions needed to establish this verdict separately, such as the task, method, population, "
         "dataset, split, metric or evaluation setup if specified. Do not add a checklist item that restates the "
         "whole claim or combines conditions already listed. Do not add criteria absent from the gap or turn an "

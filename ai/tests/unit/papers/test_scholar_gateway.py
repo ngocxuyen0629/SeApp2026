@@ -4,11 +4,56 @@ from time import monotonic
 import httpx
 from pydantic import SecretStr
 
-from processed_pdf import open_access
+from processed_pdf import ar5iv, open_access
 from app.papers import gateway, search_nodes
 from app.papers.schemas import ProfileSearchRequest
 from app.papers.semantic_scholar_client import SemanticScholarClient
 from app.papers.workflow import search_profile
+
+
+def test_ar5iv_gateway_authenticates_clients_and_shares_one_paced_queue(monkeypatch):
+    monkeypatch.setattr(gateway.settings, "scholar_gateway_url", "http://gateway")
+    monkeypatch.setattr(gateway.settings, "clarification_service_key", SecretStr("test-key"))
+    requests = []
+
+    async def check():
+        started, release = asyncio.Event(), asyncio.Event()
+
+        async def upstream(request):
+            identifier = request.url.path.rsplit("/", 1)[-1]
+            requests.append((identifier, monotonic()))
+            assert "X-Service-Key" not in request.headers
+            if len(requests) == 1:
+                started.set()
+                await release.wait()
+            return httpx.Response(200, headers={"Content-Type": "text/html"}, text=f"""
+                <title>[{identifier}] Example</title><section id="S1" class="ltx_section">
+                <h2>1 Methods</h2><p>A quotable passage.</p></section>""")
+
+        client_class = httpx.AsyncClient
+        gateway_transport = httpx.ASGITransport(app=gateway.app)
+        async with gateway.lifespan(gateway.app), client_class(transport=gateway_transport) as client, \
+                client_class(transport=httpx.MockTransport(upstream)) as upstream_client:
+            gateway.app.state.scholar_http = upstream_client
+            assert (await client.get("http://gateway/ar5iv/html?identifier=2105.15203")).status_code == 401
+            assert (await client.get("http://gateway/ar5iv/html?identifier=2105.15203v2",
+                                     headers={"X-Service-Key": "test-key"})).status_code == 400
+            monkeypatch.setattr(ar5iv.httpx, "AsyncClient",
+                                lambda **kwargs: client_class(transport=gateway_transport, **kwargs))
+
+            first = asyncio.create_task(ar5iv.fetch_ar5iv("10.48550/arxiv.2105.15203", None, "Example"))
+            await started.wait()
+            second = asyncio.create_task(ar5iv.fetch_ar5iv(None, "https://arxiv.org/abs/1706.03762", "Example"))
+            await asyncio.sleep(0)
+            assert [identifier for identifier, _ in requests] == ["2105.15203"]
+            release.set()
+            assert all(result and result.sections[0].location == "HTML · 1 Methods"
+                       for result in await asyncio.gather(first, second))
+
+    asyncio.run(check())
+    assert [identifier for identifier, _ in requests] == ["2105.15203", "1706.03762"]
+    # MockTransport observes the request slightly after scheduling; Windows also quantizes its clock.
+    assert requests[1][1] - requests[0][1] >= 0.97
 
 
 def test_gateway_serializes_search_clients_without_blocking_openalex(monkeypatch):

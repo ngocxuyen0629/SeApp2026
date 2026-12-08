@@ -115,9 +115,9 @@ class ResearchFlowIntegrationTest {
 
     private void analyze(String paperId) throws Exception {
         AiPaperAnalysis.Field limitations = new AiPaperAnalysis.Field("Short follow-up", null,
-                List.of(new AiPaperAnalysis.Quote("Follow-up lasted two weeks.", "Discussion")), 0.9);
+                List.of(new AiPaperAnalysis.Quote("Follow-up lasted two weeks.", "Discussion", null, null)), 0.9);
         AiPaperAnalysis.Field method = new AiPaperAnalysis.Field("Quasi-experiment", null,
-                List.of(new AiPaperAnalysis.Quote("We ran a quasi-experiment.", "Methods")), 0.9);
+                List.of(new AiPaperAnalysis.Quote("We ran a quasi-experiment.", "Methods", null, null)), 0.9);
         when(ai.analyzePaper(any())).thenReturn(new AiPaperAnalysis.Response(
                 Map.of("limitations", limitations, "methodology", method), 0.9, "ABSTRACT", null));
         mvc.perform(post("/api/projects/{p}/papers/{id}/analyze", projectId, paperId)
@@ -135,7 +135,7 @@ class ResearchFlowIntegrationTest {
         String digest = "a".repeat(64);
         byte[] pdf = "%PDF- archived copy".getBytes(java.nio.charset.StandardCharsets.UTF_8);
         var method = new AiPaperAnalysis.Field("Quasi-experiment", null,
-                List.of(new AiPaperAnalysis.Quote("We ran a quasi-experiment.", "PDF p. 4")), 0.9);
+                List.of(new AiPaperAnalysis.Quote("We ran a quasi-experiment.", "PDF p. 4", null, null)), 0.9);
         when(ai.analyzePaper(any())).thenReturn(new AiPaperAnalysis.Response(
                 Map.of("methodology", method), 0.9, "FULL_TEXT", digest));
         when(scholar.citationPdf(digest)).thenReturn(pdf);

@@ -41,6 +41,7 @@ export interface EvidenceReference {
   quote?: string | null
   protocolQuote?: string | null
   url?: string | null
+  sectionUrl?: string | null
 }
 
 export interface ChatMessage {
@@ -111,6 +112,7 @@ export interface Evidence {
   /** Only set when the source gave us a real location. */
   location?: string
   sourceUrl?: string
+  sectionUrl?: string
   kind: 'limitation' | 'finding' | 'method' | 'future_work' | 'context' | 'supporting' | 'counter'
   /** Set when the quote comes from a paper outside the project (a literature check), not from one of its papers. */
   external?: { title: string; provider: string; year?: number; venue?: string; doi?: string; url?: string; abstractOnly: boolean }
@@ -180,7 +182,8 @@ export interface Gap {
     insufficientEvidence: boolean
     novelty: ScoreItem | null; feasibility: ScoreItem | null; impact: ScoreItem | null
     papers: { provider: string; externalId: string | null; title: string; url: string | null; doi: string | null
-       stance: string; claim: string; quote: string | null; evidenceId: string | null; pdfPage?: number | null }[]
+       stance: string; claim: string; quote: string | null; evidenceId: string | null; pdfPage?: number | null;
+       location?: string | null; sectionUrl?: string | null }[]
   }
 }
 

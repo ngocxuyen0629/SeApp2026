@@ -9,6 +9,7 @@ from fastapi import HTTPException
 from langgraph.graph import END, START, StateGraph
 from langsmith import tracing_context
 from processed_pdf import PdfText, read_pdf
+from processed_pdf.ar5iv import HtmlDocument, fetch_ar5iv
 from processed_pdf.open_access import fetch_full_text
 
 from ..core.config import settings
@@ -44,6 +45,7 @@ class _AnalysisState(TypedDict, total=False):
     full_text: str
     pdf_pages: list[str]
     pdf_sha256: str | None
+    html: HtmlDocument | None
     abstract: str
     scope: str
     raw: dict
@@ -71,6 +73,7 @@ async def _resolve_source(state: _AnalysisState) -> dict:
     req = state["request"]
     full = (req.full_text or "").strip()
     pdf = None
+    html = None
     if req.pdf_base64 is not None and (not full or req.read_pdf_tables):
         try:
             data = base64.b64decode(req.pdf_base64, validate=True)
@@ -86,6 +89,9 @@ async def _resolve_source(state: _AnalysisState) -> dict:
     if not full and req.allow_full_text:
         cached = await lookup_document(req.doi, req.source_url)
         full = cached.analysis_text() if cached else ""
+        if not full and not req.read_pdf_tables:
+            html = await fetch_ar5iv(req.doi, req.source_url, req.title)
+            full = html.text if html else ""
         if (not full or req.read_pdf_tables) and (pdf := await _fetch_full_text_bounded(req)):
             full = pdf.text
     header = extraction.build_paper_header(req)
@@ -93,7 +99,7 @@ async def _resolve_source(state: _AnalysisState) -> dict:
         header += ("\nFor benchmark scores, retain the model, metric, split and reported evaluation conditions. "
                    "Use extracted tables as reading aids and quote the original PDF text as evidence.")
     return {"header": header, "full_text": full, "abstract": (req.abstract_text or "").strip(),
-            "pdf_pages": pdf.pages if pdf else [], "pdf_sha256": pdf.archive_sha256 if pdf else None}
+             "pdf_pages": pdf.pages if pdf else [], "pdf_sha256": pdf.archive_sha256 if pdf else None, "html": html}
 
 
 def _source_route(state: _AnalysisState) -> str:
@@ -103,12 +109,19 @@ def _source_route(state: _AnalysisState) -> str:
 
 
 async def _analyze_full_text(state: _AnalysisState) -> dict:
+    html = state.get("html")
     try:
         # One budget covers splitting, extraction and merging together.
         result = await asyncio.wait_for(
             _full_text_graph.ainvoke({"header": state["header"], "full_text": state["full_text"]}),
             settings.fulltext_analysis_timeout_seconds,
         )
+        if html:
+            response = extraction.validate_evidence(result["raw"], html.text, html=html)
+            if any(field.evidence for field in response.fields.values()):
+                response.scope = "FULL_TEXT"
+                return {"response": response}
+            return {"scope": "ABSTRACT"} if state["abstract"] else _metadata(state)
         return {"raw": result["raw"], "scope": "FULL_TEXT"}
     except (asyncio.TimeoutError, HTTPException) as error:
         if not state["abstract"]:
@@ -167,8 +180,9 @@ def _build_analysis_graph():
     graph.add_edge(START, "resolve_source")
     graph.add_conditional_edges("resolve_source", _source_route, ["extract_full_text", "extract_abstract", "metadata"])
     graph.add_conditional_edges(
-        "extract_full_text", lambda state: "extract_abstract" if state["scope"] == "ABSTRACT" else "validate_evidence",
-        ["extract_abstract", "validate_evidence"],
+        "extract_full_text", lambda state: END if state.get("response") else (
+            "extract_abstract" if state["scope"] == "ABSTRACT" else "validate_evidence"
+        ), ["extract_abstract", "validate_evidence", END],
     )
     graph.add_edge("extract_abstract", "validate_evidence")
     graph.add_edge("validate_evidence", END)
