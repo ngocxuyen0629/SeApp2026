@@ -184,13 +184,19 @@ def main():
     parser.add_argument("--prepare-only", action="store_true", help="Capture the live shortlist without calling Clef.")
     parser.add_argument("--audit", type=Path, help="Score live routes against a separate, blinded review JSON.")
     parser.add_argument("--named-paper-first", action="store_true", help="Match an explicit paper title or DOI before triage.")
+    parser.add_argument("--verify-named", action="store_true", help="Check duplicate versions and verify selected evidence.")
+    parser.add_argument("--replay-triage", type=Path, help="Use recorded Clef decisions for the identical gap and abstract.")
     args = parser.parse_args()
     if args.clef_live and (not args.snapshot or args.snapshot.resolve() == args.output.resolve()):
         parser.error("--clef-live requires a --snapshot path distinct from --output")
-    if not args.clef_live and (args.snapshot or args.prepare_only or args.audit or args.named_paper_first):
+    if not args.clef_live and (args.snapshot or args.prepare_only or args.audit or args.named_paper_first or args.verify_named):
         parser.error("Options for snapshot, capture, review or named-paper matching require --clef-live")
     if args.prepare_only and args.named_paper_first:
         parser.error("--named-paper-first compares triage on captured shortlists")
+    if args.verify_named and not args.named_paper_first:
+        parser.error("--verify-named requires --named-paper-first")
+    if args.replay_triage and (not args.verify_named or args.replay_triage.resolve() == args.output.resolve()):
+        parser.error("--replay-triage requires verification and an output path distinct from the replay file")
     if args.audit and (args.prepare_only or args.audit.resolve() == args.output.resolve()):
         parser.error("--audit requires a Clef run and an output path distinct from the audit file")
     dataset = yaml.safe_load(DATASET.read_text(encoding="utf-8"))
@@ -206,7 +212,9 @@ def main():
     if not cases or args.case and set(args.case) != {case["id"] for case in cases}:
         parser.error("Use a known case ID")
     if args.clef_live:
-        report = asyncio.run(run_live_clef(cases, args.snapshot, args.prepare_only, args.named_paper_first))
+        replay = json.loads(args.replay_triage.read_text(encoding="utf-8")) if args.replay_triage else None
+        report = asyncio.run(run_live_clef(cases, args.snapshot, args.prepare_only, args.named_paper_first,
+                                          args.verify_named, replay))
         if args.audit:
             report["summary"]["review"] = score_review(report["results"], json.loads(args.audit.read_text(encoding="utf-8")))
     else:

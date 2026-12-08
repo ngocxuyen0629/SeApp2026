@@ -13,6 +13,7 @@ from app.directions.schemas import GapInput, VerifyGapRequest
 from app.directions.service import VerificationEngine, VerificationError, _schema, _tool_call
 from app.papers.openalex_client import OpenAlexClient
 from evals.m6_clef_triage import READ_PDF, REFUTE, SKIP, SUPPORT, evaluate_clef_case, next_action
+from evals.m6_named_verification import verify_named_action, version_metadata
 
 
 async def extract_scope(model_factory, gap):
@@ -64,9 +65,13 @@ async def extract_named_paper(model_factory, gap):
     return {"reference": reference, "scope": list(dict.fromkeys(scope)), "decisive_detail": detail}
 
 
-def matching_papers(reference, papers):
+def reference_doi(reference):
     doi = normalize_doi(reference)
-    if re.fullmatch(r"10\.\d{4,9}/[^\s?#]+", doi):
+    return doi if re.fullmatch(r"10\.\d{4,9}/[^\s?#]+", doi) else None
+
+
+def matching_papers(reference, papers):
+    if doi := reference_doi(reference):
         return [paper for paper in papers if normalize_doi(paper["doi"]) == doi]
     key = title_key(reference)
     if not key:
@@ -78,21 +83,50 @@ def matching_papers(reference, papers):
     return [paper for paper in papers if title_key(paper["title"].split(":", 1)[0]) == key]
 
 
-async def evaluate_named_case(client, case, papers, named, model):
+def replay_paper(case, selected, model, replay):
+    source = replay[case["id"]]
+    paper = source["papers"][selected["paper_id"]]
+    if source["gap"] != case["gap"] or " ".join(paper["abstract"].split()) != " ".join(selected["abstract"].split()):
+        raise ValueError("Recorded Clef decision does not match the current gap and abstract.")
+    row = paper["decisions"][model]
+    if row["paper_id"] != selected["paper_id"]:
+        raise ValueError("Recorded decision identifies a different paper.")
+    quote = row.get("stance", {}).get("quote")
+    if row["route"] in (REFUTE, SUPPORT) and (not quote or " ".join(quote.split()) not in " ".join(selected["abstract"].split())):
+        raise ValueError("Recorded decisive quote is absent from the current abstract.")
+    return row
+
+
+async def evaluate_named_case(client, case, papers, named, model, verified_id=None, replay=None):
     matched = matching_papers(named["reference"], papers)
     rows = [{"title": p["title"], "paper_id": p["paper_id"], "route": SKIP} for p in papers]
     status = "matched" if len(matched) == 1 else "ambiguous" if matched else "not_found"
+    selected = matched if status == "matched" else [
+        p for p in matched if not reference_doi(named["reference"]) and p["paper_id"] == verified_id
+    ]
+    if verified_id and len(selected) == 1 and len(matched) > 1:
+        status = "verified_versions"
     seconds = 0
-    if status == "matched":
-        picked = await evaluate_clef_case(client, {**case, **named, "papers": matched, "identity_verified": True},
-                                         {}, model)
-        paper = picked["papers"][0]
+    if selected and selected[0].get("abstract", "").strip():
+        if replay is None:
+            picked = await evaluate_clef_case(client, {**case, **named, "papers": selected, "identity_verified": True},
+                                             {}, model)
+            paper = picked["papers"][0]
+            seconds = picked["seconds"]
+        else:
+            paper = replay_paper(case, selected[0], model, replay)
         rows = [paper if row["paper_id"] == paper["paper_id"] else row for row in rows]
-        seconds = picked["seconds"]
     action, candidates = next_action(rows)
+    if status == "verified_versions":
+        duplicates = {p["paper_id"] for p in matched if p["paper_id"] != verified_id}
+        selected_route = next(row["route"] for row in rows if row["paper_id"] == verified_id)
+        for row in rows:
+            if row["paper_id"] in duplicates:
+                row.update(route=selected_route, duplicate_of=verified_id)
     return {"id": case["id"], "papers": rows, "next": action, "pdf_candidates": candidates, "seconds": seconds,
             "identity": {"reference": named["reference"], "status": status,
-                         "paper_ids": [paper["paper_id"] for paper in matched]}}
+                         "paper_ids": [paper["paper_id"] for paper in matched],
+                         "selected_id": selected[0]["paper_id"] if selected else None}}
 
 
 async def capture_case(engine, case):
@@ -108,6 +142,7 @@ async def capture_case(engine, case):
     return {
         **case, **scope, "papers": papers,
         "queries": [query.model_dump() for query in plan["round_queries"]],
+        "search_rounds": plan["rounds"],
         "search_limitations": result["limitations"],
         "preparation_seconds": round(perf_counter() - start, 3),
     }
@@ -149,19 +184,20 @@ def score_review(results, review):
     return scores
 
 
-async def run_live_clef(cases, snapshot_path, prepare_only=False, named_paper_first=False):
-    if not prepare_only and not (settings.cloudflare_account_id and settings.cloudflare_api_token):
+async def run_live_clef(cases, snapshot_path, prepare_only=False, named_paper_first=False, verify_named=False, replay=None):
+    if not prepare_only and replay is None and not (settings.cloudflare_account_id and settings.cloudflare_api_token):
         raise ValueError("Configure Cloudflare credentials for the live Clef trial.")
     async with httpx.AsyncClient(timeout=40) as client:
         def model_factory(**kwargs):
             return create_chat_model(**kwargs, http_async_client=client)
 
+        searcher = OpenAlexClient(timeout=15)
         if snapshot_path.exists():
             snapshot = json.loads(snapshot_path.read_text(encoding="utf-8"))
             if [(c["id"], c["gap"]) for c in snapshot["cases"]] != [(c["id"], c["gap"]) for c in cases]:
                 raise ValueError("Snapshot case IDs or gap text differ; use a new snapshot path.")
         else:
-            engine = VerificationEngine(model_factory, OpenAlexClient(timeout=15))
+            engine = VerificationEngine(model_factory, searcher)
             captured = []
             for case in cases:
                 try:
@@ -177,16 +213,22 @@ async def run_live_clef(cases, snapshot_path, prepare_only=False, named_paper_fi
         if prepare_only:
             return {"summary": {"errors": errors, "captured": len(cases) - len(errors)}, "cases": snapshot["cases"]}
         results = []
+        pdf_attempts = 0
         for case in snapshot["cases"]:
             if "error" in case:
                 continue
             with_abstract = [p for p in case["papers"] if p["abstract"].strip()]
             named = None
+            verified_id = None
+            verifications = {}
             identity_seconds = 0
-            if named_paper_first and with_abstract:
+            identity_papers = case["papers"] if verify_named else with_abstract
+            if named_paper_first and identity_papers:
                 start = perf_counter()
                 try:
                     named = await extract_named_paper(model_factory, case["gap"])
+                    if verify_named and named and not reference_doi(named["reference"]):
+                        verified_id = await version_metadata(searcher, matching_papers(named["reference"], identity_papers))
                 except VerificationError as error:
                     errors.append(f"{case['id']} identity extraction")
                     results.extend({"id": case["id"], "model": model, "error": error.code}
@@ -194,19 +236,35 @@ async def run_live_clef(cases, snapshot_path, prepare_only=False, named_paper_fi
                     continue
                 identity_seconds = round(perf_counter() - start, 3)
             for model in ("clef-flash", "clef"):
-                if not with_abstract:
+                if not with_abstract and named is None:
                     results.append({"id": case["id"], "model": model, "papers": [], "next": "SEARCH_AGAIN",
                                     "pdf_candidates": [], "no_abstracts": True})
                     continue
                 try:
                     if named is None:
+                        if replay is not None:
+                            raise ValueError("Recorded triage requires an explicit named paper.")
                         picked = await evaluate_clef_case(client, {**case, "papers": with_abstract}, {}, model)
                     else:
-                        picked = await evaluate_named_case(client, case, with_abstract, named, model)
+                        picked = await evaluate_named_case(client, case, identity_papers, named, model, verified_id, replay)
+                        if verify_named:
+                            selected = picked["identity"]["selected_id"]
+                            row = next((p for p in picked["papers"] if p["paper_id"] == selected), {})
+                            key = (selected, picked["next"], row.get("stance", {}).get("quote"),
+                                   row.get("detail", {}).get("condition"))
+                            reused = key in verifications
+                            if not reused:
+                                verifications[key] = await verify_named_action(model_factory, case, picked, identity_papers)
+                                pdf_attempts += int(verifications[key]["pdf_attempted"])
+                            picked["verification"] = {**verifications[key], "reused": reused}
                 except (httpx.HTTPError, KeyError, ValueError) as error:
                     errors.append(f"{case['id']} {model}")
                     picked = {"id": case["id"], "error": type(error).__name__}
                 results.append({"model": model, "identity_seconds": identity_seconds, **picked})
     return {"snapshot": str(snapshot_path), "generator": snapshot["generator"],
-            "named_paper_first": named_paper_first, "summary": {"errors": errors, "cases": len(cases)},
+            "named_paper_first": named_paper_first, "verify_named": verify_named, "clef_replayed": replay is not None,
+            "summary": {"errors": errors, "cases": len(cases),
+                        "snapshot_search_rounds": sum(case.get("search_rounds", 1) for case in snapshot["cases"]
+                                                      if "error" not in case),
+                        "pdf_attempts": pdf_attempts},
             "results": results}

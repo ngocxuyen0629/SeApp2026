@@ -1,10 +1,13 @@
 import asyncio
 
+import pytest
+
 from app.directions.schemas import FoundPaper
 from app.directions.service import VerificationEngine
 from app.papers.schemas import PaperMetadata
-from evals.m6_clef_live import evaluate_named_case, matching_papers, score_review
+from evals.m6_clef_live import evaluate_named_case, matching_papers, replay_paper, score_review
 from evals.m6_clef_triage import READ_PDF, REFUTE, SKIP, SUPPORT, next_action, paper_route
+from evals.m6_named_verification import published_version
 from evals.run_m6_validate import evaluate, grade, summarize
 
 
@@ -116,3 +119,59 @@ def test_named_paper_ambiguity_does_not_triage_a_similar_candidate():
     assert result["identity"]["status"] == "ambiguous"
     assert result["next"] == "SEARCH_AGAIN"
     assert result["pdf_candidates"] == []
+
+
+def test_verified_versions_require_matching_authors_title_and_abstract():
+    preprint = PaperMetadata(source_provider="openalex", external_id="W1", title="Same title",
+                             authors=["A. Author", "B. Author"], abstract_text="The same abstract.",
+                             source_url="https://arxiv.org/abs/2002.05709")
+    published = preprint.model_copy(update={
+        "external_id": "W2", "source_url": "https://example.org/paper",
+        "metadata_json": '{"primary_location":{"version":"publishedVersion","source":{"type":"conference"}}}',
+    })
+
+    assert published_version([preprint, published]) == "W2"
+    assert published_version([preprint, published.model_copy(update={"authors": ["Other author"]})]) is None
+    assert published_version([preprint, published.model_copy(update={"abstract_text": "Different abstract."})]) is None
+    assert published_version([preprint, published.model_copy(update={"source_url": "https://arxiv.org/abs/2102.05709"})]) is None
+    assert published_version([preprint, published.model_copy(update={"metadata_json": None})]) is None
+    assert published_version([preprint, None]) is None
+
+
+def test_ambiguous_doi_stays_unresolved_even_with_supplied_version():
+    papers = [{"title": "Same title", "doi": "10.1000/paper", "paper_id": key} for key in ("W1", "W2")]
+    result = asyncio.run(evaluate_named_case(None, {"id": "case"}, papers, {"reference": "10.1000/paper"}, "clef", "W2"))
+
+    assert result["identity"]["selected_id"] is None
+    assert result["next"] == "SEARCH_AGAIN"
+
+
+def test_replay_requires_current_abstract_and_a_verbatim_decisive_quote():
+    case = {"id": "case", "gap": "Claim"}
+    paper = {"paper_id": "W1", "abstract": "Original abstract."}
+    row = {"paper_id": "W1", "route": REFUTE, "stance": {"quote": "Original abstract."}}
+    replay = {"case": {"gap": "Claim", "papers": {"W1": {**paper, "decisions": {"clef": row}}}}}
+
+    assert replay_paper(case, paper, "clef", replay) == row
+    with pytest.raises(ValueError, match="current gap and abstract"):
+        replay_paper(case, {**paper, "abstract": "Changed abstract."}, "clef", replay)
+    row["stance"]["quote"] = "Invented quote."
+    with pytest.raises(ValueError, match="absent"):
+        replay_paper(case, paper, "clef", replay)
+
+
+def test_verified_duplicate_does_not_use_two_pdf_slots(monkeypatch):
+    from evals import m6_clef_live
+
+    async def triage(_client, case, _abstracts, _model):
+        assert [paper["paper_id"] for paper in case["papers"]] == ["W2"]
+        return {"seconds": 1, "papers": [{"title": "Same title", "paper_id": "W2", "route": READ_PDF,
+                                         "conditions": [{"label": "MATCH"}]}]}
+
+    monkeypatch.setattr(m6_clef_live, "evaluate_clef_case", triage)
+    papers = [{"title": "Same title", "doi": None, "paper_id": key, "abstract": "Abstract."} for key in ("W1", "W2")]
+    result = asyncio.run(evaluate_named_case(None, {"id": "case"}, papers, {"reference": "Same title"}, "clef", "W2"))
+
+    assert result["pdf_candidates"] == ["Same title"]
+    assert result["identity"]["selected_id"] == "W2"
+    assert result["papers"][0]["duplicate_of"] == "W2"
