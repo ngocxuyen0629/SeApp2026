@@ -43,6 +43,8 @@ def test_m4_downloads_pdf_only_when_usable_html_is_unavailable(monkeypatch, case
 
     monkeypatch.setattr(ar5iv.httpx, "AsyncClient",
                         lambda **kwargs: client(transport=httpx.MockTransport(respond), **kwargs))
+    monkeypatch.setattr(ar5iv.settings, "scholar_gateway_url", "")
+    monkeypatch.setattr(ar5iv, "_local_fetcher", ar5iv.Ar5ivFetcher())
     monkeypatch.setattr(workflow, "lookup_document", no_cache)
     monkeypatch.setattr(workflow, "fetch_full_text", pdf)
     monkeypatch.setattr(extraction, "extract_source", extract)
@@ -78,3 +80,45 @@ def test_ar5iv_does_not_replace_an_exact_publication_or_revision(doi, url, monke
 
     monkeypatch.setattr(ar5iv.httpx, "AsyncClient", unexpected)
     assert asyncio.run(ar5iv.fetch_ar5iv(doi, url, "BERT")) is None
+
+
+@pytest.mark.parametrize("status", [429, 503, None, 404])
+def test_ar5iv_retries_only_transient_failures(monkeypatch, status):
+    monkeypatch.setattr(ar5iv, "_START_INTERVAL_SECONDS", 0.02)
+    starts = []
+
+    async def check():
+        async def respond(request):
+            starts.append(asyncio.get_running_loop().time())
+            if len(starts) == 1:
+                if status is None:
+                    raise httpx.ReadTimeout("read stalled", request=request)
+                return httpx.Response(status, headers={"Retry-After": "0"})
+            return httpx.Response(200, headers={"Content-Type": "text/html"}, content=b"<html>")
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
+            return await ar5iv.Ar5ivFetcher().fetch(client, "2105.15203")
+
+    result = asyncio.run(check())
+    if status == 404:
+        assert result is None and len(starts) == 1
+    else:
+        assert result == b"<html>" and len(starts) == 2
+        assert starts[1] - starts[0] >= (0.99 if status is None else 0.019)
+
+
+def test_ar5iv_honors_retry_after_across_papers_without_waiting_past_budget():
+    requests = []
+
+    def respond(request):
+        requests.append(request.url.path)
+        return httpx.Response(503, headers={"Retry-After": "60"})
+
+    async def check():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
+            fetcher = ar5iv.Ar5ivFetcher()
+            assert await fetcher.fetch(client, "2105.15203") is None
+            assert await fetcher.fetch(client, "1706.03762") is None
+
+    asyncio.run(check())
+    assert requests == ["/html/2105.15203"]
