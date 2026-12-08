@@ -300,12 +300,12 @@ async def _check_scope(model_factory, req: VerifyGapRequest,
 
 
 async def _check_pdf(model_factory, req: VerifyGapRequest, paper: FoundPaper,
-                     focus: str) -> tuple[FoundPaper, str] | None:
+                     focus: str, *, progress=None) -> tuple[FoundPaper, str] | None:
     try:
         async with asyncio.timeout(PDF_FETCH_SECONDS):
             document = await fetch_full_text(
                 paper.doi, paper.url, title=paper.title, native_pages_only=True,
-                landing_pdf_timeout=25, raise_on_timeout=True,
+                landing_pdf_timeout=25, raise_on_timeout=True, progress=progress,
             )
     except PdfFetchTimeout:
         raise
@@ -322,6 +322,8 @@ async def _check_pdf(model_factory, req: VerifyGapRequest, paper: FoundPaper,
     excerpts = "\n\n".join(f"PDF page {i}:\n{pages[i]}" for i in sorted(ranked))
     if not excerpts:
         return None
+    if progress:
+        progress("reading_pdf")
     schema = _schema({
         "page": {"type": ["integer", "null"]},
         "stance": {"type": "string", "enum": ["SUPPORTING", "CONTRADICTING", "CONTEXTUAL"]},
@@ -391,9 +393,10 @@ class GraphState(TypedDict, total=False):
 class VerificationEngine:
     """Nodes of the verification graph; state keys are overwritten between steps."""
 
-    def __init__(self, model_factory, searcher):
+    def __init__(self, model_factory, searcher, progress=None):
         self.model_factory = model_factory
         self.searcher = searcher
+        self.progress = progress
 
     async def plan(self, state: GraphState) -> dict:
         if not state.get("rounds") and (doi := _named_doi(state["req"])):
@@ -526,8 +529,10 @@ class VerificationEngine:
         limitation = "The targeted PDF check did not provide enough evidence to resolve the gap."
         try:
             async with asyncio.timeout(PDF_CHECK_SECONDS):
-                pdf = await _check_pdf(self.model_factory, state["req"], paper, focus)
+                pdf = await _check_pdf(self.model_factory, state["req"], paper, focus, progress=self.progress)
                 if pdf:
+                    if self.progress:
+                        self.progress("validating")
                     checked_paper, page_text = pdf
                     updated = {**state, "classified": {**state["classified"], key: checked_paper},
                                "pdf_text": {key: page_text}}
@@ -536,9 +541,12 @@ class VerificationEngine:
                         return {**checked, "classified": updated["classified"],
                                 "pdf_text": updated["pdf_text"], "pdf_attempted": True}
         except PdfFetchTimeout:
-            limitation = "PDF retrieval timed out before a readable copy was available."
+            limitation = "PDF retrieval timed out before a readable copy was available. The result uses abstracts and other evidence already available."
         except (TimeoutError, VerificationError):
             pass  # The abstract-based verdict and search decision are still usable.
+        finally:
+            if self.progress:
+                self.progress("validating")
         return {**result, "pdf_attempted": True, "limitations": [*state.get("limitations", []), limitation]}
 
     async def _assess(self, state: GraphState) -> dict:
@@ -617,9 +625,10 @@ async def verify_gap(
     model_factory=None,
     searcher=None,
     timeout_seconds: float = 240,
+    progress=None,
 ) -> VerifyGapResponse:
     model_factory = model_factory or (lambda **kw: create_chat_model(**kw))
-    engine = VerificationEngine(model_factory, searcher or OpenAlexClient())
+    engine = VerificationEngine(model_factory, searcher or OpenAlexClient(), progress)
     try:
         async with asyncio.timeout(timeout_seconds):
             state = await engine.build_graph().ainvoke({"req": req})

@@ -323,7 +323,7 @@ def test_pdf_fallback_requires_a_verbatim_quote_on_the_reported_page(reported_pa
     pages = [f"{source.title}\nIntroduction", f"Methods\n{quote}"]
     downloads = []
 
-    async def fetch(doi, url, *, title, native_pages_only, landing_pdf_timeout, raise_on_timeout):
+    async def fetch(doi, url, *, title, native_pages_only, landing_pdf_timeout, raise_on_timeout, progress):
         assert landing_pdf_timeout > 8 and raise_on_timeout
         downloads.append((doi, title, native_pages_only))
         if reported_page is None:

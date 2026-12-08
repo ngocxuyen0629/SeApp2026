@@ -909,6 +909,10 @@ export async function verifyGap(projectId: string, gapId: string, update?: Updat
   return { ...mapReport(report), snapshotId: report.snapshotId }
 }
 
+export async function getVerificationProgress(projectId: string, gapId: string) {
+  return apiRequest<{ phase: string }>('GET', `/projects/${projectId}/gaps/${gapId}/verification/progress`, undefined, 5000)
+}
+
 /** Persists a direction choice through the M6 endpoint; callers handle failures. */
 export async function persistDirection(projectId: string, directionId: string, selected: boolean) {
   await apiRequest<SelectDirectionResponse>('POST', `/projects/${projectId}/directions/${directionId}/selection`, { selected })

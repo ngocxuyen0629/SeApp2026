@@ -79,6 +79,12 @@ def test_landing_pdf_gets_its_own_budget_after_cached_download_times_out(monkeyp
     monkeypatch.setattr(open_access.settings, "openalex_api_key", SecretStr("test-key"))
     article = "https://publisher.test/article"
 
+    class SlowPdf(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            yield b"%PDF-"
+            await asyncio.sleep(0.1)
+            yield b" publisher"
+
     async def respond(request):
         if request.url.path.startswith("/works/doi:"):
             return httpx.Response(200, json={
@@ -91,8 +97,7 @@ def test_landing_pdf_gets_its_own_budget_after_cached_download_times_out(monkeyp
         if request.url.path == "/article":
             return httpx.Response(200, headers={"Content-Type": "text/html"}, text='<a href="/paper.pdf">Paper</a>')
         assert request.url.path == "/paper.pdf"
-        await asyncio.sleep(0.1)
-        return httpx.Response(200, content=b"%PDF- publisher")
+        return httpx.Response(200, stream=SlowPdf())
 
     async def read(pdf, **kwargs):
         assert pdf == b"%PDF- publisher"
@@ -104,9 +109,12 @@ def test_landing_pdf_gets_its_own_budget_after_cached_download_times_out(monkeyp
     with pytest.raises(open_access.PdfFetchTimeout):
         asyncio.run(open_access.fetch_full_text("10.1234/example", article, title="Example title",
                                                raise_on_timeout=True))
+    phases = []
     result = asyncio.run(open_access.fetch_full_text("10.1234/example", article, title="Example title",
-                                                    landing_pdf_timeout=1, raise_on_timeout=True))
+                                                    landing_pdf_timeout=0.05, raise_on_timeout=True,
+                                                    progress=phases.append))
     assert result and result.pages == ["Example title"]
+    assert phases == ["finding_pdf", "finding_pdf", "finding_pdf", "downloading_pdf"]
 
 
 @pytest.mark.parametrize("cached_result", [

@@ -4,6 +4,7 @@ import ipaddress
 import logging
 import re
 import socket
+from collections.abc import Callable
 from email.utils import parsedate_to_datetime
 from html.parser import HTMLParser
 from time import perf_counter, time
@@ -107,7 +108,8 @@ class _ArticlePdfLinks(HTMLParser):
             self.href = None
 
 
-async def _download(client, url, *, allow_html=False, deferred_arxiv=None, max_requests=5, headers=None):
+async def _download(client, url, *, allow_html=False, deferred_arxiv=None, max_requests=5, headers=None,
+                    pdf_started=None):
     # Follow a bounded chain and apply the same public-address policy to each hop.
     try:
         for _ in range(max_requests):
@@ -129,11 +131,14 @@ async def _download(client, url, *, allow_html=False, deferred_arxiv=None, max_r
                 html = allow_html and "html" in response.headers.get("content-type", "").lower()
                 body = bytearray()
                 async for chunk in response.aiter_bytes():
+                    had_signature = len(body) >= 5
                     body += chunk
                     if len(body) >= 5:
                         pdf = body.startswith(b"%PDF-")
                         if (not pdf and not html) or len(body) > (MAX_PDF_BYTES if pdf else MAX_HTML_BYTES):
                             return None
+                        if pdf and not had_signature and pdf_started:
+                            pdf_started()
                 return str(response.url), bytes(body)
     except httpx.TimeoutException:
         raise
@@ -211,7 +216,7 @@ async def _fetch_arxiv(identifier):
 async def fetch_full_text(doi: str | None, source_url: str | None, *, title: str = "",
                           read_pdf_tables: bool = False, retain_pdf: bool = False,
                           native_pages_only: bool = False, landing_pdf_timeout: float | None = None,
-                          raise_on_timeout: bool = False) -> PdfText | None:
+                          raise_on_timeout: bool = False, progress: Callable[[str], None] | None = None) -> PdfText | None:
     """Return a readable PDF, or optionally report a timeout after trying the fallbacks."""
     started = perf_counter()
     expected_title = title_key(title)
@@ -240,16 +245,25 @@ async def fetch_full_text(doi: str | None, source_url: str | None, *, title: str
                 log.warning("Could not archive PDF used for a citation", exc_info=True)
         return document
 
-    async def fetch_once(client, url, *, allow_html=False, headers=None, timeout=None):
+    async def fetch_once(client, url, *, allow_html=False, headers=None, timeout=None, finish_stream=False):
         nonlocal timed_out
         request = (url, allow_html, bool(headers))
         if not url or request in seen:
             return None
         seen.add(request)
+        if progress:
+            progress("finding_pdf")
         try:
-            async with asyncio.timeout(_PDF_ATTEMPT_SECONDS if timeout is None else timeout):
+            async with asyncio.timeout(_PDF_ATTEMPT_SECONDS if timeout is None else timeout) as deadline:
+                def pdf_started():
+                    if progress:
+                        progress("downloading_pdf")
+                    if finish_stream:
+                        # HTTP read inactivity and the caller's total PDF deadline still apply.
+                        deadline.reschedule(None)
+
                 return await _download(client, url, allow_html=allow_html, deferred_arxiv=arxiv_candidates,
-                                       headers=headers)
+                                       headers=headers, pdf_started=pdf_started)
         except (TimeoutError, httpx.TimeoutException):
             timed_out = True
             return None
@@ -296,7 +310,7 @@ async def fetch_full_text(doi: str | None, source_url: str | None, *, title: str
                 except ValueError:
                     continue
                 if document := await read_download(await fetch_once(
-                    client, url, timeout=landing_pdf_timeout,
+                    client, url, timeout=landing_pdf_timeout, finish_stream=landing_pdf_timeout is not None,
                 ), verify_title=True):
                     return document
     if settings.m4_arxiv_fallback and arxiv_candidates:

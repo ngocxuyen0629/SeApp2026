@@ -121,7 +121,7 @@ public class GapVerificationService {
                     gapEvidenceInputs(gap), project.getOriginalIdea(), 3, 8));
         });
         try {
-            var ai = aiClient.verifyGap(prepared.request());
+            var ai = aiClient.verifyGap(prepared.request(), prepared.runId());
             if (ai == null) throw new GapVerificationException("M6_INVALID_OUTPUT", null);
             return transactions.execute(tx -> {
                 var project = access.requireOwned(userId, projectId);
@@ -156,6 +156,16 @@ public class GapVerificationService {
             if (ex instanceof ApiException api) throw api;
             throw new GapVerificationException("M6_PERSISTENCE_ERROR", ex);
         }
+    }
+
+    public GapVerificationClient.Progress progress(UUID userId, UUID projectId, UUID gapId) {
+        access.requireOwned(userId, projectId);
+        ownedGap(projectId, gapId);
+        return snapshots.findByGapIdAndStatus(gapId, "RUNNING").stream()
+                .filter(snapshot -> snapshot.getExpiresAt().isAfter(Instant.now()))
+                .findFirst()
+                .map(snapshot -> aiClient.progress(snapshot.getId()))
+                .orElse(new GapVerificationClient.Progress("validating"));
     }
 
     /** The persisted verification report for a gap, rebuilt from the database. */

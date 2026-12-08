@@ -14,6 +14,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
 
 import com.seapp.dto.ApiResponse;
+import com.seapp.client.GapVerificationClient.Progress;
 import com.seapp.dto.verification.GapVerificationReportResponse;
 import com.seapp.security.CustomUserDetails;
 import com.seapp.service.GapVerificationService;
@@ -56,6 +57,14 @@ public class GapVerificationController {
             @PathVariable UUID gapId) {
         GapVerificationReportResponse response = gapVerificationService.getReport(user.getId(), projectId, gapId);
         return ApiResponse.success(response);
+    }
+
+    @GetMapping("/api/projects/{projectId}/gaps/{gapId}/verification/progress")
+    public ResponseEntity<ApiResponse<Progress>> progress(
+            @AuthenticationPrincipal CustomUserDetails user,
+            @PathVariable UUID projectId,
+            @PathVariable UUID gapId) {
+        return ApiResponse.success(gapVerificationService.progress(user.getId(), projectId, gapId));
     }
 
     @PostMapping("/api/projects/{projectId}/directions/{directionId}/selection")
