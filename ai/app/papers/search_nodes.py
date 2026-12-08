@@ -11,6 +11,7 @@ import httpx
 from langsmith import tracing_context
 from pydantic import ValidationError
 
+from ..core.config import settings
 from ..core.llm.factory import create_chat_model
 from ..core.paper_identity import normalize_doi, title_key
 from .openalex_client import OpenAlexClient
@@ -152,7 +153,7 @@ async def search_profiles(profile, *, for_metadata=False):
         + (' For single and joint requests, set literature_query to a concise English Semantic Scholar keyword '
            'query. Keep all concepts that must be satisfied together, use the confirmed scope, and do not emit '
            'Boolean operators. For ambiguous requests leave it null.' if for_metadata else ''),
-        profile, model='cx/gpt-6.2-sol', tokens=1000, timeout=14,
+        profile, model=settings.m3_llm_model, tokens=1000, timeout=14,
     )
     if profiles := _scope_profiles(profile, data, from_model=True):
         if for_metadata and profiles[0].get('scope_relation') in {'single', 'joint'}:

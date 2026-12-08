@@ -9,6 +9,7 @@ import httpx
 from openai import APIConnectionError, APIStatusError
 from processed_pdf.open_access import public_web_url
 
+from ..core.config import settings
 from ..core.llm.factory import create_chat_model
 from ..core.paper_identity import arxiv_id, benchmark_pattern, normalize_doi, title_key
 from .openalex_client import OpenAlexClient
@@ -20,6 +21,7 @@ from .services import UpstreamFailure, decide as _decide, search as _search
 log = logging.getLogger(__name__)
 _openalex = OpenAlexClient(timeout=5)
 _scholar = SemanticScholarClient(timeout=6)
+_ORIGIN_FALLBACK_MODEL = 'cx/gpt-6.2-sol'
 _PAPER_DOMAINS = ('arxiv.org', 'openreview.net', 'aclanthology.org', 'openaccess.thecvf.com',
                   'proceedings.mlr.press', 'proceedings.neurips.cc', 'dl.acm.org', 'ieeexplore.ieee.org')
 
@@ -53,7 +55,7 @@ class BenchmarkSuggestionState(TypedDict, total=False):
 async def plan_query(state: BenchmarkSuggestionState):
     async with asyncio.timeout_at(state['deadline']):
         plan = await _model_step(
-            create_chat_model(max_tokens=1000, timeout=20), 'query generation',
+            create_chat_model(model=settings.m3_llm_model, max_tokens=1000, timeout=20), 'query generation',
             'Write a concise English web query to find benchmarks for the confirmed task and environment. '
             'Keep any benchmark explicitly requested by the user. Return {query}.', state['profile'],
         )
@@ -73,7 +75,7 @@ async def select_benchmarks(state: BenchmarkSuggestionState):
     results = state['results']
     async with asyncio.timeout_at(state['deadline']):
         result = await _model_step(
-            create_chat_model(max_tokens=2000, timeout=40), 'benchmark selection',
+            create_chat_model(model=settings.m3_llm_model, max_tokens=2000, timeout=40), 'benchmark selection',
             'Select benchmarks or evaluation datasets that match the confirmed task and environment. '
             'Exclude tools, training-only data, and unrelated tasks. Prefer original or official sources when '
             'available, but a relevant credible source is enough. Return {benchmarks: [{name, source, quote, '
@@ -109,7 +111,7 @@ async def verify_origins(state: BenchmarkSuggestionState):
     items = [item.model_copy(deep=True) for item in state['items']]
     remaining = max(0, state['deadline'] - asyncio.get_running_loop().time())
     try:
-        async with asyncio.timeout(min(24, remaining)):
+        async with asyncio.timeout(min(42, remaining)):
             await _find_origins(items)
             await asyncio.gather(*(_attach_openalex_id(item.origin) for item in items if item.origin))
     except (TimeoutError, UpstreamFailure) as exc:
@@ -179,16 +181,26 @@ async def _find_origins(items):
         return list(sources.values())
 
     sources = await asyncio.gather(*(find(item) for item in items))
-    if not any(batch and not item.origin for item, batch in zip(items, sources, strict=True)):
-        return
+    pending = [(item, batch) for item, batch in zip(items, sources, strict=True) if batch and not item.origin]
+    for model in dict.fromkeys((settings.m3_llm_model or settings.llm_model, _ORIGIN_FALLBACK_MODEL)):
+        if not pending:
+            break
+        try:
+            await _infer_origins(pending, model)
+        except UpstreamFailure as exc:
+            log.info('Benchmark origin inference failed for %s: %s', model, type(exc).__name__)
+        pending = [(item, batch) for item, batch in pending if not item.origin]
+
+
+async def _infer_origins(pending, model):
     decision = await _decide(
-        create_chat_model(max_tokens=1500, timeout=18),
+        create_chat_model(model=model, max_tokens=1500, timeout=18),
         'Identify the original scholarly publication that introduced each exact benchmark. A leaderboard, '
         'official website, survey, or paper that merely uses or cites it is not the original publication. '
         'Use only sources in the corresponding group. Return {origins: [{benchmark, source, title, quote}]}, '
         'where the integers are zero-based group and source indices. Copy the scholarly paper title from the '
         'source title and a verbatim snippet establishing that this paper introduces the benchmark. Omit unsure matches.',
-        [{'name': item.name, 'sources': batch} for item, batch in zip(items, sources, strict=True)],
+        [{'name': item.name, 'sources': batch} for item, batch in pending],
     )
     origins = decision.get('origins')
     if not isinstance(origins, list):
@@ -197,14 +209,15 @@ async def _find_origins(items):
         if not isinstance(origin, dict):
             continue
         index, source = origin.get('benchmark'), origin.get('source')
-        if type(index) is int and 0 <= index < len(items) and type(source) is int and 0 <= source < len(sources[index]):
-            if items[index].origin:
+        if type(index) is int and 0 <= index < len(pending) and type(source) is int:
+            item, sources = pending[index]
+            if item.origin or not 0 <= source < len(sources):
                 continue
-            hit = sources[index][source]
+            hit = sources[source]
             title, quote = origin.get('title'), origin.get('quote')
             if not isinstance(title, str) or not isinstance(quote, str):
                 continue
             title, quote = flatten(title), flatten(quote)
             if (2 <= len(title) <= 450 and title.casefold() in flatten(hit['title']).casefold()
                     and len(quote) >= 8 and quote in flatten(hit['content'])):
-                items[index].origin = BenchmarkOrigin(title=title, url=hit['url'])
+                item.origin = BenchmarkOrigin(title=title, url=hit['url'])

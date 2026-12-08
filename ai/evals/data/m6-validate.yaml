@@ -1,4 +1,4 @@
-version: 1
+version: 2
 suite: m6-validate
 cases:
   - id: M6-VAL-001
@@ -36,3 +36,58 @@ cases:
           - {path: verdict, op: eq, value: CONTRADICTED}
           - {path: papers.0.doi, op: regex, value: '(?i)^10\.18653/v1/n19-1423$'}
           - {path: papers.0.quote, op: regex, value: '(?is)left.*right'}
+
+  - id: M6-VAL-003
+    title: Accept explicit support from the exact BERT abstract
+    mode: live
+    steps:
+      - name: Verify a positive abstract reporting claim
+        service: ai
+        method: POST
+        path: /api/v1/verification/gaps/verify
+        body:
+          gap:
+            title: The original BERT paper (DOI 10.18653/v1/N19-1423) reports jointly conditioning on both left and right context in all layers.
+            description: ''
+        evidence_judge: m6
+        checks:
+          - {path: verdict, op: eq, value: EVIDENCE_SUPPORTED}
+          - {path: papers.0.doi, op: regex, value: '(?i)^10\.18653/v1/n19-1423$'}
+          - {path: papers.0.quote, op: regex, value: '(?is)left.*right'}
+          - {path: papers.0.pdfPage, op: eq, value: null}
+          - {path: papers.0.sectionUrl, op: eq, value: null}
+
+  - id: M6-VAL-004
+    title: Do not treat a standard SQuAD result as evidence for a French translation
+    mode: live
+    steps:
+      - name: Keep the language condition unresolved
+        service: ai
+        method: POST
+        path: /api/v1/verification/gaps/verify
+        body:
+          gap:
+            title: The original BERT paper (DOI 10.18653/v1/N19-1423) reports F1 for the standard BERT model evaluated on a French-language translation of SQuAD.
+            description: ''
+        evidence_judge: m6
+        checks:
+          - {path: verdict, op: eq, value: NEEDS_REVIEW}
+
+  - id: M6-VAL-005
+    title: A reported value refutes an abstract-specific omission
+    mode: live
+    steps:
+      - name: Verify the SegFormer-B5 Cityscapes validation result
+        service: ai
+        method: POST
+        path: /api/v1/verification/gaps/verify
+        body:
+          gap:
+            title: The SegFormer abstract (DOI 10.48550/arXiv.2105.15203) reports no Cityscapes validation mIoU for SegFormer-B5.
+            description: ''
+        evidence_judge: m6
+        checks:
+          - {path: verdict, op: eq, value: CONTRADICTED}
+          - {path: papers.0.quote, op: regex, value: '(?is)(?=.*84\.0%)(?=.*Cityscapes)(?=.*mIoU)'}
+          - {path: papers.0.pdfPage, op: eq, value: null}
+          - {path: papers.0.sectionUrl, op: eq, value: null}

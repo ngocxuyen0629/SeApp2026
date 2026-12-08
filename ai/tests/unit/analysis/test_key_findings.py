@@ -40,7 +40,12 @@ def test_summary_accepts_long_form_from_model(monkeypatch):
     async def invoke(messages):
         return SimpleNamespace(text=json.dumps({"analysis": summary}), response_metadata={})
 
-    monkeypatch.setattr(key_findings, "create_chat_model", lambda **_: SimpleNamespace(ainvoke=invoke))
+    def factory(*, model, **_):
+        assert model == "summary-model"
+        return SimpleNamespace(ainvoke=invoke)
+
+    monkeypatch.setattr(key_findings.settings, "m4_key_findings_llm_model", "summary-model")
+    monkeypatch.setattr(key_findings, "create_chat_model", factory)
     request = key_findings.KeyFindingsRequest(sources=[
         {"label": "E1", "title": "A", "scope": "FULL_TEXT", "field": "methodology", "value": "", "quote": context},
     ])

@@ -30,7 +30,7 @@ def configuration_issues():
         issues.append("MISSING_API_KEY")
     if not settings.llm_base_url.strip():
         issues.append("MISSING_BASE_URL")
-    if not (settings.m5_llm_model if settings.m5_llm_model is not None else settings.llm_model).strip():
+    if not (settings.m5_llm_model or settings.llm_model).strip():
         issues.append("MISSING_MODEL")
     for key in ("m5_llm_timeout_seconds", "m5_graph_timeout_seconds", "m5_llm_max_tokens", "m5_max_concurrent_runs"):
         value = getattr(settings, key)

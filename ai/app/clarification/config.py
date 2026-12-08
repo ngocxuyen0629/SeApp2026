@@ -18,8 +18,8 @@ def load_settings(*, offline: bool, env_file: Path | None = Path(".env")) -> Set
         else {}
     )
 
-    def setting(name):
-        return (os.environ.get(name, values.get(name)) or "").strip()
+    def setting(name, default=""):
+        return (os.environ.get(name, values.get(name, default)) or "").strip()
 
     key = setting("LLM_API_KEY")
     compose = setting("CLARIFICATION_COMPOSE_QUESTIONS").lower() or "false"
@@ -37,7 +37,7 @@ def load_settings(*, offline: bool, env_file: Path | None = Path(".env")) -> Set
     return Settings(
         api_key=SecretStr(key) if key else None,
         model=setting("LLM_MODEL") or Settings.model_fields["model"].default,
-        m2_model=setting("M2_LLM_MODEL") or None,
+        m2_model=setting("M2_LLM_MODEL", "cx/gpt-6.1-terra") or None,
         base_url=setting("LLM_BASE_URL") or None,
         compose_questions=compose == "true",
         web_search_enabled=web_search == "true",

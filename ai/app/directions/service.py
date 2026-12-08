@@ -692,7 +692,7 @@ async def verify_gap(
     timeout_seconds: float = 240,
     progress=None,
 ) -> VerifyGapResponse:
-    model_factory = model_factory or (lambda **kw: create_chat_model(**kw))
+    model_factory = model_factory or (lambda **kw: create_chat_model(model=settings.m6_llm_model, **kw))
     engine = VerificationEngine(model_factory, searcher or OpenAlexClient(), progress)
     try:
         async with asyncio.timeout(timeout_seconds):
