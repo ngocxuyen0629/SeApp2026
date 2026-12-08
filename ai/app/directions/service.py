@@ -22,7 +22,7 @@ from processed_pdf.open_access import fetch_full_text
 from ..core.config import settings
 from ..core.llm.factory import create_chat_model
 from ..core.llm.structured import tool_arguments
-from ..core.paper_identity import normalize_doi, source_identifier, title_key
+from ..core.paper_identity import arxiv_id, is_arxiv, normalize_doi, source_identifier, title_key
 from ..papers.openalex_client import OpenAlexClient
 from ..papers.schemas import PaperMetadata
 from .prompts import (
@@ -81,16 +81,14 @@ def _key(paper: PaperMetadata) -> str:
     return "title:" + _norm(paper.title) if paper.title else ""
 
 
-def _dedupe(papers: list[PaperMetadata]) -> list[PaperMetadata]:
-    seen: set[str] = set()
-    out = []
-    for p in papers:
-        key = _key(p)
-        if not key or key in seen:
-            continue
-        seen.add(key)
-        out.append(p)
-    return out
+def _source_key(paper: PaperMetadata) -> str:
+    title = title_key(paper.title or "")
+    return f"title:{title}" if title else _key(paper)
+
+
+def source_priority(abstract: str | None, url: str | None, doi: str | None) -> tuple[bool, bool, bool]:
+    preprint = is_arxiv(url or "") or bool(arxiv_id(normalize_doi(doi)))
+    return bool((abstract or "").strip()), not preprint, bool(url or doi)
 
 
 def _is_transient_provider_error(error: Exception) -> bool:
@@ -417,7 +415,7 @@ class VerificationEngine:
                 exact = None
             if exact is not None and normalize_doi(exact.doi) == doi:
                 key = _key(exact)
-                return {"matches": [(key, round_queries[0], exact)], "match_keys": {key},
+                return {"matches": [(key, round_queries[0], exact)], "match_keys": {key, _source_key(exact)},
                         "queries": history, "limitations": limitations}
             limitations.append("The direct OpenAlex lookup did not return the exact DOI; trying keyword search")
             round_queries = await _generate_queries(self.model_factory, req, f"Find the exact DOI {doi}.")
@@ -435,8 +433,8 @@ class VerificationEngine:
                             raise
                         logger.warning("M6 stage=search attempt=1 retrying type=%s", type(error).__name__)
                         await asyncio.sleep(0.5)
-                matching = [paper for paper in results if not doi or normalize_doi(paper.doi) == doi]
-                batches.append([(_key(paper), q, paper) for paper in _dedupe(matching)])
+                batches.append([(_key(paper), q, paper) for paper in results
+                                if not doi or normalize_doi(paper.doi) == doi])
             except Exception as error:  # partial results remain usable, with an explicit limitation
                 logger.warning("M6 stage=search code=M6_PROVIDER_UNAVAILABLE type=%s status=%s",
                                type(error).__name__, getattr(getattr(error, "response", None), "status_code", None))
@@ -449,12 +447,25 @@ class VerificationEngine:
         # Leave room for a second search when the first synthesis finds thin evidence.
         reserved = req.max_papers // 4 if state["rounds"] < MAX_SEARCH_ROUNDS else 0
         remaining = req.max_papers - reserved - len(matches)
-        new = []
+        sources = {}
         for match in chain.from_iterable(zip_longest(*batches)):
+            if match is None:
+                continue
+            _, _, paper = match
+            key = _source_key(paper)
+            if not key:
+                continue
+            existing = sources.get(key)
+            priority = source_priority(paper.abstract_text, paper.source_url, paper.doi)
+            if existing is None or priority > existing[0]:
+                sources[key] = (priority, match)
+        new = []
+        for source_key, (_, match) in sources.items():
             if len(new) >= remaining:
                 break
-            if match is not None and match[0] not in seen:
-                seen.add(match[0])
+            keys = {source_key, match[0]}
+            if not seen.intersection(keys):
+                seen.update(keys)
                 new.append(match)
         return {"matches": matches + new, "match_keys": seen, "queries": history, "limitations": limitations}
 

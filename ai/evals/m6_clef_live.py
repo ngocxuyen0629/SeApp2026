@@ -10,10 +10,10 @@ from app.core.config import settings
 from app.core.llm.factory import create_chat_model
 from app.core.paper_identity import normalize_doi, title_key
 from app.directions.schemas import GapInput, VerifyGapRequest
-from app.directions.service import VerificationEngine, VerificationError, _schema, _tool_call
+from app.directions.service import VerificationEngine, VerificationError, _schema, _tool_call, source_priority
 from app.papers.openalex_client import OpenAlexClient
 from evals.m6_clef_triage import READ_PDF, REFUTE, SKIP, SUPPORT, evaluate_clef_case, next_action
-from evals.m6_named_verification import verify_named_action, version_metadata
+from evals.m6_named_verification import verify_named_action
 
 
 async def extract_scope(model_factory, gap):
@@ -97,15 +97,15 @@ def replay_paper(case, selected, model, replay):
     return row
 
 
-async def evaluate_named_case(client, case, papers, named, model, verified_id=None, replay=None):
+async def evaluate_named_case(client, case, papers, named, model, collapse_same_title=False, replay=None):
     matched = matching_papers(named["reference"], papers)
     rows = [{"title": p["title"], "paper_id": p["paper_id"], "route": SKIP} for p in papers]
     status = "matched" if len(matched) == 1 else "ambiguous" if matched else "not_found"
-    selected = matched if status == "matched" else [
-        p for p in matched if not reference_doi(named["reference"]) and p["paper_id"] == verified_id
-    ]
-    if verified_id and len(selected) == 1 and len(matched) > 1:
-        status = "verified_versions"
+    selected = matched if status == "matched" else []
+    titles = {title_key(p["title"]) for p in matched}
+    if collapse_same_title and status == "ambiguous" and len(titles) == 1 and "" not in titles:
+        selected = [max(matched, key=lambda p: source_priority(p.get("abstract"), p.get("url"), p.get("doi")))]
+        status = "same_title"
     seconds = 0
     if selected and selected[0].get("abstract", "").strip():
         if replay is None:
@@ -117,12 +117,13 @@ async def evaluate_named_case(client, case, papers, named, model, verified_id=No
             paper = replay_paper(case, selected[0], model, replay)
         rows = [paper if row["paper_id"] == paper["paper_id"] else row for row in rows]
     action, candidates = next_action(rows)
-    if status == "verified_versions":
-        duplicates = {p["paper_id"] for p in matched if p["paper_id"] != verified_id}
-        selected_route = next(row["route"] for row in rows if row["paper_id"] == verified_id)
+    if status == "same_title":
+        representative_id = selected[0]["paper_id"]
+        duplicates = {p["paper_id"] for p in matched if p["paper_id"] != representative_id}
+        selected_route = next(row["route"] for row in rows if row["paper_id"] == representative_id)
         for row in rows:
             if row["paper_id"] in duplicates:
-                row.update(route=selected_route, duplicate_of=verified_id)
+                row.update(route=selected_route, duplicate_of=representative_id)
     return {"id": case["id"], "papers": rows, "next": action, "pdf_candidates": candidates, "seconds": seconds,
             "identity": {"reference": named["reference"], "status": status,
                          "paper_ids": [paper["paper_id"] for paper in matched],
@@ -220,7 +221,6 @@ async def run_live_clef(cases, snapshot_path, prepare_only=False, named_paper_fi
                 continue
             with_abstract = [p for p in case["papers"] if p["abstract"].strip()]
             named = None
-            verified_id = None
             verifications = {}
             identity_seconds = 0
             identity_papers = case["papers"] if verify_named else with_abstract
@@ -228,8 +228,6 @@ async def run_live_clef(cases, snapshot_path, prepare_only=False, named_paper_fi
                 start = perf_counter()
                 try:
                     named = await extract_named_paper(model_factory, case["gap"])
-                    if verify_named and named and not reference_doi(named["reference"]):
-                        verified_id = await version_metadata(searcher, matching_papers(named["reference"], identity_papers))
                 except VerificationError as error:
                     errors.append(f"{case['id']} identity extraction")
                     results.extend({"id": case["id"], "model": model, "error": error.code}
@@ -247,7 +245,7 @@ async def run_live_clef(cases, snapshot_path, prepare_only=False, named_paper_fi
                             raise ValueError("Recorded triage requires an explicit named paper.")
                         picked = await evaluate_clef_case(client, {**case, "papers": with_abstract}, {}, model)
                     else:
-                        picked = await evaluate_named_case(client, case, identity_papers, named, model, verified_id, replay)
+                        picked = await evaluate_named_case(client, case, identity_papers, named, model, verify_named, replay)
                         if verify_named:
                             selected = picked["identity"]["selected_id"]
                             row = next((p for p in picked["papers"] if p["paper_id"] == selected), {})

@@ -253,7 +253,7 @@ def test_scope_mismatch_reopens_search_with_the_missing_condition(monkeypatch):
     monkeypatch.setattr(svc, "fetch_full_text", fail_if_pdf_is_fetched)
     req = VerifyGapRequest(gap=GapInput(title="No zero-shot arithmetic reasoning", description="No worked examples"))
     few_shot = paper(abstract_text="We evaluate arithmetic reasoning with eight worked examples.")
-    zero_shot = paper(doi=None, external_id="W2",
+    zero_shot = paper(doi=None, external_id="W2", title="Zero-shot arithmetic reasoning",
                       abstract_text="We evaluate arithmetic reasoning. The prompt contains no worked examples.")
 
     class Searcher:
@@ -403,11 +403,11 @@ def test_scope_uses_exact_metadata_doi_and_excludes_same_title_preprint(monkeypa
 
 def test_search_balances_queries_and_reserves_slots_for_second_round():
     batches = {
-        query: [paper(doi=None, external_id=f"{query}-{rank}") for rank in range(1, 7)]
+        query: [paper(doi=None, external_id=f"{query}-{rank}", title=f"{query} paper {rank}") for rank in range(1, 7)]
         for query in ("first", "second", "third", "follow-up")
     }
     batches["second"][0] = batches["first"][0]
-    batches["follow-up"][0] = batches["first"][0]
+    batches["follow-up"][0] = paper(external_id="different-id", title=" FIRST paper 1 ", doi="10.1000/reprint")
 
     class Searcher:
         async def search(self, query, per_page):
@@ -433,10 +433,36 @@ def test_search_balances_queries_and_reserves_slots_for_second_round():
     ]
 
 
-def test_dedupe():
-    a = paper()
-    b = paper(title="  LLM screening of reviews  ")  # same title, no doi
-    assert len(svc._dedupe([a, b])) == 1
+def test_same_title_uses_one_source_and_prefers_publisher_across_queries():
+    preprint = paper(title="SimCLR: A Framework", external_id="W1", doi="10.48550/arxiv.2002.05709",
+                     authors=["A"], source_url="https://arxiv.org/abs/2002.05709")
+    published = paper(title="  simclr: a framework ", external_id="W2", doi=None,
+                      authors=["B"], source_url="https://proceedings.mlr.press/article")
+
+    class Searcher:
+        async def search(self, query, per_page):
+            return [preprint if query == "first" else published]
+
+    contextual = {"stance": "CONTEXTUAL", "claim": "", "quote": None, "confidence": 0}
+    responses = iter([
+        {"queries": [{"query": q} for q in ("first", "second")]},
+        contextual,
+        {"verdict": "NEEDS_REVIEW", "reasoning_summary": "thin evidence"},
+        {"directions": []},
+    ])
+    result = asyncio.run(svc.verify_gap(
+        gap_req(), model_factory=lambda **kw: SeqModel(responses), searcher=Searcher()))
+    assert [p.external_id for p in result.papers] == ["W2"]
+
+
+def test_distinct_full_titles_and_empty_titles_are_not_grouped():
+    candidates = [paper(title=title, external_id=f"W{i}", doi=None)
+                  for i, title in enumerate(("Method: Part One", "Method: Part Two", None, ""), 1)]
+    engine = svc.VerificationEngine(None, FakeOpenAlex(candidates))
+    result = asyncio.run(engine.search({
+        "req": gap_req(), "rounds": 1, "round_queries": [svc.QueryItem(query="method")],
+    }))
+    assert [record.external_id for _, _, record in result["matches"]] == ["W1", "W2", "W3", "W4"]
 
 
 def test_absent_scores_stay_unknown():
@@ -519,7 +545,7 @@ def test_partial_classification_failure_is_visible():
         scope_match("automate literature screening with an LLM"),
         {'directions': []},
     ]
-    res = run(responses, [paper(), paper(doi='10.2/other', external_id='W2')])
+    res = run(responses, [paper(), paper(title="Another screening study", doi='10.2/other', external_id='W2')])
     assert len(res.papers) == 1
     assert any('classification' in s.lower() for s in res.known_limitations)
 
@@ -565,11 +591,6 @@ def test_whitespace_quote_cannot_support_a_verdict():
     assert res.papers[0].stance == 'CONTEXTUAL'
     assert res.verdict == 'NEEDS_REVIEW' and res.insufficient_evidence
 
-
-def test_same_title_different_provider_ids_are_not_deduplicated():
-    a = paper(doi=None, external_id='W1')
-    b = paper(doi=None, external_id='W2')
-    assert len(svc._dedupe([a, b, a])) == 2
 
 def test_unknown_score_value_preserves_rationale_from_live_output():
     unknown = {'value': None, 'rationale': 'Novelty cannot be established from abstracts alone.'}

@@ -185,7 +185,7 @@ def main():
     parser.add_argument("--prepare-only", action="store_true", help="Capture the live shortlist without calling Clef.")
     parser.add_argument("--audit", type=Path, help="Score live routes against a separate, blinded review JSON.")
     parser.add_argument("--named-paper-first", action="store_true", help="Match an explicit paper title or DOI before triage.")
-    parser.add_argument("--verify-named", action="store_true", help="Check duplicate versions and verify selected evidence.")
+    parser.add_argument("--verify-named", action="store_true", help="Group same-title records and verify the selected evidence.")
     parser.add_argument("--replay-triage", type=Path, help="Use recorded Clef decisions for the identical gap and abstract.")
     args = parser.parse_args()
     if args.clef_live and (not args.snapshot or args.snapshot.resolve() == args.output.resolve()):
