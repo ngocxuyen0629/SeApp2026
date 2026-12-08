@@ -179,7 +179,8 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--clef-triage", action="store_true", help="Try four-way abstract triage on groups of papers.")
     mode.add_argument("--clef-live", action="store_true", help="Generate conditions and retrieve actual OpenAlex papers.")
-    parser.add_argument("--clef-model", choices=("clef-flash", "clef"), default="clef-flash")
+    parser.add_argument("--clef-model", choices=("clef-flash", "clef"),
+                        help="Run only this model (default: Flash for triage fixtures, both for live).")
     parser.add_argument("--snapshot", type=Path, help="Capture or replay the generated conditions and ranked papers.")
     parser.add_argument("--prepare-only", action="store_true", help="Capture the live shortlist without calling Clef.")
     parser.add_argument("--audit", type=Path, help="Score live routes against a separate, blinded review JSON.")
@@ -213,12 +214,14 @@ def main():
         parser.error("Use a known case ID")
     if args.clef_live:
         replay = json.loads(args.replay_triage.read_text(encoding="utf-8")) if args.replay_triage else None
+        models = (args.clef_model,) if args.clef_model else ("clef-flash", "clef")
         report = asyncio.run(run_live_clef(cases, args.snapshot, args.prepare_only, args.named_paper_first,
-                                          args.verify_named, replay))
+                                          args.verify_named, replay, models))
         if args.audit:
             report["summary"]["review"] = score_review(report["results"], json.loads(args.audit.read_text(encoding="utf-8")))
     else:
-        report = asyncio.run(run_clef(dataset, cases, args.clef_model) if args.clef_triage else run(dataset, cases))
+        report = asyncio.run(run_clef(dataset, cases, args.clef_model or "clef-flash")
+                             if args.clef_triage else run(dataset, cases))
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     print(json.dumps(report["summary"], indent=2))

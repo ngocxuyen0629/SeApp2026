@@ -184,7 +184,8 @@ def score_review(results, review):
     return scores
 
 
-async def run_live_clef(cases, snapshot_path, prepare_only=False, named_paper_first=False, verify_named=False, replay=None):
+async def run_live_clef(cases, snapshot_path, prepare_only=False, named_paper_first=False, verify_named=False,
+                        replay=None, models=("clef-flash", "clef")):
     if not prepare_only and replay is None and not (settings.cloudflare_account_id and settings.cloudflare_api_token):
         raise ValueError("Configure Cloudflare credentials for the live Clef trial.")
     async with httpx.AsyncClient(timeout=40) as client:
@@ -232,10 +233,10 @@ async def run_live_clef(cases, snapshot_path, prepare_only=False, named_paper_fi
                 except VerificationError as error:
                     errors.append(f"{case['id']} identity extraction")
                     results.extend({"id": case["id"], "model": model, "error": error.code}
-                                   for model in ("clef-flash", "clef"))
+                                    for model in models)
                     continue
                 identity_seconds = round(perf_counter() - start, 3)
-            for model in ("clef-flash", "clef"):
+            for model in models:
                 if not with_abstract and named is None:
                     results.append({"id": case["id"], "model": model, "papers": [], "next": "SEARCH_AGAIN",
                                     "pdf_candidates": [], "no_abstracts": True})
