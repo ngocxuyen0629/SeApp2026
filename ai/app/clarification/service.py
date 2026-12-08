@@ -76,9 +76,11 @@ class ClarificationService:
             session=session, display_text="Cancelled the pending turn; the budget already used is kept."
         )
 
-    def apply_local_command(self, session, command, *, profile_version=None):
+    def apply_local_command(self, session, command, *, profile_version=None, refreshed_keywords=None):
         from .local_commands import apply_command
 
         if self.settings.api_key and self.settings.api_key.get_secret_value() in command.raw_text:
             raise ValueError("Do not write API keys into the profile")
-        return apply_command(self, session, command, profile_version=profile_version)
+        return apply_command(
+            self, session, command, profile_version=profile_version, refreshed_keywords=refreshed_keywords
+        )

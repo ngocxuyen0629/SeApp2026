@@ -546,9 +546,15 @@ class SqliteSessionStore:
             if not preserve_decision or updated.current_profile.id != session.current_profile.id:
                 updated.pending_decision = None
             if decision:
-                reply += "\n\n" + decision_question(
+                prompt = decision_question(
                     updated.current_profile.version, decision, language=updated.reply_language
                 )
+                if not reply.strip():
+                    reply = prompt
+                elif reply.endswith("\n"):
+                    reply += prompt
+                else:
+                    reply += "\n\n" + prompt
                 if len(reply.encode()) > 32768:
                     raise ValueError("Reply exceeds 32 KiB")
             message = Message(

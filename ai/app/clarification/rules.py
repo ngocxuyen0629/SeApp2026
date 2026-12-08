@@ -12,6 +12,16 @@ from .profile_guidance import clarification_reason, open_questions
 
 REQUIRED_FIELDS = ("research_problem", "topic", "domain")
 REQUIRED_GROUPS = tuple((name,) for name in REQUIRED_FIELDS) + (("target", "context"),)
+KEYWORD_FIELDS = frozenset({
+    "topic",
+    "domain",
+    "research_problem",
+    "research_objective",
+    "target",
+    "context",
+    "phenomenon_or_intervention",
+    "expected_outcome",
+})
 
 
 def chat_budget_exhausted(session, text: str) -> bool:
@@ -374,7 +384,7 @@ def apply_analysis(current: Profile, result: Analysis, messages: list[Message]) 
     if candidate.profile_data == current.profile_data:
         return current
     candidate.profile_data.unresolved_questions = open_questions(candidate)
-    if changed_fields and candidate.profile_data.keyword_state == "CURRENT":
+    if (changed_fields & KEYWORD_FIELDS) and candidate.profile_data.keyword_state == "CURRENT":
         candidate.profile_data.keyword_state = "STALE"
     if current.status == "CONFIRMED":
         candidate.status = "NEEDS_REVIEW"

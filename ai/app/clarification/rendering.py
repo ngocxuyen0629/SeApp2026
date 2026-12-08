@@ -146,9 +146,9 @@ def local_reply(target: QuestionTarget | None, profile: Profile, *, language=Non
     )
 
 
-def render_suggestions(options: list[str], *, include_unknown: bool = True, language=None) -> str:
+def render_suggestions(options: list[str], *, include_unknown: bool = False, language=None) -> str:
     english = language == "en"
-    heading = "Suggestions to consider:" if english else "Gợi ý để cân nhắc (chưa phải dữ kiện):"
+    heading = "Angles to consider:" if english else "Một vài góc nhìn để tham khảo:"
     lines = [f"**{heading}**", ""]
     lines.extend(f"{index}. {option}" for index, option in enumerate(options, 1))
     if include_unknown:
@@ -398,8 +398,8 @@ def decision_question(version: int, decision: Issue | str, *, language=None) -> 
                 f"{alternative}, or describe the scope you want to change."
             )
         return (
-            "Open **Clarify** to review the Problem Profile. To move on to finding papers, "
-            "use the confirm button in the profile or reply **Confirm**. You can also describe what you want to change."
+            "Your Problem Profile has enough detail to search for papers. Review it on the right "
+            "and press **Confirm & find papers** (or reply **Confirm**), or describe anything you want to change."
         )
     if isinstance(decision, Issue):
         alternative = (
@@ -411,8 +411,8 @@ def decision_question(version: int, decision: Issue | str, *, language=None) -> 
             f"{alternative}, hoặc nêu phạm vi bạn muốn sửa."
         )
     return (
-        "Mở **Clarify** để xem lại Problem Profile. Để chuyển sang bước tìm tài liệu, "
-        "bấm **Xác nhận hồ sơ và tìm bài** hoặc trả lời **Xác nhận**. Bạn cũng có thể nêu phần muốn sửa."
+        "Hồ sơ đã đủ thông tin để tìm tài liệu. Kiểm tra lại Problem Profile bên phải "
+        "rồi bấm **Confirm & find papers** (hoặc trả lời **Xác nhận**), hoặc nêu phần bạn muốn sửa."
     )
 
 
@@ -437,13 +437,19 @@ def render_review(profile: Profile, *, language=None) -> str:
         if readiness.search_ready:
             return "The Problem Profile is confirmed. You can move on to finding papers."
         if readiness.can_confirm:
-            return "The profile has enough information to confirm the literature search scope."
-        return "Open **Clarify** to see the Problem Profile and the points that still need clarification."
+            return (
+                "Your Problem Profile has enough detail to search for papers. "
+                "Review it on the right and press **Confirm & find papers** (or reply **Confirm**)."
+            )
+        return "Check the Problem Profile on the right to see what still needs clarification."
     if readiness.search_ready:
         return "Đã xác nhận Problem Profile. Bạn có thể chuyển sang bước tìm tài liệu."
     if readiness.can_confirm:
-        return "Hồ sơ đã đủ thông tin để xác nhận phạm vi tìm tài liệu."
-    return "Mở **Clarify** để xem Problem Profile và những điểm còn cần làm rõ."
+        return (
+            "Hồ sơ đã đủ thông tin để tìm tài liệu. "
+            "Kiểm tra lại Problem Profile bên phải rồi bấm **Confirm & find papers** (hoặc trả lời **Xác nhận**)."
+        )
+    return "Xem Problem Profile bên phải để kiểm tra những điểm còn cần làm rõ."
 
 
 def render_export(profile: Profile) -> str:

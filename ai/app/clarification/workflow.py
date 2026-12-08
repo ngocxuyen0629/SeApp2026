@@ -57,6 +57,16 @@ def clarification_focus(analysis):
     return None
 
 
+def _previous_turn_was_focus(session: Session) -> bool:
+    pending = session.pending_question
+    if not pending:
+        return False
+    return any(
+        message.role == "USER" and str(message.id) == pending.context_revision
+        for message in session.recent_messages[:-1]
+    )
+
+
 class TurnEngine:
     def __init__(self, llm, store, settings, on_event=None, web_search=None):
         self.llm, self.store, self.settings = llm, store, settings
@@ -359,6 +369,10 @@ class TurnEngine:
             return candidate, analysis
 
         (candidate, analysis), outcome = await self._call("ANALYZE", operation)
+        if _previous_turn_was_focus(self.session) and (analysis.clarification_focus or analysis.web_lookup):
+            analysis = analysis.model_copy(
+                update={"clarification_focus": None, "web_lookup": None, "web_call_id": None}
+            )
         self.session = self.store.save_candidate(
             self.session,
             candidate,
@@ -538,7 +552,7 @@ class TurnEngine:
             is_regenerate_keywords(self.session.recent_messages[-1].text)
             and evaluate_readiness(candidate).can_confirm
         )
-        focus = None if regenerate else clarification_focus(analysis)
+        focus = None if regenerate or _previous_turn_was_focus(self.session) else clarification_focus(analysis)
         explanation_only = analysis.acts == ["ASK_EXPLANATION"] and not regenerate and not focus
         if explanation_only and analysis.explanations and candidate.id == self.session.current_profile.id:
             target = self.session.pending_question
@@ -682,9 +696,11 @@ class TurnEngine:
             )
         decision = None
         if ready and target is None:
-            question = render_review(candidate, language=language)
             if candidate.status != "CONFIRMED":
+                question = ""
                 decision = "CONFIRM"
+            else:
+                question = render_review(candidate, language=language)
         elif target:
             reply_data.kind = "REVIEW"
         reply, shortened = limit_main_reply(question, language=language)
