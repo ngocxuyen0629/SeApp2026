@@ -105,8 +105,9 @@ async def evaluate_clef_case(client, case, abstracts, model):
         detail = {"condition": case["decisive_detail"], **evidence(f"{key}_detail")}
         stance = evidence(f"{key}_stance")
         rows.append({"title": paper["title"], "route": paper_route(conditions, detail, stance),
-                     "expected": case["papers"][i]["expected"], "conditions": conditions, "detail": detail,
+                     "paper_id": case["papers"][i].get("paper_id"), "expected": case["papers"][i].get("expected"),
+                     "conditions": conditions, "detail": detail,
                      "stance": stance})
     action, candidates = next_action(rows)
     return {"id": case["id"], "held_out": case.get("held_out", False), "gap": case["gap"], "papers": rows, "next": action,
-            "expected_next": case["expected_next"], "pdf_candidates": candidates, "seconds": seconds}
+            "expected_next": case.get("expected_next"), "pdf_candidates": candidates, "seconds": seconds}

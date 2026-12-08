@@ -3,6 +3,7 @@ import asyncio
 from app.directions.schemas import FoundPaper
 from app.directions.service import VerificationEngine
 from app.papers.schemas import PaperMetadata
+from evals.m6_clef_live import score_review
 from evals.m6_clef_triage import READ_PDF, REFUTE, SKIP, SUPPORT, next_action, paper_route
 from evals.run_m6_validate import evaluate, grade, summarize
 
@@ -76,3 +77,19 @@ def test_clef_gap_action_uses_other_papers_before_searching():
     assert next_action([skipped, *candidates]) == (READ_PDF, [str(i) for i in range(11, 1, -1)])
     assert next_action([*candidates, {"route": REFUTE}]) == (REFUTE, [])
     assert next_action([{"route": SUPPORT}, {"route": REFUTE}]) == ("REVIEW_CONFLICT", [])
+
+
+def test_live_review_counts_missed_and_unnecessary_pdf_candidates():
+    results = [{"model": "clef", "id": "gap", "next": "REFUTE", "papers": [
+        {"paper_id": "W1", "title": "Needs PDF", "route": REFUTE},
+        {"paper_id": "W2", "title": "Outside scope", "route": READ_PDF},
+        {"paper_id": "W3", "title": "Uncertain", "route": SKIP},
+    ]}]
+    review = {"gap": {"next": READ_PDF, "papers": {"W1": READ_PDF, "W2": SKIP, "W3": None}}}
+    score = score_review(results, review)["clef"]
+
+    assert score["reviewed"] == 2 and score["correct"] == 0 and score["ungraded"] == 1
+    assert score["next_correct"] == 0 and score["next_total"] == 1
+    assert [p["title"] for p in score["missed_pdf"]] == ["Needs PDF"]
+    assert [p["title"] for p in score["wrong_decisive"]] == ["Needs PDF"]
+    assert [p["title"] for p in score["extra_pdf"]] == ["Outside scope"]

@@ -80,6 +80,7 @@ clef_cases:
         abstract: We measure mIoU for real-time semantic image segmentation on Cityscapes.
         expected: SKIP
     expected_next: REFUTE
+
   - id: M6-CLEF-002
     gap: On Cityscapes validation, multi-scale inference does not improve mIoU over single-scale inference for the same segmentation model.
     decisive_detail: The abstract explicitly states the mIoU comparison outcome between the two schemes.
@@ -150,3 +151,13 @@ clef_cases:
         abstract: We obtain 41 BLEU on WMT14 English-to-French translation using beam size five only.
         expected: SKIP
     expected_next: REFUTE
+
+clef_live_cases:
+  - id: M6-OPEN-001
+    gap: No study has evaluated zero-shot chain-of-thought prompting on GSM8K without giving worked examples.
+  - id: M6-OPEN-002
+    gap: The SegFormer paper does not report using AdamW when training on Cityscapes.
+  - id: M6-OPEN-003
+    gap: No real-time Cityscapes semantic segmentation paper reports both test-set mIoU and inference speed in FPS for the same model.
+  - id: M6-OPEN-004
+    gap: No dense-retrieval system for open-domain question answering reports p95 end-to-end answer latency measured on CPU.

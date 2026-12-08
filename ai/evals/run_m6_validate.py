@@ -17,6 +17,7 @@ from app.core.llm.factory import create_chat_model
 from app.directions.schemas import FoundPaper, GapInput, VerifyGapRequest
 from app.directions.service import VerificationEngine, VerificationError
 from app.papers.schemas import PaperMetadata
+from evals.m6_clef_live import run_live_clef, score_review
 from evals.m6_clef_triage import REFUTE, SUPPORT, evaluate_clef_case
 
 
@@ -175,15 +176,36 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--case", action="append", help="Run only a selected case ID; repeat to select more.")
-    parser.add_argument("--clef-triage", action="store_true", help="Try four-way abstract triage on groups of papers.")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--clef-triage", action="store_true", help="Try four-way abstract triage on groups of papers.")
+    mode.add_argument("--clef-live", action="store_true", help="Generate conditions and retrieve actual OpenAlex papers.")
     parser.add_argument("--clef-model", choices=("clef-flash", "clef"), default="clef-flash")
+    parser.add_argument("--snapshot", type=Path, help="Capture or replay the generated conditions and ranked papers.")
+    parser.add_argument("--prepare-only", action="store_true", help="Capture the live shortlist without calling Clef.")
+    parser.add_argument("--audit", type=Path, help="Score live routes against a separate, blinded review JSON.")
     args = parser.parse_args()
+    if args.clef_live and (not args.snapshot or args.snapshot.resolve() == args.output.resolve()):
+        parser.error("--clef-live requires a --snapshot path distinct from --output")
+    if not args.clef_live and (args.snapshot or args.prepare_only or args.audit):
+        parser.error("--snapshot, --prepare-only and --audit require --clef-live")
+    if args.audit and (args.prepare_only or args.audit.resolve() == args.output.resolve()):
+        parser.error("--audit requires a Clef run and an output path distinct from the audit file")
     dataset = yaml.safe_load(DATASET.read_text(encoding="utf-8"))
-    dataset_cases = dataset["clef_cases"] if args.clef_triage else dataset["cases"]
+    dataset_key = "cases"
+    if args.clef_live:
+        dataset_key = "clef_live_cases"
+    elif args.clef_triage:
+        dataset_key = "clef_cases"
+    dataset_cases = dataset[dataset_key]
     cases = [case for case in dataset_cases if not args.case or case["id"] in args.case]
     if not cases or args.case and set(args.case) != {case["id"] for case in cases}:
         parser.error("Use a known case ID")
-    report = asyncio.run(run_clef(dataset, cases, args.clef_model) if args.clef_triage else run(dataset, cases))
+    if args.clef_live:
+        report = asyncio.run(run_live_clef(cases, args.snapshot, args.prepare_only))
+        if args.audit:
+            report["summary"]["review"] = score_review(report["results"], json.loads(args.audit.read_text(encoding="utf-8")))
+    else:
+        report = asyncio.run(run_clef(dataset, cases, args.clef_model) if args.clef_triage else run(dataset, cases))
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     print(json.dumps(report["summary"], indent=2))
