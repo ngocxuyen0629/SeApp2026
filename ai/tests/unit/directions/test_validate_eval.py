@@ -3,6 +3,7 @@ import asyncio
 from app.directions.schemas import FoundPaper
 from app.directions.service import VerificationEngine
 from app.papers.schemas import PaperMetadata
+from evals.m6_clef_triage import READ_PDF, REFUTE, SKIP, SUPPORT, next_action, paper_route
 from evals.run_m6_validate import evaluate, grade, summarize
 
 
@@ -54,3 +55,24 @@ def test_validate_eval_reuses_the_exact_abstract_assessment(monkeypatch):
     assert len(calls) == 1
     assert result["abstract_only"]["grade"] == result["with_pdf"]["grade"] == "correct"
     assert not result["with_pdf"]["pdf_attempted"]
+
+
+def test_clef_paper_route_requires_evidence_for_the_paper_in_scope():
+    refute = {"label": REFUTE, "quote": "A counterexample."}
+    detail = {"label": "MATCH", "quote": "Reports p95."}
+    assert paper_route([{"label": "UNKNOWN"}], detail, refute) == SKIP
+    assert paper_route([{"label": "MATCH"}, {"label": "MISMATCH"}], detail, refute) == SKIP
+    assert paper_route([{"label": "MATCH"}, {"label": "UNKNOWN"}], detail, refute) == READ_PDF
+    assert paper_route([{"label": "MATCH"}], {"label": "UNKNOWN"}, refute) == READ_PDF
+    assert paper_route([{"label": "MATCH"}], detail, {"label": REFUTE, "quote": None}) == READ_PDF
+    assert paper_route([{"label": "MATCH"}], detail, refute) == REFUTE
+
+
+def test_clef_gap_action_uses_other_papers_before_searching():
+    skipped = {"title": "Out of scope", "route": SKIP}
+    assert next_action([skipped]) == ("SEARCH_AGAIN", [])
+    candidates = [{"title": str(i), "route": READ_PDF, "conditions": [{"label": "MATCH"}] * i}
+                  for i in range(12)]
+    assert next_action([skipped, *candidates]) == (READ_PDF, [str(i) for i in range(11, 1, -1)])
+    assert next_action([*candidates, {"route": REFUTE}]) == (REFUTE, [])
+    assert next_action([{"route": SUPPORT}, {"route": REFUTE}]) == ("REVIEW_CONFLICT", [])

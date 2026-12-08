@@ -17,6 +17,7 @@ from app.core.llm.factory import create_chat_model
 from app.directions.schemas import FoundPaper, GapInput, VerifyGapRequest
 from app.directions.service import VerificationEngine, VerificationError
 from app.papers.schemas import PaperMetadata
+from evals.m6_clef_triage import REFUTE, SUPPORT, evaluate_clef_case
 
 
 DATASET = Path(__file__).with_name("data") / "m6" / "validate-pdf.yaml"
@@ -141,16 +142,48 @@ async def run(dataset, cases):
     return {"version": dataset["version"], "model": settings.llm_model, "summary": summarize(results), "cases": results}
 
 
+async def run_clef(dataset, cases, model):
+    if not (settings.cloudflare_account_id and settings.cloudflare_api_token):
+        raise ValueError("Configure Cloudflare credentials for the Clef trial.")
+    async with httpx.AsyncClient(timeout=30) as client:
+        abstracts = {}
+        for key in dict.fromkeys(p["source"] for case in cases for p in case["papers"] if "source" in p):
+            source = dataset["papers"][key]
+            abstracts[key] = source["title"], await read_abstract(client, source["abstract_url"])
+
+        results = []
+        for case in cases:
+            try:
+                results.append(await evaluate_clef_case(client, case, abstracts, model))
+            except (httpx.HTTPError, KeyError, ValueError) as error:
+                results.append({"id": case["id"], "error": type(error).__name__})
+    completed = [case for case in results if "error" not in case]
+    papers = [paper for case in completed for paper in case["papers"]]
+    summary = {
+        "papers_correct": sum(paper["route"] == paper["expected"] for paper in papers),
+        "papers_total": len(papers),
+        "gap_actions_correct": sum(case["next"] == case["expected_next"] for case in completed),
+        "gap_actions_total": len(completed),
+        "wrong_decisive": [paper["title"] for paper in papers
+                           if paper["route"] in (SUPPORT, REFUTE) and paper["route"] != paper["expected"]],
+        "errors": [case["id"] for case in results if "error" in case],
+    }
+    return {"version": dataset["version"], "model": model, "summary": summary, "cases": results}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--case", action="append", help="Run only a selected case ID; repeat to select more.")
+    parser.add_argument("--clef-triage", action="store_true", help="Try four-way abstract triage on groups of papers.")
+    parser.add_argument("--clef-model", choices=("clef-flash", "clef"), default="clef-flash")
     args = parser.parse_args()
     dataset = yaml.safe_load(DATASET.read_text(encoding="utf-8"))
-    cases = [case for case in dataset["cases"] if not args.case or case["id"] in args.case]
+    dataset_cases = dataset["clef_cases"] if args.clef_triage else dataset["cases"]
+    cases = [case for case in dataset_cases if not args.case or case["id"] in args.case]
     if not cases or args.case and set(args.case) != {case["id"] for case in cases}:
         parser.error("Use a known case ID")
-    report = asyncio.run(run(dataset, cases))
+    report = asyncio.run(run_clef(dataset, cases, args.clef_model) if args.clef_triage else run(dataset, cases))
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     print(json.dumps(report["summary"], indent=2))

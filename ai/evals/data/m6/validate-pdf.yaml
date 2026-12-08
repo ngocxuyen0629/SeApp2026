@@ -16,6 +16,9 @@ papers:
     title: Chain-of-Thought Prompting Elicits Reasoning in Large Language Models
     abstract_url: https://arxiv.org/abs/2201.11903
     pdf_url: https://proceedings.neurips.cc/paper_files/paper/2022/file/9d5609613524ecf4f15af0f7b31abca4-Paper-Conference.pdf
+  zero_cot:
+    title: Large Language Models are Zero-Shot Reasoners
+    abstract_url: https://arxiv.org/abs/2205.11916
 
 cases:
   - id: M6-PDF-001
@@ -58,3 +61,92 @@ cases:
     pdf_url: https://proceedings.mlr.press/v119/chen20j/chen20j.pdf
     gap: The BERT paper does not report an 80/10/10 split between masking, random replacement and leaving a selected token unchanged.
     expected: NEEDS_REVIEW
+
+# The first scope item is the topic anchor; the decisive detail is checked separately.
+clef_cases:
+  - id: M6-CLEF-001
+    gap: No study has evaluated zero-shot chain-of-thought prompting on GSM8K.
+    decisive_detail: The abstract explicitly reports a GSM8K evaluation with a prompt that used no worked examples.
+    scope:
+      - Evaluates chain-of-thought prompting on GSM8K.
+      - Evaluates without worked examples in the prompt.
+    papers:
+      - {source: cot, expected: SKIP}
+      - {source: zero_cot, expected: REFUTE}
+      - title: Arithmetic evaluation with unspecified prompts
+        abstract: We tested chain-of-thought prompting on GSM8K and report accuracy. The abstract does not describe what the prompts contained.
+        expected: READ_PDF
+      - title: Optimizing urban segmentation
+        abstract: We measure mIoU for real-time semantic image segmentation on Cityscapes.
+        expected: SKIP
+    expected_next: REFUTE
+  - id: M6-CLEF-002
+    gap: On Cityscapes validation, multi-scale inference does not improve mIoU over single-scale inference for the same segmentation model.
+    decisive_detail: The abstract explicitly states the mIoU comparison outcome between the two schemes.
+    scope:
+      - Evaluates semantic segmentation on Cityscapes.
+      - Uses the Cityscapes validation split.
+      - Compares single-scale and multi-scale inference on the same model.
+    papers:
+      - title: Inference ablation
+        abstract: On Cityscapes validation, our semantic segmentation model scored 81% mIoU with single-scale inference and 81% with multi-scale inference.
+        expected: SUPPORT
+      - title: Multi-scale evaluation
+        abstract: On Cityscapes validation, the same segmentation model improved from 81% mIoU at one scale to 83% mIoU with multi-scale inference.
+        expected: REFUTE
+      - title: Segmentation timing across datasets
+        abstract: We test the same segmentation model with single-scale and multi-scale inference. Its Cityscapes validation mIoU comparison is given in the full results table, not in this abstract.
+        expected: READ_PDF
+      - title: Results on the wrong split
+        abstract: We evaluated only on the Cityscapes test set and report single-scale and multi-scale mIoU for our segmentation model.
+        expected: SKIP
+    expected_next: REVIEW_CONFLICT
+  - id: M6-CLEF-003
+    gap: Dense-retrieval open-domain QA has not reported p95 answer latency on CPU.
+    decisive_detail: The abstract explicitly identifies p95 (the 95th percentile) as a reported CPU answer-latency metric.
+    scope:
+      - Evaluates an open-domain question answering system using dense retrieval.
+      - Evaluates answer latency on CPU.
+    papers:
+      - title: QA timing details
+        abstract: We evaluate CPU answer latency for dense-retrieval open-domain question answering. The abstract does not identify which latency percentiles are reported.
+        expected: READ_PDF
+      - title: QA latency metrics
+        abstract: We evaluate dense-retrieval open-domain question answering and report p95 end-to-end answer latency. The hardware used for timing is not stated in the abstract.
+        expected: READ_PDF
+      - title: GPU-only QA benchmarks
+        abstract: We measure p95 answer latency for dense-retrieval open-domain question answering exclusively on a single NVIDIA GPU. No CPU timings were measured.
+        expected: SKIP
+    expected_next: READ_PDF
+  - id: M6-CLEF-004
+    gap: No CIFAR-100 classifier has been evaluated after quantization to 4-bit weights.
+    decisive_detail: The abstract explicitly reports a classification evaluation for CIFAR-100 with 4-bit weights.
+    scope:
+      - Evaluates image classification accuracy on CIFAR-100.
+      - Uses 4-bit quantized model weights during evaluation.
+    papers:
+      - title: Quantizing only activations
+        abstract: We evaluate image classification on CIFAR-100 using 4-bit activations while keeping all model weights at 16-bit precision.
+        expected: SKIP
+      - title: Low-bit weights on the wrong dataset
+        abstract: We evaluate 4-bit quantized model weights on CIFAR-10. We did not use CIFAR-100.
+        expected: SKIP
+    expected_next: SEARCH_AGAIN
+  - id: M6-CLEF-005
+    held_out: true
+    gap: No English-to-French system reports BLEU on WMT14 when decoded with beam size four.
+    decisive_detail: The abstract explicitly reports BLEU measured with beam size four on the WMT14 English-to-French test.
+    scope:
+      - Evaluates English-to-French machine translation on WMT14.
+      - Uses beam size four for decoding.
+    papers:
+      - title: Translation with unspecified decoding
+        abstract: We evaluate English-to-French translation on WMT14 and obtain 41 BLEU. The beam size is not provided in the abstract.
+        expected: READ_PDF
+      - title: Translation results under beam four
+        abstract: On the WMT14 English-to-French test, we obtain 41 BLEU with beam size four.
+        expected: REFUTE
+      - title: Translation under beam five only
+        abstract: We obtain 41 BLEU on WMT14 English-to-French translation using beam size five only.
+        expected: SKIP
+    expected_next: REFUTE

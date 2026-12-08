@@ -24,3 +24,11 @@ The [six cases](data/m6/validate-pdf.yaml) use four fixed papers with public abs
 Both arms share the **same live classification and abstract assessment**. The abstract-only arm stops there; the other runs the real optional PDF fallback on those same results. The report includes PDFs attempted, added time, verdicts, whether a follow-up search would be requested, source quotes, and the scope check. A decisive verdict needs the expected result and supporting quote; PDF-derived evidence must match a manually checked page and reference terms. `NEEDS_REVIEW` is correct only for the wrong-document control; elsewhere it is unresolved. The report separates unresolved cases from wrong verdicts and unsupported citations.
 
 This measures the effect of PDF fallback on fixed first-round evidence. Actual second searches, project persistence, direction generation and app end-to-end latency are outside this eval.
+
+### Experimental Clef triage across several papers
+
+```sh
+python -m evals.run_m6_validate --clef-triage --output evals/results/m6-clef-triage.json
+```
+
+Add `--clef-model clef` to compare standard Clef with the default Clef Flash. This mode uses five multi-paper cases from the same M6 suite: two public abstracts and authored controls, including a three-paper holdout. Clef gets the gap, its explicit scope conditions, and the decisive detail to look for, but no expected labels. It chooses statuses and sentence IDs for the conditions, decisive detail, and stance. Code derives four paper actions (`READ_PDF`, `SUPPORT`, `REFUTE`, `SKIP`), handles conflicts, and ranks up to ten PDF candidates by how many scope conditions they match. The report checks wrong decisive actions as well as overall accuracy. No PDFs are downloaded in this mode; the trial does not change the app's PDF limit or turn on Clef in Validate.
