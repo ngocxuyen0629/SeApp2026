@@ -105,28 +105,15 @@ export function ChatPanel({ onSend, onStartIdea, retryStart }: {
             </button>
           </div>
         )}
-        {messages.map((m) => {
-          const showReplies = m === last && clarifying && !thinking
-          return (
-            <div key={m.id} className={clsx('agent-turn flex', m.role === 'user' && 'justify-end')}>
-              {m.role === 'agent' && <Avatar />}
-              <div className={m.role === 'user' ? 'bg-brand max-w-[85%] whitespace-pre-wrap rounded-2xl rounded-br-md px-4 py-2.5 text-sm font-medium leading-relaxed text-white' : 'min-w-0 flex-1 py-1 text-base text-ink'}>
-                {m.role === 'agent' ? <AgentText text={m.explain && !m.text.includes(m.explain) ? `${m.explain}\n\n${m.text}` : m.text}
-                  options={showReplies ? undefined : m.options} evidenceReferences={m.evidenceReferences} /> : m.text}
-                {m.role === 'agent' && showReplies && !!m.options?.length && (
-                  <div className="mt-2 flex flex-wrap gap-2">
-                    {m.options.map((option, index) => (
-                      <button key={index} type="button" disabled={busy || !!pendingTurn} onClick={() => send(option)}
-                        className="rounded-xl border border-line px-3 py-2 text-left text-sm text-brand hover:bg-sunken focus-visible:outline-2 focus-visible:outline-brand disabled:opacity-50">
-                        {option}
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
+        {messages.map((m) => (
+          <div key={m.id} className={clsx('agent-turn flex', m.role === 'user' && 'justify-end')}>
+            {m.role === 'agent' && <Avatar />}
+            <div className={m.role === 'user' ? 'bg-brand max-w-[85%] whitespace-pre-wrap rounded-2xl rounded-br-md px-4 py-2.5 text-sm font-medium leading-relaxed text-white' : 'min-w-0 flex-1 py-1 text-base text-ink'}>
+              {m.role === 'agent' ? <AgentText text={m.explain && !m.text.includes(m.explain) ? `${m.explain}\n\n${m.text}` : m.text}
+                options={m.options} evidenceReferences={m.evidenceReferences} /> : m.text}
             </div>
-          )
-        })}
+          </div>
+        ))}
         {thinking && liveReply && (
           <div className="flex items-start">
             <Avatar />
