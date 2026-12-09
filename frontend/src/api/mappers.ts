@@ -24,6 +24,7 @@ export interface DirectionDto {
     novelty: number | null; noveltyRationale: string; feasibility: number | null; feasibilityRationale: string
     impact: number | null; impactRationale: string
     unverifiedDraft?: boolean
+    citationAnchors?: Direction['citationAnchors']
   }
 }
 
@@ -120,7 +121,7 @@ export function toDirection(d: DirectionDto, rank: number): Direction {
     id: d.id, gapId: d.gapId ?? '', rank, title: d.title, problemStatement,
     researchQuestion: details?.researchQuestion ?? problemStatement, rationale: d.rationale ?? '', method: d.proposedMethod ?? '',
     resources: details?.resources ?? [], contribution: details?.contribution ?? '', counterEvidence: [],
-    uncertainties: details?.uncertainties ?? [],
+    uncertainties: details?.uncertainties ?? [], citationAnchors: details?.citationAnchors,
     novelty: details?.novelty == null ? unknown : { value: details.novelty, rationale: details.noveltyRationale },
     feasibility: details?.feasibility == null ? unknown : { value: details.feasibility, rationale: details.feasibilityRationale },
     impact: details?.impact == null ? unknown : { value: details.impact, rationale: details.impactRationale },
@@ -266,8 +267,8 @@ export function describeBlocking(code: string): string {
     ? field.split('|').map((part) => FIELD_LABELS[part]?.[0] ?? part).join(' or ')
     : ''
   switch (kind) {
-    case 'MISSING': return `${label || 'A required detail'} is still missing`
-    case 'UNCONFIRMED': return `${label || 'A required detail'} has not been confirmed by you yet`
+    case 'MISSING': return `Add ${label || 'a required detail'}`
+    case 'UNCONFIRMED': return `Confirm ${label || 'a required detail'}`
     default: return code.replaceAll('_', ' ').toLowerCase()
   }
 }

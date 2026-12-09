@@ -54,7 +54,6 @@ export function BenchmarkSuggestionsPanel({ projectId, paperSearchBusy, onChoose
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h3 id={headingId} className="font-sans text-sm font-semibold tracking-normal text-ink">Suggested benchmarks</h3>
-          <p className="text-xs text-ink-soft">Choose a benchmark to fill the search field.</p>
         </div>
         <button type="button" onClick={() => void request(true)} disabled={!data || searching}
           className={BUTTON}>{data?.searched ? 'Search again' : 'Find benchmarks'}</button>

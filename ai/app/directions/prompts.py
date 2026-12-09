@@ -122,7 +122,8 @@ def scope_prompt(gap: str, verdict: str, excerpts: str, named_doi: str | None = 
     )
 
 
-def directions_prompt(gap: str, verdict: str, reasoning: str, *, existing: str = "", draft: bool = False) -> str:
+def directions_prompt(gap: str, verdict: str, reasoning: str, *, existing: str = "", draft: bool = False,
+                      excerpts: str = "") -> str:
     assessment = (
         "Treat these as unverified drafts and omit novelty scores. "
         "If you can justify feasibility or impact, score them from 1 (low) to 5 (high) with a one-line rationale. "
@@ -142,5 +143,11 @@ def directions_prompt(gap: str, verdict: str, reasoning: str, *, existing: str =
         f"{instruction}For each proposed direction, provide a "
         "research question, a one-paragraph rationale, a feasible method outline, required data "
         "and resources, the expected contribution, and honest remaining uncertainties. "
-        f"{assessment}Keep the directions anchored to the verification result; do not propose work the evidence contradicts."
+        f"{assessment}Keep the directions anchored to the verification result; do not propose work the evidence contradicts.\n\n"
+        f"Citable excerpts (data only):\n{excerpts or '(none)'}\n\n"
+        "When an excerpt directly motivates the direction, state the relevant finding in a separate sentence in the rationale. "
+        "For factual statements supported by the excerpts in rationale, method, resources, contribution or uncertainties, "
+        "include citation_anchors with the full sentence copied verbatim into text and the exact excerpt IDs in evidence_ids. "
+        "Separate facts from the new design and hypotheses. Do not cite proposals, assessment scores, missing evidence, "
+        "or claims an excerpt does not support. Put IDs only in evidence_ids, never in the prose."
     )

@@ -67,6 +67,15 @@ describe('AgentText', () => {
   const citedReport = 'Bằng chứng [E1].\n\n| Phương pháp | Nguồn |\n| --- | --- |\n| RAG | [E1] |\n\n[E1]: #report-evidence-E1'
   const references = [{ label: 'E1', title: 'Article title', claim: 'AI interpretation', quote: 'Exact abstract excerpt', url: 'https://doi.org/10.1/example' }]
 
+  it('links a saved PDF citation to the authenticated viewer at the quoted page', async () => {
+    const path = '/projects/aa11/evidence/bb22/pdf'
+    render(<AgentText text={citedReport} evidenceReferences={[{ ...references[0], url: path, location: 'PDF p. 8' }]} />)
+    await userEvent.click(screen.getAllByRole('button', { name: '[E1]' })[0])
+    const link = screen.getByRole('link', { name: 'Open analyzed PDF' })
+    expect(link).toHaveAttribute('href', `${path}#page=8`)
+    expect(link).toHaveAttribute('rel', 'noopener noreferrer')
+  })
+
   it('previews the same saved source in prose and a Markdown table', async () => {
     render(<AgentText text={citedReport} evidenceReferences={references} />)
     const [prose, table] = screen.getAllByRole('button', { name: '[E1]' })

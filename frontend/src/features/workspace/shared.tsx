@@ -87,11 +87,11 @@ export function StatRow({ children }: { children: ReactNode }) {
   return <div className="mb-4 grid grid-cols-2 gap-3 sm:grid-cols-4">{children}</div>
 }
 
-/** Best-ranked first; papers without a rank fall back to how well they match the idea. */
+/** Best-ranked first; keep the existing order for unranked papers. */
 export function byRank(a: Paper, b: Paper) {
   if (a.rank && b.rank) return a.rank.rank - b.rank.rank
   if (a.rank || b.rank) return a.rank ? -1 : 1
-  return b.relevance - a.relevance
+  return 0
 }
 
 const RANK_LABELS: Record<string, string> = {

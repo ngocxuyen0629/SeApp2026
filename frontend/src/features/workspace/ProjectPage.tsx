@@ -11,10 +11,11 @@ import { ProjectLoadError } from './shared'
 import { ProfilePanel } from './ProfilePanel'
 import { PapersPanel } from './PapersPanel'
 import { ChatResults } from './ChatResults'
-import { EvidenceView } from './EvidencePage'
+import { EvidencePage } from './EvidencePage'
 import { OverviewPanel } from './OverviewPanel'
 import { DEFAULT_VIEW, DOCK_LABELS, WorkspaceDock, type WorkspaceDockHandle } from './WorkspaceDock'
 import { useDocumentTitle } from '@/lib/useDocumentTitle'
+import { isClarifying } from '@/lib/progress'
 import { AgentText } from './AgentText'
 
 /**
@@ -58,11 +59,11 @@ function Frame() {
   const [notice, setNotice] = useState<{ tab: ResultsTab; message: ChatMessage }>()
   const [stepTab, setStepTab] = useState<ResultsTab>('papers')
   const [activeTool, setActiveTool] = useState<ResultsTab>(DEFAULT_VIEW)
+  const [projectActions, setProjectActions] = useState<HTMLDivElement | null>(null)
   // The tab on screen, updated as soon as a tab is opened (before the dock reports it back).
   const activeToolRef = useRef(activeTool)
   const dock = useRef<WorkspaceDockHandle>(null)
-  const currentStage = bundle?.journey?.current ?? bundle?.project.currentStage
-  const clarifying = currentStage === 'idea' || currentStage === 'clarify'
+  const clarifying = !!bundle && isClarifying(bundle)
   const title = bundle?.project.title
   const originalIdea = bundle?.project.originalIdea
   const startIdea = useCallback(async () => {
@@ -133,8 +134,7 @@ function Frame() {
       setNotice({ tab: landed, message: reply.message })
     } catch (e) { setError({ tab, text: describeError(e) }) }
   }
-  const clarifyingChat = !!bundle && bundle.project.stages?.find((s) => s.id === 'clarify')?.status !== 'completed'
-  const stepProgress = thinking && liveReply && liveReply.scope !== 'clarification' && !clarifyingChat ? liveReply : undefined
+  const stepProgress = thinking && liveReply && liveReply.scope !== 'clarification' && !clarifying ? liveReply : undefined
   /** Progress, failure and plain replies of a step, shown at the top of that step's own tab. */
   const stepMessages = (tab: ResultsTab) => <>
     {error?.tab === tab && <p role="alert" className="mb-3 rounded-lg bg-bad-bg px-3 py-2 text-sm text-bad">{error.text}</p>}
@@ -158,6 +158,7 @@ function Frame() {
     </div>}
   </>
 
+  if (asked === 'evidence') return <EvidencePage />
   if (status === 'error') return <ProjectLoadError message={loadError} onRetry={reload} />
   if (status === 'missing') return (
     <div className="mx-auto flex h-full max-w-sm flex-col items-center justify-center px-4 text-center">
@@ -176,7 +177,7 @@ function Frame() {
   return (
     <div className="flex h-full min-h-0 flex-col pt-3">
       <ProjectHeader />
-      <WorkspaceDock ref={dock} requested={asked || defaultTab} journey={bundle.journey} onNavigate={navigate} onActiveTool={onActiveTool} toolbar={<><JourneyBar /><div id="project-actions" className="relative shrink-0" /></>} renderTool={(tab) => (
+      <WorkspaceDock ref={dock} requested={asked || defaultTab} journey={bundle.journey} onNavigate={navigate} onActiveTool={onActiveTool} toolbar={<><JourneyBar onNavigate={navigate} /><div id="project-actions" ref={setProjectActions} className="relative flex shrink-0 flex-wrap gap-1" /></>} renderTool={(tab) => (
         tab === 'profile' ? <div className="understand-split">
           <section aria-label="Chat" className="understand-chat">
             {(error?.tab === 'profile' || (notice?.tab === 'profile' && !thinking) || (!!stepProgress && stepTab === 'profile'))
@@ -186,11 +187,17 @@ function Frame() {
             </Suspense>
           </section>
           <aside id="research-profile" aria-label="Research profile" className="understand-profile">
-            <ProfilePanel compact onAsk={(text) => send(text, undefined, COMMAND_TAB[text])} onAutomaticSearch={() => { setStepTab('papers'); navigate('papers') }} onGoTo={(t) => navigate(t)} />
+            <ProfilePanel compact confirmationToolbar={activeTool === 'profile' ? projectActions : null}
+              onAsk={(text) => {
+                if (text !== 'Find papers') return send(text, undefined, COMMAND_TAB[text])
+                setStepTab('papers')
+                navigate('papers')
+                return retryAutomaticSearch()
+              }}
+              onAutomaticSearch={() => { setStepTab('papers'); navigate('papers') }} onGoTo={(t) => navigate(t)} />
           </aside>
         </div>
           : tab === 'overview' ? <section aria-label="Overview tools"><OverviewPanel onNavigate={(t) => navigate(t)} /></section>
-          : tab === 'evidence' ? <section aria-label="Evidence tools"><EvidenceView embedded /></section>
           : tab === 'papers' ? <section aria-label="Papers">{stepMessages('papers')}<PapersPanel onAsk={send} onCompare={() => void send('Compare methods', undefined, 'matrix')} /></section>
             : <section aria-label={`${tab === 'matrix' ? 'Compare' : tab === 'gaps' ? 'Gaps' : tab === 'directions' ? 'Directions' : 'Activity'} tools`}>{stepMessages(tab)}<ChatResults tab={tab} onAsk={send} onNavigate={navigate} /></section>
       )} />

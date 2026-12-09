@@ -406,7 +406,8 @@ class GapVerificationServiceTest {
         var unknown = new AiGapVerification.Assessment(null, "Not enough evidence to assess novelty");
         var d = c.directions().getFirst();
         var direction = new AiGapVerification.Direction(d.title(), d.researchQuestion(), d.rationale(), d.method(),
-                d.resources(), d.contribution(), d.uncertainties(), unknown, d.feasibility(), d.impact());
+                d.resources(), d.contribution(), d.uncertainties(), unknown, d.feasibility(), d.impact(),
+                List.of(new AiGapVerification.CitationAnchor(d.rationale(), List.of("P1", "P999"))));
         when(aiClient.verifyGap(any(), any())).thenReturn(new AiGapVerification.Response(c.queries(), c.papers(),
                 "NEEDS_REVIEW", c.reasoningSummary(), c.knownLimitations(), true, unknown, c.feasibility(), c.impact(),
                 List.of(direction), 1, "COMPLETED"));
@@ -416,7 +417,12 @@ class GapVerificationServiceTest {
         assertThat(report.novelty().rationale()).isEqualTo(unknown.rationale());
         assertThat(report.directions().getFirst().novelty()).isNull();
         assertThat(savedDirections.getFirst().getTotalScore()).isNull();
-        assertThat(service.getReport(userId, projectId, gapId).novelty()).isEqualTo(report.novelty());
+        var reloaded = service.getReport(userId, projectId, gapId);
+        assertThat(reloaded.novelty()).isEqualTo(report.novelty());
+        assertThat(reloaded.directions().getFirst().citationAnchors()).singleElement().satisfies(anchor -> {
+            assertThat(anchor.text()).isEqualTo(d.rationale());
+            assertThat(anchor.evidenceIds()).containsExactly(report.papers().getFirst().evidenceId());
+        });
     }
 
     @Test

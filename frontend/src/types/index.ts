@@ -80,7 +80,6 @@ export interface Paper {
   url: string
   citations: number
   citationsKnown?: boolean
-  relevance: number // 0–100, used to sort, never to hide
   abstract: string
   level: ExtractionLevel
   selection: 'candidate' | 'selected' | 'excluded'
@@ -195,6 +194,7 @@ export interface ScoreItem { value: number | null; rationale: string } // 1–5,
 export interface Direction {
   id: string
   gapId: string
+  citationAnchors?: CitationAnchor[]
   rank: number
   title: string
   problemStatement: string

@@ -83,7 +83,6 @@ export function RegisterPage() {
   return (
     <AuthShell headline={<>Start your next literature review <em className="text-aurora">here.</em></>}>
       <h1>Create account</h1>
-      <p className="mt-1.5 text-sm text-ink-soft">One account for all your research projects.</p>
 
       {list.length > 0 && (
         <div ref={summary} role="alert" tabIndex={-1} aria-labelledby="err-title"

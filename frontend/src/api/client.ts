@@ -6,6 +6,7 @@ import type {
   ChatMessage, Direction, Evidence, Gap, MatrixCell, MatrixFieldKey, Paper, PaperAnalysis, PaperRank, ProjectBundle, ProjectSummary,
   StageId, StageState, StageStatus,
 } from '@/types'
+import { isClarifying } from '@/lib/progress'
 import { ApiError, apiBlob, apiEventStream, apiRequest } from './http'
 import { demo, demoEnabled } from './demo'
 import {
@@ -14,7 +15,7 @@ import {
   type ClarificationMessageDto, type ClarificationView, type DirectionDto, type GapDto, type HistoryEventDto, type JourneyDto,
 } from './mappers'
 
-export type ResultsTab = 'overview' | 'profile' | 'papers' | 'matrix' | 'gaps' | 'directions' | 'evidence' | 'activity'
+export type ResultsTab = 'overview' | 'profile' | 'papers' | 'matrix' | 'gaps' | 'directions' | 'activity'
 export interface CitationPaper {
   id: string; title: string; year: number | null; citationCount: number | null; publicationPeriod: string | null
   publicationDate?: string | null
@@ -27,12 +28,39 @@ export interface SimilarityEdge extends CitationEdge {
   score: number; sharedReferences: number; sharedCitations: number
 }
 
-export async function getPaperGraph(projectId: string, paperId: string) {
-  const result = await apiRequest<{ paperId: string; similarity?: PaperGraphData }>(
-    'GET', `/projects/${projectId}/papers/${paperId}/citation-graph?similarity=true`,
+export async function getPaperGraph(projectId: string, paper: Omit<CitationPaper, 'publicationPeriod'>) {
+  const result = await apiRequest<{
+    paperId: string
+    similarity?: PaperGraphData
+    publicationPeriod?: string | null
+    citations?: CitationPaper[]
+    references?: CitationPaper[]
+  }>(
+    'GET', `/projects/${projectId}/papers/${paper.id}/citation-graph?similarity=true`,
   )
-  if (!result?.similarity?.citationEdges) throw new Error('OpenAlex graph is unavailable. Try again.')
-  return { seedId: result.paperId, graph: result.similarity }
+  if (result?.similarity?.citationEdges) {
+    return { seedId: result.paperId, graph: result.similarity, similarityAvailable: true }
+  }
+  const citations = Array.isArray(result?.citations) ? result.citations : undefined
+  const cited = Array.isArray(result?.references) ? result.references : undefined
+  if (!result?.paperId || (!citations && !cited)) {
+    throw new Error('OpenAlex did not return a paper graph.')
+  }
+
+  // The citations-only response has direct links to and from the selected paper.
+  const seedId = result.paperId
+  const citing = new Map((citations ?? []).filter(({ id }) => id !== seedId).map((item) => [item.id, item]))
+  const references = new Map((cited ?? []).filter(({ id }) => id !== seedId).map((item) => [item.id, item]))
+  const related = new Map([...citing, ...references])
+  const graph: PaperGraphData = {
+    papers: [{ ...paper, id: seedId, publicationPeriod: result.publicationPeriod ?? null }, ...related.values()],
+    edges: [],
+    citationEdges: [
+      ...Array.from(citing.keys(), (source) => ({ source, target: seedId })),
+      ...Array.from(references.keys(), (target) => ({ source: seedId, target })),
+    ],
+  }
+  return { seedId, graph, similarityAvailable: false }
 }
 
 export interface AgentReply { message: ChatMessage; tab?: ResultsTab; reload?: boolean }
@@ -70,6 +98,7 @@ interface LeaderboardEntry {
 }
 interface SearchDto {
   id: string
+  query?: string
   status?: string
   results: { paper: PaperDto; fullTextSource?: FullTextSource | null;
     pdfEvidence?: { excerpt: string; url: string; page: number | null } | null; pdfFailure?: string | null;
@@ -113,7 +142,7 @@ function toPaper(d: PaperDetailDto, rank?: PaperRank): Paper {
     id: p.id, title: p.title, authors: p.authors ?? [], year: p.publicationYear ?? 0, venue: p.publicationVenue ?? '',
     doi: p.doi, url: p.sourceUrl ?? (p.doi ? `https://doi.org/${p.doi}` : ''), citations: p.citationCount ?? 0,
     citationsKnown: p.citationCount != null,
-    relevance: 0, abstract: p.abstractText ?? '', level,
+    abstract: p.abstractText ?? '', level,
     selection: SELECTION[d.relevanceStatus] ?? 'candidate', readStatus: READ[d.readingStatus] ?? 'unread', tags: [], note: d.userNote ?? undefined, rank,
   }
 }
@@ -377,13 +406,13 @@ export async function cancelClarification(projectId: string): Promise<void> {
 // ---- agent actions --------------------------------------------------------------------------
 
 /** Searches literature and reports the number actually linked, not merely attempted. */
-async function findPapers(bundle: ProjectBundle, update?: UpdateAgent) {
+async function findPapers(bundle: ProjectBundle, update?: UpdateAgent, timeout?: number) {
   const id = bundle.project.id
   // The confirmed profile's own search query is better than the raw idea; fall back to the idea when there is none
   let query = bundle.clarification?.searchQuery?.trim() || bundle.project.originalIdea
   const byProfile = bundle.profileMeta?.searchReady
   update?.({ type: 'status', text: 'Searching Semantic Scholar for papers…' })
-  let res = await apiRequest<SearchDto>('POST', `/projects/${id}/literature-searches`, byProfile ? {} : { query })
+  let res = await apiRequest<SearchDto>('POST', `/projects/${id}/literature-searches`, byProfile ? {} : { query }, timeout)
   // A confirmed scope may differ from the original idea after the user edits the brief.
   if (res.results.length === 0 && !byProfile && query !== bundle.project.originalIdea) {
     update?.({ type: 'status', text: 'Retrying Semantic Scholar with the original idea…' })
@@ -394,7 +423,7 @@ async function findPapers(bundle: ProjectBundle, update?: UpdateAgent) {
     ? `Semantic Scholar returned ${res.results.length} ${res.results.length === 1 ? 'paper' : 'papers'}. Adding candidates…`
     : 'No papers made the ranked list. You can check the pre-filter results in the Papers tab.' })
   return { ...await linkCandidates(bundle, res.results.map((r) => r.paper.id)),
-    retrieved: res.results.length, query }
+    retrieved: res.results.length, query: res.query ?? query, id: res.id }
 }
 
 async function linkCandidates(bundle: ProjectBundle, ids: string[]): Promise<{ added: number; failed: number }> {
@@ -483,7 +512,7 @@ async function executeAgent(bundle: ProjectBundle, text: string, requestedGapId?
   const reply = (body: string, tab?: ResultsTab, options?: string[], reload?: boolean): AgentReply =>
     ({ message: { id: `a${Date.now()}`, role: 'agent', text: body, options }, tab, reload })
 
-  const clarifying = bundle.project.stages.find((s) => s.id === 'clarify')?.status !== 'completed'
+  const clarifying = isClarifying(bundle)
   const confirmsProfile = (clarifying || !!bundle.profileMeta) && /^xác nhận\s*[.!]*$/.test(t.replace(/\s+/g, ' '))
   const intent = requestedGapId ? 'gaps' : COMMAND_INTENT[t] ?? 'help'
   if (demoEnabled()) {
@@ -591,9 +620,10 @@ async function executeAgent(bundle: ProjectBundle, text: string, requestedGapId?
 // ---- journey, profile, evidence, papers, project -------------------------------------------
 
 /** Marks a journey step done; the server refuses when its real conditions are not met (400 with the reason). */
-export async function advanceStage(projectId: string, stage: StageId, completionNote?: string): Promise<void> {
+export async function advanceStage(projectId: string, stage: StageId, completionNote?: string) {
   if (demoEnabled()) return demo.advanceStage(projectId, stage)
-  await apiRequest('POST', `/projects/${projectId}/journey/advance`, { stage: JOURNEY_STAGE_OUT[stage], completionNote })
+  const journey = await apiRequest<JourneyDto>('POST', `/projects/${projectId}/journey/advance`, { stage: JOURNEY_STAGE_OUT[stage], completionNote })
+  return toJourney(journey)
 }
 
 /** Profile actions go through the clarification gateway, which supplies the current revision. */
@@ -615,10 +645,14 @@ export async function confirmProfile(projectId: string, profileVersion: number, 
     ...(findPapers ? { findPapers: true } : {}) })
 }
 
-export async function searchAfterClarification(bundle: ProjectBundle, update: UpdateAgent): Promise<void> {
+export async function searchAfterClarification(bundle: ProjectBundle, update: UpdateAgent) {
   update({ type: 'status', text: 'Searching for papers using the confirmed profile…' })
   if (demoEnabled()) return demo.searchAfterClarification(bundle)
-  await apiRequest('POST', `/projects/${bundle.project.id}/literature-searches/automatic`, {}, 450000)
+  if (bundle.automaticSearchRequested && !bundle.automaticSearchCompleted) {
+    return apiRequest<Pick<SearchDto, 'id' | 'query'>>('POST', `/projects/${bundle.project.id}/literature-searches/automatic`, {}, 450000)
+  }
+  // An initial search cannot be reused for a new search after confirmation.
+  return findPapers(bundle, update, 450000)
 }
 
 const VERIFY_OUT = { verified: 'VERIFIED', rejected: 'REJECTED', unchecked: 'UNVERIFIED' } as const
@@ -652,7 +686,7 @@ export async function deleteProject(projectId: string): Promise<void> {
 interface GapSummaryDto { id: string; title: string; description: string; gapType: string; verificationStatus: string; createdAt: string }
 interface AssessmentDto { value: number | null; rationale: string }
 interface ReportPaperDto { provider: string; externalId: string | null; title: string; year: number | null; venue: string | null; doi: string | null; url: string | null; stance: string; claim: string; quote: string | null; confidence: number | null; evidenceId: string | null; pdfPage?: number | null; location?: string | null; sectionUrl?: string | null }
-interface DirectionReportDto { id: string; title: string; researchQuestion: string; rationale: string; method: string; resources: string[]; contribution: string; uncertainties: string[]; novelty: number | null; noveltyRationale: string; feasibility: number | null; feasibilityRationale: string; impact: number | null; impactRationale: string; selection: string; verificationProposal?: boolean; unverifiedDraft?: boolean }
+interface DirectionReportDto { id: string; title: string; researchQuestion: string; rationale: string; method: string; resources: string[]; contribution: string; uncertainties: string[]; novelty: number | null; noveltyRationale: string; feasibility: number | null; feasibilityRationale: string; impact: number | null; impactRationale: string; selection: string; verificationProposal?: boolean; unverifiedDraft?: boolean; citationAnchors?: Direction['citationAnchors'] }
 interface VerificationReportDto {
   snapshotId?: string; gapId: string; gapTitle: string; gapDescription: string; gapType?: string; status: string; reasoningSummary: string; knownLimitations: string[]
   insufficientEvidence: boolean; novelty: AssessmentDto | null; feasibility: AssessmentDto | null; impact: AssessmentDto | null
@@ -691,7 +725,7 @@ function mapReport(r: VerificationReportDto): { gap: Gap; directions: Direction[
   const directions: Direction[] = r.directions.map((d, i) => ({
     id: d.id, gapId: r.gapId, rank: i + 1, title: d.title.replace(/^\s*\d+[.)]\s+/, ''), problemStatement: d.rationale,
     researchQuestion: d.researchQuestion, rationale: d.rationale, method: d.method,
-    resources: d.resources, contribution: d.contribution, counterEvidence: [], uncertainties: d.uncertainties,
+    resources: d.resources, contribution: d.contribution, counterEvidence: [], uncertainties: d.uncertainties, citationAnchors: d.citationAnchors,
     novelty: { value: d.novelty, rationale: d.noveltyRationale },
     feasibility: { value: d.feasibility, rationale: d.feasibilityRationale },
     impact: { value: d.impact, rationale: d.impactRationale },

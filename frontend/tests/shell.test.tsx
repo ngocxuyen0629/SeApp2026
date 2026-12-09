@@ -342,6 +342,35 @@ describe('workspace frame', () => {
     expect(client.confirmProfile).not.toHaveBeenCalled()
   }, 10000)
 
+  it('fills the Papers search, selects the new run and keeps earlier searches after confirming', async () => {
+    const before = bundleOf({ ...P1, currentStage: 'literature', stages: stages(1) })
+    before.profileMeta = { version: 3, canConfirm: true, status: 'IN_PROGRESS', blocking: [] } as ProjectBundle['profileMeta']
+    const after = { ...before, automaticSearchRequested: false,
+      profileMeta: { ...before.profileMeta!, status: 'CLARIFIED' as const, searchReady: true },
+      clarification: { pending: null, pendingTurn: null, searchQuery: 'sleep AND memory', keywords: { core: [], synonyms: [], optional: [] } },
+    }
+    const older = { id: 'old', query: 'previous query', status: 'COMPLETED', provider: 'openalex', resultCount: 0, createdAt: '2026-11-01' }
+    const latest = { ...older, id: 'latest', query: after.clarification.searchQuery, createdAt: '2026-11-02' }
+    client.getProject.mockResolvedValue(before)
+    client.listSearches.mockResolvedValue([older])
+    client.getSearchStage.mockResolvedValue({ papers: [] })
+    client.confirmProfile.mockImplementationOnce(async () => { client.getProject.mockResolvedValue(after) })
+    client.searchAfterClarification.mockImplementationOnce(async () => {
+      client.listSearches.mockResolvedValue([latest, older])
+      return { id: latest.id, query: latest.query }
+    })
+    app('/projects/p1?tab=profile')
+    await userEvent.click(await screen.findByRole('button', { name: 'Confirm & find papers' }))
+    await waitFor(() => expect(client.searchAfterClarification).toHaveBeenCalledExactlyOnceWith(after, expect.any(Function)))
+    expect(client.confirmProfile).toHaveBeenCalledExactlyOnceWith('p1', 3, true)
+    expect(screen.getByRole('region', { name: 'Papers', exact: true })).toBeVisible()
+    expect(screen.getByRole('searchbox', { name: 'Search papers' })).toHaveValue('sleep AND memory')
+    await userEvent.click(await screen.findByText('Earlier searches · 2'))
+    expect(screen.getByRole('button', { name: 'View search: sleep AND memory' })).toHaveAttribute('aria-current', 'true')
+    await userEvent.click(screen.getByRole('button', { name: 'View search: previous query' }))
+    expect(screen.getByRole('searchbox', { name: 'Search papers' })).toHaveValue('previous query')
+  }, 10000)
+
   it('resumes the idea saved before sign-in and creates only one project', async () => {
     const idea = 'Feedback for debugging Python'
     sessionStorage.setItem('seapp.start-idea', idea)
@@ -632,7 +661,6 @@ describe('project page in the frame', () => {
     app('/projects/p1')
     const overview = await screen.findByRole('region', { name: 'Overview tools' })
     expect(within(overview).getByText('Step 2 of 6 · Find papers', { exact: false })).toBeVisible()
-    expect(within(overview).getByText('Find papers and include at least one you want to use.')).toBeVisible()
     await userEvent.click(within(overview).getByRole('button', { name: /Continue: Papers/ }))
     expect(screen.getByRole('button', { name: /^Open Papers/ })).toHaveAttribute('aria-pressed', 'true')
     await openTool('Overview')
@@ -651,7 +679,7 @@ describe('project page in the frame', () => {
     client.getProject.mockResolvedValue(project)
     app('/projects/p1')
     const overview = await screen.findByRole('region', { name: 'Overview tools' })
-    expect(within(overview).getByText('Find papers and include at least one you want to use.')).toBeVisible()
+    expect(within(overview).getByRole('button', { name: 'Continue: Papers' })).toBeVisible()
     expect(screen.queryByText(/LITERATURE_DISCOVERY|Hãy/)).toBeNull()
   })
 
@@ -702,7 +730,7 @@ describe('project page in the frame', () => {
     const open = within(list).getByRole('button', { name: 'Missing populations' })
     await userEvent.click(open)
     const detail = within(inline).getByRole('region', { name: 'Details: Missing populations' })
-    expect(open.nextElementSibling).toBe(detail)
+    expect(open.nextElementSibling).toContainElement(detail)
     expect(open).toHaveAttribute('aria-expanded', 'true')
     expect(open).toHaveAttribute('aria-controls', detail.id)
     expect(open).toHaveFocus()
@@ -718,7 +746,7 @@ describe('project page in the frame', () => {
     expect(within(detail).getByRole('button', { name: 'Validate this gap' })).toBeEnabled()
     expect(screen.getByRole('button', { name: 'Open Gaps' })).toHaveAttribute('aria-pressed', 'true')
     await userEvent.click(open)
-    expect(detail).not.toBeInTheDocument()
+    await waitFor(() => expect(detail).not.toBeInTheDocument())
     expect(open).toHaveAttribute('aria-expanded', 'false')
     expect(open).toHaveFocus()
   })
@@ -759,12 +787,11 @@ describe('project page in the frame', () => {
     expect(client.searchOpenAlexPapers).toHaveBeenCalledTimes(1)
   })
 
-  it('opens Evidence as a project view, also from the old standalone address', async () => {
-    client.loadMissingEvidence.mockResolvedValue([])
-    app('/projects/p1/evidence')
-    const view = await screen.findByRole('region', { name: 'Evidence tools' })
-    expect(within(view).getByRole('heading', { level: 2, name: 'Evidence' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Open Evidence' })).toHaveAttribute('aria-pressed', 'true')
+  it.each(['/projects/p1/evidence', '/projects/p1?tab=evidence'])('opens Compare from the former Evidence URL %s', async (url) => {
+    app(url)
+    const view = await screen.findByRole('region', { name: 'Compare tools' })
+    expect(within(view).getByRole('region', { name: 'Scrollable research matrix' })).toBeVisible()
+    expect(screen.queryByRole('button', { name: 'Open Evidence' })).toBeNull()
     expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1)
     expect(within(screen.getByRole('complementary', { name: 'Workspace sidebar' })).queryByRole('link', { name: 'Evidence' })).toBeNull()
   })

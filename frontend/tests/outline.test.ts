@@ -4,7 +4,7 @@ import type { Paper, ProjectBundle } from '@/types'
 
 const paper = (id: string, selection: Paper['selection'] = 'candidate'): Paper => ({
   id, title: 'Latency bottlenecks in retrieval', authors: ['Anna Rostova'], year: 2024, venue: 'JBI', doi: null, url: '', citations: 3,
-  relevance: 80, abstract: '', level: 'abstract_only', selection, readStatus: 'unread', tags: [],
+  abstract: '', level: 'abstract_only', selection, readStatus: 'unread', tags: [],
 })
 const bundle = (papers: Paper[]): ProjectBundle => ({
   project: { id: 'p', title: 'EHR RAG', originalIdea: 'Faster summaries', domain: 'Health', currentStage: 'gaps', updatedAt: '', paperCount: papers.length, gapCount: 0, stages: [] },

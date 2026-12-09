@@ -1,9 +1,10 @@
 import { useState } from 'react'
 import { Check, Loader2 } from 'lucide-react'
-import { advanceStage, describeError } from '@/api/client'
+import { advanceStage, describeError, type ResultsTab } from '@/api/client'
 import { stageLabel } from '@/lib/progress'
 import { useProject } from '@/store/project'
 import type { StageId } from '@/types'
+import { STAGE_TAB } from './dockLayout'
 
 /** What to do next at each step. The server decides whether a step is done; this only says how to get there. */
 export const STEP_HINT: Record<StageId, string> = {
@@ -21,7 +22,7 @@ export const STEP_HINT: Record<StageId, string> = {
  * only offers to finish the current step. A step is finished by what has actually been done (the server checks), not
  * by pressing continue: the button only appears when the server says the step can be completed.
  */
-export function JourneyBar() {
+export function JourneyBar({ onNavigate }: { onNavigate?: (tab: ResultsTab) => void }) {
   const { bundle, refresh, thinking } = useProject()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -32,18 +33,22 @@ export function JourneyBar() {
   // The server's current step; `idea` is part of Clarify.
   const currentId: StageId = journey.current === 'idea' ? 'clarify' : journey.current
   const current = finished ? undefined : journey.steps.find((s) => s.id === currentId)
-  // Clarify cannot be marked done while the AI is still answering or the research profile is still empty.
-  const profileEmpty = currentId === 'clarify' && !bundle.profile.some((f) => f.value?.trim())
-  const canFinish = !!current && current.status === 'in_progress' && current.canComplete && !thinking && !profileEmpty
+  const profileStatus = bundle.profileMeta?.status
+  const canFinish = !!current && current.status === 'in_progress' && current.canComplete && !thinking
+    && (profileStatus === 'CLARIFIED' || (profileStatus == null && currentId !== 'clarify'))
   if (!canFinish && !error) return null
 
   const finish = async () => {
-    if (!current) return
+    if (!canFinish || !current || busy) return
     setBusy(true)
     setError(null)
     try {
-      await advanceStage(bundle.project.id, current.id)
+      const updated = await advanceStage(bundle.project.id, current.id)
       await refresh()
+      if (updated?.steps.find((step) => step.id === current.id)?.status === 'completed') {
+        const done = updated.steps.every((step) => step.status === 'completed')
+        onNavigate?.(done ? 'overview' : STAGE_TAB[updated.current])
+      }
     } catch (e) {
       setError(describeError(e))
     } finally {

@@ -24,10 +24,12 @@ public record DirectionReportDto(
         String impactRationale,
         String selection,
         Boolean verificationProposal,
-        boolean unverifiedDraft) {
+        boolean unverifiedDraft,
+        List<GapVerificationReportResponse.CitationAnchor> citationAnchors) {
 
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final TypeReference<List<String>> LIST = new TypeReference<>() { };
+    private static final TypeReference<List<GapVerificationReportResponse.CitationAnchor>> CITATIONS = new TypeReference<>() { };
 
     public static DirectionReportDto of(ResearchDirection d) {
         return new DirectionReportDto(
@@ -40,11 +42,21 @@ public record DirectionReportDto(
                 score(d.getImpactScore()), rationale(d.getScoreMethod(), "impact"),
                 d.getSelectionStatus() == null ? "PROPOSED" : d.getSelectionStatus().name(),
                 d.getScoreMethod() != null,
-                isUnverifiedDraft(d));
+                isUnverifiedDraft(d), citationAnchors(d.getScoreMethod()));
     }
 
     public static boolean isUnverifiedDraft(ResearchDirection d) {
         return Boolean.parseBoolean(rationale(d.getScoreMethod(), "unverifiedDraft"));
+    }
+
+    private static List<GapVerificationReportResponse.CitationAnchor> citationAnchors(String scoreMethodJson) {
+        if (scoreMethodJson == null) return List.of();
+        try {
+            var values = JSON.readTree(scoreMethodJson).path("citationAnchors");
+            return values.isArray() ? JSON.convertValue(values, CITATIONS) : List.of();
+        } catch (Exception ex) {
+            return List.of();
+        }
     }
 
     private static List<String> list(String json) {

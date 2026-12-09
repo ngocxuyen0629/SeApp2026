@@ -112,17 +112,16 @@ export function HomePage() {
             <History aria-hidden size={13} />{latest ? `Last activity ${formatDate(latest.updatedAt)}` : formatDate(new Date().toISOString())}
           </p>
           <h1 className="mt-4 font-display text-[clamp(2rem,4vw,3rem)] leading-[1.05] tracking-[-0.02em] text-white">
-            {user ? `Hi ${user.name}!` : 'Welcome!'} Ready to research?
+            {user ? `Hi ${user.name}!` : 'Welcome!'}
           </h1>
-          <p className="mt-2 max-w-xl text-sm text-white/85">From a rough idea to a research direction you can explain: clarify it, find papers, compare them, find and validate gaps, and choose a direction.</p>
         </div>
       </header>
 
       {(
         <section aria-label="Overview" className="mt-7 grid grid-cols-2 gap-4 lg:grid-cols-4">
-          <Stat icon={FolderKanban} tone="brand" label="Projects" value={stats.projects} hint={stats.projects ? `${counts.active} in progress` : 'Start your first idea below'} />
-          <Stat icon={FileText} label="Papers found" value={stats.papers} hint="Across all projects" />
-          <Stat icon={Lightbulb} tone="warn" label="Gaps proposed" value={stats.gaps} hint="Candidates, not confirmed" />
+          <Stat icon={FolderKanban} tone="brand" label="Projects" value={stats.projects} hint={stats.projects ? `${counts.active} in progress` : undefined} />
+          <Stat icon={FileText} label="Papers found" value={stats.papers} />
+          <Stat icon={Lightbulb} tone="warn" label="Proposed gaps" value={stats.gaps} />
           <div className="col-span-2 flex min-w-0 items-center gap-4 rounded-2xl bg-surface p-4 shadow-[var(--shadow-card)] sm:col-span-1">
             <ProgressRing percent={stats.average} label="Average" size={104} />
             <div className="min-w-0">
@@ -176,7 +175,7 @@ export function HomePage() {
             <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
               <div>
                 <h2 id="all-projects" className="font-display text-2xl text-ink">Your projects</h2>
-                <p className="text-sm text-ink-soft">{q ? `${shown.length} matching “${query.trim()}”` : 'Track every research project you have started'}</p>
+                 {q && <p className="text-sm text-ink-soft">{shown.length} {shown.length === 1 ? 'match' : 'matches'}</p>}
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 <div role="tablist" aria-label="Filter projects" className="flex gap-1 rounded-lg border border-line bg-surface p-1">

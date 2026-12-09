@@ -45,20 +45,6 @@ export function toBibTeX(papers: Paper[]): string {
   ].filter(Boolean).join('\n')).join('\n\n') + '\n'
 }
 
-/** Everything the project knows about its evidence, ready to hand to a reviewer. */
-export function evidencePack(b: ProjectBundle) {
-  return {
-    project: { id: b.project.id, title: b.project.title, exportedAt: new Date().toISOString() },
-    stats: evidenceStats(b),
-    papers: b.papers.filter((p) => b.evidence.some((e) => e.paperId === p.id)).map((p) => ({
-      id: p.id, key: citeKey(p), title: p.title, authors: p.authors, year: p.year, venue: p.venue, doi: p.doi,
-    })),
-    evidence: b.evidence,
-    gaps: b.gaps.map((g) => ({ id: g.id, title: g.title, status: g.status, evidence: g.links.map((l) => ({ evidenceId: l.evidenceId, relation: l.relation })) })),
-    history: b.history,
-  }
-}
-
 export function downloadText(name: string, text: string, type: string) {
   const url = URL.createObjectURL(new Blob([text], { type }))
   const a = document.createElement('a')

@@ -6,6 +6,103 @@
 @keyframes pip-in { from { transform: scaleX(0); } to { transform: scaleX(1); } }
 @keyframes skeleton-pulse { 50% { opacity: 0.45; } }
 
+@keyframes workspace-enter {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes workspace-popup {
+  from { opacity: 0; translate: 0 4px; scale: 0.985; }
+  to { opacity: 1; translate: 0 0; scale: 1; }
+}
+
+@keyframes workspace-detail-expand {
+  from { grid-template-rows: 0fr; }
+  to { grid-template-rows: 1fr; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .on-light {
+    --workspace-feedback: 140ms;
+    --workspace-reveal: 200ms;
+    --workspace-overlay: 240ms;
+  }
+
+  .dock-panel:not([hidden]),
+  .workspace-reveal {
+    animation: workspace-enter var(--workspace-reveal) var(--ease-out);
+  }
+
+  .workspace-detail-expand {
+    display: grid;
+    animation: workspace-detail-expand 260ms var(--ease-out);
+  }
+
+  .workspace-detail-expand > div {
+    min-height: 0;
+    overflow: clip;
+  }
+
+  .dock-launcher[aria-pressed="true"]::after {
+    animation: pip-in var(--workspace-reveal) var(--ease-out);
+    transform-origin: left;
+  }
+
+  .on-light :is(dialog[open], [role="dialog"]:not(.anim-in)),
+  .on-light[role="dialog"],
+  .on-light [role="menu"],
+  .on-light[role="menu"] {
+    animation: workspace-popup var(--workspace-overlay) var(--ease-out);
+  }
+
+  .on-light dialog[open]::backdrop {
+    animation: workspace-enter var(--workspace-overlay) var(--ease-out);
+  }
+
+  .on-light .card-in,
+  .on-light .stagger > * {
+    animation-name: workspace-enter;
+    animation-duration: var(--workspace-overlay);
+    animation-delay: calc(min(var(--i, 0), 4) * 24ms);
+  }
+
+  :where(.on-light button, .on-light summary, .on-light input, .on-light textarea, .on-light select) {
+    transition: color var(--workspace-feedback), background-color var(--workspace-feedback),
+      border-color var(--workspace-feedback), box-shadow var(--workspace-feedback), scale var(--workspace-feedback) var(--ease-out);
+  }
+
+  .workspace-toolbar button:active:not(:disabled),
+  .workspace-dock summary:active {
+    scale: 0.985;
+  }
+
+  @supports (interpolate-size: allow-keywords) and selector(details::details-content) {
+    .workspace-dock details:not(.group) {
+      interpolate-size: allow-keywords;
+    }
+
+    .workspace-dock details:not(.group)::details-content {
+      block-size: 0;
+      overflow: clip;
+      overflow-clip-margin: 4px;
+      opacity: 0;
+      transition: block-size var(--workspace-reveal) var(--ease-out),
+        opacity var(--workspace-feedback) ease-out, content-visibility var(--workspace-reveal) allow-discrete;
+    }
+
+    .workspace-dock details:not(.group)[open]::details-content {
+      block-size: auto;
+      opacity: 1;
+    }
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .on-light :is(.card-in, .pip-in, .stagger > *, .typing-dot) {
+    animation-delay: 0ms !important;
+  }
+}
+
 /* Glass panel on the dark backdrop. */
 .glass {
   background: rgb(255 255 255 / 0.06);
@@ -329,7 +426,7 @@
 .on-light tbody tr.border-t { border-color: var(--color-line); }
 
 /* Dock tab bar: flat tabs, soft hover, underlined open view */
-.on-light .dock-launcher { padding-inline: 0.85rem; transition: background-color 0.2s, color 0.2s; }
+.on-light .dock-launcher { padding-inline: 0.85rem; transition: background-color 0.2s, color 0.2s, scale 140ms var(--ease-out); }
 .on-light .dock-launcher:hover { background: var(--color-brand-soft); color: var(--color-brand); }
 .on-light .dock-launcher[aria-pressed="true"], .on-light .dock-launcher[aria-selected="true"] { background: transparent; color: var(--color-brand); }
 .on-light .dock-activity:not([aria-pressed="true"]) { background: transparent; border-color: rgb(66 99 216 / 0.14); }

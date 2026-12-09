@@ -88,6 +88,7 @@ interface ProjectApi {
   retryClarification: (clientTurnId: string) => Promise<void>
   cancelClarification: () => Promise<void>
   confirmProfileAndSearch: (version: number, onSearchStart: () => void) => Promise<void>
+  profilePaperSearch?: { query: string; id?: string }
   automaticSearchError?: string
   retryAutomaticSearch: () => Promise<void>
   /**
@@ -109,6 +110,7 @@ export function ProjectProvider({ projectId, children }: { projectId: string; ch
   const automaticSearchInProgress = useRef(false)
   const confirmationInProgress = useRef(false)
   const [automaticSearchError, setAutomaticSearchError] = useState<string>()
+  const [profilePaperSearch, setProfilePaperSearch] = useState<ProjectApi['profilePaperSearch']>()
 
   const [loadError, setLoadError] = useState<string>()
   const [attempt, setAttempt] = useState(0)
@@ -143,9 +145,12 @@ export function ProjectProvider({ projectId, children }: { projectId: string; ch
     if (automaticSearchInProgress.current) return
     automaticSearchInProgress.current = true
     setAutomaticSearchError(undefined)
+    const query = bundle.clarification?.searchQuery?.trim() || bundle.project.originalIdea
+    setProfilePaperSearch({ query })
     dispatch({ type: 'thinking', value: true })
     try {
-      await searchAfterClarification(bundle, (update) => dispatch({ type: 'agent-update', update }))
+      const result = await searchAfterClarification(bundle, (update) => dispatch({ type: 'agent-update', update }))
+      if (result?.id) setProfilePaperSearch({ query: result.query ?? query, id: result.id })
       await refresh()
       dispatch({ type: 'automatic-search-completed' })
     } catch (error) {
@@ -166,9 +171,14 @@ export function ProjectProvider({ projectId, children }: { projectId: string; ch
       const latest = await getProject(projectId)
       if (!latest) return
       dispatch({ type: 'refreshed', bundle: latest })
-      if (latest.automaticSearchRequested && !latest.automaticSearchCompleted) {
+      const wasInPapers = (before.journey?.current ?? before.project.currentStage) === 'literature'
+      const shouldSearch = (latest.automaticSearchRequested && !latest.automaticSearchCompleted)
+        || (wasInPapers && latest.profileMeta?.searchReady)
+      if (shouldSearch) {
         onSearchStart()
         await runAutomaticSearch(latest)
+      } else if (wasInPapers) {
+        onSearchStart()
       }
     } finally {
       confirmationInProgress.current = false
@@ -266,8 +276,8 @@ export function ProjectProvider({ projectId, children }: { projectId: string; ch
   }, [projectId, refreshBundle, runAutomaticSearch])
 
   const api = useMemo<ProjectApi>(
-    () => ({ status, loadError, reload, bundle: state.bundle, thinking: state.thinking, liveReply: state.liveReply, refresh, updatePaper, setDirection, retryClarification, cancelClarification, sendMessage, confirmProfileAndSearch, automaticSearchError: automaticSearchNotice, retryAutomaticSearch }),
-    [status, loadError, reload, state.bundle, state.thinking, state.liveReply, refresh, updatePaper, setDirection, retryClarification, cancelClarification, sendMessage, confirmProfileAndSearch, automaticSearchNotice, retryAutomaticSearch],
+    () => ({ status, loadError, reload, bundle: state.bundle, thinking: state.thinking, liveReply: state.liveReply, refresh, updatePaper, setDirection, retryClarification, cancelClarification, sendMessage, confirmProfileAndSearch, profilePaperSearch, automaticSearchError: automaticSearchNotice, retryAutomaticSearch }),
+    [status, loadError, reload, state.bundle, state.thinking, state.liveReply, refresh, updatePaper, setDirection, retryClarification, cancelClarification, sendMessage, confirmProfileAndSearch, profilePaperSearch, automaticSearchNotice, retryAutomaticSearch],
   )
   return <Ctx.Provider value={api}>{children}</Ctx.Provider>
 }

@@ -447,23 +447,34 @@ NO_SEARCH_REASON = "No papers were found for the verification queries, so the ga
 
 async def _directions(
     model_factory, req: VerifyGapRequest, verdict: str, reasoning: str, *, draft: bool = False,
+    papers: list[FoundPaper] | None = None,
 ) -> list[DirectionItem]:
+    sources = {
+        f"E{i}": f"{item.paper_title or 'Project source'}: {item.text}"
+        for i, item in enumerate(req.gap_evidence, 1) if item.evidence_id and item.text.strip()
+    }
+    sources.update({f"P{i}": f"{paper.title}: {paper.quote}"
+                    for i, paper in enumerate(papers or [], 1) if paper.quote and paper.quote.strip()})
     direction = {"type": "object", "properties": {
         "title": {"type": "string"}, "research_question": {"type": "string"}, "rationale": {"type": "string"},
         "method": {"type": "string"}, "resources": {"type": "array", "items": {"type": "string"}},
         "contribution": {"type": "string"}, "uncertainties": {"type": "array", "items": {"type": "string"}},
-        "novelty": SCORE_SCHEMA, "feasibility": SCORE_SCHEMA, "impact": SCORE_SCHEMA},
+        "novelty": SCORE_SCHEMA, "feasibility": SCORE_SCHEMA, "impact": SCORE_SCHEMA,
+        "citation_anchors": {"type": "array", "items": _schema({
+            "text": {"type": "string"}, "evidence_ids": {"type": "array", "items": {"type": "string"}},
+        }, ["text", "evidence_ids"])}},
         "required": ["title", "research_question"]}
     schema = _schema({"directions": {"type": "array", "items": direction}}, ["directions"])
     raw = await _tool_call(
         model_factory, "propose_research_directions", schema,
         directions_prompt(f"{req.gap.title}\n{req.gap.description}", verdict, reasoning,
-                          existing="\n".join(d.model_dump_json() for d in req.existing_directions), draft=draft),
+                          existing="\n".join(d.model_dump_json() for d in req.existing_directions), draft=draft,
+                          excerpts="\n".join(f"- {ref} {excerpt}" for ref, excerpt in sources.items())),
     )
     out = []
     for d in raw.get("directions", [])[:3]:
         novelty = _gap_score(d.get("novelty"))
-        out.append(DirectionItem(
+        item = DirectionItem(
             title=d.get("title", ""), research_question=d.get("research_question", ""),
             rationale=d.get("rationale", ""), method=d.get("method", ""),
             resources=[r for r in d.get("resources", []) if r], contribution=d.get("contribution", ""),
@@ -471,7 +482,12 @@ async def _directions(
             novelty=None if draft and novelty and novelty.value is not None else novelty,
             feasibility=_gap_score(d.get("feasibility")),
             impact=_gap_score(d.get("impact")),
-        ))
+        )
+        item.citation_anchors = validated_anchors(
+            d.get("citation_anchors"), [item.rationale, item.method, *item.resources, item.contribution, *item.uncertainties],
+            set(sources),
+        )
+        out.append(item)
     return out
 
 
@@ -725,7 +741,7 @@ class VerificationEngine:
             dirs = await _directions(
                 self.model_factory, state["req"], state.get("verdict", "NEEDS_REVIEW"),
                 NO_SEARCH_REASON if no_matches else state.get("reasoning", ""),
-                draft=no_matches or state.get("insufficient", False))
+                draft=no_matches or state.get("insufficient", False), papers=self.ordered_papers(state))
         except VerificationError:
             return {"limitations": state.get("limitations", []) + ["AI direction proposals could not be generated."]}
         return {"direction_list": dirs}

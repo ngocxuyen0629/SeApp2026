@@ -1,6 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
-import { apiBlob } from '@/api/http'
 import type { EvidenceReference } from '@/types'
 import './evidence-citation.css'
 
@@ -23,8 +22,6 @@ export function evidenceSourceUrl(value: string | null | undefined, location?: s
 export function EvidenceSourceLink({ source, sectionUrl, location, className }: {
   source?: string | null; sectionUrl?: string | null; location?: string | null; className?: string
 }) {
-  const [error, setError] = useState('')
-  const [opening, setOpening] = useState(false)
   const url = evidenceSourceUrl(source, location)
   const section = evidenceSourceUrl(sectionUrl)
   if (section) return <span className="inline-flex flex-wrap gap-x-3">
@@ -33,38 +30,10 @@ export function EvidenceSourceLink({ source, sectionUrl, location, className }: 
   </span>
   if (url) return <a href={url} target="_blank" rel="noopener noreferrer" className={className}>Open source</a>
   if (!source || !archivedPdf.test(source)) return null
-  const path = source
-
-  async function openPdf() {
-    setError('')
-    const tab = window.open('', '_blank')
-    if (!tab) {
-      setError('Allow pop-ups to open the analyzed PDF.')
-      return
-    }
-    tab.opener = null
-    setOpening(true)
-    try {
-      const file = await apiBlob(path)
-      if (tab.closed) return
-      const objectUrl = URL.createObjectURL(file)
-      const page = location?.match(pdfPage)?.[1]
-      tab.location.replace(page ? `${objectUrl}#page=${page}` : objectUrl)
-      window.setTimeout(() => URL.revokeObjectURL(objectUrl), 60_000)
-    } catch {
-      tab.close()
-      setError('The analyzed PDF could not be opened.')
-    } finally {
-      setOpening(false)
-    }
-  }
-
-  return <span>
-    <button type="button" className={className} disabled={opening} onClick={() => void openPdf()}>
-      {opening ? 'Opening PDF…' : 'Open analyzed PDF'}
-    </button>
-    {error && <span role="alert">{error}</span>}
-  </span>
+  const page = location?.match(pdfPage)?.[1]
+  return <a href={page ? `${source}#page=${page}` : source} target="_blank" rel="noopener noreferrer" className={className}>
+    Open analyzed PDF
+  </a>
 }
 
 function positionPreview(trigger: HTMLButtonElement, panel: HTMLElement) {
@@ -177,10 +146,12 @@ export function EvidenceCitation({ reference, showTitle = false, children }: {
           tabIndex={hasSource ? undefined : 0}
           className="evidence-citation-card" onPointerEnter={() => window.clearTimeout(closeTimer.current)}>
           <strong className="evidence-citation-title">{reference.title}</strong>
-          {hasSource ? <EvidenceSourceLink source={reference.url} sectionUrl={reference.sectionUrl} location={reference.location}
-            className={showTitle ? 'text-brand underline underline-offset-2' : undefined} /> : <span>No link to the source yet.</span>}
-          {children ?? <>
-            {reference.location && <span>Location: {reference.location}</span>}
+           <span className="my-1 flex flex-wrap gap-x-3 gap-y-1">
+             {hasSource ? <EvidenceSourceLink source={reference.url} sectionUrl={reference.sectionUrl} location={reference.location}
+               className="text-brand underline underline-offset-2" /> : <span>No link to the source yet.</span>}
+             {!children && reference.location && <span>Location: {reference.location}</span>}
+           </span>
+           {children ?? <>
             {reference.claim?.trim() && (
               <span className="evidence-citation-section">
                 <strong>AI assessment</strong>

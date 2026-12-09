@@ -1,4 +1,4 @@
-import { useId, useMemo, useRef, useState } from 'react'
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import { forceCollide, forceLink, forceManyBody, forceSimulation, forceX, forceY } from 'd3-force'
 import { ExternalLink, Minus, Plus } from 'lucide-react'
 import type { CitationEdge, PaperGraphData, SimilarityEdge } from '@/api/client'
@@ -7,6 +7,11 @@ import { citationRadiusScale, layoutCitationTimeline, type PlotPaper } from './p
 type PlotEdge = { source: PlotPaper; target: PlotPaper; similarity?: SimilarityEdge }
 const edgeKey = (link: PlotEdge) => `${link.source.id}:${link.target.id}`
 const fit = { scale: 1, x: 0, y: 0 }
+const MAX_ZOOM = 5
+const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value))
+const panKeys: Partial<Record<string, [number, number]>> = {
+  ArrowLeft: [32, 0], ArrowRight: [-32, 0], ArrowUp: [0, 32], ArrowDown: [0, -32],
+}
 const colors = {
   seed: ['#3f5fd5', '#3f5fd5', 'Seed', 263],
   reference: ['#fce6bd', '#865014', 'Reference (seed → paper)', 74],
@@ -47,7 +52,7 @@ function plotEdges(nodes: PlotPaper[], edges: (CitationEdge | SimilarityEdge)[])
   })
 }
 
-function citationPoints(from: [number, number], to: [number, number], link: PlotEdge, bidirectional: boolean) {
+function citationPoints(from: [number, number], to: [number, number], link: PlotEdge, bidirectional: boolean, radiusScale: number) {
   const [dx, dy] = [to[0] - from[0], to[1] - from[1]]
   const middle: [number, number] | null = Math.abs(dy) < 1 || bidirectional
     ? [(from[0] + to[0]) / 2 - Math.sign(dy) * 14, (from[1] + to[1]) / 2 + Math.sign(dx) * 14] : null
@@ -55,25 +60,43 @@ function citationPoints(from: [number, number], to: [number, number], link: Plot
     const length = Math.hypot(towardX - x, towardY - y) || 1
     return [x + (towardX - x) / length * radius, y + (towardY - y) / length * radius]
   }
-  const start = inset(from, middle ?? to, link.source.radius + 2)
-  const end = inset(to, middle ?? from, link.target.radius + 4)
+  const start = inset(from, middle ?? to, link.source.radius * radiusScale + 2)
+  const end = inset(to, middle ?? from, link.target.radius * radiusScale + 4)
   return (middle ? [start, middle, end] : [start, end]).map((point) => point.join(',')).join(' ')
 }
 
-export function PaperSimilarityGraph({ graph, seedId, mode }: {
-  graph: PaperGraphData; seedId: string; mode: 'similarity' | 'citations'
+export function PaperSimilarityGraph({ graph, seedId, mode, modeControls }: {
+  graph: PaperGraphData; seedId: string; mode: 'similarity' | 'citations'; modeControls: ReactNode
 }) {
   const citation = mode === 'citations'
+  const plot = useRef<SVGSVGElement>(null)
+  const [viewport, setViewport] = useState<{ width: number; height: number }>()
+  useEffect(() => {
+    const svg = plot.current
+    if (!svg) return
+    const measure = () => {
+      const { clientWidth: width, clientHeight: height } = svg
+      if (width && height) setViewport((current) => current?.width === width && current.height === height ? current : { width, height })
+    }
+    measure()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(measure)
+    observer.observe(svg)
+    return () => observer.disconnect()
+  }, [])
   const similarityPlot = useMemo(() => layout(graph), [graph])
-  const timeline = useMemo(() => layoutCitationTimeline(graph.papers), [graph.papers])
+  const timeline = useMemo(() => layoutCitationTimeline(graph.papers, viewport), [graph.papers, viewport])
   const citationLinks = useMemo(() => plotEdges(timeline.nodes, graph.citationEdges), [timeline, graph.citationEdges])
   const { nodes, links } = citation ? { nodes: timeline.nodes, links: citationLinks } : similarityPlot
   const marker = useId(), clip = useId()
   const [paperId, setPaperId] = useState(seedId)
   const [pickedEdge, setPicked] = useState<{ mode: typeof mode; edge: PlotEdge }>()
   const [zoom, setZoom] = useState<{ mode: typeof mode; view: typeof fit }>()
-  const drag = useRef<{ pointer: number; x: number; y: number; ratio: number; view: typeof fit }>(null)
+  const drag = useRef<{ pointer: number; x: number; y: number; ratio: number; view: typeof fit; moved: boolean }>(null)
+  const suppressClick = useRef(false)
+  const [dragging, setDragging] = useState(false)
   const view = zoom?.mode === mode ? zoom.view : fit
+  const canPan = view.scale > 1
   const setView = (next: typeof fit) => setZoom({ mode, view: next })
   const picked = pickedEdge?.mode === mode ? pickedEdge.edge : undefined
   const inspect = (edge: PlotEdge) => setPicked({ mode, edge })
@@ -82,7 +105,10 @@ export function PaperSimilarityGraph({ graph, seedId, mode }: {
   const firstYear = Math.min(...years), lastYear = Math.max(...years)
 
   if (!selected) {
-    return <p className="mt-4 text-sm text-ink-soft">OpenAlex did not return any papers for this graph.</p>
+    return <div className="mt-3">
+      {modeControls}
+      <p className="mt-2 text-sm text-ink-soft">OpenAlex did not return any papers for this graph.</p>
+    </div>
   }
 
   const publicationDate = timeline.nodes.find(({ id }) => id === selected.id)?.dateLabel
@@ -95,13 +121,32 @@ export function PaperSimilarityGraph({ graph, seedId, mode }: {
     const reference = direction.has(`${seedId}:${id}`), citing = direction.has(`${id}:${seedId}`)
     return reference && citing ? 'mutual' : reference ? 'reference' : citing ? 'citing' : 'indirect'
   }
-  const bounds = citation ? { left: 0, top: 6, width: 760, height: timeline.bottom + 42 } : similarityPlot
-  const point = (paper: PlotPaper): [number, number] => [paper.x * view.scale + view.x, paper.y * (citation ? 1 : view.scale) + view.y]
+  const bounds = citation
+    ? { left: 0, top: 0, width: viewport?.width ?? 760, height: viewport?.height ?? timeline.bottom + 42 }
+    : similarityPlot
+  // The timeline uses screen coordinates; match the fitted Similarity nodes without shrinking below a usable size.
+  const fittedRadiusScale = citation && viewport
+    ? Math.max(.65, Math.min(1, viewport.width / similarityPlot.width, viewport.height / similarityPlot.height))
+    : 1
+  const radiusScale = fittedRadiusScale * Math.sqrt(view.scale)
+  const point = (paper: PlotPaper): [number, number] => [paper.x * view.scale + view.x, paper.y * view.scale + view.y]
+  const moveView = ({ x, y, scale }: typeof fit) => setView({
+    scale,
+    x: clamp(x, (bounds.left + bounds.width) * (1 - scale), bounds.left * (1 - scale)),
+    y: clamp(y, (bounds.top + bounds.height) * (1 - scale), bounds.top * (1 - scale)),
+  })
   const zoomBy = (factor: number) => {
-    const scale = Math.min(3, Math.max(.75, view.scale * factor))
+    const scale = clamp(view.scale * factor, 1, MAX_ZOOM)
     const ratio = scale / view.scale
-    const cx = bounds.left + bounds.width / 2, cy = bounds.top + bounds.height / 2
-    setView({ scale, x: cx + (view.x - cx) * ratio, y: citation ? view.y : cy + (view.y - cy) * ratio })
+    const [x, y] = point(selected)
+    const anchorX = clamp(x, bounds.left, bounds.left + bounds.width)
+    const anchorY = clamp(y, bounds.top, bounds.top + bounds.height)
+    moveView({ scale, x: anchorX + (view.x - anchorX) * ratio, y: anchorY + (view.y - anchorY) * ratio })
+  }
+  const endDrag = ({ pointerId }: { pointerId: number }) => {
+    if (drag.current?.pointer !== pointerId) return
+    drag.current = null
+    setDragging(false)
   }
   const tint = (paper: PlotPaper) => {
     if (paper.year == null) return 'var(--color-surface)'
@@ -110,39 +155,56 @@ export function PaperSimilarityGraph({ graph, seedId, mode }: {
   }
 
   const plotLabel = citation ? 'Paper citation map' : 'Paper similarity map'
-  const toolbarButton = 'inline-flex min-h-8 items-center rounded border border-line px-2 text-xs hover:bg-brand-soft focus-visible:outline-2 focus-visible:outline-brand'
+  const toolbarButton = 'inline-flex min-h-9 min-w-9 items-center justify-center rounded-md px-2 text-xs hover:bg-brand-soft focus-visible:outline-2 focus-visible:outline-brand disabled:opacity-40'
   return <div className="mt-3 grid gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(13rem,29%)]">
+    <div className="col-span-full flex flex-wrap items-center justify-between gap-2">
+      {modeControls}
+      <div role="group" aria-label="Graph zoom" className="inline-flex gap-0.5 rounded-lg border border-line p-0.5">
+        <button type="button" className={toolbarButton} aria-label="Zoom out" onClick={() => zoomBy(.8)} disabled={!canPan}><Minus size={14} aria-hidden /></button>
+        <button type="button" className={toolbarButton} aria-label="Zoom in" onClick={() => zoomBy(1.25)} disabled={view.scale >= MAX_ZOOM}><Plus size={14} aria-hidden /></button>
+        <button type="button" className={toolbarButton} onClick={() => setView(fit)}>Fit</button>
+      </div>
+    </div>
     <figure className="min-w-0 overflow-hidden rounded-lg border border-line bg-canvas">
-      {citation && <>
-        <div className="flex flex-wrap items-center justify-between gap-1 border-b border-line bg-surface px-2.5 py-1.5 text-xs text-ink-soft">
-          <span>{nodes.length} papers · {links.length} citations · {nodes.filter(({ id }) => relation(id) === 'indirect').length} indirect</span>
-          <div role="group" aria-label="Graph zoom" className="flex gap-1">
-            <button type="button" className={toolbarButton} aria-label="Zoom out" onClick={() => zoomBy(.8)}><Minus size={14} aria-hidden /></button>
-            <button type="button" className={toolbarButton} aria-label="Zoom in" onClick={() => zoomBy(1.25)}><Plus size={14} aria-hidden /></button>
-            <button type="button" className={toolbarButton} onClick={() => setView(fit)}>Fit</button>
-          </div>
-        </div>
-        <p className="border-b border-line bg-surface px-2.5 py-1.5 text-xs text-ink-soft">
-          Arrows point to the cited paper. Select a paper to highlight its incoming and outgoing citations.
-        </p>
-      </>}
-      <svg aria-label={plotLabel} data-citation-plot={citation ? 'timeline' : undefined}
+      <svg ref={plot} aria-label={plotLabel} data-citation-plot={citation ? 'timeline' : undefined}
         viewBox={`${bounds.left} ${bounds.top} ${bounds.width} ${bounds.height}`}
-        className={citation ? 'block w-full touch-none select-none' : 'block h-64 w-full sm:h-96'}
+        className={`block h-[clamp(14rem,49dvh,26rem)] w-full select-none ${canPan ? 'touch-none cursor-grab' : 'touch-pan-y'} ${dragging ? '[&_*]:cursor-grabbing' : ''}`}
+        tabIndex={canPan ? 0 : undefined} aria-description={canPan ? 'Drag or use the arrow keys to move around the graph.' : undefined}
+        onKeyDown={(event) => {
+          if (!canPan || event.target !== event.currentTarget) return
+          const offset = panKeys[event.key]
+          if (!offset) return
+          event.preventDefault()
+          moveView({ ...view, x: view.x + offset[0], y: view.y + offset[1] })
+        }}
         onPointerDown={(event) => {
-          if (!citation || event.button !== 0 || (event.target as Element).closest('[role=button], [data-citation-edge]')) return
+          if (!event.isPrimary || event.button !== 0) return
+          suppressClick.current = false
+          if (!canPan) return
           const ratio = event.currentTarget.getScreenCTM()?.a
           if (!ratio) return
-          drag.current = { pointer: event.pointerId, x: event.clientX, y: event.clientY, ratio, view }
-          event.currentTarget.setPointerCapture(event.pointerId)
+          drag.current = { pointer: event.pointerId, x: event.clientX, y: event.clientY, ratio, view, moved: false }
         }}
         onPointerMove={(event) => {
           const origin = drag.current
           if (origin?.pointer !== event.pointerId) return
-          setView({ ...origin.view, x: origin.view.x + (event.clientX - origin.x) / origin.ratio,
-            y: origin.view.y + (event.clientY - origin.y) / origin.ratio })
+          const dx = event.clientX - origin.x, dy = event.clientY - origin.y
+          if (!origin.moved) {
+            if (Math.hypot(dx, dy) < 5) return
+            origin.moved = true
+            suppressClick.current = true
+            event.currentTarget.setPointerCapture(event.pointerId)
+            setDragging(true)
+          }
+          moveView({ ...origin.view, x: origin.view.x + dx / origin.ratio, y: origin.view.y + dy / origin.ratio })
         }}
-        onLostPointerCapture={() => { drag.current = null }}>
+        onPointerUp={endDrag} onPointerCancel={endDrag} onLostPointerCapture={endDrag}
+        onPointerLeave={(event) => { if (!drag.current?.moved) endDrag(event) }}
+        onClickCapture={(event) => {
+          if (!suppressClick.current || event.detail === 0) return
+          suppressClick.current = false
+          event.stopPropagation()
+        }}>
         {citation && <>
           <defs>
             <marker id={marker} viewBox="0 0 10 10" refX={9} refY={5} markerWidth={6} markerHeight={6} orient="auto">
@@ -162,7 +224,7 @@ export function PaperSimilarityGraph({ graph, seedId, mode }: {
                 <text y={timeline.bottom + 15} textAnchor="middle" className="fill-ink-soft text-[11px]">{label}</text>
               </g>
             })}
-            <text x={380} y={timeline.bottom + 31} textAnchor="middle" className="fill-ink-soft text-[11px]">Publication date</text>
+            <text x={(timeline.left + timeline.right) / 2} y={timeline.bottom + 29} textAnchor="middle" className="fill-ink-soft text-[11px]">Publication date</text>
           </g>
         </>}
         <g clipPath={citation ? `url(#${clip})` : undefined}>
@@ -172,7 +234,7 @@ export function PaperSimilarityGraph({ graph, seedId, mode }: {
             const active = picked ? picked === edge : source === selected || target === selected
             const from = point(source), to = point(target)
             if (citation) {
-              const points = citationPoints(from, to, edge, direction.has(`${target.id}:${source.id}`))
+               const points = citationPoints(from, to, edge, direction.has(`${target.id}:${source.id}`), radiusScale)
               return <g key={edgeKey(edge)} data-citation-edge={edgeKey(edge)} className="group cursor-pointer" onClick={() => inspect(edge)}>
                 <polyline points={points} fill="none" strokeWidth={1.3} markerEnd={`url(#${marker})`}
                   className={active ? 'stroke-brand' : 'stroke-ink-soft opacity-10 group-hover:stroke-brand group-hover:opacity-100'} />
@@ -191,26 +253,27 @@ export function PaperSimilarityGraph({ graph, seedId, mode }: {
           }}
           transform={`translate(${point(paper).join(',')})`} className="cursor-pointer focus-visible:outline-2 focus-visible:outline-brand">
           <title>{paper.title} · {paper.dateLabel ?? paper.year ?? 'Unknown year'} · {colors[relation(paper.id)][2]}</title>
-          <circle aria-hidden cx={0} cy={0} r={Math.max(paper.radius, 13)} fill="transparent" />
-          <circle aria-hidden r={paper.radius} fill={tint(paper)}
-            strokeWidth={paper === selected || paper.id === seedId ? 2.8 : 1.2}
+           <circle aria-hidden cx={0} cy={0} r={Math.max(paper.radius * radiusScale, citation ? 11 : 15)} fill="transparent" />
+           <circle aria-hidden r={paper.radius * radiusScale} fill={tint(paper)}
+             strokeWidth={(paper === selected || paper.id === seedId ? 2.8 : 1.2) * radiusScale}
             stroke={colors[relation(paper.id)][1]}
             strokeDasharray={paper.year == null ? '2 2' : undefined} />
           </g>)}
-          {citation && <text x={point(selected)[0]} y={point(selected)[1] - selected.radius - 7}
+           {citation && <text x={point(selected)[0]} y={point(selected)[1] - selected.radius * radiusScale - 7}
             textAnchor="middle" paintOrder="stroke" strokeWidth={3}
             className="pointer-events-none fill-ink stroke-surface text-[10px]">
             {selected.title.length > 40 ? `${selected.title.slice(0, 39)}…` : selected.title}
           </text>}
         </g>
       </svg>
-      <figcaption className="flex flex-wrap gap-x-3 gap-y-1 border-t border-line px-2.5 py-1.5 text-xs text-ink-soft">
+       <figcaption className="flex flex-wrap gap-x-3 gap-y-1 border-t border-line px-2.5 py-1.5 text-xs text-ink-soft">
+         <span className="basis-full tabular">{nodes.length} papers · {links.length} {citation ? 'citations' : 'similarity links'}</span>
         {Object.entries(colors).filter(([key]) => key !== 'mutual' || nodes.some((paper) => relation(paper.id) === 'mutual'))
           .map(([key, [fill, stroke, label]]) => <span key={key} className="inline-flex items-center gap-1">
             <span className="size-2.5 rounded-full border" style={{ background: fill, borderColor: stroke }} aria-hidden />
             {label}
           </span>)}
-        {citation ? <span>Arrow = indexed citation</span> : <span>Thicker line = more similar</span>}
+         {citation ? <span>Arrows point to cited papers</span> : <span>Thicker line = more similar</span>}
         <span>Size = citations</span>
         {years.length > 0 && <span className="flex basis-full items-center gap-1">
           Publication year: {firstYear}{firstYear !== lastYear && <>

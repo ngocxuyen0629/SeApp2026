@@ -4,7 +4,7 @@ import type { Evidence, Paper, ProjectBundle } from '@/types'
 
 const paper: Paper = {
   id: 'a', title: 'Latency in retrieval', authors: ['Anna Rostova', 'Li Wei'], year: 2024, venue: 'JBI', doi: '10.1/x', url: '', citations: 1,
-  relevance: 50, abstract: '', level: 'full_text', selection: 'selected', readStatus: 'read', tags: [],
+  abstract: '', level: 'full_text', selection: 'selected', readStatus: 'read', tags: [],
 }
 const ev = (id: string, over: Partial<Evidence> = {}): Evidence =>
   ({ id, paperId: 'a', quote: 'Hybrid retrieval cut errors', kind: 'finding', verification: 'unchecked', location: 'p. 9', ...over })

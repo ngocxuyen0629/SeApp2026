@@ -6,7 +6,7 @@ const store = vi.hoisted(() => ({ bundle: null as unknown, thinking: false, refr
 vi.mock('../src/store/project', () => ({ useProject: () => store }))
 import { DirectionsPanel } from '../src/features/workspace/DirectionsPanel'
 import { GapsPanel } from '../src/features/workspace/GapsPanel'
-import type { Gap } from '../src/types'
+import type { Direction, Gap } from '../src/types'
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -36,11 +36,35 @@ it('shows direction estimates only when requested, without inventing unknown sco
   expect(screen.getByText(/without a validated scoring rubric/)).toBeVisible()
 })
 
+it('shows the cited validation evidence for a direction’s source gap', async () => {
+  const bundle = store.bundle as { gaps: Gap[]; directions: Direction[] }
+  bundle.gaps[0].verification!.citationAnchors = [
+    { text: 'Most studies measured immediate performance.', evidenceIds: ['e1'] },
+  ]
+  Object.assign(bundle.directions[0], {
+    rationale: 'A previous study measured immediate performance.',
+    method: 'Propose a six-month follow-up.',
+    citationAnchors: [{ text: 'A previous study measured immediate performance.', evidenceIds: ['e1'] }],
+  })
+  render(<DirectionsPanel compact />)
+  await userEvent.click(screen.getByRole('button', { name: 'View details: Replication' }))
+  const section = screen.getByRole('region', { name: 'Details: Replication' })
+  await userEvent.click(within(section).getByText('Research details and limitations'))
+  expect(within(within(section).getByText(/A previous study measured/)).getByRole('button', { name: '[S1]' })).toBeVisible()
+  expect(within(within(section).getByText('Propose a six-month follow-up.')).queryByRole('button')).not.toBeInTheDocument()
+  const sources = within(section).getByText('Evidence for the source gap')
+  expect(sources.closest('details')).not.toHaveAttribute('open')
+  await userEvent.click(sources)
+  const finding = within(sources.closest('details')!).getByText(/Most studies measured immediate performance/)
+  await userEvent.click(within(finding).getByRole('button', { name: '[S1]' }))
+  expect(within(screen.getByRole('region', { name: 'Evidence [S1]' })).getByText('Exact abstract quote.')).toBeVisible()
+})
+
 it('labels fallback directions as unverified drafts and shows only available scores', async () => {
   const bundle = store.bundle as { directions: { unverifiedDraft?: boolean }[] }
   bundle.directions[0].unverifiedDraft = true
   render(<DirectionsPanel compact />)
-  expect(screen.getByText('Unverified draft — no papers found')).toBeVisible()
+  expect(screen.getByText('Unverified draft')).toBeVisible()
   expect(screen.queryByRole('columnheader', { name: /novelty|feasibility|impact/i })).not.toBeInTheDocument()
   await userEvent.click(screen.getByRole('button', { name: 'View details: Replication' }))
   await userEvent.click(screen.getByText('AI assessment (for reference)'))
@@ -118,10 +142,15 @@ it('opens saved discovery citations without labeling them as validation sources'
   gap.checks = [{ id: 'q1', label: 'What happens after a semester?', result: 'pending', detail: '' }]
   gap.verificationBrief = {
     ...gap.verificationBrief,
-    citationAnchors: [{ text: gap.knownLimitations[0], evidenceIds: ['e1'] }],
+    claim: 'The intervention lasted two weeks.',
+    citationAnchors: [
+      { text: 'The intervention lasted two weeks.', evidenceIds: ['e1'] },
+      { text: gap.knownLimitations[0], evidenceIds: ['e1'] },
+    ],
   }
   render(<GapsPanel wide onAsk={vi.fn()} />)
   expect(screen.queryByText('Validation sources')).not.toBeInTheDocument()
+  expect(within(screen.getByText(/The intervention lasted two weeks/)).getByRole('button', { name: '[E1]' })).toBeVisible()
   const details = screen.getByText('Research details and limitations')
   await userEvent.click(details)
   const report = within(details.closest('details')!)

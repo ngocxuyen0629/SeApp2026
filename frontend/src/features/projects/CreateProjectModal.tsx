@@ -67,15 +67,7 @@ export function CreateProjectModal({ isOpen, onClose, onCreated }: CreateProject
     >
       <div className="relative w-full max-w-xl rounded-xl border border-line bg-surface p-6 shadow-pop sm:p-7">
         <div className="flex items-start justify-between gap-4">
-          <div>
-            <p className="eyebrow text-brand">New workspace</p>
-            <h2 id="modal-title" className="mt-1 font-display text-2xl tracking-tight text-ink">
-              Start a new research project
-            </h2>
-            <p className="mt-1 text-sm text-ink-soft">
-              Every project begins with a rough question or hunch that evolves into evidence-backed directions.
-            </p>
-          </div>
+          <h2 id="modal-title" className="font-display text-2xl tracking-tight text-ink">New project</h2>
           <IconButton label="Close" icon={X} onClick={onClose} className="-mr-2 -mt-2" />
         </div>
 
@@ -88,7 +80,7 @@ export function CreateProjectModal({ isOpen, onClose, onCreated }: CreateProject
         <form onSubmit={handleSubmit} className="mt-5 space-y-4">
           <div>
             <label htmlFor="project-title" className="block text-xs font-semibold tracking-wide uppercase text-ink">
-              Research Title / Topic <span className="text-bad">*</span>
+              Title <span className="text-bad">*</span>
             </label>
             <input
               id="project-title"
@@ -103,7 +95,7 @@ export function CreateProjectModal({ isOpen, onClose, onCreated }: CreateProject
 
           <div>
             <label htmlFor="project-domain" className="block text-xs font-semibold tracking-wide uppercase text-ink">
-              Domain / Academic Discipline
+              Field
             </label>
             <input
               id="project-domain"
@@ -117,7 +109,7 @@ export function CreateProjectModal({ isOpen, onClose, onCreated }: CreateProject
 
           <div>
             <label htmlFor="project-idea" className="block text-xs font-semibold tracking-wide uppercase text-ink">
-              Initial Idea / Problem Statement <span className="text-bad">*</span>
+              Research idea <span className="text-bad">*</span>
             </label>
             <textarea
               id="project-idea"
@@ -125,12 +117,9 @@ export function CreateProjectModal({ isOpen, onClose, onCreated }: CreateProject
               rows={4}
               value={originalIdea}
               onChange={(e) => setOriginalIdea(e.target.value)}
-              placeholder="Describe your research idea, what problems you want to investigate, or your initial thoughts..."
+              placeholder="What do you want to study?"
               className="mt-1.5 w-full rounded-md border border-line-strong bg-canvas px-3.5 py-2.5 text-sm text-ink placeholder:text-ink-faint focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/20"
             />
-            <p className="mt-1 text-xs text-ink-faint">
-              You will refine this with the AI Problem Clarifier in Stage 1.
-            </p>
           </div>
 
           <div className="mt-6 flex flex-wrap items-center justify-end gap-3 border-t border-line pt-4">

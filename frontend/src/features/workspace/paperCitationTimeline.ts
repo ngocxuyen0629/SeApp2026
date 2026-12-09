@@ -25,15 +25,19 @@ export type PlotPaper = CitationPaper & { x: number; y: number; radius: number; 
 
 export function citationRadiusScale(papers: CitationPaper[]) {
   const maxCount = Math.max(1, ...papers.map((paper) => paper.citationCount ?? 0))
-  return (paper: CitationPaper) => 5 + 12 * Math.sqrt(Math.max(0, paper.citationCount ?? 0) / maxCount)
+  return (paper: CitationPaper) => 7 + 10 * Math.sqrt(Math.max(0, paper.citationCount ?? 0) / maxCount)
 }
 
-export function layoutCitationTimeline(papers: CitationPaper[]) {
-  const left = 36, right = 724, top = 24
+export function layoutCitationTimeline(papers: CitationPaper[], viewport?: { width: number; height: number }) {
+  const left = viewport ? 12 : 36
+  const right = viewport ? viewport.width - 12 : 724
+  const top = viewport ? 12 : 24
   const dates = papers.map(publication).flatMap(({ time }) => time == null ? [] : [time])
   const first = Math.min(...dates), last = Math.max(...dates)
   const unknown = dates.length < papers.length
-  const start = left + 24, end = right - (unknown ? 120 : 24)
+  const start = left + 24
+  const end = right - (unknown ? Math.min(120, (right - left) / 3) : 24)
+  const unknownX = (end + right) / 2
   const dateX = (time: number) => first === last ? (start + end) / 2 : start + (time - first) / (last - first) * (end - start)
   const count = (paper: CitationPaper) => paper.citationCount ?? -1
   const ranked = [...papers].sort((a, b) => count(b) - count(a))
@@ -45,7 +49,7 @@ export function layoutCitationTimeline(papers: CitationPaper[]) {
   for (const paper of ranked) {
     const { time, label } = publication(paper)
     const share = Math.log10(Math.max(0, count(paper)) + 1) / maxLog
-    const x = time == null ? right - 43 : dateX(time)
+    const x = time == null ? unknownX : dateX(time)
     const radius = nodeRadius(paper)
     let y = Math.max(130 * (1 - share), lastY + (placed.size && count(paper) < lastCount ? 5 : 0))
     for (const point of placed.values()) {
@@ -58,11 +62,13 @@ export function layoutCitationTimeline(papers: CitationPaper[]) {
     lastCount = count(paper)
   }
   const firstY = placed.values().next().value?.y ?? 0
-  const height = Math.max(250, lastY - firstY + 80)
-  const offset = top + (height - firstY - lastY) / 2
+  const naturalHeight = Math.max(250, lastY - firstY + 80)
+  const height = viewport ? viewport.height - top - 32 : naturalHeight
+  const scaleY = Math.min(1, height / naturalHeight)
+  const offset = top + (height - (firstY + lastY) * scaleY) / 2
   const nodes = papers.flatMap(({ id }) => {
     const point = placed.get(id)
-    return point ? [{ ...point, y: point.y + offset }] : []
+    return point ? [{ ...point, y: point.y * scaleY + offset }] : []
   })
   const ticks: { x: number; label: string }[] = []
   if (dates.length) {
@@ -77,6 +83,6 @@ export function layoutCitationTimeline(papers: CitationPaper[]) {
       if (x - ticks.at(-1)!.x >= 60) ticks.push({ x, label: monthFormat.format(date) })
     }
   }
-  if (unknown) ticks.push({ x: right - 43, label: 'Unknown date' })
+  if (unknown) ticks.push({ x: unknownX, label: 'Unknown date' })
   return { nodes, left, right, top, bottom: top + height, ticks }
 }
