@@ -35,6 +35,7 @@ class Settings(BaseSettings):
     max_chunks: int = 5
     fulltext_cache_path: Path | None = None
     fulltext_cache_ttl_seconds: int = 7 * 24 * 60 * 60
+    processed_papers_db_dsn: SecretStr | None = None
     pdf_docling_models_path: Path | None = None
     # Time budget of one paper analysis. The backend's read timeout (seapp.ai.analysis-timeout-seconds)
     # must stay above max(fulltext_fetch, 45s for uploaded PDF tables) + analysis + abstract fallback.

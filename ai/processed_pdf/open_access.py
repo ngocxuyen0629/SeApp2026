@@ -228,7 +228,7 @@ async def fetch_full_text(doi: str | None, source_url: str | None, *, title: str
                      str(settings.m4_arxiv_fallback))
     if cached := await load_source("pdf", key):
         digest = cached["sha256"]
-        if not retain_pdf:
+        if not retain_pdf or settings.fulltext_cache_path is None:
             return PdfText(cached["text"], cached["pages"])
         # Page citations must still open the exact PDF from which these pages were read.
         if re.fullmatch(r"[a-f0-9]{64}", digest) and (path := archived_pdf_path(digest)) and path.is_file():
@@ -256,7 +256,7 @@ async def fetch_full_text(doi: str | None, source_url: str | None, *, title: str
                 document.archive_sha256 = await asyncio.to_thread(archive_pdf, result[1])
             except OSError:
                 log.warning("Could not archive PDF used for a citation", exc_info=True)
-        if settings.fulltext_cache_path is not None:
+        if settings.processed_papers_db_dsn:
             resolved_url = (f"https://arxiv.org/pdf/{arxiv_identifier}" if arxiv_identifier
                             else result[0].split("?", 1)[0].split("#", 1)[0])
             digest = document.archive_sha256 or sha256(result[1]).hexdigest()

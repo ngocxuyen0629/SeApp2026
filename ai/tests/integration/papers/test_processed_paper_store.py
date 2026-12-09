@@ -1,15 +1,43 @@
 import asyncio
-from contextlib import closing
-import json
-import sqlite3
+import os
+from pathlib import Path
+from uuid import uuid4
+
+import psycopg
+import pytest
+from psycopg import sql
+from psycopg.conninfo import make_conninfo
+from pydantic import SecretStr
 
 from app.core import fulltext_cache, processed_paper_store
 from processed_pdf import PdfText, ar5iv, open_access
 from processed_pdf.archive import archived_pdf_path
 
 
-def test_stores_and_reuses_html_sections_and_pdf_pages(monkeypatch, tmp_path, caplog):
+@pytest.fixture
+def processed_papers_db(monkeypatch):
+    dsn = os.getenv("TEST_PROCESSED_PAPERS_DB_DSN")
+    if not dsn:
+        pytest.skip("Set TEST_PROCESSED_PAPERS_DB_DSN to run PostgreSQL store tests")
+    schema = sql.Identifier(f"test_paper_store_{uuid4().hex}")
+    migration = Path(__file__).resolve().parents[4] / (
+        "backend/src/main/resources/db/migration/V26__processed_papers.sql"
+    )
+    with psycopg.connect(dsn, autocommit=True) as admin:
+        admin.execute(sql.SQL("CREATE SCHEMA {}").format(schema))
+        try:
+            test_dsn = make_conninfo(dsn, options=f"-c search_path={schema.as_string()}")
+            with psycopg.connect(test_dsn) as db:
+                db.execute(migration.read_text(encoding="utf-8"))
+            monkeypatch.setattr(processed_paper_store.settings, "processed_papers_db_dsn", SecretStr(test_dsn))
+            yield test_dsn
+        finally:
+            admin.execute(sql.SQL("DROP SCHEMA {} CASCADE").format(schema))
+
+
+def test_stores_and_reuses_html_sections_and_pdf_pages(monkeypatch, tmp_path, caplog, processed_papers_db):
     db_path = tmp_path / "fulltext.sqlite"
+    db_path.touch()
     settings = processed_paper_store.settings
     monkeypatch.setattr(settings, "fulltext_cache_path", db_path)
     monkeypatch.setattr(settings, "fulltext_cache_ttl_seconds", 60)
@@ -71,29 +99,27 @@ def test_stores_and_reuses_html_sections_and_pdf_pages(monkeypatch, tmp_path, ca
 
     asyncio.run(exercise())
 
-    with closing(sqlite3.connect(db_path)) as db:
+    with psycopg.connect(processed_papers_db) as db:
         rows = db.execute(
-            "SELECT source_type, content FROM processed_papers WHERE paper_key = ? AND reusable = 1",
+            "SELECT source_type, content FROM processed_papers WHERE paper_key = %s AND reusable",
             (f"arxiv:{identifier}",),
         ).fetchall()
-    sources = {kind: json.loads(content) for kind, content in rows}
+    sources = dict(rows)
     assert sources["html"]["sections"][0]["text"] == section_text
     assert sources["pdf"]["pages"] == [page]
 
 
-def test_expired_source_stays_in_store_but_is_not_reused(monkeypatch, tmp_path):
-    db_path = tmp_path / "fulltext.sqlite"
-    monkeypatch.setattr(processed_paper_store.settings, "fulltext_cache_path", db_path)
+def test_expired_source_stays_in_store_but_is_not_reused(monkeypatch, processed_papers_db):
     monkeypatch.setattr(processed_paper_store.settings, "fulltext_cache_ttl_seconds", 60)
-    monkeypatch.setattr(processed_paper_store, "time", lambda: 100)
 
     async def exercise():
         payload = {"sections": [{"text": "Results"}]}
         await processed_paper_store.save_source("arxiv:2105.15203", "html", "one", "https://example.org", payload)
         assert await processed_paper_store.load_source("html", "one") == payload
-        monkeypatch.setattr(processed_paper_store, "time", lambda: 161)
+        with psycopg.connect(processed_papers_db) as db:
+            db.execute("UPDATE processed_papers SET parsed_at = now() - interval '61 seconds'")
         assert await processed_paper_store.load_source("html", "one") is None
 
     asyncio.run(exercise())
-    with closing(sqlite3.connect(db_path)) as db:
+    with psycopg.connect(processed_papers_db) as db:
         assert db.execute("SELECT count(*) FROM processed_papers").fetchone() == (1,)
