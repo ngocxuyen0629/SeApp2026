@@ -15,6 +15,7 @@ import java.util.UUID;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -125,7 +126,7 @@ public class GapVerificationService {
                     gapEvidenceInputs(gap), project.getOriginalIdea(), 3, 8,
                     currentDirections.stream().anyMatch(this::isReusableDraft),
                     currentDirections.stream().filter(d -> d.getSelectionStatus() != DirectionStatus.REJECTED)
-                            .map(GapVerificationService::directionInput).toList()));
+                            .map(GapVerificationService::directionInput).toList(), discoveryQuestions(gap)));
         });
         try {
             var ai = aiClient.verifyGap(prepared.request(), prepared.runId());
@@ -468,6 +469,20 @@ public class GapVerificationService {
         return gapRepository.findById(gapId)
                 .filter(g -> projectId.equals(g.getProject().getId()))
                 .orElseThrow(() -> new ResourceNotFoundException("Gap not found: " + gapId));
+    }
+
+    private List<String> discoveryQuestions(ResearchGap gap) {
+        if (gap.getVerificationBrief() == null) return List.of();
+        try {
+            var questions = new ArrayList<String>();
+            for (var item : JSON.readTree(gap.getVerificationBrief()).path("verificationQuestions")) {
+                var question = item.path("question");
+                if (question.isTextual() && !question.asText().isBlank()) questions.add(question.asText());
+            }
+            return questions;
+        } catch (JsonProcessingException e) {
+            return List.of();
+        }
     }
 
     private List<AiGapVerification.EvidenceIn> gapEvidenceInputs(ResearchGap gap) {

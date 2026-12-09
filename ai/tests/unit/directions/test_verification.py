@@ -210,7 +210,38 @@ def test_scope_excerpt_keeps_a_contiguous_passage_with_both_fragments():
     passage = "We evaluate on ImageNet.\nThe classifier scores 76.5% top-1."
     assert svc._scope_excerpt("Background. " + passage + " Further details.",
                               "The classifier scores 76.5% top-1.",
-                              [{"evidence": "We evaluate on ImageNet."}]) == passage
+                               [{"evidence": "We evaluate on ImageNet."}]) == passage
+
+
+def test_scope_downgrade_preserves_cited_original_study_findings(monkeypatch):
+    original = "The original study reports that manual review dominates."
+    broader = "The broader literature has resolved this gap."
+
+    async def synthesize(*args):
+        return {
+            "verdict": "EVIDENCE_SUPPORTED", "reasoning_summary": f"{original} {broader}",
+            "known_limitations": [], "citation_anchors": [
+                {"text": original, "evidence_ids": ["E1"]},
+                {"text": broader, "evidence_ids": ["P1"]},
+            ],
+        }
+
+    async def reject_scope(*args):
+        return {"accepted": False, "searchable": False, "conditions": []}
+
+    monkeypatch.setattr(svc, "_synthesize", synthesize)
+    monkeypatch.setattr(svc, "_check_scope", reject_scope)
+    req = gap_req().model_copy(update={"discovery_questions": ["What did the original study report?"]})
+    paper = svc.FoundPaper(provider="eval", title="Search result", stance="SUPPORTING", quote="An excerpt.")
+    engine = svc.VerificationEngine(None, None)
+    result = asyncio.run(engine._assess({"req": req, "matches": [("P1", None, None)], "classified": {"P1": paper}}))
+
+    assert result["verdict"] == "NEEDS_REVIEW"
+    assert original in result["reasoning"]
+    assert broader not in result["reasoning"]
+    assert [anchor.model_dump() for anchor in result["synthesis"]["citation_anchors"]] == [
+        {"text": original, "evidence_ids": ["E1"]},
+    ]
 
 
 def test_full_pipeline_maps_and_hardens_output():

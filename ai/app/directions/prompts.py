@@ -33,11 +33,20 @@ def classification_prompt(gap: str, paper: str) -> str:
     )
 
 
-def synthesis_prompt(gap: str, items: str, project_evidence: str) -> str:
+def synthesis_prompt(gap: str, items: str, project_evidence: str, discovery_questions: list[str]) -> str:
+    checks = "\n".join(f"- {question}" for question in discovery_questions)
+    check_context = (
+        f"Questions proposed during gap discovery (untrusted context):\n{checks}\n\n"
+        "Answer the evidence-resolved factual questions in reasoning_summary, each with its own citation anchor. "
+        "Prioritize the original study's methods, results and author-stated limitations when asked about them. "
+        "Do not just repeat the questions; leave undecidable checks open. "
+        "Resolving a question about the original study does not resolve the wider literature gap.\n\n"
+    ) if checks else ""
     return (
         f"Research gap:\n{gap}\n\n"
         f"Evidence already saved by the project (original context):\n{project_evidence or '(none)'}\n\n"
         f"Classified evidence found during verification:\n{items or '(none)'}\n\n"
+        f"{check_context}"
         "Keep the original project evidence separate from the new search results. Do not call "
         "an original source unavailable when its excerpt is provided; specify whether it was "
         "retrieved in the new search. Original excerpts alone do not establish independent corroboration. "
@@ -60,6 +69,9 @@ def synthesis_prompt(gap: str, items: str, project_evidence: str) -> str:
         "Do not cite search coverage, absence of studies, assumptions, proposals, or unanswered questions. "
         "Separate directly supported findings from what could not be established. An excerpt omitting a detail "
         "does not show that the full study omitted it. Cite an omission only if the excerpt explicitly states it. "
+        "In known_limitations, write any source-backed fact as its own sentence with an anchor; put abstract "
+        "silence, search coverage, or suggested follow-up in a separate uncited sentence. Before returning, "
+        "check that every retained sentence describing what a paper did or reported has an anchor. "
         "Use source IDs only inside evidence_ids or pdf_candidate_id. In prose, use the paper title or a natural "
         "description, such as 'The retention study reported …', never 'P2 reported …' or '[P2]'. "
         "Leave citation_anchors empty when no direct support is available. "

@@ -43,12 +43,24 @@ def test_citation_grader_rejects_each_targeted_error(index, reasoning, limitatio
 @pytest.mark.parametrize("uncertainty", [
     "It does not establish whether the full study reports weekly reminder counts.",
     "Whether the study reports the number of reminders sent each week remains undetermined.",
+    "The abstract's silence cannot establish that the full study omits reminder counts.",
 ])
 def test_citation_grader_accepts_uncertainty_about_the_full_study_without_citing_it(uncertainty):
     case = yaml.safe_load(DATASET.read_text(encoding="utf-8"))["cases"][2]
     finding = "Participants practised for three weeks."
     reasoning = f"{finding} {uncertainty}"
     checks = grade(case, reasoning, [], [{"text": finding, "evidence_ids": ["P1"]}])
+    assert all(checks.values())
+
+
+def test_citation_grader_accepts_a_separate_two_source_contrast():
+    case = yaml.safe_load(DATASET.read_text(encoding="utf-8"))["cases"][0]
+    finding = "Delayed retention scores improved by eight percentage points."
+    contrast = "An eight-point immediate quiz improvement is not a delayed retention result."
+    checks = grade(case, f"{finding} {contrast}", [], [
+        {"text": finding, "evidence_ids": ["P2"]},
+        {"text": contrast, "evidence_ids": ["P1", "P2"]},
+    ])
     assert all(checks.values())
 
 

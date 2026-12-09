@@ -258,8 +258,9 @@ function GapDetail({ id, gap: g, onAsk }: { id?: string; gap: Gap; onAsk: AskAbo
     return { link, evidence, paper, reference }
   })
   const references = new Map<string, EvidenceReference>()
-  if (g.verification?.citationAnchors?.length) {
-    for (const reference of [...linkedEvidence.map((row) => row.reference), ...g.verification.papers.map(validationCitation)]) {
+  const anchors = g.verification ? g.verification.citationAnchors : brief?.citationAnchors
+  if (anchors?.length) {
+    for (const reference of [...linkedEvidence.map((row) => row.reference), ...(g.verification?.papers ?? []).map(validationCitation)]) {
       if (reference?.evidenceId && reference.quote && !references.has(reference.evidenceId)) {
         references.set(reference.evidenceId, reference)
       }
@@ -267,7 +268,7 @@ function GapDetail({ id, gap: g, onAsk }: { id?: string; gap: Gap; onAsk: AskAbo
   }
   const citedText = (text: string) => {
     const insertions = new Map<number, Set<EvidenceReference>>()
-    for (const anchor of g.verification?.citationAnchors ?? []) {
+    for (const anchor of anchors ?? []) {
       const start = text.indexOf(anchor.text)
       if (!anchor.text || start < 0 || start !== text.lastIndexOf(anchor.text)) continue
       const end = start + anchor.text.length
@@ -371,25 +372,28 @@ function GapDetail({ id, gap: g, onAsk }: { id?: string; gap: Gap; onAsk: AskAbo
       {!!hasResearchDetails && <details className="border-t border-line">
         <summary className="min-h-11 cursor-pointer rounded-md py-3 text-sm font-medium text-ink hover:text-brand focus-visible:outline-2 focus-visible:outline-brand">Research details and limitations</summary>
         <div className="pb-4">
-           {g.verification && <div className="mt-3"><AiAssessment scores={g.verification} /></div>}
+          {g.knownLimitations.length > 0 && <Block title="Keep in mind">
+            <ul className="list-disc space-y-0.5 pl-5 text-sm text-ink-soft">{g.knownLimitations.map((k) => <li key={k}>{citedText(k)}</li>)}</ul>
+          </Block>}
+          {g.verification && <div className="mt-3"><AiAssessment scores={g.verification} /></div>}
           {brief?.scope && <Block title="Research scope"><dl className="space-y-1 text-sm text-ink-soft">
             {Object.entries(brief.scope).filter(([, v]) => v).map(([k, v]) => <div key={k}><dt className="inline font-medium">{readable(SCOPE_KEY, k)}: </dt><dd className="inline">{v}</dd></div>)}
           </dl></Block>}
           {!!brief?.assumptions?.length && <Block title="Unverified assumptions"><ul className="list-disc space-y-1 pl-5 text-sm text-ink-soft">
             {brief.assumptions.map((a) => <li key={a.id}><AgentText text={a.statement} /></li>)}
           </ul></Block>}
-          {g.checks.length > 0 && <Block title="Still to check">
-            <ul className="list-disc space-y-0.5 pl-5 text-sm text-ink-soft">{g.checks.map((c) => <li key={c.id}><AgentText text={c.label} /></li>)}</ul>
-          </Block>}
-          {g.questions.length > 0 && <Block title="Possible research questions">
-            <ul className="list-disc space-y-0.5 pl-5 text-sm text-ink-soft">{g.questions.map((q) => <li key={q}><AgentText text={q} /></li>)}</ul>
-          </Block>}
-          {g.knownLimitations.length > 0 && <Block title="Keep in mind">
-            <ul className="list-disc space-y-0.5 pl-5 text-sm text-ink-soft">{g.knownLimitations.map((k) => <li key={k}>{citedText(k)}</li>)}</ul>
-          </Block>}
-          {!!brief?.refutationCriteria?.length && <Block title="What would challenge this gap?"><ul className="list-disc space-y-2 pl-5 text-sm text-ink-soft">
-            {brief.refutationCriteria.map((c, i) => <li key={`${c.questionId}-${i}`}><AgentText text={c.observation} /><p className="mt-0.5 text-xs text-ink-faint">{[readable(EFFECT, c.effect), readable({}, c.scopeMatch)].filter(Boolean).join(' · ')}</p></li>)}
-          </ul></Block>}
+           {g.questions.length > 0 && <Block title="Possible research questions">
+             <ul className="list-disc space-y-0.5 pl-5 text-sm text-ink-soft">{g.questions.map((q) => <li key={q}><AgentText text={q} /></li>)}</ul>
+           </Block>}
+           {(g.checks.length > 0 || !!brief?.refutationCriteria?.length) && <details className="mt-4 border-t border-line">
+             <summary className="min-h-11 cursor-pointer rounded-md py-3 text-sm font-medium text-ink hover:text-brand focus-visible:outline-2 focus-visible:outline-brand">Gap discovery checklist</summary>
+             {g.checks.length > 0 && <Block title={g.verification ? 'Checks proposed during discovery' : 'Still to check'}>
+               <ul className="list-disc space-y-0.5 pl-5 text-sm text-ink-soft">{g.checks.map((c) => <li key={c.id}><AgentText text={c.label} /></li>)}</ul>
+             </Block>}
+             {!!brief?.refutationCriteria?.length && <Block title="What would challenge this gap?"><ul className="list-disc space-y-2 pl-5 text-sm text-ink-soft">
+               {brief.refutationCriteria.map((c, i) => <li key={`${c.questionId}-${i}`}><AgentText text={c.observation} /><p className="mt-0.5 text-xs text-ink-faint">{[readable(EFFECT, c.effect), readable({}, c.scopeMatch)].filter(Boolean).join(' · ')}</p></li>)}
+             </ul></Block>}
+           </details>}
         </div>
       </details>}
     </section>

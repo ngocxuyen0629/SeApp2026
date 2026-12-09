@@ -35,8 +35,9 @@ from .prompts import (
     scope_prompt,
     synthesis_prompt,
 )
+from app.core.citation_anchors import CitationAnchor, validated_anchors
+
 from .schemas import (
-    CitationAnchor,
     DirectionItem,
     FoundPaper,
     QueryItem,
@@ -269,7 +270,7 @@ async def _synthesize(model_factory, req: VerifyGapRequest, papers: list[FoundPa
         f"{item.paper_title or 'Source title unavailable'}: {item.text}"
         for i, item in enumerate(req.gap_evidence, 1)
     )
-    prompt = synthesis_prompt(f"{req.gap.title}\n{req.gap.description}", items, project_evidence)
+    prompt = synthesis_prompt(f"{req.gap.title}\n{req.gap.description}", items, project_evidence, req.discovery_questions)
     raw = await _tool_call(model_factory, "synthesize_verification", schema, prompt)
     raw.setdefault("known_limitations", [])
     return raw
@@ -281,19 +282,7 @@ def _citation_anchors(raw: dict, reasoning: str, req: VerifyGapRequest, excerpts
     allowed.update(f"P{i}" for i, (excerpt, paper) in enumerate(zip(excerpts, papers), 1)
                    if excerpt and _norm(excerpt) and _norm(excerpt) in _norm(paper.quote or ""))
     passages = [reasoning, *(item for item in raw.get("known_limitations", []) if isinstance(item, str))]
-    anchors = []
-    for item in raw.get("citation_anchors") or []:
-        if not isinstance(item, dict):
-            continue
-        text, ids = item.get("text"), item.get("evidence_ids")
-        if not isinstance(text, str) or not text.strip() or not isinstance(ids, list):
-            continue
-        if sum(passage.count(text) for passage in passages) != 1:
-            continue
-        verified_ids = list(dict.fromkeys(ref for ref in ids if isinstance(ref, str) and ref in allowed))
-        if verified_ids:
-            anchors.append(CitationAnchor(text=text, evidence_ids=verified_ids))
-    return anchors
+    return validated_anchors(raw.get("citation_anchors"), passages, allowed)
 
 
 _SOURCE_LABEL = re.compile(r"\[(?P<bracketed>[EP][1-9]\d*)\]|\b(?P<bare>[EP][1-9]\d*)\b")
@@ -686,6 +675,7 @@ class VerificationEngine:
             p.stance in ("SUPPORTING", "CONTRADICTING") for p in papers)
         needs_more_search = bool(raw.get("insufficient_evidence"))
         reasoning = str(raw.get("reasoning_summary") or "")
+        original_reasoning = reasoning
         scope = None
         if not insufficient and verdict != "NEEDS_REVIEW":
             try:
@@ -708,6 +698,14 @@ class VerificationEngine:
                 raw["known_limitations"].append("The verification scope check was unavailable.")
         if insufficient:
             verdict = "NEEDS_REVIEW"
+        if reasoning != original_reasoning and req.discovery_questions:
+            # A failed scope check invalidates the broader verdict, not facts about the original study.
+            project_findings = dict.fromkeys(
+                anchor.text for anchor in _citation_anchors(raw, original_reasoning, req, excerpts, papers)
+                if anchor.text in original_reasoning and all(ref.startswith("E") for ref in anchor.evidence_ids)
+            )
+            if project_findings:
+                reasoning += "\n\n" + " ".join(project_findings)
         raw["citation_anchors"] = _citation_anchors(raw, reasoning, req, excerpts, papers)
         reasoning = _name_sources(reasoning, raw, req, scope_papers)
         return {"synthesis": raw, "verdict": verdict, "insufficient": insufficient,

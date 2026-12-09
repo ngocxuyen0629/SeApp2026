@@ -6,6 +6,7 @@ const store = vi.hoisted(() => ({ bundle: null as unknown, thinking: false, refr
 vi.mock('../src/store/project', () => ({ useProject: () => store }))
 import { DirectionsPanel } from '../src/features/workspace/DirectionsPanel'
 import { GapsPanel } from '../src/features/workspace/GapsPanel'
+import type { Gap } from '../src/types'
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -102,6 +103,36 @@ it('opens cited excerpts inline in reasoning and limitations', async () => {
   await userEvent.click(limitations)
   await userEvent.click(within(limitations.closest('details')!).getByRole('button', { name: '[S2]' }))
   expect(within(screen.getByRole('region', { name: 'Evidence [S2]' })).getByText('Location: PDF p. 6')).toBeVisible()
+})
+
+it('opens saved discovery citations without labeling them as validation sources', async () => {
+  const bundle = store.bundle as { gaps: Gap[]; evidence: object[] }
+  const gap = bundle.gaps[0]
+  delete gap.verification
+  bundle.evidence = [{
+    id: 'e1', paperId: 'paper', quote: 'The intervention lasted two weeks.', location: 'Methods',
+    external: { title: 'Classroom study', url: 'https://example.org/study' },
+  }]
+  gap.links = [{ evidenceId: 'e1', relation: 'supporting', explanation: 'Study length', claimKind: 'system_inference' }]
+  gap.knownLimitations = ['The study lasted two weeks.', 'Long-term outcomes are unknown.']
+  gap.checks = [{ id: 'q1', label: 'What happens after a semester?', result: 'pending', detail: '' }]
+  gap.verificationBrief = {
+    ...gap.verificationBrief,
+    citationAnchors: [{ text: gap.knownLimitations[0], evidenceIds: ['e1'] }],
+  }
+  render(<GapsPanel wide onAsk={vi.fn()} />)
+  expect(screen.queryByText('Validation sources')).not.toBeInTheDocument()
+  const details = screen.getByText('Research details and limitations')
+  await userEvent.click(details)
+  const report = within(details.closest('details')!)
+  expect(report.getByText('What happens after a semester?')).not.toBeVisible()
+  await userEvent.click(report.getByText('Gap discovery checklist'))
+  expect(report.getByText('What happens after a semester?')).toBeVisible()
+  expect(report.getAllByRole('button', { name: '[E1]' })).toHaveLength(1)
+  await userEvent.click(report.getByRole('button', { name: '[E1]' }))
+  const citation = within(screen.getByRole('region', { name: 'Evidence [E1]' }))
+  expect(citation.getByText('The intervention lasted two weeks.')).toBeVisible()
+  expect(citation.getByText('Location: Methods')).toBeVisible()
 })
 
 it('opens the cited HTML section and the companion arXiv PDF separately', async () => {

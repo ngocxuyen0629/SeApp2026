@@ -353,6 +353,9 @@ class GapVerificationServiceTest {
 
     @Test
     void noResultsReusesExistingGapDiscoveryDraft() {
+        gap.setVerificationBrief("""
+                {"verificationQuestions":[{"id":"q1","question":"Was delayed retention tested?"}]}
+                """);
         when(gapRepository.findById(gapId)).thenReturn(Optional.of(gap));
         var draft = ResearchDirection.builder().id(UUID.randomUUID()).title("Original draft").build();
         when(directionRepository.findByGapId(gapId)).thenReturn(List.of(draft));
@@ -365,6 +368,7 @@ class GapVerificationServiceTest {
         var request = ArgumentCaptor.forClass(AiGapVerification.Request.class);
         verify(aiClient).verifyGap(request.capture(), any(UUID.class));
         assertThat(request.getValue().hasDirectionDrafts()).isTrue();
+        assertThat(request.getValue().discoveryQuestions()).containsExactly("Was delayed retention tested?");
         assertThat(report.directions()).singleElement().satisfies(d -> {
             assertThat(d.id()).isEqualTo(draft.getId());
             assertThat(d.verificationProposal()).isFalse();

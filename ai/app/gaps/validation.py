@@ -5,6 +5,8 @@ from uuid import UUID
 
 from pydantic.alias_generators import to_snake
 
+from app.core.citation_anchors import validated_anchors
+
 from .schemas import (BriefAnnotationsOutput, Candidate, ComparisonOutput, DraftOutput, Gap, GenerateGapsRequest,
                          GenerateGapsResponse, Provenance)
 
@@ -38,6 +40,8 @@ def validate_source_references(raw: Any, request: GenerateGapsRequest):
     def walk(value):
         if isinstance(value, dict):
             for key, item in value.items():
+                if key in {"citationAnchors", "citation_anchors"}:
+                    continue  # Optional inline links are filtered against this gap's linked excerpts below.
                 if key in evidence_keys | paper_keys:
                     values = item if isinstance(item, list) else [item]
                     allowed = evidence_ids if key in evidence_keys else paper_ids
@@ -121,6 +125,7 @@ def assemble_draft(request: GenerateGapsRequest, retained: list[Candidate], anno
         brief = {"schemaVersion": 1, "claim": c.claim, "scope": c.scope.model_dump(mode="json", by_alias=True),
                  "premises": [p.model_dump(mode="json", by_alias=True) for p in c.premises],
                  "assumptions": [v.model_dump(mode="json", by_alias=True) for v in c.assumptions],
+                 "citationAnchors": a["citationAnchors"],
                  **{k: a[k] for k in ("inferenceSummary", "verificationQuestions", "refutationCriteria")},
                  "internalComparison": {"summary": c.comparison_summary or "Compared against supplied evidence.",
                      "counterEvidenceIds": list(c.counter_evidence_ids), "unresolvedIssues": a["unresolvedIssues"]},
@@ -215,6 +220,11 @@ def validate_draft(raw: dict, request: GenerateGapsRequest, candidates: list[Can
                                       compared_paper_ids=sorted(all_papers, key=str),
                                       secondary_evidence_ids=sorted(secondary, key=str))
         gap.evidence_links = list(links.values())
+        brief.citation_anchors = validated_anchors(
+            [anchor.model_dump() for anchor in brief.citation_anchors],
+            [gap.reasoning_summary, *gap.known_limitations],
+            {str(eid) for eid in linked_ids if index[eid][1].text.strip()},
+        )
         identity = (re.sub(r"\s+", " ", gap.title).strip().casefold(), frozenset(linked_ids))
         included.add(gap.candidate_id)
         if identity not in seen:

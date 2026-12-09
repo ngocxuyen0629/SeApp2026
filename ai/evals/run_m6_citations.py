@@ -27,7 +27,7 @@ def grade(case, reasoning, limitations, anchors):
     required = [anchor for anchor in anchors if match(case["required_citation"], anchor["text"])]
     prose = "\n".join([reasoning, *limitations])
     checks = {
-        "correct_source": bool(required) and all(
+        "correct_source": any(
             set(anchor["evidence_ids"]) == set(case["expected_ids"]) for anchor in required
         ),
         "no_internal_labels_in_prose": not re.search(r"\b[EP][1-9]\d*\b", prose),
@@ -39,9 +39,11 @@ def grade(case, reasoning, limitations, anchors):
         )
     if pattern := case.get("forbidden_conclusion"):
         checks["no_unsupported_omission"] = (
-            not match(pattern, prose)
+            not any(match(pattern, sentence) for sentence in re.split(r"(?<=[.!?])\s+|\n", prose))
             and not any(match(case["forbidden_citation"], anchor["text"]) for anchor in anchors)
         )
+    if case.get("discovery_questions"):
+        checks["answers_discovery_check_in_reasoning"] = any(anchor["text"] in reasoning for anchor in required)
     return checks
 
 
@@ -49,6 +51,7 @@ async def evaluate(case, engine, judge):
     original = case.get("project_excerpt")
     req = VerifyGapRequest(
         gap=GapInput(title=case["gap"], description=""),
+        discovery_questions=case.get("discovery_questions", []),
         gap_evidence=[
             GapEvidenceInput(text=original["excerpt"], paper_title=original["title"], evidence_id="eval-original")
         ] if original else [],
