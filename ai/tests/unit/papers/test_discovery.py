@@ -52,3 +52,31 @@ def test_citation_neighborhood_requests_top_ten_in_both_directions(monkeypatch, 
     assert {req.url.params["filter"] for req in calls if req.url.path == "/works"} == {"cites:W1", "cited_by:W1"}
     assert [row["publicationPeriod"] for row in graph["citations"][:2]] == ["2020", "2020-05"]
     assert len(calls) == (2 if openalex_id else 3)
+
+
+def test_similarity_neighborhood_finds_indirect_papers_and_keeps_citation_evidence(monkeypatch):
+    def work(number, *references):
+        return {"id": f"https://openalex.org/W{number}", "display_name": f"Paper {number}",
+                "referenced_works": [f"https://openalex.org/W{target}" for target in references]}
+
+    def handler(request):
+        if request.url.path == "/works/W1":
+            return httpx.Response(200, json=work(1, 2, 9))
+        assert "referenced_works" in request.url.params["select"]
+        rows = {
+            "cites:W1": [work(3, 1, 4, 9)],
+            "openalex_id:W2|W9": [work(2, 9), work(9)],
+            "openalex_id:W4": [work(4, 9)],
+        }
+        return httpx.Response(200, json={"results": rows[request.url.params["filter"]]})
+
+    transport(monkeypatch, handler)
+    result = asyncio.run(OpenAlexClient().similarity_neighborhood("W1", None, None))
+    graph = result["similarity"]
+    assert graph["papers"][0]["id"] == "W1"
+    assert "W4" in {paper["id"] for paper in graph["papers"]}
+    edge = next(edge for edge in graph["edges"] if (edge["source"], edge["target"]) == ("W1", "W4"))
+    assert (edge["sharedReferences"], edge["sharedCitations"]) == (1, 1)
+    assert edge["score"] == pytest.approx(1 + 1 / 2 ** .5)
+    assert {"source": "W3", "target": "W4"} in graph["citationEdges"]
+    assert {"source": "W1", "target": "W4"} not in graph["citationEdges"]

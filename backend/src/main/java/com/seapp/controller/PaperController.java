@@ -95,8 +95,9 @@ public class PaperController {
     @GetMapping("/projects/{projectId}/papers/{paperId}/citation-graph")
     public ResponseEntity<ApiResponse<CitationNeighborhood>> citationGraph(
             @AuthenticationPrincipal CustomUserDetails user, @PathVariable UUID projectId,
-            @PathVariable UUID paperId, @RequestParam(required = false) String expand) {
-        return ApiResponse.success(citations.get(user.getId(), projectId, paperId, expand));
+            @PathVariable UUID paperId, @RequestParam(required = false) String expand,
+            @RequestParam(defaultValue = "false") boolean similarity) {
+        return ApiResponse.success(citations.get(user.getId(), projectId, paperId, expand, similarity));
     }
 
     /** Links a paper that already exists (e.g. a literature-search result) into the project. */

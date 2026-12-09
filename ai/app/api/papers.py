@@ -1,4 +1,5 @@
 """HTTP endpoints for scholarly-paper discovery."""
+import asyncio
 import os
 import logging
 from datetime import date
@@ -107,18 +108,22 @@ class CitationGraphSeed(BaseModel):
     sourceUrl: str | None = Field(None, max_length=2048)
     publicationPeriod: str | None = Field(None, pattern=r"^[0-9]{4}(?:-(?:0[1-9]|1[0-2]))?$")
     loadPeriod: bool = False
+    similarity: bool = False
 
 
 @router.post("/api/v1/papers/citation-graph")
 async def paper_citation_graph(seed: CitationGraphSeed, x_service_key: str = Header(default="")):
     _require_service_key(x_service_key)
     try:
+        if seed.similarity:
+            async with asyncio.timeout(20):
+                return await _citation_openalex.similarity_neighborhood(seed.openalexId, seed.doi, seed.sourceUrl)
         return await _citation_openalex.citation_neighborhood(
             seed.openalexId, seed.doi, seed.sourceUrl, seed.publicationPeriod, seed.loadPeriod
         )
     except (LookupError, ValueError) as exc:
         raise HTTPException(404, "Paper could not be identified in OpenAlex") from exc
-    except httpx.HTTPError as exc:
+    except (httpx.HTTPError, TimeoutError) as exc:
         log.warning("OpenAlex citation graph failed: %s", type(exc).__name__)
         raise HTTPException(502, "OpenAlex citation data unavailable") from exc
 
