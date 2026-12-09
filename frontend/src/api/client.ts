@@ -403,14 +403,14 @@ async function linkCandidates(bundle: ProjectBundle, ids: string[]): Promise<{ a
   return { added, failed: linked.filter((r) => r.status === 'rejected').length }
 }
 
-export function analyzePaper(projectId: string, paperId: string, readPdfTables = false): Promise<AnalysisDto> {
-  return apiRequest('POST', `/projects/${projectId}/papers/${paperId}/analyze${readPdfTables ? '?readPdfTables=true' : ''}`)
+export function analyzePaper(projectId: string, paperId: string): Promise<AnalysisDto> {
+  return apiRequest('POST', `/projects/${projectId}/papers/${paperId}/analyze`)
 }
 
-/** Extracts included papers one at a time. Table mode can re-read already compared papers. */
-async function analysePapers(bundle: ProjectBundle, update?: UpdateAgent, readPdfTables = false): Promise<{ done: number; failed: string[]; skipped: boolean }> {
+/** Extracts included papers that have not been analyzed yet, one at a time. */
+async function analysePapers(bundle: ProjectBundle, update?: UpdateAgent): Promise<{ done: number; failed: string[]; skipped: boolean }> {
   const analysed = new Set(bundle.analyses.map((a) => a.paperId))
-  const todo = bundle.papers.filter((p) => p.selection === 'selected' && (readPdfTables || !analysed.has(p.id)))
+  const todo = bundle.papers.filter((p) => p.selection === 'selected' && !analysed.has(p.id))
   if (todo.length === 0) return { done: 0, failed: [], skipped: true }
   let done = 0
   const failed: string[] = []
@@ -418,7 +418,7 @@ async function analysePapers(bundle: ProjectBundle, update?: UpdateAgent, readPd
     const progress = index > 0 ? ` · ${done} done` : ''
     update?.({ type: 'status', text: `Analysing paper ${index + 1}/${todo.length}${progress}…` })
     try {
-      await analyzePaper(bundle.project.id, p.id, readPdfTables)
+      await analyzePaper(bundle.project.id, p.id)
       done++
     } catch (e) {
       failed.push(e instanceof ApiError ? e.message : 'unknown error')
@@ -441,7 +441,7 @@ export function describeError(e: unknown): string {
 
 /** Exact labels used by buttons and saved suggestions. */
 const COMMAND_INTENT: Record<string, Intent> = {
-  'find papers': 'papers', 'compare methods': 'compare', 'compare methods with pdf tables': 'compare',
+  'find papers': 'papers', 'compare methods': 'compare',
   'show research gaps': 'gaps', 'suggest directions': 'directions',
   'tìm bài báo': 'papers', 'so sánh bài báo': 'compare', 'tìm khoảng trống nghiên cứu': 'gaps', 'gợi ý hướng nghiên cứu': 'directions',
 }
@@ -503,17 +503,14 @@ async function executeAgent(bundle: ProjectBundle, text: string, requestedGapId?
     }
   }
   if (intent === 'compare') {
-    const readPdfTables = t === 'compare methods with pdf tables'
     const included = bundle.papers.filter((paper) => paper.selection === 'selected')
     const hasAnalyzed = included.some((paper) => bundle.analyses.some((analysis) => analysis.paperId === paper.id))
-    const r = await analysePapers(bundle, update, readPdfTables)
+    const r = await analysePapers(bundle, update)
     let summaryNote = ''
-    if (readPdfTables && r.failed.length) {
-      summaryNote = ' The benchmark comparison summary was not updated because some papers could not be re-read.'
-    } else if (r.done > 0 || hasAnalyzed) {
+    if (r.done > 0 || hasAnalyzed) {
       update?.({ type: 'status', text: 'Writing the cited comparison summary…' })
       try {
-        await apiRequest('POST', `/projects/${bundle.project.id}/matrix/key-findings${readPdfTables ? '?benchmarkEvidence=true' : ''}`)
+        await apiRequest('POST', `/projects/${bundle.project.id}/matrix/key-findings`)
       } catch (error) {
         summaryNote = ` The comparison summary could not be updated. ${describeError(error)}`
       }

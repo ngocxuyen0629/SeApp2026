@@ -1,6 +1,6 @@
 import { useCallback, useId, useLayoutEffect, useRef, useState } from 'react'
 import clsx from 'clsx'
-import { ArrowRight, CheckCircle2, FileUp, Quote, X } from 'lucide-react'
+import { ArrowRight, CheckCircle2, FileUp, X } from 'lucide-react'
 import { analyzePaper, describeError, uploadPaperPdf } from '@/api/client'
 import { demoEnabled } from '@/api/demo'
 import { DEFAULT_MATRIX_FIELDS, FIELDS, authorsShort } from '@/lib/labels'
@@ -10,7 +10,7 @@ import { AgentText } from './AgentText'
 import { EvidenceSourceLink } from './EvidenceCitation'
 import { NextStep } from './GapsPanel'
 import { CitationGraphButton, PaperCitationGraph, type CitationRoot } from './PaperCitationGraph'
-import { AskButton, BusyNotice, RankBadge, SECTION, Toolbar, byRank } from './shared'
+import { AskButton, BusyNotice, SECTION, byRank } from './shared'
 
 interface Picked { paperId: string; field: MatrixFieldKey; evidenceId: string; trigger: HTMLButtonElement }
 interface CellQuote { evidence: Evidence; label?: string; url?: string | null }
@@ -44,9 +44,7 @@ export function MatrixPanel({ onAsk, onNext, compact = false }: {
   const closeQuote = useCallback(() => setPicked(null), [])
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState('all')
-  const [tableProject, setTableProject] = useState<string>()
   const projectId = b.project.id
-  const readTables = tableProject === projectId
   const pdfInput = useRef<HTMLInputElement>(null)
   const pdfTarget = useRef<Paper>(null)
   const [attaching, setAttaching] = useState(false)
@@ -61,7 +59,7 @@ export function MatrixPanel({ onAsk, onNext, compact = false }: {
       await uploadPaperPdf(projectId, file, undefined, paper.id)
       saved = true
       setPdfStatus({ projectId, text: `Analyzing “${paper.title}” from the attached PDF…` })
-      const analysis = await analyzePaper(projectId, paper.id, readTables)
+      const analysis = await analyzePaper(projectId, paper.id)
       await refresh()
       setPdfStatus({ projectId, text: analysis.analysisScope === 'FULL_TEXT'
         ? `Updated “${paper.title}” using the full text.`
@@ -102,12 +100,6 @@ export function MatrixPanel({ onAsk, onNext, compact = false }: {
 
   const canCompare = includedTotal > 0
   const compareLabel = canCompare && includedDone === includedTotal ? 'Compare again' : 'Compare included papers'
-  const emptyCells = (
-    <details className="mt-2 text-xs text-ink-soft">
-      <summary className="inline-block cursor-pointer rounded font-medium text-brand">About empty cells</summary>
-      <p className="mt-1">{reported} of {cells.length} fields extracted. The table shows extracted values with a source quote.</p>
-    </details>
-  )
 
   return (
     <>
@@ -125,11 +117,6 @@ export function MatrixPanel({ onAsk, onNext, compact = false }: {
         </div>
         <p className="mt-1.5 text-sm text-ink-soft">See what each paper reports side by side. Pick a value to see the quote behind it and check it yourself.</p>
       </header>}
-      {compact && <section aria-label="Compare papers" className="mb-3 rounded-xl border border-line bg-surface p-4">
-        <h2 className="font-sans text-lg font-semibold tracking-normal text-ink">Compare papers</h2>
-        <p className="mt-0.5 text-sm text-ink-soft">See what each included paper reports side by side. Pick a value to see the quote behind it.</p>
-        {emptyCells}
-      </section>}
       {b.loadErrors?.matrix && <div role="alert" className="mb-3 rounded-xl border border-bad/30 bg-bad-bg p-3 text-sm text-bad">Paper ranking couldn’t be loaded; the comparison is still shown. <button type="button" onClick={() => void refresh()} className="font-semibold underline">Retry loading matrix</button></div>}
       {!compact && <div aria-label="Comparison summary" className="mb-4">
         <div className="grid grid-cols-3 gap-2.5">
@@ -137,18 +124,11 @@ export function MatrixPanel({ onAsk, onNext, compact = false }: {
           <SummaryTile label="fields reported" value={`${pct}%`} bar={pct} />
           <SummaryTile label="quotes checked" value={`${checked}/${b.evidence.length}`} bar={b.evidence.length ? Math.round((checked / b.evidence.length) * 100) : 0} tone="ok" />
         </div>
-        {emptyCells}
       </div>}
-      <Toolbar action={<div className="flex flex-col items-end gap-1">
-        <AskButton busy={busy} disabled={!canCompare} describedBy={canCompare ? undefined : compareReasonId} onClick={() => onAsk(readTables ? 'Compare methods with PDF tables' : 'Compare methods')}>{compareLabel}</AskButton>
-        <label className="flex min-h-9 cursor-pointer items-center gap-2 text-left text-xs text-ink-soft">
-          <input type="checkbox" checked={readTables} disabled={busy || !canCompare} onChange={(e) => setTableProject(e.target.checked ? projectId : undefined)} className="accent-brand" />
-          Read PDF tables for benchmark comparison (slower)
-        </label>
+      <div className="mb-3 flex flex-col items-end gap-1">
+        <AskButton busy={busy} disabled={!canCompare} describedBy={canCompare ? undefined : compareReasonId} onClick={() => onAsk('Compare methods')}>{compareLabel}</AskButton>
         {!canCompare && <p id={compareReasonId} className="text-xs text-ink-soft">Include papers on the Papers tab first.</p>}
-      </div>}>
-        <p className="flex items-center gap-1.5 text-sm text-ink-soft"><Quote aria-hidden size={14} className="shrink-0 text-brand" />Pick a value to see the quote behind it.</p>
-      </Toolbar>
+      </div>
       <input ref={pdfInput} hidden type="file" aria-label="PDF to attach" accept=".pdf,application/pdf" onChange={(event) => {
         const file = event.currentTarget.files?.[0]
         event.currentTarget.value = ''
@@ -199,11 +179,10 @@ export function MatrixPanel({ onAsk, onNext, compact = false }: {
               {rows.map(({ a, paper }) => (
                 <tr key={a.paperId} className="group border-b border-line align-top transition-colors even:bg-sunken/50 last:border-0 hover:bg-brand-soft/60">
                   <th scope="row" className="sticky left-0 z-10 w-60 min-w-60 max-w-60 border-r border-line bg-surface px-4 py-3.5 text-left transition-colors group-even:bg-sunken group-hover:bg-brand-soft">
-                    <span className="mb-1.5 flex flex-wrap items-center gap-1.5">
-                      {paper.rank && <RankBadge rank={paper.rank} />}
+                    {(paper.relevance > 0 || paper.venue) && <span className="mb-1.5 flex flex-wrap items-center gap-1.5">
                       {paper.relevance > 0 && <span className="tabular rounded bg-ok-bg px-1.5 py-0.5 font-mono text-[0.68rem] font-semibold text-ok">{paper.relevance}% match</span>}
                       {paper.venue && <span className="truncate rounded bg-sunken px-1.5 py-0.5 font-mono text-[0.68rem] font-normal text-ink-faint">{paper.venue} {paper.year}</span>}
-                    </span>
+                    </span>}
                     <span className="block text-[13px] font-semibold leading-snug text-brand">{paper.title}</span>
                     <span className="mt-1.5 block text-xs font-normal text-ink-soft">{authorsShort(paper.authors)}, {paper.year}</span>
                      {a.scope && <span className="mt-1 block text-xs font-medium text-ink-soft">
@@ -251,9 +230,8 @@ export function MatrixPanel({ onAsk, onNext, compact = false }: {
                         {!v || !ev ? <span className="inline-block rounded-md border border-dashed border-line-strong px-2 py-0.5 text-[11px] leading-5 text-ink-faint">{empty}</span> : (
                           <button type="button" aria-expanded={!!opened} aria-controls={opened ? quoteId : undefined} aria-label={`${v} (show source quote)`}
                             onClick={(event) => openQuote(event.currentTarget, ev.id)}
-                            className="group/cell -mx-1.5 flex w-full items-start gap-2 rounded-md px-2 py-1.5 text-left hover:bg-brand-soft focus-visible:outline-2 focus-visible:outline-brand">
-                            <span className="line-clamp-6 block min-w-0 flex-1">{v}</span>
-                            <Quote aria-hidden size={14} className={clsx('mt-1 shrink-0', ev.verification === 'verified' ? 'text-ok' : ev.verification === 'rejected' ? 'text-bad' : 'text-ink-faint group-hover/cell:text-brand')} />
+                            className="-mx-1.5 block w-full rounded-md px-2 py-1.5 text-left hover:bg-brand-soft hover:underline focus-visible:outline-2 focus-visible:outline-brand">
+                            <span className="line-clamp-6">{v}</span>
                           </button>
                         )}
                         {v && ev && citations.some(({ label }) => label) && <div className="mt-1 flex flex-wrap gap-1.5">

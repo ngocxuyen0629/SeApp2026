@@ -297,9 +297,12 @@ describe('Workspace panels', () => {
   </MemoryRouter>)
 
   it('opens the quote behind a matrix cell without review controls', async () => {
-    set(withMatrix())
+    const b = withMatrix()
+    set({ ...b, papers: [{ ...paper, rank: 1 }] })
     renderTab('matrix')
     expect(screen.queryByRole('complementary', { name: 'Source quote' })).toBeNull()
+    expect(screen.queryByText('Select a value to see its quote.')).not.toBeInTheDocument()
+    expect(screen.getByRole('rowheader', { name: /Tutoring study/ })).not.toHaveTextContent(/#\d/)
     await userEvent.click(screen.getByRole('button', { name: /Two-week follow-up/ }))
     const panel = screen.getByRole('complementary', { name: 'Source quote' })
     expect(within(panel).getByText(/Follow-up lasted two weeks/)).toBeInTheDocument()
@@ -345,8 +348,6 @@ describe('Workspace panels', () => {
     set(withMatrix())
     renderTab('matrix')
     expect(screen.getByLabelText('Comparison summary')).toHaveTextContent('10% fields reported')
-    await userEvent.click(screen.getByText('About empty cells'))
-    expect(screen.getByText(/1 of 10 fields extracted/)).toBeVisible()
     await userEvent.click(screen.getByRole('button', { name: /Two-week follow-up/ }))
     await userEvent.click(screen.getByRole('button', { name: 'Close quote' }))
     expect(screen.queryByRole('complementary', { name: 'Source quote' })).toBeNull()
@@ -422,7 +423,7 @@ describe('Workspace panels', () => {
     await userEvent.upload(screen.getByLabelText('PDF to attach'), file)
     expect(await screen.findByText(/using the full text/)).toBeVisible()
     expect(client.uploadPaperPdf).toHaveBeenCalledWith(b.project.id, file, undefined, paper.id)
-    expect(client.analyzePaper).toHaveBeenCalledExactlyOnceWith(b.project.id, paper.id, false)
+    expect(client.analyzePaper).toHaveBeenCalledExactlyOnceWith(b.project.id, paper.id)
     expect(store.refresh).toHaveBeenCalled()
   })
 
@@ -438,9 +439,7 @@ describe('Workspace panels', () => {
     expect(onAsk).not.toHaveBeenCalled()
     await userEvent.click(screen.getByRole('button', { name: 'Compare included papers' }))
     expect(onAsk).toHaveBeenCalledWith('Compare methods')
-    await userEvent.click(screen.getByRole('checkbox', { name: /read pdf tables/i }))
-    await userEvent.click(screen.getByRole('button', { name: 'Compare included papers' }))
-    expect(onAsk).toHaveBeenLastCalledWith('Compare methods with PDF tables')
+    expect(screen.queryByRole('checkbox', { name: /read pdf tables/i })).not.toBeInTheDocument()
     onAsk.mockClear()
     // With saved gaps the hand-off only opens Gaps
     set(bundle({ papers: [paper], gaps: [{ id: 'g1' }] as never }))
