@@ -3,12 +3,12 @@ from contextlib import closing
 import json
 import sqlite3
 
-from app.core import processed_paper_store
+from app.core import fulltext_cache, processed_paper_store
 from processed_pdf import PdfText, ar5iv, open_access
 from processed_pdf.archive import archived_pdf_path
 
 
-def test_stores_and_reuses_html_sections_and_pdf_pages(monkeypatch, tmp_path):
+def test_stores_and_reuses_html_sections_and_pdf_pages(monkeypatch, tmp_path, caplog):
     db_path = tmp_path / "fulltext.sqlite"
     settings = processed_paper_store.settings
     monkeypatch.setattr(settings, "fulltext_cache_path", db_path)
@@ -46,6 +46,8 @@ def test_stores_and_reuses_html_sections_and_pdf_pages(monkeypatch, tmp_path):
 
     async def exercise():
         html = await ar5iv.fetch_ar5iv(None, source, title)
+        assert await fulltext_cache.lookup_document(None, source) is None
+        assert "Full-text cache lookup skipped" not in caplog.text
         assert await ar5iv.fetch_ar5iv(None, source, title) == html
         assert await ar5iv.fetch_ar5iv(None, f"{source}v2", title) is None
         assert html.sections[0].url.endswith("#S1")
