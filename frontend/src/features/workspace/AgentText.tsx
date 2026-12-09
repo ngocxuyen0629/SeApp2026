@@ -18,7 +18,7 @@ export const AgentText = memo(function AgentText({ text, options, evidenceRefere
     const references = new Map(evidenceReferences?.map((reference) => [reference.label, reference]))
     return {
       a: ({ href, children }) => {
-        const label = href?.match(/^#report-evidence-(E[1-9]\d*)$/)?.[1]
+        const label = href?.match(/^#report-evidence-([ES][1-9]\d*)$/)?.[1]
         if (label) {
           const reference = references.get(label)
           return reference ? <EvidenceCitation reference={reference} /> : <span>[{label}]</span>

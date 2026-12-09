@@ -178,6 +178,7 @@ export interface Gap {
   stopReason?: string
   updatedAt: string
   verification?: {
+    citationAnchors?: { text: string; evidenceIds: string[] }[] | null
     status: string
     insufficientEvidence: boolean
     novelty: ScoreItem | null; feasibility: ScoreItem | null; impact: ScoreItem | null

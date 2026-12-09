@@ -19,5 +19,7 @@ public record GapVerificationReportResponse(
         ScoreAssessmentDto impact,
         List<ReportPaperDto> papers,
         List<DirectionReportDto> directions,
-        UUID snapshotId) {
+        UUID snapshotId,
+        List<CitationAnchor> citationAnchors) {
+    public record CitationAnchor(String text, List<UUID> evidenceIds) { }
 }

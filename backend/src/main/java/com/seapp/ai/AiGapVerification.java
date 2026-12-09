@@ -1,6 +1,7 @@
 package com.seapp.ai;
 
 import java.util.List;
+import java.util.UUID;
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 
@@ -13,20 +14,34 @@ public final class AiGapVerification {
     }
 
     public record Request(GapInput gap, List<EvidenceIn> gapEvidence,
-            String profileSummary, int maxQueries, int maxPapers, boolean hasDirectionDrafts) {
+            String profileSummary, int maxQueries, int maxPapers, boolean hasDirectionDrafts,
+            List<ExistingDirection> existingDirections) {
+    }
+
+    public record ExistingDirection(String title, String researchQuestion, String method) {
     }
 
     public record GapInput(String title, String description, String gapType) {
     }
 
-    public record EvidenceIn(String text, String paperTitle) {
+    public record EvidenceIn(String text, String paperTitle, UUID evidenceId) {
+    }
+
+    public record CitationAnchor(String text, List<String> evidenceIds) {
     }
 
     @JsonIgnoreProperties(ignoreUnknown = true)
     public record Response(List<QueryItem> queries, List<FoundPaper> papers, String verdict,
             String reasoningSummary, List<String> knownLimitations, Boolean insufficientEvidence,
             Assessment novelty, Assessment feasibility, Assessment impact,
-            List<Direction> directions, Integer iterations, String stopReason) {
+            List<Direction> directions, Integer iterations, String stopReason, List<CitationAnchor> citationAnchors) {
+        public Response(List<QueryItem> queries, List<FoundPaper> papers, String verdict,
+                String reasoningSummary, List<String> knownLimitations, Boolean insufficientEvidence,
+                Assessment novelty, Assessment feasibility, Assessment impact,
+                List<Direction> directions, Integer iterations, String stopReason) {
+            this(queries, papers, verdict, reasoningSummary, knownLimitations, insufficientEvidence,
+                    novelty, feasibility, impact, directions, iterations, stopReason, List.of());
+        }
     }
 
     public record QueryItem(String query, String purpose) {

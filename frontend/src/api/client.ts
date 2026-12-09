@@ -241,7 +241,10 @@ export async function getProject(id: string): Promise<ProjectBundle | null> {
     papers: details.map((d) => toPaper(d, ranks.get(d.paper.id))), analyses, evidence,
     gaps: gapDtos.map((g) => {
       const base = toGap(g, evidence)
-      return { ...base, ...verified.get(g.id)?.gap, status: base.status, type: base.type, claimOrigin: base.claimOrigin,
+      const report = verified.get(g.id)?.gap
+      const checkedIds = new Set(report?.links.map(({ evidenceId }) => evidenceId))
+      const links = [...base.links.filter(({ evidenceId }) => !checkedIds.has(evidenceId)), ...(report?.links ?? [])]
+      return { ...base, ...report, links, status: base.status, type: base.type, claimOrigin: base.claimOrigin,
         verificationBrief: base.verificationBrief, checks: base.checks, updatedAt: base.updatedAt }
     }),
     directions: [
@@ -541,7 +544,7 @@ async function executeAgent(bundle: ProjectBundle, text: string, requestedGapId?
       const res = await verifyGap(bundle.project.id, requestedGapId, update)
       const proposals = res.directions.filter((direction) =>
         direction.source === 'verification' && !direction.unverifiedDraft && direction.selection === 'proposed').length
-      const hasDrafts = res.paperCount === 0 && res.directions.some((d) => d.unverifiedDraft || d.source !== 'verification')
+      const hasDrafts = res.directions.some((d) => d.unverifiedDraft || (res.paperCount === 0 && d.source !== 'verification'))
       const extra = proposals
         ? ` ${proposals} research ${proposals === 1 ? 'direction was' : 'directions were'} proposed.`
         : hasDrafts
@@ -657,6 +660,7 @@ interface VerificationReportDto {
   snapshotId?: string; gapId: string; gapTitle: string; gapDescription: string; gapType?: string; status: string; reasoningSummary: string; knownLimitations: string[]
   insufficientEvidence: boolean; novelty: AssessmentDto | null; feasibility: AssessmentDto | null; impact: AssessmentDto | null
   papers: ReportPaperDto[]; directions: DirectionReportDto[]
+  citationAnchors?: NonNullable<Gap['verification']>['citationAnchors']
 }
 interface SelectDirectionResponse { selection: string }
 
@@ -685,7 +689,7 @@ function mapReport(r: VerificationReportDto): { gap: Gap; directions: Direction[
     iterations: { used: 1, max: 1 }, stopReason: r.insufficientEvidence ? 'insufficient evidence' : undefined,
     updatedAt: new Date().toISOString(),
     verification: { status: r.status, insufficientEvidence: r.insufficientEvidence, novelty: r.novelty,
-      feasibility: r.feasibility, impact: r.impact, papers: r.papers },
+       feasibility: r.feasibility, impact: r.impact, papers: r.papers, citationAnchors: r.citationAnchors },
   }
   const directions: Direction[] = r.directions.map((d, i) => ({
     id: d.id, gapId: r.gapId, rank: i + 1, title: d.title.replace(/^\s*\d+[.)]\s+/, ''), problemStatement: d.rationale,

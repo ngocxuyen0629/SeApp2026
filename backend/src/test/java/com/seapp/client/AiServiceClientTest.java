@@ -34,10 +34,12 @@ class AiServiceClientTest {
                     "http://localhost:" + server.getAddress().getPort(), 10, 10, 10);
             client.verifyGap(new AiGapVerification.Request(
                     new AiGapVerification.GapInput("Gap", "Description", "OTHER"),
-                    List.of(), "profile", 3, 8, false));
+                    List.of(), "profile", 3, 8, false,
+                    List.of(new AiGapVerification.ExistingDirection("Pilot", "Does it work?", "Classroom observation"))));
 
             assertThat(body.get()).contains("\"gap\":{\"title\":\"Gap\"")
-                    .contains("\"gapEvidence\":[]").contains("\"maxQueries\":3");
+                    .contains("\"gapEvidence\":[]").contains("\"maxQueries\":3")
+                    .contains("\"existingDirections\":[{\"title\":\"Pilot\",\"researchQuestion\":\"Does it work?\"");
         } finally {
             server.stop(0);
         }

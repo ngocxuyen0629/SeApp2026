@@ -156,6 +156,29 @@ class GapVerificationServiceTest {
         savesDirections();
     }
 
+    @Test
+    void resolvesOnlyCitableSourcesAndReloadsTheirIdsFromTheSnapshot() {
+        var original = linkedEvidence.getFirst().getEvidence();
+        original.setPaper(com.seapp.entity.Paper.builder().title("Original compared paper").build());
+        var response = cannedResponse();
+        when(gapRepository.findById(gapId)).thenReturn(Optional.of(gap));
+        savesReturnTheirArgument();
+        when(aiClient.verifyGap(any(), any())).thenReturn(new AiGapVerification.Response(
+                response.queries(), response.papers(), response.verdict(), response.reasoningSummary(),
+                response.knownLimitations(), response.insufficientEvidence(), response.novelty(),
+                response.feasibility(), response.impact(), response.directions(), response.iterations(), response.stopReason(),
+                List.of(new AiGapVerification.CitationAnchor("automation exists", List.of("P1", "P2", "E99", "P1")),
+                        new AiGapVerification.CitationAnchor("abstract-only evidence", List.of("E1")),
+                        new AiGapVerification.CitationAnchor("not in either section", List.of("P1")))));
+
+        var report = service.verify(userId, projectId, gapId);
+        assertThat(report.citationAnchors()).hasSize(2);
+        assertThat(report.citationAnchors().getFirst().evidenceIds()).containsExactly(report.papers().getFirst().evidenceId());
+        assertThat(report.citationAnchors().getLast().evidenceIds()).containsExactly(original.getId());
+        assertThat(snapshots.findById(report.snapshotId()).orElseThrow().getReportJson()).doesNotContain("citationAnchors");
+        assertThat(service.getReport(userId, projectId, gapId).citationAnchors()).isEqualTo(report.citationAnchors());
+    }
+
     private void savesDirections() {
         when(questionRepository.save(any())).thenAnswer(i -> i.getArgument(0));
         when(directionRepository.save(any())).thenAnswer(i -> {
@@ -267,15 +290,43 @@ class GapVerificationServiceTest {
     void rerunPreservesDirectionsAndDoesNotReuseVerificationEvidence() {
         when(gapRepository.findById(gapId)).thenReturn(Optional.of(gap));
         savesReturnTheirArgument();
-        when(aiClient.verifyGap(any(), any())).thenReturn(cannedResponse());
+        var first = cannedResponse();
+        var repeated = new AiGapVerification.Direction("BENCHMARK: LLM screening", "Can LLMs match humans?!",
+                "same proposal", "Method.", List.of(), "", List.of(), null, null, null);
+        when(aiClient.verifyGap(any(), any())).thenReturn(first, new AiGapVerification.Response(
+                first.queries(), first.papers(), first.verdict(), first.reasoningSummary(), first.knownLimitations(),
+                first.insufficientEvidence(), first.novelty(), first.feasibility(), first.impact(),
+                List.of(repeated), 1, "COMPLETED"));
         service.verify(userId, projectId, gapId);
         var second = service.verify(userId, projectId, gapId);
         verify(directionRepository, never()).deleteAll(any());
         ArgumentCaptor<AiGapVerification.Request> requests = ArgumentCaptor.forClass(AiGapVerification.Request.class);
         verify(aiClient, times(2)).verifyGap(requests.capture(), any());
         assertThat(requests.getAllValues().get(1).gapEvidence()).hasSize(1);
+        assertThat(requests.getAllValues().getFirst().existingDirections()).isEmpty();
+        assertThat(requests.getValue().existingDirections()).containsExactly(
+                new AiGapVerification.ExistingDirection("Benchmark LLM screening", "Can LLMs match humans?", "method"));
         assertThat(second.papers()).hasSize(2);
-        assertThat(second.directions()).hasSize(1);
+        assertThat(second.directions()).isEmpty();
+        verify(questionRepository, times(1)).save(any());
+        assertThat(savedDirections).hasSize(1);
+    }
+
+    @Test
+    void emptyFirstProposalLeavesAnUnscoredDraftButEmptyRerunCreatesNothing() {
+        when(gapRepository.findById(gapId)).thenReturn(Optional.of(gap));
+        savesDirections();
+        var c = cannedResponse();
+        when(aiClient.verifyGap(any(), any())).thenReturn(new AiGapVerification.Response(c.queries(), List.of(),
+                "NEEDS_REVIEW", "Insufficient evidence", List.of(), true, null, null, null, List.of(), 1, "COMPLETED"));
+
+        var first = service.verify(userId, projectId, gapId);
+        assertThat(first.directions()).singleElement().satisfies(d -> {
+            assertThat(d.unverifiedDraft()).isTrue();
+            assertThat(d.novelty()).isNull();
+        });
+        assertThat(service.verify(userId, projectId, gapId).directions()).isEmpty();
+        assertThat(savedDirections).hasSize(1);
     }
 
     @Test

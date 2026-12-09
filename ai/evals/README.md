@@ -39,6 +39,14 @@ Each arm also gets its own `evidence_judge` verdict and reason. For example, the
 
 This measures the effect of PDF fallback on fixed first-round evidence. Actual second searches, project persistence, direction generation and app end-to-end latency are outside this eval.
 
+### M6 inline citations
+
+```sh
+python -m evals.run_m6_citations --output evals/results/m6-citations.json
+```
+
+The [three citation cases](data/m6/citations.yaml) send fixed excerpts to the live M6 synthesis model. Both the targeted checks (including no internal source labels in prose) and the inline-citation judge (`--judge-model`, default `cx/gpt-6.2-sol`) must pass. The judge gets the gap, generated reasoning and limitations, citation links, and supplied evidence, without expected answers. The `evidence-judge-controls` replay suite calibrates it with correct citations, swapped sources despite correct claims, and a missing citation for a directly evidenced limitation. This suite does not search for papers or write project data.
+
 ### Experimental Clef triage across several papers
 
 ```sh

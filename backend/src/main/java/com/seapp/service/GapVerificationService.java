@@ -1,10 +1,12 @@
 package com.seapp.service;
 
 import java.math.BigDecimal;
+import java.text.Normalizer;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -15,6 +17,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.seapp.ai.AiGapVerification;
 import com.seapp.client.GapVerificationClient;
 import com.seapp.entity.GapVerificationSnapshot;
@@ -116,10 +119,13 @@ public class GapVerificationService {
                     .maxIterations(2).startedAt(Instant.now()).createdAt(Instant.now()).build());
             snapshots.save(GapVerificationSnapshot.builder().id(run.getId()).gapId(gapId).status("RUNNING")
                     .startedAt(Instant.now()).expiresAt(Instant.now().plusSeconds(300)).build());
+            var currentDirections = directionRepository.findByGapId(gapId);
             return new Prepared(run.getId(), new AiGapVerification.Request(
                     new AiGapVerification.GapInput(gap.getTitle(), gap.getDescription(), gap.getGapType().name()),
                     gapEvidenceInputs(gap), project.getOriginalIdea(), 3, 8,
-                    directionRepository.findByGapId(gapId).stream().anyMatch(this::isReusableDraft)));
+                    currentDirections.stream().anyMatch(this::isReusableDraft),
+                    currentDirections.stream().filter(d -> d.getSelectionStatus() != DirectionStatus.REJECTED)
+                            .map(GapVerificationService::directionInput).toList()));
         });
         try {
             var ai = aiClient.verifyGap(prepared.request(), prepared.runId());
@@ -129,8 +135,11 @@ public class GapVerificationService {
                 entityManager.lock(project, LockModeType.PESSIMISTIC_WRITE);
                 var snapshot = snapshots.findById(prepared.runId()).orElseThrow(this::conflict);
                 if (!"RUNNING".equals(snapshot.getStatus()) || !snapshot.getExpiresAt().isAfter(Instant.now())) throw conflict();
-                var report = persist(ownedGap(projectId, gapId), ai, prepared.runId());
-                snapshot.setReportJson(json(report));
+                var report = persist(ownedGap(projectId, gapId), ai, prepared);
+                ObjectNode snapshotJson = JSON.valueToTree(report);
+                // Older QA backends still read these shared snapshots with a strict report schema.
+                snapshotJson.remove("citationAnchors");
+                snapshot.setReportJson(json(snapshotJson));
                 snapshot.setStatus("COMPLETED");
                 snapshots.save(snapshot);
                 var run = agentRunRepository.findById(prepared.runId()).orElseThrow(this::conflict);
@@ -138,7 +147,8 @@ public class GapVerificationService {
                 run.setCurrentStep("PERSISTED");
                 run.setIterationCount(ai.iterations() != null ? ai.iterations() : 0);
                 run.setStopReason(ai.stopReason());
-                run.setOutputReference(json(Map.of("queries", ai.queries(), "snapshotId", snapshot.getId())));
+                run.setOutputReference(json(Map.of("queries", ai.queries(), "snapshotId", snapshot.getId(),
+                        "citationAnchors", report.citationAnchors())));
                 run.setCompletedAt(Instant.now());
                 agentRunRepository.save(run);
                 return report;
@@ -191,7 +201,20 @@ public class GapVerificationService {
         // Older snapshots predate gapType; the gap row is the source of truth for its type.
         return new GapVerificationReportResponse(r.gapId(), r.gapTitle(), r.gapDescription(), gapTypeOf(gap), r.status(),
                 r.reasoningSummary(), r.knownLimitations(), r.insufficientEvidence(), r.novelty(),
-                r.feasibility(), r.impact(), r.papers(), directions, snapshot.getId());
+                r.feasibility(), r.impact(), r.papers(), directions, snapshot.getId(),
+                r.citationAnchors() != null ? r.citationAnchors() : readCitationAnchors(snapshot.getId()));
+    }
+
+    private List<GapVerificationReportResponse.CitationAnchor> readCitationAnchors(UUID runId) {
+        var output = agentRunRepository.findById(runId).map(AgentRun::getOutputReference);
+        if (output.isEmpty()) return List.of();
+        try {
+            var anchors = JSON.readTree(output.get()).path("citationAnchors");
+            if (!anchors.isArray()) return List.of();
+            return JSON.readerForListOf(GapVerificationReportResponse.CitationAnchor.class).readValue(anchors);
+        } catch (java.io.IOException ex) {
+            throw new IllegalStateException("Invalid M6 citation anchors", ex);
+        }
     }
 
     private static GapVerificationReportResponse readSnapshotReport(GapVerificationSnapshot snapshot) {
@@ -226,14 +249,42 @@ public class GapVerificationService {
 
     // ---- persistence ---------------------------------------------------------------------------
 
-    private GapVerificationReportResponse persist(ResearchGap gap, AiGapVerification.Response ai, UUID runId) {
+    private GapVerificationReportResponse persist(ResearchGap gap, AiGapVerification.Response ai, Prepared prepared) {
+        UUID runId = prepared.runId();
         List<ReportPaperDto> papers = new ArrayList<>();
         List<DirectionReportDto> directions = new ArrayList<>();
-        boolean unverifiedDrafts = "NO_SEARCH_RESULTS".equals(ai.stopReason());
-        var existingDirections = directionRepository.findByGapId(gap.getId()).stream()
+        boolean noSearchResults = "NO_SEARCH_RESULTS".equals(ai.stopReason());
+        var currentDirections = directionRepository.findByGapId(gap.getId());
+        var existingDirections = currentDirections.stream()
                 .filter(d -> d.getSelectionStatus() == DirectionStatus.SELECTED
-                        || (unverifiedDrafts && isReusableDraft(d)))
+                        || (noSearchResults && isReusableDraft(d)))
                 .map(DirectionReportDto::of).toList();
+        var knownDirections = new ArrayList<>(currentDirections.stream()
+                .filter(d -> d.getSelectionStatus() != DirectionStatus.REJECTED)
+                .map(GapVerificationService::directionInput).toList());
+        boolean firstProposal = knownDirections.isEmpty();
+        var proposals = new ArrayList<AiGapVerification.Direction>();
+        for (var proposal : ai.directions() == null ? List.<AiGapVerification.Direction>of() : ai.directions()) {
+            if (proposal == null || directionText(proposal.title()).isEmpty()
+                    || directionText(proposal.researchQuestion()).isEmpty() || proposal.title().length() > 500) continue;
+            var candidate = new AiGapVerification.ExistingDirection(proposal.title(), proposal.researchQuestion(), proposal.method());
+            if (knownDirections.stream().anyMatch(existing -> sameDirection(existing, candidate))) continue;
+            knownDirections.add(candidate);
+            proposals.add(proposal);
+            if (proposals.size() == 3) break;
+        }
+        boolean fallback = firstProposal && proposals.isEmpty();
+        if (fallback) {
+            proposals.add(new AiGapVerification.Direction(
+                    "Pilot study to assess the gap",
+                    "What does a small, direct study find about this proposed gap: " + gap.getTitle() + "?",
+                    gap.getDescription(),
+                    "Run a small pilot in the gap's setting. Define one observable outcome, collect direct evidence "
+                            + "on that outcome, and compare it with the findings of the prior studies.",
+                    List.of(), "Estimate whether a larger study is warranted.",
+                    List.of("The pilot does not establish that the gap exists."), null, null, null));
+        }
+        boolean unverifiedDrafts = fallback || noSearchResults || Boolean.TRUE.equals(ai.insufficientEvidence());
 
         List<Evidence> saved = new ArrayList<>();
         for (AiGapVerification.FoundPaper p : ai.papers()) {
@@ -294,7 +345,7 @@ public class GapVerificationService {
         gap.setReviewedAt(Instant.now());
         gapRepository.save(gap);
 
-        for (AiGapVerification.Direction d : ai.directions()) {
+        for (AiGapVerification.Direction d : proposals) {
             ResearchQuestion question = questionRepository.save(ResearchQuestion.builder()
                     .project(gap.getProject())
                     .gap(gap)
@@ -345,10 +396,64 @@ public class GapVerificationService {
         return new GapVerificationReportResponse(gap.getId(), gap.getTitle(), gap.getDescription(), gapTypeOf(gap),
                 ai.verdict(), ai.reasoningSummary(), ai.knownLimitations(), Boolean.TRUE.equals(ai.insufficientEvidence()),
                 scoreOf(gap.getNoveltyAssessment()), scoreOf(gap.getFeasibilityAssessment()),
-                scoreOf(gap.getImpactAssessment()), papers, directions, runId);
+                scoreOf(gap.getImpactAssessment()), papers, directions, runId,
+                resolveCitations(ai, prepared.request().gapEvidence(), papers));
+    }
+
+    private static List<GapVerificationReportResponse.CitationAnchor> resolveCitations(AiGapVerification.Response ai,
+            List<AiGapVerification.EvidenceIn> original, List<ReportPaperDto> checked) {
+        if (ai.citationAnchors() == null || ai.citationAnchors().isEmpty()) return List.of();
+        Map<String, UUID> allowed = new LinkedHashMap<>();
+        for (int i = 0; i < original.size(); i++) {
+            var source = original.get(i);
+            if (source.evidenceId() != null && source.text() != null && !source.text().isBlank()) {
+                allowed.put("E" + (i + 1), source.evidenceId());
+            }
+        }
+        for (int i = 0; i < checked.size(); i++) {
+            var source = checked.get(i);
+            if (source.quote() != null && !source.quote().isBlank()) allowed.put("P" + (i + 1), source.evidenceId());
+        }
+        var resolved = new ArrayList<GapVerificationReportResponse.CitationAnchor>();
+        var passages = new ArrayList<String>();
+        passages.add(Objects.toString(ai.reasoningSummary(), ""));
+        if (ai.knownLimitations() != null) passages.addAll(ai.knownLimitations());
+        for (var anchor : ai.citationAnchors()) {
+            if (anchor == null || anchor.text() == null || anchor.text().isBlank() || anchor.evidenceIds() == null) continue;
+            var matches = passages.stream().filter(text -> text != null && text.contains(anchor.text())).toList();
+            if (matches.size() != 1 || matches.getFirst().indexOf(anchor.text()) != matches.getFirst().lastIndexOf(anchor.text())) continue;
+            var ids = anchor.evidenceIds().stream().map(allowed::get).filter(Objects::nonNull).distinct().toList();
+            if (!ids.isEmpty()) resolved.add(new GapVerificationReportResponse.CitationAnchor(anchor.text(), ids));
+        }
+        return resolved;
     }
 
     // ---- helpers -------------------------------------------------------------------------------
+
+    private static AiGapVerification.ExistingDirection directionInput(ResearchDirection direction) {
+        return new AiGapVerification.ExistingDirection(
+                Objects.toString(direction.getTitle(), ""),
+                direction.getResearchQuestion() == null ? "" : Objects.toString(direction.getResearchQuestion().getQuestionText(), ""),
+                Objects.toString(direction.getProposedMethod(), ""));
+    }
+
+    private static String directionText(String value) {
+        return Normalizer.normalize(Objects.toString(value, ""), Normalizer.Form.NFKC)
+                .toLowerCase(Locale.ROOT).replaceAll("[^\\p{L}\\p{M}\\p{N}]+", " ").strip();
+    }
+
+    private static boolean sameDirection(AiGapVerification.ExistingDirection left, AiGapVerification.ExistingDirection right) {
+        // shortcut: normalized text catches formatting duplicates; the proposal prompt handles semantic paraphrases.
+        String leftMethod = directionText(left.method());
+        String rightMethod = directionText(right.method());
+        String leftQuestion = directionText(left.researchQuestion());
+        String rightQuestion = directionText(right.researchQuestion());
+        boolean sameQuestion = leftQuestion.isEmpty() || rightQuestion.isEmpty()
+                ? directionText(left.title()).equals(directionText(right.title()))
+                : leftQuestion.equals(rightQuestion);
+        return (leftMethod.isEmpty() || rightMethod.isEmpty() || leftMethod.equals(rightMethod))
+                && sameQuestion;
+    }
 
     private boolean isReusableDraft(ResearchDirection direction) {
         return direction.getSelectionStatus() != DirectionStatus.REJECTED
@@ -371,7 +476,9 @@ public class GapVerificationService {
                 .map(link -> {
                     Evidence evidence = link.getEvidence();
                     return new AiGapVerification.EvidenceIn(evidence.getEvidenceText(),
-                            evidence.getPaper() == null ? null : evidence.getPaper().getTitle());
+                            evidence.getPaper() == null ? null : evidence.getPaper().getTitle(),
+                            evidence.getPaper() != null && evidence.getOriginType() == EvidenceOrigin.PAPER
+                                    ? evidence.getId() : null);
                 })
                 .toList();
     }

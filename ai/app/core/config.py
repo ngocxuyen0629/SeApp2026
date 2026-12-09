@@ -21,6 +21,8 @@ class Settings(BaseSettings):
     m5_prompt_version: str = "m5-gap-v3"
     m5_llm_model: str | None = None
     m5_max_concurrent_runs: int = 2
+    m6_llm_model: str = "cx/gpt-6.1-terra"
+    m6_direction_clef_enabled: bool = False
     openalex_base_url: str = "https://api.openalex.org"
     openalex_api_key: SecretStr | None = None
     scholar_gateway_url: str = ""

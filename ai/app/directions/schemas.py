@@ -21,6 +21,13 @@ class GapInput(CamelModel):
 class GapEvidenceInput(CamelModel):
     text: str
     paper_title: str | None = None
+    evidence_id: str | None = None
+
+
+class ExistingDirection(CamelModel):
+    title: str
+    research_question: str = ""
+    method: str = ""
 
 
 class VerifyGapRequest(CamelModel):
@@ -30,6 +37,7 @@ class VerifyGapRequest(CamelModel):
     max_queries: int = PydField(default=3, ge=1, le=6)
     max_papers: int = PydField(default=8, ge=1, le=30)
     has_direction_drafts: bool = False
+    existing_directions: list[ExistingDirection] = PydField(default_factory=list)
 
 
 STANCES = ("SUPPORTING", "CONTRADICTING", "CONTEXTUAL")
@@ -76,6 +84,11 @@ class DirectionItem(CamelModel):
     impact: ScoreItem | None = None
 
 
+class CitationAnchor(CamelModel):
+    text: str
+    evidence_ids: list[str]
+
+
 class VerifyGapResponse(CamelModel):
     queries: list[QueryItem] = []
     papers: list[FoundPaper] = []
@@ -89,3 +102,4 @@ class VerifyGapResponse(CamelModel):
     directions: list[DirectionItem] = []
     iterations: int = 0
     stop_reason: str = ""
+    citation_anchors: list[CitationAnchor] = PydField(default_factory=list)
