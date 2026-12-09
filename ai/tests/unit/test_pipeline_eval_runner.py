@@ -8,7 +8,6 @@ from fastapi.testclient import TestClient
 
 from app.analysis import extraction
 from app.api.analysis import router as analysis_router
-from app.core.config import settings
 from evals.run_pipeline import HERE, matches, run_case
 
 
@@ -74,6 +73,24 @@ def test_pipeline_failed_step_blocks_dependent_requests():
         result = run_case(case, {"ai": client})
     assert result["status"] == "FAIL"
     assert [step["name"] for step in result["steps"]] == ["first"]
+
+
+def test_summary_judge_cannot_use_fields_ignored_by_the_writer():
+    dataset = yaml.safe_load((HERE / "data" / "m4-summary-quality.yaml").read_text(encoding="utf-8"))
+    case = next(case for case in dataset["cases"] if case["id"] == "M4-SQ-006")
+    sources = case["steps"][0]["body"]["sources"]
+    assert "Next, we leverage a relation matrix" in sources[1]["quote"]
+    sources[1]["stray"] = "Evidence the writer will never see."
+
+    def judge(_, writer_sources, rubric):
+        assert "stray" not in writer_sources[1]
+        assert "Next, we leverage a relation matrix" in writer_sources[1]["quote"]
+        return {"passed": True}
+
+    with httpx.Client(base_url="http://fixture", transport=httpx.MockTransport(
+        lambda _: httpx.Response(200, json={"analysis": "Fixture"})
+    )) as client:
+        assert run_case(case, {"ai": client}, summary_judge=judge)["status"] == "PASS"
 
 
 @pytest.mark.parametrize(("grade", "status"), [
@@ -204,11 +221,8 @@ def test_m4_gold_scores_group_assignments_and_supporting_evidence(finding, quote
     ({"dataset_or_sample": "84 students across nine introductory database courses."}, "FAIL"),
     ({"main_findings": None}, "FAIL"),
 ])
-def test_m4_long_case_uses_map_reduce_and_scores_evidence_from_both_parts(monkeypatch, overrides, expected):
+def test_m4_long_case_scores_evidence_from_the_entire_paper(monkeypatch, overrides, expected):
     case = m4_case("M4-009")
-    monkeypatch.setattr(settings, "single_pass_chars", 60_000)
-    monkeypatch.setattr(settings, "chunk_chars", 40_000)
-    monkeypatch.setattr(settings, "max_chunks", 5)
     calls = []
 
     async def fake_tool(system, prompt):
@@ -216,22 +230,15 @@ def test_m4_long_case_uses_map_reduce_and_scores_evidence_from_both_parts(monkey
         sample = "We enrolled 84 students across four introductory database courses."
         finding = "The worked-example group fixed a median of 9 faulty joins versus 6 in the checklist group."
         limitation = "We did not measure retention beyond the final lab session."
+        facts = {"dataset_or_sample": sample, "main_findings": finding, "limitations": limitation}
+        assert all(fact in prompt for fact in facts.values())
+        numbered = prompt.split("Full text:\n", 1)[1]
+        blocks = [entry.split("] ", 1) for entry in numbered.split("\n\n")]
         fields = {}
-        if "Candidates per field:" in prompt:
-            assert all(fact in prompt for fact in (sample, finding, limitation))
-            fields = {k: {"value": value} for k, value in (
-                ("dataset_or_sample", sample), ("main_findings", finding), ("limitations", limitation))}
-            for field, value in overrides.items():
-                fields[field]["value"] = value
-        elif sample in prompt:
-            assert finding not in prompt and limitation not in prompt
-            fields = {"dataset_or_sample": {"value": sample, "evidence": [{"text": sample}]}}
-        else:
-            assert finding in prompt and limitation in prompt
-            fields = {
-                "main_findings": {"value": finding, "evidence": [{"text": finding}]},
-                "limitations": {"value": limitation, "evidence": [{"text": limitation}]},
-            }
+        for field, fact in facts.items():
+            block_id = next(block[1:] for block, text in blocks if fact in text)
+            fields[field] = {"value": overrides.get(field, fact),
+                             "evidence_spans": [{"start_block": block_id, "end_block": None, "text": fact}]}
         return {"fields": fields, "confidence": 0.8}
 
     monkeypatch.setattr(extraction, "_call_tool", fake_tool)
@@ -241,8 +248,7 @@ def test_m4_long_case_uses_map_reduce_and_scores_evidence_from_both_parts(monkey
         result = run_case(case, {"ai": client})
 
     assert result["status"] == expected, result
-    assert len(calls) == 3
-    assert "Candidates per field:" in calls[-1]
+    assert len(calls) == 1
 
 
 @pytest.mark.parametrize(("finding", "quote", "expected"), [

@@ -12,8 +12,9 @@ class Settings(BaseSettings):
     llm_api_key: SecretStr | None = None
     llm_model: str = "gpt-6-luna"
     m3_llm_model: str = "cx/gpt-6.1-terra"
-    m4_llm_model: str = "cx/gpt-6.1-terra"
-    m4_key_findings_llm_model: str = "cx/gpt-6.2-sol"
+    m4_llm_model: str = "cx/gpt-6.2-sol"
+    m4_key_findings_llm_model: str = "cx/gpt-6.1-terra"
+    m4_key_findings_supplement_llm_model: str = "cx/gpt-6.2-sol"
     m4_arxiv_fallback: bool = False
     llm_max_tokens: int = 4096
     llm_timeout_seconds: float = 90
@@ -31,11 +32,6 @@ class Settings(BaseSettings):
     cloudflare_account_id: str = ""
     cloudflare_api_token: SecretStr | None = None
     clarification_service_key: SecretStr | None = None
-    # Full texts up to single_pass_chars go in one call; longer ones are split into chunks of ~chunk_chars
-    # (at most max_chunks, the rest of a very long paper is dropped) and merged.
-    single_pass_chars: int = 60000
-    chunk_chars: int = 40000
-    max_chunks: int = 5
     fulltext_cache_path: Path | None = None
     fulltext_cache_ttl_seconds: int = 7 * 24 * 60 * 60
     processed_papers_db_dsn: SecretStr | None = None

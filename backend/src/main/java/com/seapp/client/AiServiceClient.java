@@ -23,7 +23,7 @@ public class AiServiceClient {
     private final RestClient restClient;
     /** Gap generation runs a multi-step LLM graph (up to ~270 s), so it needs a longer read timeout. */
     private final RestClient gapRestClient;
-    /** Paper analysis may fetch an open-access PDF and run a chunked map-reduce over it (up to ~280 s). */
+    /** Paper analysis may fetch an open-access PDF before extracting cited findings. */
     private final RestClient analysisRestClient;
     private final RestClient pdfMetadataRestClient;
 

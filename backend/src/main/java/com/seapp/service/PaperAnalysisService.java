@@ -13,6 +13,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.client.RestClientException;
+import org.springframework.web.client.RestClientResponseException;
 
 import com.seapp.ai.AiPaperAnalysis;
 import com.seapp.client.AiServiceClient;
@@ -92,6 +93,11 @@ public class PaperAnalysisService {
         try {
             response = aiClient.analyzePaper(input.request());
         } catch (RestClientException ex) {
+            if (ex instanceof RestClientResponseException responseError
+                    && responseError.getStatusCode().value() == HttpStatus.CONTENT_TOO_LARGE.value()) {
+                throw new ApiException(ErrorCode.INVALID_REQUEST, "This document is too large to analyze.",
+                        HttpStatus.CONTENT_TOO_LARGE);
+            }
             throw new AiServiceException("AI service không phân tích được bài báo: " + ex.getMessage(), ex);
         }
         if (response == null || response.fields() == null) {

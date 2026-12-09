@@ -16,6 +16,7 @@ import httpx
 import yaml
 from dotenv import dotenv_values
 
+from app.analysis.key_findings import KeyFindingsRequest
 from evals.evidence_judge import DEFAULT_JUDGE_MODEL, analysis_input, build_evidence_judge, verification_input
 from evals.run_m2 import build_question_judge
 from evals.summary_judge import build_summary_judge
@@ -266,7 +267,8 @@ def run_case(case, clients, service_keys=None, *, summary_judge=None, evidence_j
             if "summary_judge" in step and not entry["failures"]:
                 if summary_judge is None:
                     raise ValueError("This case requires a comparison judge.")
-                grade = summary_judge(data["analysis"], body["sources"], step["summary_judge"])
+                sources = KeyFindingsRequest.model_validate(body).model_dump(include={"sources"})["sources"]
+                grade = summary_judge(data["analysis"], sources, expand(step["summary_judge"], variables))
                 entry["summary_judge"] = grade
                 if not grade["passed"]:
                     entry["failures"].append({"summary_judge": "Missing required findings or critical errors."})

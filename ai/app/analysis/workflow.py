@@ -31,14 +31,6 @@ async def _fetch_full_text_bounded(req: AnalyzeRequest) -> PdfText | None:
         return None
 
 
-class _FullTextState(TypedDict, total=False):
-    header: str
-    full_text: str
-    chunks: list[str]
-    parts: list[dict]
-    raw: dict
-
-
 class _AnalysisState(TypedDict, total=False):
     request: AnalyzeRequest
     header: str
@@ -50,23 +42,6 @@ class _AnalysisState(TypedDict, total=False):
     scope: str
     raw: dict
     response: AnalyzeResponse
-
-
-def _split_full_text(state: _FullTextState) -> dict:
-    return {"chunks": extraction.split_chunks(state["full_text"])}
-
-
-async def _extract_single(state: _FullTextState) -> dict:
-    raw = await extraction.extract_source(state["header"], state["chunks"][0], source_label="Full text")
-    return {"raw": raw}
-
-
-async def _extract_full_text_chunks(state: _FullTextState) -> dict:
-    return {"parts": await extraction.extract_chunks(state["header"], state["chunks"])}
-
-
-async def _merge_full_text_chunks(state: _FullTextState) -> dict:
-    return {"raw": await extraction.merge_chunks(state["header"], state["parts"])}
 
 
 async def _resolve_source(state: _AnalysisState) -> dict:
@@ -111,19 +86,20 @@ def _source_route(state: _AnalysisState) -> str:
 async def _analyze_full_text(state: _AnalysisState) -> dict:
     html = state.get("html")
     try:
-        # One budget covers splitting, extraction and merging together.
-        result = await asyncio.wait_for(
-            _full_text_graph.ainvoke({"header": state["header"], "full_text": state["full_text"]}),
+        raw = await asyncio.wait_for(
+            extraction.extract_source(state["header"], state["full_text"], source_label="Full text"),
             settings.fulltext_analysis_timeout_seconds,
         )
         if html:
-            response = extraction.validate_evidence(result["raw"], html.text, html=html)
+            response = extraction.validate_evidence(raw, html.text, html=html)
             if any(field.evidence for field in response.fields.values()):
                 response.scope = "FULL_TEXT"
                 return {"response": response}
             return {"scope": "ABSTRACT"} if state["abstract"] else _metadata(state)
-        return {"raw": result["raw"], "scope": "FULL_TEXT"}
+        return {"raw": raw, "scope": "FULL_TEXT"}
     except (asyncio.TimeoutError, HTTPException) as error:
+        if isinstance(error, HTTPException) and error.status_code == 413:
+            raise
         if not state["abstract"]:
             if isinstance(error, HTTPException):
                 raise
@@ -153,27 +129,10 @@ def _validate_evidence(state: _AnalysisState) -> dict:
     return {"response": response}
 
 
-def _build_full_text_graph():
-    graph = StateGraph(_FullTextState)
-    graph.add_node("split_chunks", _split_full_text)
-    graph.add_node("extract_single", _extract_single)
-    graph.add_node("extract_chunks", _extract_full_text_chunks)
-    graph.add_node("merge_chunks", _merge_full_text_chunks)
-    graph.add_edge(START, "split_chunks")
-    graph.add_conditional_edges(
-        "split_chunks", lambda state: "extract_single" if len(state["chunks"]) == 1 else "extract_chunks",
-        ["extract_single", "extract_chunks"],
-    )
-    graph.add_edge("extract_single", END)
-    graph.add_edge("extract_chunks", "merge_chunks")
-    graph.add_edge("merge_chunks", END)
-    return graph.compile()
-
-
 def _build_analysis_graph():
     graph = StateGraph(_AnalysisState)
     graph.add_node("resolve_source", _resolve_source)
-    graph.add_node("extract_full_text", _analyze_full_text, subgraphs=[_full_text_graph])
+    graph.add_node("extract_full_text", _analyze_full_text)
     graph.add_node("extract_abstract", _extract_abstract)
     graph.add_node("validate_evidence", _validate_evidence)
     graph.add_node("metadata", _metadata)
@@ -190,12 +149,10 @@ def _build_analysis_graph():
     return graph.compile()
 
 
-_full_text_graph = _build_full_text_graph()
 _analysis_graph = _build_analysis_graph()
 
 
 async def analyze_paper(req: AnalyzeRequest) -> AnalyzeResponse:
-    # Graph state holds the entire paper, including text outside the model's chunk limit.
     with tracing_context(enabled=False):
         result = await _analysis_graph.ainvoke({"request": req})
     return result["response"]
