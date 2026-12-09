@@ -112,6 +112,10 @@ packaging==26.3
     # via
     #   langchain-core
     #   langsmith
+psycopg==3.3.10
+    # via -r ai/requirements.txt
+psycopg-binary==3.3.10
+    # via psycopg
 pyasn1==0.6.5
     # via pyasn1-modules
 pyasn1-modules==0.4.2

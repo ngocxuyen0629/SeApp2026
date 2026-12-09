@@ -5,7 +5,7 @@ import { JOURNEY } from '@/lib/progress'
 import type { Journey } from '@/types'
 import { DOCK_TABS, STAGE_TAB, VIEW_TABS } from './dockLayout'
 
-export const DOCK_LABELS: Record<ResultsTab, string> = { overview: 'Overview', profile: 'Clarify', papers: 'Papers', matrix: 'Compare', gaps: 'Gaps', directions: 'Directions', evidence: 'Evidence', activity: 'Activity' }
+export const DOCK_LABELS: Record<ResultsTab, string> = { overview: 'Overview', profile: 'Clarify', papers: 'Papers', matrix: 'Compare', gaps: 'Gaps', directions: 'Directions', activity: 'Activity' }
 
 /** The view shown when the address names none: Overview, where the project stands and what to do next. */
 export const DEFAULT_VIEW: ResultsTab = 'overview'
@@ -109,9 +109,8 @@ export function WorkspaceDock({ ref, requested, onNavigate, onActiveTool, render
           const status = tabStatus(journey, tab)
           const steps = status === 'current' ? tabSteps(journey, tab) : []
           const partly = steps.length > 1 ? `, ${steps.filter(Boolean).length} of ${steps.length} steps done` : ''
-          // A thin divider sets Overview and Evidence apart from the five step tabs.
+          // A thin divider sets Overview apart from the step tabs.
           return <Fragment key={tab}>
-            {tab === 'evidence' && <span aria-hidden className="dock-divider" />}
             <button type="button" aria-label={`Open ${DOCK_LABELS[tab]}${status ? `, ${STATUS_TEXT[status]}${partly}` : ''}`}
               aria-pressed={view === tab} data-status={status ?? undefined} className="dock-launcher" onClick={() => pick(tab)}>
               {tab === 'overview' && <LayoutDashboard aria-hidden size={15} />}

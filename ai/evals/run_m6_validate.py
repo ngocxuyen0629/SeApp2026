@@ -64,6 +64,7 @@ def assessment(case, result, paper, seconds):
         "verdict": result["verdict"],
         "grade": grade(case, result["verdict"], paper),
         "reasoning": result["reasoning"],
+        "citation_anchors": [anchor.model_dump() for anchor in result.get("synthesis", {}).get("citation_anchors", [])],
         "would_search_again": result["needs_more_search"],
         # This runner supplies publisher PDF URLs without arXiv identifiers.
         "pdf_attempted": result.get("full_text_attempted", False),
@@ -117,9 +118,10 @@ def summarize(cases):
 
 async def run(dataset, cases, judge_model=DEFAULT_JUDGE_MODEL):
     judge = build_evidence_judge(judge_model) if judge_model else None
+    model = settings.m6_llm_model or settings.llm_model
     async with httpx.AsyncClient(timeout=45) as client:
         def model_factory(**kwargs):
-            return create_chat_model(**kwargs, http_async_client=client)
+            return create_chat_model(model=model, **kwargs, http_async_client=client)
 
         papers = {}
         for key in dict.fromkeys(case["paper"] for case in cases):
@@ -163,7 +165,7 @@ async def run(dataset, cases, judge_model=DEFAULT_JUDGE_MODEL):
                 verdict: sum(item.get("verdict", "ERROR") == verdict for item in judgments)
                 for verdict in ("PASS", "FAIL", "UNCLEAR", "ERROR")
             }
-    return {"version": dataset["version"], "model": settings.llm_model,
+    return {"version": dataset["version"], "model": model,
             "judge_model": judge_model, "summary": summary, "cases": results}
 
 

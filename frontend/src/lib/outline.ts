@@ -31,11 +31,11 @@ export interface Readiness { score: number; items: { label: string; percent: num
 
 const EMPTY = 'Not available yet. Complete the earlier steps of the project to fill this in.'
 
-/** The papers an outline may cite: the ones the user selected, or the best-ranked ones when none is selected. */
+/** Cite the selected papers, or the first eight eligible papers in project order. */
 export function citablePapers(b: ProjectBundle): Paper[] {
   const live = b.papers.filter((p) => p.selection !== 'excluded' && !p.duplicateOf)
   const selected = live.filter((p) => p.selection === 'selected')
-  return (selected.length ? selected : [...live].sort((x, y) => y.relevance - x.relevance).slice(0, 8))
+  return selected.length ? selected : live.slice(0, 8)
 }
 
 /** A short key such as rostova2024latency, used by \cite{…} and BibTeX. */

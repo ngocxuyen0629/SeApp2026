@@ -1,6 +1,6 @@
 import { useMemo } from 'react'
 import clsx from 'clsx'
-import { AlertCircle, ArrowRight, Bot, ClipboardList, Cog, Compass, FileText, History, Lightbulb, Package, Quote, Table2, User } from 'lucide-react'
+import { AlertCircle, ArrowRight, Bot, ClipboardList, Cog, Compass, FileText, History, Lightbulb, Package, Table2, User } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import type { ResultsTab } from '@/api/client'
 import { useProject } from '@/store/project'
@@ -11,7 +11,6 @@ import { readiness } from '@/lib/outline'
 import type { HistoryEvent, ProjectBundle, StageId } from '@/types'
 import { DOCK_LABELS } from './WorkspaceDock'
 import { STAGE_TAB } from './dockLayout'
-import { STEP_HINT } from './JourneyBar'
 
 const card = 'rounded-xl border border-line bg-surface'
 const ACTOR: Record<HistoryEvent['actor'], { label: string; icon: LucideIcon }> = {
@@ -25,11 +24,9 @@ interface Attention { id: string; text: string; tab: ResultsTab }
 function attentionOf(b: ProjectBundle): Attention[] {
   const items: Attention[] = []
   const suggested = b.profile.filter((f) => !f.notApplicable && (f.status === 'inferred' || f.status === 'tentative')).length
-  if (suggested) items.push({ id: 'profile', text: `${plural(suggested, 'profile detail')} suggested by the AI — check ${suggested === 1 ? 'it' : 'them'}`, tab: 'profile' })
+  if (suggested) items.push({ id: 'profile', text: `${plural(suggested, 'AI-suggested detail')} to review`, tab: 'profile' })
   const unvalidated = b.gaps.filter((g) => g.status === 'candidate' || g.status === 'needs_verification').length
   if (unvalidated) items.push({ id: 'gaps', text: `${plural(unvalidated, 'gap')} not validated yet`, tab: 'gaps' })
-  const unchecked = b.evidence.filter((e) => e.verification === 'unchecked' || e.verification === 'needs_review').length
-  if (unchecked) items.push({ id: 'evidence', text: `${plural(unchecked, 'quote')} not checked by you yet`, tab: 'evidence' })
   const proposed = b.directions.filter((d) => d.selection === 'proposed').length
   if (proposed && !b.directions.some((d) => d.selection === 'selected')) items.push({ id: 'directions', text: `${plural(proposed, 'direction')} proposed — none chosen yet`, tab: 'directions' })
   return items
@@ -62,7 +59,6 @@ export function OverviewPanel({ onNavigate }: { onNavigate: (tab: ResultsTab) =>
     { tab: 'matrix', icon: Table2, value: String(bundle.analyses.length), detail: bundle.analyses.length === 1 ? 'paper compared' : 'papers compared' },
     { tab: 'gaps', icon: Lightbulb, value: String(bundle.gaps.length), detail: `${supported} supported, ${refuted} not supported` },
     { tab: 'directions', icon: Compass, value: String(bundle.directions.length), detail: chosen ? 'one chosen' : 'none chosen yet' },
-    { tab: 'evidence', icon: Quote, value: String(bundle.evidence.length), detail: bundle.evidence.length === 1 ? 'quote collected' : 'quotes collected' },
   ]
 
   return (
@@ -75,12 +71,11 @@ export function OverviewPanel({ onNavigate }: { onNavigate: (tab: ResultsTab) =>
             <p className="font-mono text-[0.68rem] uppercase tracking-[0.1em] text-ink-faint">
               {finished ? 'All six steps done' : `Step ${stepNumber(currentId)} of ${JOURNEY.length} · ${stageLabel(currentId)}`}
             </p>
-            {project.originalIdea && <p className="mt-2 line-clamp-3 text-sm text-ink-soft">{project.originalIdea}</p>}
+            {project.originalIdea && project.originalIdea !== project.title && <p className="mt-2 line-clamp-3 text-sm text-ink-soft">{project.originalIdea}</p>}
             <p className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-xs text-ink-faint">
               {project.domain && <span className="rounded-md bg-sunken px-2 py-px text-ink-soft">{project.domain}</span>}
               <span>Updated {formatDateTime(project.updatedAt)}</span>
             </p>
-            <p className="mt-3 text-sm text-ink">{finished ? 'All research steps are complete.' : STEP_HINT[currentId]}</p>
           </div>
           <button type="button" onClick={() => onNavigate(nextTab)}
             className="btn-aurora inline-flex h-11 shrink-0 items-center gap-2 rounded-lg px-5 text-sm font-semibold">
@@ -96,7 +91,7 @@ export function OverviewPanel({ onNavigate }: { onNavigate: (tab: ResultsTab) =>
         </div>
       </section>
 
-      <section aria-label="Step by step" className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
+      <section aria-label="Step by step" className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
         {counts.map((c) => (
           <button key={c.tab} type="button" onClick={() => onNavigate(c.tab)} aria-label={`${DOCK_LABELS[c.tab]}: ${c.value} ${c.detail}`}
             className={clsx(card, 'min-w-0 p-4 text-left transition-colors hover:border-brand/50 hover:bg-brand-soft')}>
@@ -142,7 +137,6 @@ export function OverviewPanel({ onNavigate }: { onNavigate: (tab: ResultsTab) =>
               </li>
             ))}
           </ul>
-          <p className="mt-3 text-xs text-ink-faint">“Write an outline” appears at the top right once the project has a paper to cite.</p>
         </section>
       </div>
 

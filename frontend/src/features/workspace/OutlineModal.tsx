@@ -192,7 +192,7 @@ export function OutlineModal({ bundle, onClose }: { bundle: ProjectBundle; onClo
                 <h3 className="flex items-center gap-2 font-sans text-base font-semibold tracking-normal text-ink"><Quote aria-hidden size={16} className="text-brand" /> Linked papers</h3>
                 <span className="rounded-md bg-info-bg px-2 py-0.5 font-mono text-xs text-info">{papers.length} linked</span>
               </div>
-              <p className="mt-1 text-xs text-ink-soft">{papers.some((p) => p.selection === 'selected') ? 'The papers you included.' : 'No paper is included yet, so the best-ranked ones are used.'}</p>
+              {!papers.some((p) => p.selection === 'selected') && <p className="mt-1 text-xs text-ink-soft">No papers selected. Using the first eligible papers.</p>}
               <ul className="mt-3 space-y-2">
                 {papers.length === 0 && <li className="text-sm text-ink-faint">No papers yet. Find papers and include them first.</li>}
                 {papers.slice(0, 6).map((p, i) => (

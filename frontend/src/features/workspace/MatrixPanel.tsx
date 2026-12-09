@@ -1,6 +1,6 @@
 import { useCallback, useId, useLayoutEffect, useRef, useState } from 'react'
 import clsx from 'clsx'
-import { ArrowRight, CheckCircle2, FileUp, Quote, X } from 'lucide-react'
+import { ArrowRight, CheckCircle2, FileUp, X } from 'lucide-react'
 import { analyzePaper, describeError, uploadPaperPdf } from '@/api/client'
 import { demoEnabled } from '@/api/demo'
 import { DEFAULT_MATRIX_FIELDS, FIELDS, authorsShort } from '@/lib/labels'
@@ -10,7 +10,7 @@ import { AgentText } from './AgentText'
 import { EvidenceSourceLink } from './EvidenceCitation'
 import { NextStep } from './GapsPanel'
 import { CitationGraphButton, PaperCitationGraph, type CitationRoot } from './PaperCitationGraph'
-import { AskButton, BusyNotice, RankBadge, SECTION, Toolbar, byRank } from './shared'
+import { AskButton, BusyNotice, byRank } from './shared'
 
 interface Picked { paperId: string; field: MatrixFieldKey; evidenceId: string; trigger: HTMLButtonElement }
 interface CellQuote { evidence: Evidence; label?: string; url?: string | null }
@@ -42,11 +42,7 @@ export function MatrixPanel({ onAsk, onNext, compact = false }: {
   const [picked, setPicked] = useState<Picked | null>(null)
   const [graphPaper, setGraphPaper] = useState<CitationRoot | null>(null)
   const closeQuote = useCallback(() => setPicked(null), [])
-  const [query, setQuery] = useState('')
-  const [filter, setFilter] = useState('all')
-  const [tableProject, setTableProject] = useState<string>()
   const projectId = b.project.id
-  const readTables = tableProject === projectId
   const pdfInput = useRef<HTMLInputElement>(null)
   const pdfTarget = useRef<Paper>(null)
   const [attaching, setAttaching] = useState(false)
@@ -61,7 +57,7 @@ export function MatrixPanel({ onAsk, onNext, compact = false }: {
       await uploadPaperPdf(projectId, file, undefined, paper.id)
       saved = true
       setPdfStatus({ projectId, text: `Analyzing “${paper.title}” from the attached PDF…` })
-      const analysis = await analyzePaper(projectId, paper.id, readTables)
+      const analysis = await analyzePaper(projectId, paper.id)
       await refresh()
       setPdfStatus({ projectId, text: analysis.analysisScope === 'FULL_TEXT'
         ? `Updated “${paper.title}” using the full text.`
@@ -83,18 +79,16 @@ export function MatrixPanel({ onAsk, onNext, compact = false }: {
   const quotes = new Map(b.evidence.map((e) => [e.id, e]))
   const comparison = b.comparison
   const references = new Map(comparison?.evidenceReferences?.map((reference) => [reference.evidenceId, reference]))
-  const allRows = b.analyses.map((a) => ({ a, paper: b.papers.find((p) => p.id === a.paperId)! })).filter((r) => r.paper)
+  const rows = b.analyses.map((a) => ({ a, paper: b.papers.find((p) => p.id === a.paperId)! })).filter((r) => r.paper)
     .sort((x, y) => byRank(x.paper, y.paper))
-  const rows = allRows.filter(({ paper, a }) =>
-    `${paper.title} ${paper.authors.join(' ')} ${paper.year}`.toLowerCase().includes(query.trim().toLowerCase())
-    && (filter !== 'selected' || paper.selection === 'selected')
-    && (filter !== 'missing' || FIELDS.some((f) => !a.cells[f.key]?.value)))
   const pending = b.papers.filter((p) => p.selection === 'selected' && !b.analyses.some((a) => a.paperId === p.id)).length
 
-  const cells = allRows.flatMap((r) => FIELDS.map((f) => r.a.cells[f.key]))
+  const cells = rows.flatMap((r) => FIELDS.map((f) => r.a.cells[f.key]))
+  const quoteIds = new Set([...references.keys(), ...cells.flatMap((cell) => [cell?.evidenceId, ...(cell?.evidenceIds ?? [])])])
+  const sourceQuotes = b.evidence.filter((quote) => quoteIds.has(quote.id))
   const reported = cells.filter((c) => c?.value).length
   const pct = cells.length ? Math.round((reported / cells.length) * 100) : 0
-  const checked = b.evidence.filter((e) => e.verification === 'verified').length
+  const checked = sourceQuotes.filter((e) => e.verification === 'verified').length
   const includedTotal = b.papers.filter((p) => p.selection === 'selected').length
   // With saved gaps the next action only opens them; without, `onNext` is expected to run the gap search.
   const hasGaps = b.gaps.length > 0
@@ -102,20 +96,13 @@ export function MatrixPanel({ onAsk, onNext, compact = false }: {
 
   const canCompare = includedTotal > 0
   const compareLabel = canCompare && includedDone === includedTotal ? 'Compare again' : 'Compare included papers'
-  const emptyCells = (
-    <details className="mt-2 text-xs text-ink-soft">
-      <summary className="inline-block cursor-pointer rounded font-medium text-brand">About empty cells</summary>
-      <p className="mt-1">{reported} of {cells.length} fields extracted. The table shows extracted values with a source quote.</p>
-    </details>
-  )
 
   return (
     <>
       {!compact && <header className="tab-hero mb-4">
         <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
           <div className="min-w-0 flex-1 basis-72">
-            <p className={SECTION}>Compare papers</p>
-            <h2 className="mt-1 font-sans text-xl font-semibold tracking-normal text-ink">Comparison matrix</h2>
+            <h2 className="font-sans text-xl font-semibold tracking-normal text-ink">Comparison matrix</h2>
           </div>
           {includedTotal > 0 && (
             <span className="inline-flex items-center gap-1.5 rounded-full bg-ok-bg px-3 py-1.5 font-mono text-xs text-ok">
@@ -123,32 +110,22 @@ export function MatrixPanel({ onAsk, onNext, compact = false }: {
             </span>
           )}
         </div>
-        <p className="mt-1.5 text-sm text-ink-soft">See what each paper reports side by side. Pick a value to see the quote behind it and check it yourself.</p>
       </header>}
-      {compact && <section aria-label="Compare papers" className="mb-3 rounded-xl border border-line bg-surface p-4">
-        <h2 className="font-sans text-lg font-semibold tracking-normal text-ink">Compare papers</h2>
-        <p className="mt-0.5 text-sm text-ink-soft">See what each included paper reports side by side. Pick a value to see the quote behind it.</p>
-        {emptyCells}
-      </section>}
       {b.loadErrors?.matrix && <div role="alert" className="mb-3 rounded-xl border border-bad/30 bg-bad-bg p-3 text-sm text-bad">Paper ranking couldn’t be loaded; the comparison is still shown. <button type="button" onClick={() => void refresh()} className="font-semibold underline">Retry loading matrix</button></div>}
       {!compact && <div aria-label="Comparison summary" className="mb-4">
         <div className="grid grid-cols-3 gap-2.5">
-          <SummaryTile label="papers compared" value={allRows.length} />
+           <SummaryTile label="papers compared" value={rows.length} />
           <SummaryTile label="fields reported" value={`${pct}%`} bar={pct} />
-          <SummaryTile label="quotes checked" value={`${checked}/${b.evidence.length}`} bar={b.evidence.length ? Math.round((checked / b.evidence.length) * 100) : 0} tone="ok" />
+           <SummaryTile label="quotes checked" value={`${checked}/${sourceQuotes.length}`} bar={sourceQuotes.length ? Math.round((checked / sourceQuotes.length) * 100) : 0} tone="ok" />
         </div>
-        {emptyCells}
       </div>}
-      <Toolbar action={<div className="flex flex-col items-end gap-1">
-        <AskButton busy={busy} disabled={!canCompare} describedBy={canCompare ? undefined : compareReasonId} onClick={() => onAsk(readTables ? 'Compare methods with PDF tables' : 'Compare methods')}>{compareLabel}</AskButton>
-        <label className="flex min-h-9 cursor-pointer items-center gap-2 text-left text-xs text-ink-soft">
-          <input type="checkbox" checked={readTables} disabled={busy || !canCompare} onChange={(e) => setTableProject(e.target.checked ? projectId : undefined)} className="accent-brand" />
-          Read PDF tables for benchmark comparison (slower)
-        </label>
-        {!canCompare && <p id={compareReasonId} className="text-xs text-ink-soft">Include papers on the Papers tab first.</p>}
-      </div>}>
-        <p className="flex items-center gap-1.5 text-sm text-ink-soft"><Quote aria-hidden size={14} className="shrink-0 text-brand" />Pick a value to see the quote behind it.</p>
-      </Toolbar>
+      <header className="mb-3 flex flex-wrap items-center justify-end gap-2">
+        {compact && <h2 className="mr-auto font-sans text-lg font-semibold tracking-normal text-ink">Compare</h2>}
+        <div className="flex flex-col items-end gap-1">
+          <AskButton busy={busy} disabled={!canCompare} describedBy={canCompare ? undefined : compareReasonId} onClick={() => onAsk('Compare methods')}>{compareLabel}</AskButton>
+          {!canCompare && <p id={compareReasonId} className="text-xs text-ink-soft">Include papers on the Papers tab first.</p>}
+        </div>
+      </header>
       <input ref={pdfInput} hidden type="file" aria-label="PDF to attach" accept=".pdf,application/pdf" onChange={(event) => {
         const file = event.currentTarget.files?.[0]
         event.currentTarget.value = ''
@@ -158,19 +135,8 @@ export function MatrixPanel({ onAsk, onNext, compact = false }: {
       }} />
       {pdfStatus?.projectId === projectId && <p role={pdfStatus.error ? 'alert' : 'status'}
         className={clsx('mb-3 text-sm', pdfStatus.error ? 'text-bad' : 'text-ink-soft')}>{pdfStatus.text}</p>}
-      {pending > 0 && <p className="mb-3 rounded-xl border border-line bg-sunken px-3 py-2 text-sm text-ink-soft">{pending} included {pending === 1 ? 'paper is' : 'papers are'} not compared yet. Use “Compare included papers” to add {pending === 1 ? 'it' : 'them'}.</p>}
+      {pending > 0 && <p className="mb-3 rounded-xl border border-line bg-sunken px-3 py-2 text-sm text-ink-soft">{pending} included {pending === 1 ? 'paper' : 'papers'} awaiting comparison.</p>}
       <BusyNotice active={thinking} />
-      <div className="mb-3 flex flex-wrap items-end gap-3">
-        <label className="min-w-0 flex-1 text-xs font-medium text-ink-soft">Search compared papers
-          <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Title, author or year"
-            className="mt-1 h-9 w-full min-w-40 rounded-lg border border-line-strong bg-surface px-3 text-sm outline-none focus:border-brand" />
-        </label>
-        <label className="text-xs font-medium text-ink-soft">Paper filter
-          <select value={filter} onChange={(e) => setFilter(e.target.value)} className="mt-1 block h-9 rounded-lg border border-line-strong bg-surface px-2 text-sm outline-none focus:border-brand">
-            <option value="all">All compared papers</option><option value="selected">Included papers</option><option value="missing">Missing reported fields</option>
-          </select>
-        </label>
-      </div>
       <details className="mb-3 rounded-xl border border-line bg-surface px-3 py-2">
         <summary className="cursor-pointer text-sm font-medium text-ink-soft">Visible columns · {fields.length}/{FIELDS.length}</summary>
         <fieldset className="mt-3 flex flex-wrap gap-x-4 gap-y-2">
@@ -181,9 +147,8 @@ export function MatrixPanel({ onAsk, onNext, compact = false }: {
           </label>)}
         </fieldset>
       </details>
-      <p role="status" className="mb-2 text-xs text-ink-faint">Showing {rows.length} of {allRows.length} compared papers</p>
-      {rows.length === 0 && <div className="mb-3 rounded-xl border border-dashed border-line-strong p-4 text-sm text-ink-soft">
-        {allRows.length === 0 ? 'No papers compared yet. Include papers in the Papers tab, then use “Compare included papers”.' : <>No compared paper matches these filters. <button type="button" onClick={() => { setQuery(''); setFilter('all') }} className="font-medium text-brand underline">Clear filters</button></>}
+       {rows.length === 0 && <div className="mb-3 rounded-xl border border-dashed border-line-strong p-4 text-sm text-ink-soft">
+         No papers compared yet.
       </div>}
 
       <div role="region" aria-label="Scrollable research matrix" tabIndex={0} className="card-in max-h-[70vh] min-w-0 overflow-auto rounded-2xl bg-surface shadow-[var(--shadow-card)] focus-visible:outline-2 focus-visible:outline-brand">
@@ -199,11 +164,7 @@ export function MatrixPanel({ onAsk, onNext, compact = false }: {
               {rows.map(({ a, paper }) => (
                 <tr key={a.paperId} className="group border-b border-line align-top transition-colors even:bg-sunken/50 last:border-0 hover:bg-brand-soft/60">
                   <th scope="row" className="sticky left-0 z-10 w-60 min-w-60 max-w-60 border-r border-line bg-surface px-4 py-3.5 text-left transition-colors group-even:bg-sunken group-hover:bg-brand-soft">
-                    <span className="mb-1.5 flex flex-wrap items-center gap-1.5">
-                      {paper.rank && <RankBadge rank={paper.rank} />}
-                      {paper.relevance > 0 && <span className="tabular rounded bg-ok-bg px-1.5 py-0.5 font-mono text-[0.68rem] font-semibold text-ok">{paper.relevance}% match</span>}
-                      {paper.venue && <span className="truncate rounded bg-sunken px-1.5 py-0.5 font-mono text-[0.68rem] font-normal text-ink-faint">{paper.venue} {paper.year}</span>}
-                    </span>
+                    {paper.venue && <span className="mb-1.5 block w-fit max-w-full truncate rounded bg-sunken px-1.5 py-0.5 font-mono text-[0.68rem] font-normal text-ink-faint">{paper.venue} {paper.year}</span>}
                     <span className="block text-[13px] font-semibold leading-snug text-brand">{paper.title}</span>
                     <span className="mt-1.5 block text-xs font-normal text-ink-soft">{authorsShort(paper.authors)}, {paper.year}</span>
                      {a.scope && <span className="mt-1 block text-xs font-medium text-ink-soft">
@@ -251,9 +212,8 @@ export function MatrixPanel({ onAsk, onNext, compact = false }: {
                         {!v || !ev ? <span className="inline-block rounded-md border border-dashed border-line-strong px-2 py-0.5 text-[11px] leading-5 text-ink-faint">{empty}</span> : (
                           <button type="button" aria-expanded={!!opened} aria-controls={opened ? quoteId : undefined} aria-label={`${v} (show source quote)`}
                             onClick={(event) => openQuote(event.currentTarget, ev.id)}
-                            className="group/cell -mx-1.5 flex w-full items-start gap-2 rounded-md px-2 py-1.5 text-left hover:bg-brand-soft focus-visible:outline-2 focus-visible:outline-brand">
-                            <span className="line-clamp-6 block min-w-0 flex-1">{v}</span>
-                            <Quote aria-hidden size={14} className={clsx('mt-1 shrink-0', ev.verification === 'verified' ? 'text-ok' : ev.verification === 'rejected' ? 'text-bad' : 'text-ink-faint group-hover/cell:text-brand')} />
+                            className="-mx-1.5 block w-full rounded-md px-2 py-1.5 text-left hover:bg-brand-soft hover:underline focus-visible:outline-2 focus-visible:outline-brand">
+                            <span className="line-clamp-6">{v}</span>
                           </button>
                         )}
                         {v && ev && citations.some(({ label }) => label) && <div className="mt-1 flex flex-wrap gap-1.5">
@@ -279,10 +239,10 @@ export function MatrixPanel({ onAsk, onNext, compact = false }: {
         <AgentText text={`${comparison.keyFindings}\n\n${comparison.evidenceReferences.map(({ label }) => `[${label}]: #report-evidence-${label}`).join('\n')}`}
           evidenceReferences={comparison.evidenceReferences} />
       </section>}
-      {onNext && (hasGaps
+       {onNext && (hasGaps
         ? <NextStep label={<>Go to Gaps <ArrowRight aria-hidden size={15} /></>} onClick={onNext} />
-        : <NextStep label="Find gaps" onClick={allRows.length === 0 || thinking ? undefined : onNext}
-          missing={allRows.length === 0 ? 'Compare at least one paper before looking for gaps.' : thinking ? 'Wait for the current step to finish.' : undefined} />)}
+         : <NextStep label="Find gaps" onClick={rows.length === 0 || thinking ? undefined : onNext}
+           missing={rows.length === 0 ? 'Compare at least one paper before looking for gaps.' : thinking ? 'Wait for the current step to finish.' : undefined} />)}
     </>
   )
 }

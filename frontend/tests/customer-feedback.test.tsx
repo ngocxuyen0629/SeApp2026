@@ -263,7 +263,7 @@ it('sends the complete original value of a formatted suggestion', () => {
   expect(onSend).toHaveBeenCalledExactlyOnceWith(option)
 })
 
-it.each([false, true])('keeps the suggestion list and full-text buttons (clarify complete: %s)', (completed) => {
+it.each([false, true])('keeps the suggestion list and offers replies while Clarify is open (complete: %s)', (completed) => {
   const options = ['Chỉ tính ý trọn vẹn: thiếu vị trí được 0 điểm.', 'Cho điểm một phần: thiếu vị trí được 0,5 điểm.', 'Chấm riêng ai, làm gì và ở đâu.']
   const displayText = `3 hướng gợi ý từ hồ sơ hiện có (chưa xác nhận):\n${options.map((o, i) => `${i + 1}. ${o}`).join('\n')}\nBạn có thể chọn một hướng, kết hợp hoặc yêu cầu điều chỉnh.`
   const reply = { kind: 'SUGGESTIONS', options, explanation: 'Đây là ví dụ, chưa phải thước đo đã chọn.' }
@@ -275,15 +275,19 @@ it.each([false, true])('keeps the suggestion list and full-text buttons (clarify
   ] }
   const onSend = vi.fn()
   const { container, rerender } = render(<ChatPanel onSend={onSend} />)
-  for (const option of options) expect(container.textContent?.split(option).length).toBe(3)
+  for (const option of options) expect(container.textContent?.split(option).length).toBe(completed ? 2 : 3)
   const explanationText = screen.getByText('Đây là ví dụ, chưa phải thước đo đã chọn.')
   expect(explanationText).toBeVisible()
   expect(container.querySelector('.agent-markdown p')).toBe(explanationText)
   expect(screen.queryByText('Giải thích thêm')).not.toBeInTheDocument()
   expect(container.querySelector('.agent-markdown ol')?.children).toHaveLength(3)
   expect(container.textContent).toContain('Bạn có thể chọn một hướng, kết hợp hoặc yêu cầu điều chỉnh.')
-  fireEvent.click(screen.getByRole('button', { name: options[1], exact: true }))
-  expect(onSend).toHaveBeenCalledWith(options[1])
+  if (completed) {
+    expect(screen.queryByRole('button', { name: options[1], exact: true })).toBeNull()
+  } else {
+    fireEvent.click(screen.getByRole('button', { name: options[1], exact: true }))
+    expect(onSend).toHaveBeenCalledWith(options[1])
+  }
   store.bundle.messages = [...store.bundle.messages, { id: 'u2', role: 'user', text: 'Để sau' }, { id: 'a2', role: 'agent', text: 'Bạn muốn tìm tài liệu trước không?' }]
   rerender(<ChatPanel onSend={onSend} />)
   for (const option of options) expect(container.textContent?.split(option).length).toBe(2)

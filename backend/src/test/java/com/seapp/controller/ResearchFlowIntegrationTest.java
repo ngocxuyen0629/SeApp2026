@@ -28,6 +28,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.HttpServerErrorException;
 import org.springframework.web.context.WebApplicationContext;
 
@@ -127,6 +128,18 @@ class ResearchFlowIntegrationTest {
     private JsonNode journey() throws Exception {
         return body(mvc.perform(get("/api/projects/{p}/journey", projectId).header("Authorization", "Bearer " + token))
                 .andExpect(status().isOk()).andReturn()).at("/data");
+    }
+
+    @Test
+    void oversizedPaperAnalysisReturnsAnInputError() throws Exception {
+        String paperId = addPaper("Oversized document");
+        when(ai.analyzePaper(any())).thenThrow(new HttpClientErrorException(HttpStatus.CONTENT_TOO_LARGE));
+
+        mvc.perform(post("/api/projects/{p}/papers/{id}/analyze", projectId, paperId)
+                .header("Authorization", "Bearer " + token))
+                .andExpect(status().is(413))
+                .andExpect(jsonPath("$.errorCode").value("INVALID_REQUEST"))
+                .andExpect(jsonPath("$.message").value("This document is too large to analyze."));
     }
 
     @Test

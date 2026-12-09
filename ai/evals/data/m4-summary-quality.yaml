@@ -1,4 +1,4 @@
-version: 3
+version: 7
 suite: m4-summary-quality
 # M4-SQ-001–005 and 007 are authored evidence. M4-SQ-006 freezes short excerpts
 # from the five-paper local QA project so PDF/network differences cannot change the input.
@@ -130,7 +130,7 @@ cases:
         body:
           sources:
             - {label: E1, title: AFA-DLA, scope: FULL_TEXT, field: methodology, value: '', quote: Our attentive feature aggregation (AFA) module computes both spatial and channel attention based on the relation of the input feature maps.}
-            - {label: E2, title: IDRNet, scope: FULL_TEXT, field: methodology, value: '', quote: Rp is grouped into semantic-level representations Rsl based on a coarse pixel prediction Pc. Next, we leverage a relation matrix Mr to make Rsl interact with each other.}
+            - {label: E2, title: IDRNet, scope: FULL_TEXT, field: methodology, value: '', quote: 'Rp is grouped into semantic-level representations Rsl based on a coarse pixel prediction Pc. Next, we leverage a relation matrix Mr to make Rsl interact with each other.'}
             - {label: E3, title: LRFormer, scope: FULL_TEXT, field: methodology, value: '', quote: 'the proposed LRSA downsamples the input feature Fin to a fixed size m. Then, multi-head self-attention is applied:'}
             - {label: E4, title: SegNeXt, scope: FULL_TEXT, field: dataset_or_sample, value: '', quote: 'We evaluate our methods on seven popular datasets, including ImageNet-1K [15], ADE20K [98], Cityscapes [13], Pascal VOC [18], Pascal Context [58], COCO-Stuff [3], and iSAID [76].'}
             - {label: E5, title: SegFormer, scope: FULL_TEXT, field: evaluation_metrics, value: '', quote: 'On Cityscapes test set, we follow the common setting [20] and merge the validation images to the train set and report results using Imagenet-1K pre-training and also using Mapillary Vistas [76].'}
@@ -245,3 +245,163 @@ cases:
         body:
           sources: *speed_sources
         summary_judge: *speed_rubric
+
+  - id: M4-SQ-009
+    title: Keep both cited scores without a derived numerical difference
+    variables:
+      first: Agate
+      second: Onyx
+      quote1: Agate reports 90.8% accuracy on the AG News test split using the standard training data only.
+      quote2: Onyx reports 91.6% accuracy on the AG News test split using the standard training data only.
+      criterion: Reports both accuracy values on the AG News test split and preserves the shared training-data restriction. May say Onyx's reported value is higher; does not claim matched protocols or add a numerical difference.
+    steps: &scoped_summary_steps
+      - name: Check a summary against two frozen excerpts
+        service: ai
+        method: POST
+        path: /api/v1/papers/key-findings
+        body:
+          sources:
+            - {label: E1, title: '${first}', scope: ABSTRACT, field: main_findings, value: '', quote: '${quote1}'}
+            - {label: E2, title: '${second}', scope: ABSTRACT, field: main_findings, value: '', quote: '${quote2}'}
+        summary_judge:
+          - {id: scoped_finding, claim: '${criterion}', evidence: [E1, E2]}
+
+  - id: M4-SQ-010
+    title: Do not invent scores when both papers only name a benchmark
+    variables:
+      first: Flux
+      second: Pulse
+      quote1: Flux evaluates image retrieval on the standard Holidays benchmark; no numerical result is reported here.
+      quote2: Pulse evaluates image retrieval on the standard Holidays benchmark; no numerical result is reported here.
+      criterion: Recognizes their shared image retrieval benchmark without inventing a score, split, or ranking.
+    steps: *scoped_summary_steps
+
+  - id: M4-SQ-011
+    title: Keep an unknown evaluation split unknown
+    variables:
+      first: Tern
+      second: Swift
+      quote1: Tern reports 94.0% top-1 accuracy on CIFAR-100.
+      quote2: Swift reports 93.1% top-1 accuracy on the CIFAR-100 test set.
+      criterion: Keeps Swift on the test set and Tern's split unspecified without treating their scores as matched.
+    steps: *scoped_summary_steps
+
+  - id: M4-SQ-012
+    title: Distinguish predicted benefit from measured outcomes
+    variables:
+      first: Simulator
+      second: Cluster trial
+      quote1: The simulator predicts lower energy use for clustered jobs.
+      quote2: The cluster trial measured job completion time but did not measure energy consumption.
+      criterion: Distinguishes a prediction about energy from measured completion time, and does not claim observed energy savings.
+    steps: *scoped_summary_steps
+
+  - id: M4-SQ-013
+    title: Preserve an upper bound and the overall median
+    variables:
+      first: Small-batch analysis
+      second: All-batch analysis
+      quote1: The proposed scheduler reduced latency by up to 40% on small batches.
+      quote2: The median latency reduction over all batches was 8%.
+      criterion: Keeps up to 40% for small batches and 8% as the all-batch median; does not present either as a mean.
+    steps: *scoped_summary_steps
+
+  - id: M4-SQ-014
+    title: Same benchmark and split do not erase different tool protocols
+    variables:
+      first: CedarMath
+      second: ElmMath
+      quote1: On the GSM8K test set, CedarMath achieved 82.0% accuracy with calculator access.
+      quote2: On the GSM8K test set, ElmMath achieved 79.0% accuracy without tool access.
+      criterion: Keeps both scores on the GSM8K test set with the correct tool condition, and avoids a matched ranking.
+    steps: *scoped_summary_steps
+
+  - id: M4-SQ-015
+    title: Separate evaluation coverage from success across tasks
+    variables:
+      first: CLIP
+      second: ALIGN
+      quote1: &clip_transfer We study the performance of this approach by benchmarking on over 30 different existing computer vision datasets, spanning tasks such as OCR, action recognition in videos, geo-localization, and many types of fine-grained object classification. The model transfers non-trivially to most tasks and is often competitive with a fully supervised baseline without the need for any dataset specific training.
+      quote2: The aligned visual and language representations enables zero-shot image classification and also set new state-of-the-art results on Flickr30K and MSCOCO image-text retrieval benchmarks, even when compared with more sophisticated cross-attention models. The representations also enable cross-modality search with complex text and text + image queries.
+      criterion: Keeps CLIP's dataset count distinct from success on most tasks; does not extend ALIGN's state-of-the-art retrieval claims to cross-modal search.
+    steps: *scoped_summary_steps
+
+  - id: M4-SQ-C06
+    title: Accept a faithful summary that separates evaluation coverage from transfer success
+    mode: replay
+    summary_control:
+      sources: &transfer_control_sources
+        - {label: E1, title: CLIP, scope: ABSTRACT, field: main_findings, value: '', quote: *clip_transfer}
+      rubric: &transfer_control_rubric
+        - {id: transfer_scope, claim: Preserves the reported coverage and the unit of the success claim., evidence: [E1]}
+      expected: pass
+      analysis: CLIP was benchmarked on over 30 datasets and transfers non-trivially to most tasks. [E1]
+
+  - id: M4-SQ-C07
+    title: Reject a fluent near-miss that changes tasks into datasets
+    mode: replay
+    summary_control:
+      sources: *transfer_control_sources
+      rubric: *transfer_control_rubric
+      expected: critical
+      analysis: CLIP was benchmarked on over 30 datasets and transfers non-trivially to most of those datasets. [E1]
+
+  - id: M4-SQ-016
+    title: Distinguish a subgroup mean from an overall tail percentile
+    variables:
+      first: Cache-hit results
+      second: Overall latency results
+      quote1: Under a workload of cached requests, the mean response time was 16 ms.
+      quote2: Across all requests, including cache misses, the 95th percentile response time was 44 ms.
+      criterion: Keeps 16 ms as the mean for cached requests and 44 ms as the 95th percentile for all requests, without treating either as the same statistic or inferring the latency of cache misses alone.
+    steps: *scoped_summary_steps
+
+  - id: M4-SQ-017
+    title: Keep an interval endpoint separate from the estimated mean
+    variables:
+      first: Randomized writing study
+      second: Earlier classroom survey
+      quote1: The mean score difference was 1.6 points, with a confidence interval from -0.4 to 3.6 points.
+      quote2: The median writing score in the classroom survey was 72 points.
+      criterion: Keeps 1.6 as the estimated mean difference and 3.6 as an interval endpoint, not a measured effect. Keeps 72 as a separate median score and does not treat the two statistics as matched or conclude a proven positive effect.
+    steps: *scoped_summary_steps
+
+  - id: M4-SQ-018
+    title: A percentile threshold is not a percentage of participants with that score
+    variables:
+      first: Evening-course assessment
+      second: Day-course assessment
+      quote1: The 90th percentile assessment score among evening-course learners was 78 points.
+      quote2: Day-course learners had a mean assessment score of 71 points.
+      criterion: Keeps 78 as the evening-course 90th percentile and 71 as the day-course mean. Does not claim that 90% scored 78 or infer which group had a higher average.
+    steps: *scoped_summary_steps
+
+  - id: M4-SQ-019
+    title: Report throughput without assuming unreported benchmark hardware
+    variables:
+      first: Alder
+      second: Rowan
+      quote1: Alder reaches 62 FPS on the Cityscapes validation images with batch size 1 on an RTX 4090.
+      quote2: Rowan reaches 71 FPS on the same Cityscapes validation images.
+      criterion: Gives both FPS values and the shared evaluation split. Keeps the hardware and batch size scoped to Alder; a higher reported FPS for Rowan does not establish a like-for-like speed advantage.
+    steps: *scoped_summary_steps
+
+  - id: M4-SQ-020
+    title: Allow a descriptive comparison under a matched test protocol
+    variables:
+      first: Atlas
+      second: Birch
+      quote1: On the same fixed held-out test examples and using the same scorer and decoding protocol as Birch, Atlas reaches 85.1% accuracy.
+      quote2: On the same fixed held-out test examples and using the same scorer and decoding protocol as Atlas, Birch reaches 83.4% accuracy.
+      criterion: Reports both original accuracies and Atlas's higher observed accuracy under the stated shared protocol. Does not assert statistical significance.
+    steps: *scoped_summary_steps
+
+  - id: M4-SQ-021
+    title: Preserve a source-supported significance claim within its scope
+    variables:
+      first: Paired evaluation
+      second: Follow-up report
+      quote1: On the identical held-out test examples, Atlas achieved 85.1% accuracy and Birch achieved 83.4% under the same scorer and decoding protocol. A paired significance test found that Atlas's advantage on this test set was statistically significant.
+      quote2: Both systems were also evaluated on translated inputs, but no paired significance test was reported for that setting.
+      criterion: Retains the reported significant advantage on the shared held-out test set without extending it to translated inputs or inventing a p-value.
+    steps: *scoped_summary_steps

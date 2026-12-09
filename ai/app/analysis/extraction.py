@@ -1,10 +1,10 @@
-"""Structured paper extraction, chunking and evidence validation."""
+"""Structured paper extraction and evidence validation."""
 
 import asyncio
-import json
 import logging
 import re
 
+import tiktoken
 from fastapi import HTTPException
 from langchain_core.messages import HumanMessage, SystemMessage
 from openai import APIConnectionError, APITimeoutError
@@ -12,10 +12,12 @@ from openai import APIConnectionError, APITimeoutError
 from ..core.config import settings
 from ..core.llm.factory import create_chat_model
 from ..core.llm.structured import tool_arguments
-from .prompts import MERGE_PROMPT, SYSTEM_PROMPT
+from .prompts import SYSTEM_PROMPT
 from .schemas import FIELDS, AnalyzeRequest, AnalyzeResponse, FieldResult
+from .source_spans import MAX_FIELD_QUOTES, attach_source_quotes, make_blocks
 
 log = logging.getLogger(__name__)
+MAX_PAPER_TOKENS = 64_000
 
 
 def _tool_schema() -> dict:
@@ -24,20 +26,22 @@ def _tool_schema() -> dict:
         "properties": {
             "value": {"type": ["string", "null"]},
             "items": {"type": "array", "items": {"type": "string"}},
-            "evidence": {
+            "evidence_spans": {
                 "type": "array",
+                "maxItems": MAX_FIELD_QUOTES,
                 "items": {
                     "type": "object",
                     "properties": {
+                        "start_block": {"type": "string"},
+                        "end_block": {"type": ["string", "null"]},
                         "text": {"type": "string"},
-                        "location": {"type": ["string", "null"]},
                     },
-                    "required": ["text"],
+                    "required": ["start_block", "end_block", "text"],
                 },
             },
             "confidence": {"type": "number", "minimum": 0, "maximum": 1},
         },
-        "required": ["value", "items", "evidence", "confidence"],
+        "required": ["value", "items", "evidence_spans", "confidence"],
     }
     return {
         "type": "object",
@@ -69,24 +73,6 @@ def build_paper_header(req: AnalyzeRequest) -> str:
     return "\n".join(h)
 
 
-def split_chunks(text: str) -> list[str]:
-    """Splits on paragraph boundaries into pieces of about chunk_chars (at most max_chunks pieces)."""
-    text = text[: settings.chunk_chars * settings.max_chunks]
-    if len(text) <= settings.single_pass_chars:
-        return [text]
-    chunks, cur = [], ""
-    for para in re.split(r"\n\s*\n", text):
-        if cur and len(cur) + len(para) > settings.chunk_chars:
-            chunks.append(cur)
-            cur = ""
-        cur += para + "\n\n"
-    if cur.strip():
-        chunks.append(cur)
-    # Paragraph boundaries can overshoot the count; fold the remainder into the last allowed chunk.
-    limit = settings.max_chunks
-    return chunks[: limit - 1] + ["".join(chunks[limit - 1 :])] if len(chunks) > limit else chunks
-
-
 def _clamp(x: float | None) -> float | None:
     return None if x is None else max(0.0, min(1.0, float(x)))
 
@@ -114,7 +100,7 @@ def validate_evidence(raw: dict, source: str, *, abstract_only: bool = False,
                 quote.location, quote.section_url, quote.source_url = section.location, section.url, html.pdf_url
         if require_pdf_page or html:
             f.evidence = [q for q in f.evidence if q.location is not None]
-        if (html and not f.evidence) or (not (f.value or "").strip() and not any(i.strip() for i in f.items)):
+        if not f.evidence or (not (f.value or "").strip() and not any(i.strip() for i in f.items)):
             f = FieldResult()
         fields[key] = f
     return AnalyzeResponse(fields=fields, confidence=_clamp(raw.get("confidence")) or 0.0)
@@ -154,37 +140,10 @@ async def _call_tool(system: str, prompt: str) -> dict:
 
 
 async def extract_source(header: str, text: str, *, source_label: str) -> dict:
-    return await _call_tool(SYSTEM_PROMPT, f"{header}\n\n{source_label}:\n{text}")
-
-
-async def extract_chunks(header: str, chunks: list[str]) -> list[dict]:
-    n = len(chunks)
-    return await asyncio.gather(*[
-        _call_tool(
-            SYSTEM_PROMPT + f"\n- This is part {i + 1} of {n} of the full text; extract only what this part reports.",
-            f"{header}\n\nFull text (part {i + 1}/{n}):\n{c}")
-        for i, c in enumerate(chunks)])
-
-
-async def merge_chunks(header: str, parts: list[dict]) -> dict:
-    def part_field(p: dict, k: str) -> dict:
-        return (p.get("fields") or {}).get(k) or {}
-
-    cands = {k: [f for f in (part_field(p, k) for p in parts) if f.get("value") or f.get("items")] for k in FIELDS}
-    payload = {k: [{"value": f.get("value"), "items": f.get("items"), "confidence": f.get("confidence")}
-                   for f in v] for k, v in cands.items()}
-    merged = await _call_tool(MERGE_PROMPT, f"{header}\n\nCandidates per field:\n"
-                              + json.dumps(payload, ensure_ascii=False))
-    merged_fields = merged.setdefault("fields", {})
-    for k in FIELDS:
-        ranked = sorted(cands[k], key=lambda f: f.get("confidence") or 0, reverse=True)
-        seen, quotes = set(), []
-        for f in ranked:
-            for q in f.get("evidence") or []:
-                key = _norm(q.get("text", ""))
-                if key and key not in seen:
-                    seen.add(key)
-                    quotes.append(q)
-        merged_fields.setdefault(k, {})["evidence"] = quotes[:3]
-    merged["confidence"] = sum(p.get("confidence") or 0 for p in parts) / len(parts)
-    return merged
+    tokens = await asyncio.to_thread(lambda: len(tiktoken.get_encoding("o200k_base").encode_ordinary(text)))
+    if tokens > MAX_PAPER_TOKENS:
+        raise HTTPException(413, f"This document is too large to analyze (limit: {MAX_PAPER_TOKENS:,} tokens).")
+    blocks = make_blocks(text)
+    numbered = "\n\n".join(f"[{block_id}] {block}" for block_id, block in blocks.items())
+    raw = await _call_tool(SYSTEM_PROMPT, f"{header}\n\n{source_label}:\n{numbered}")
+    return attach_source_quotes(raw, text, blocks)

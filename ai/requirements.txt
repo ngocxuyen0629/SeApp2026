@@ -6,6 +6,7 @@ pydantic==2.14.1
 pydantic-settings>=2.7.0,<3
 python-dotenv==1.2.4
 pymupdf4llm==2.2
+psycopg[binary]==3.3.10
 # Clarification (app/clarification)
 filelock==4.2.4
 langgraph==1.2.16

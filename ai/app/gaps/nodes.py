@@ -34,7 +34,15 @@ verificationQuestions[].question, and refutationCriteria[].observation only. Hig
 uncertainty, or evidence requirement rather than the whole sentence. Keep every check specific to the
 gap, combine redundant wording where the schema allows, and keep source titles, quotes, IDs, scope
 values and all other fields plain. Do not add Markdown headings, lists, links or HTML inside field values.
+Keep knownLimitations brief and distinct; separate author-stated limitations from limits of this comparison.
 """
+
+CITATION_INSTRUCTIONS = (
+    " For each factual sentence in reasoningSummary or retained knownLimitations directly supported by a supplied "
+    "linked excerpt, add a citationAnchors item. Copy the complete sentence verbatim into text, including Markdown, "
+    "and put the supporting excerpt IDs in evidenceIds. Use IDs only in structured fields. Cite author-stated "
+    "limitations and relevant methods or findings. Leave hypotheses, open questions and comparison coverage uncited."
+)
 
 NODE_INSTRUCTIONS = {
     "generate_candidates": "Generate at most min(2*maxGaps,20) candidates from the entire snapshot. Each needs a concrete scoped claim, evidence-backed premises, assumptions and relevance to the idea. Python assigns candidate IDs; do not assign them.",
@@ -42,6 +50,8 @@ NODE_INSTRUCTIONS = {
     "build_verification_brief": "Return annotations ONLY; never return claim, scope, premises, assumptions or provenance: Python preserves those. Build gaps ONLY for the retained candidates, with their exact candidateId, claim, claimOrigin and scope. Never restore DROP candidates or broaden narrowed claims. Every premise must link evidence, at least one SUPPORTING premise link. Preserve relevant counterevidence with CONTRADICTING links. Include a CLAIM question (targetId null) and an observable refutation criterion for every question; every assumption needs its own targeted question. Distinguish refuting a factual premise, an assumption, and the claim. Use local unique IDs, and zero-based questionIndex for draft directions. ComparedPaperIds must cover all input papers. Missing scope dimensions remain null. Premise/source coverage determines provenance, not citation counts.",
     "repair_output": "Repair ONLY structural omissions and invalid local references listed in validationErrors. Preserve retained exact claims, scope, source references, and comparison decisions; do not create new candidates, sources, quotes or substantive claims. This is the only repair attempt.",
 }
+for node in ("build_verification_brief", "repair_output"):
+    NODE_INSTRUCTIONS[node] += CITATION_INSTRUCTIONS
 
 
 class NodeFailure(Exception):

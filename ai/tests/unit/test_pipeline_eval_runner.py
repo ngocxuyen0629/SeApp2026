@@ -8,8 +8,23 @@ from fastapi.testclient import TestClient
 
 from app.analysis import extraction
 from app.api.analysis import router as analysis_router
-from app.core.config import settings
+from app.gaps.schemas import GenerateGapsRequest
 from evals.run_pipeline import HERE, matches, run_case
+
+
+@pytest.mark.parametrize("suites", [
+    ("m2-clarification",),
+    ("m3-search", "m3-benchmark-paper-search", "m3-profile-search"),
+    ("m4-summary-quality",),
+    ("m5-gaps",),
+    ("m6-validate",),
+])
+def test_each_milestone_has_at_least_fifteen_distinct_live_cases(suites):
+    ids = []
+    for suite in suites:
+        dataset = yaml.safe_load((HERE / "data" / f"{suite}.yaml").read_text(encoding="utf-8"))
+        ids.extend(case["id"] for case in dataset["cases"] if case.get("mode", "live") == "live")
+    assert len(ids) == len(set(ids)) >= 15
 
 
 @pytest.mark.parametrize(("quote", "expected"), [
@@ -76,6 +91,84 @@ def test_pipeline_failed_step_blocks_dependent_requests():
     assert [step["name"] for step in result["steps"]] == ["first"]
 
 
+def test_agent_progress_preserves_completed_milestones_when_a_later_step_fails():
+    case = {"id": "partial-progress", "steps": [
+        {"name": "confirm", "service": "ai", "path": "/confirm",
+         "checks": [{"path": "state", "op": "eq", "value": "CONFIRMED", "milestone": "confirmed"}]},
+        {"name": "search", "service": "ai", "path": "/search",
+         "checks": [{"path": "results", "op": "length_gte", "value": 1, "milestone": "retrieved"}]},
+        {"name": "save", "service": "ai", "path": "/save",
+         "checks": [{"path": "saved", "op": "eq", "value": True, "milestone": "persisted"}]},
+    ]}
+
+    def respond(request):
+        assert request.url.path in ("/confirm", "/search")
+        return httpx.Response(200, json={"state": "CONFIRMED", "results": []})
+
+    with httpx.Client(base_url="http://fixture", transport=httpx.MockTransport(respond)) as client:
+        result = run_case(case, {"ai": client})
+    assert result["status"] == "FAIL"
+    assert result["milestones"] == {"confirmed": "PASS", "retrieved": "FAIL", "persisted": "NOT_REACHED"}
+    assert result["progress_rate"] == pytest.approx(1 / 3)
+
+
+def test_profile_eval_requires_top_k_identity_not_just_http_success():
+    dataset = yaml.safe_load((HERE / "data" / "m3-profile-search.yaml").read_text(encoding="utf-8"))
+    case = dataset["cases"][0]
+    data = [{"doi": "10.48550/arxiv.2003.00000"}]
+    with httpx.Client(base_url="http://fixture", transport=httpx.MockTransport(
+        lambda _: httpx.Response(200, json=data)
+    )) as client:
+        assert run_case(case, {"ai": client})["status"] == "FAIL"
+        data.append({"doi": case["variables"]["gold"][0]})
+        assert run_case(case, {"ai": client})["status"] == "PASS"
+
+
+def test_m5_eval_sends_a_valid_snapshot_and_grades_against_the_same_excerpts():
+    dataset = yaml.safe_load((HERE / "data" / "m5-gaps.yaml").read_text(encoding="utf-8"))
+    for case in dataset["cases"]:
+        def respond(request):
+            snapshot = GenerateGapsRequest.model_validate_json(request.content)
+            assert snapshot.papers[0].evidence[0].text == case["variables"]["first"]
+            return httpx.Response(200, json={
+                "gaps": [], "noGapReason": "Unresolved.", "model": "fixture",
+                "workflowTrace": [
+                    {"node": "generate_candidates", "status": "COMPLETED"},
+                    {"node": "compare_candidates", "status": "COMPLETED"},
+                ],
+            })
+
+        def judge(feature, payload):
+            assert feature == "m5"
+            assert payload["criteria"] == case["variables"]["criterion"]
+            assert payload["papers"][1]["evidence"][0]["text"] == case["variables"]["second"]
+            return {"verdict": "UNCLEAR", "reason": "Fixture"}
+
+        with httpx.Client(base_url="http://fixture", transport=httpx.MockTransport(respond)) as client:
+            result = run_case(case, {"ai": client}, evidence_judge=judge)
+        assert result["steps"][0]["rule_status"] == "PASS"
+        assert result["progress_rate"] == 1
+        assert result["status"] == "FAIL"
+
+
+def test_summary_judge_cannot_use_fields_ignored_by_the_writer():
+    dataset = yaml.safe_load((HERE / "data" / "m4-summary-quality.yaml").read_text(encoding="utf-8"))
+    case = next(case for case in dataset["cases"] if case["id"] == "M4-SQ-006")
+    sources = case["steps"][0]["body"]["sources"]
+    assert "Next, we leverage a relation matrix" in sources[1]["quote"]
+    sources[1]["stray"] = "Evidence the writer will never see."
+
+    def judge(_, writer_sources, rubric):
+        assert "stray" not in writer_sources[1]
+        assert "Next, we leverage a relation matrix" in writer_sources[1]["quote"]
+        return {"passed": True}
+
+    with httpx.Client(base_url="http://fixture", transport=httpx.MockTransport(
+        lambda _: httpx.Response(200, json={"analysis": "Fixture"})
+    )) as client:
+        assert run_case(case, {"ai": client}, summary_judge=judge)["status"] == "PASS"
+
+
 @pytest.mark.parametrize(("grade", "status"), [
     ({"passed": False, "critical_errors": [{"claim": "Wrong split"}]}, "PASS"),
     ({"passed": False, "critical_errors": []}, "FAIL"),
@@ -122,13 +215,19 @@ def test_m4_semantic_grade_does_not_override_source_checks(expected_scope, judge
 def test_m6_judges_endpoint_evidence_without_source_arm_or_expected_verdict():
     dataset = yaml.safe_load((HERE / "data" / "m6-validate.yaml").read_text(encoding="utf-8"))
     case = dataset["cases"][0]
-    data = {"verdict": "CONTRADICTED", "reasoningSummary": "The paper reports AdamW.",
+    data = {"verdict": "CONTRADICTED", "reasoningSummary": "The paper reports AdamW.", "iterations": 1,
+            "queries": [{"query": "doi:10.48550/arxiv.2105.15203"}],
             "papers": [{"title": "SegFormer", "quote": "We use AdamW for Cityscapes.",
                         "sectionUrl": "https://ar5iv.labs.arxiv.org/html/2105.15203#S4.SS1"}]}
 
     def judge(feature, payload):
         assert feature == "m6"
-        assert set(payload) == {"gap", "verdict", "reasoning", "limitations", "excerpts"}
+        assert set(payload) == {"gap", "verdict", "reasoning", "limitations", "excerpts", "run_context"}
+        assert payload["run_context"] == {
+            "original_evidence": [],
+            "search_queries": data["queries"],
+            "search_rounds": 1,
+        }
         assert payload["excerpts"] == [
             {"paper": "SegFormer", "doi": None, "quote": "We use AdamW for Cityscapes.", "scope": "full text"},
         ]
@@ -139,6 +238,7 @@ def test_m6_judges_endpoint_evidence_without_source_arm_or_expected_verdict():
     )) as client:
         result = run_case(case, {"ai": client}, evidence_judge=judge)
     assert result["status"] == result["steps"][0]["rule_status"] == "PASS"
+    assert result["steps"][0]["search_rounds"] == 1
 
 
 def m4_case(case_id):
@@ -204,11 +304,8 @@ def test_m4_gold_scores_group_assignments_and_supporting_evidence(finding, quote
     ({"dataset_or_sample": "84 students across nine introductory database courses."}, "FAIL"),
     ({"main_findings": None}, "FAIL"),
 ])
-def test_m4_long_case_uses_map_reduce_and_scores_evidence_from_both_parts(monkeypatch, overrides, expected):
+def test_m4_long_case_scores_evidence_from_the_entire_paper(monkeypatch, overrides, expected):
     case = m4_case("M4-009")
-    monkeypatch.setattr(settings, "single_pass_chars", 60_000)
-    monkeypatch.setattr(settings, "chunk_chars", 40_000)
-    monkeypatch.setattr(settings, "max_chunks", 5)
     calls = []
 
     async def fake_tool(system, prompt):
@@ -216,22 +313,15 @@ def test_m4_long_case_uses_map_reduce_and_scores_evidence_from_both_parts(monkey
         sample = "We enrolled 84 students across four introductory database courses."
         finding = "The worked-example group fixed a median of 9 faulty joins versus 6 in the checklist group."
         limitation = "We did not measure retention beyond the final lab session."
+        facts = {"dataset_or_sample": sample, "main_findings": finding, "limitations": limitation}
+        assert all(fact in prompt for fact in facts.values())
+        numbered = prompt.split("Full text:\n", 1)[1]
+        blocks = [entry.split("] ", 1) for entry in numbered.split("\n\n")]
         fields = {}
-        if "Candidates per field:" in prompt:
-            assert all(fact in prompt for fact in (sample, finding, limitation))
-            fields = {k: {"value": value} for k, value in (
-                ("dataset_or_sample", sample), ("main_findings", finding), ("limitations", limitation))}
-            for field, value in overrides.items():
-                fields[field]["value"] = value
-        elif sample in prompt:
-            assert finding not in prompt and limitation not in prompt
-            fields = {"dataset_or_sample": {"value": sample, "evidence": [{"text": sample}]}}
-        else:
-            assert finding in prompt and limitation in prompt
-            fields = {
-                "main_findings": {"value": finding, "evidence": [{"text": finding}]},
-                "limitations": {"value": limitation, "evidence": [{"text": limitation}]},
-            }
+        for field, fact in facts.items():
+            block_id = next(block[1:] for block, text in blocks if fact in text)
+            fields[field] = {"value": overrides.get(field, fact),
+                             "evidence_spans": [{"start_block": block_id, "end_block": None, "text": fact}]}
         return {"fields": fields, "confidence": 0.8}
 
     monkeypatch.setattr(extraction, "_call_tool", fake_tool)
@@ -241,8 +331,7 @@ def test_m4_long_case_uses_map_reduce_and_scores_evidence_from_both_parts(monkey
         result = run_case(case, {"ai": client})
 
     assert result["status"] == expected, result
-    assert len(calls) == 3
-    assert "Candidates per field:" in calls[-1]
+    assert len(calls) == 1
 
 
 @pytest.mark.parametrize(("finding", "quote", "expected"), [

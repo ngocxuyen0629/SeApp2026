@@ -5,7 +5,7 @@ import type { StageId } from '@/types'
 export const STEP_TABS: ResultsTab[] = ['profile', 'papers', 'matrix', 'gaps', 'directions']
 
 /** The views in the tab row: Overview (where the project stands), the step views, then Evidence, which collects the quotes every step produced. */
-export const VIEW_TABS: ResultsTab[] = ['overview', ...STEP_TABS, 'evidence']
+export const VIEW_TABS: ResultsTab[] = ['overview', ...STEP_TABS]
 
 /** Every view the dock can show: the tab row, then Activity, which sits apart at the end of the toolbar. */
 export const DOCK_TABS: ResultsTab[] = [...VIEW_TABS, 'activity']

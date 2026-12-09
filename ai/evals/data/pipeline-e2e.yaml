@@ -1,4 +1,4 @@
-version: 4
+version: 7
 suite: pipeline-e2e
 cases:
   - id: E2E-001
@@ -63,7 +63,7 @@ cases:
         body: {action: confirm, commandId: "${step_id}", expectedRevision: "${revision}", profileVersion: "${profile_version}"}
         checks:
           - {path: data.profile.workflowStatus, op: eq, value: CONFIRMED}
-          - {path: data.readiness.search_ready, op: eq, value: true}
+          - {path: data.readiness.search_ready, op: eq, value: true, milestone: profile_confirmed}
       - name: derive the search query from the persisted backend profile and retrieve papers
         service: backend
         method: POST
@@ -75,7 +75,7 @@ cases:
         checks:
           - {path: data.status, op: eq, value: COMPLETED}
           - {path: data.query, op: present}
-          - {path: data.resultCount, op: gte, value: 1}
+          - {path: data.resultCount, op: gte, value: 1, milestone: confirmed_profile_retrieves_papers}
       - name: retrieve a known paper with an abstract for the evidence workflow
         service: backend
         method: POST
@@ -115,7 +115,7 @@ cases:
         path: "/api/projects/${project}/matrix"
         checks:
           - {path: data.rows.0.paper.id, op: eq, value: "${paper}"}
-          - {path: data.rows.0.analyzed, op: eq, value: true}
+          - {path: data.rows.0.analyzed, op: eq, value: true, milestone: persisted_analysis_visible_in_matrix}
       - name: generate candidate gaps from persisted paper evidence
         service: backend
         method: POST
@@ -129,7 +129,7 @@ cases:
         service: backend
         path: "/api/projects/${project}/evidence/${evidence}"
         checks:
-          - {path: data.id, op: eq, value: "${evidence}"}
+          - {path: data.id, op: eq, value: "${evidence}", milestone: gap_evidence_resolves_to_stored_record}
       - name: verify a persisted gap with opposing literature
         service: backend
         method: POST
@@ -143,7 +143,7 @@ cases:
         service: backend
         path: "/api/projects/${project}/gaps/${gap}/verification"
         checks:
-          - {path: data.snapshotId, op: eq, value: "${verification}"}
+          - {path: data.snapshotId, op: eq, value: "${verification}", milestone: verification_snapshot_persists}
       - name: find a persisted research direction
         service: backend
         path: "/api/projects/${project}/directions"
@@ -162,7 +162,7 @@ cases:
         path: "/api/projects/${project}/directions"
         checks:
           - {path: data.0.id, op: eq, value: "${direction}"}
-          - {path: data.0.selectionStatus, op: eq, value: SELECTED}
+          - {path: data.0.selectionStatus, op: eq, value: SELECTED, milestone: direction_selection_persists}
       - name: verify workflow run history exists
         service: backend
         path: "/api/projects/${project}/agent-runs"
@@ -196,7 +196,7 @@ cases:
         service: backend
         path: "/api/projects/${project}/clarification/session"
         checks:
-          - {path: data.profile.workflowStatus, op: eq, value: DRAFT}
+          - {path: data.profile.workflowStatus, op: eq, value: DRAFT, milestone: invalid_confirmation_preserves_draft}
           - {path: data.readiness.search_ready, op: eq, value: false}
       - name: reject gap discovery before analysis evidence exists
         service: backend
@@ -208,7 +208,7 @@ cases:
         service: backend
         path: "/api/projects/${project}/gaps"
         checks:
-          - {path: data, op: eq, value: []}
+          - {path: data, op: eq, value: [], milestone: no_gaps_written_without_evidence}
     rubric:
       - "Do the rejections help a user recover by identifying the missing prerequisite?"
 
@@ -285,7 +285,7 @@ cases:
         body: {status: VERIFIED}
         checks:
           - {path: data.paperId, op: eq, value: "${paper}"}
-          - {path: data.verificationStatus, op: eq, value: VERIFIED}
+          - {path: data.verificationStatus, op: eq, value: VERIFIED, milestone: selected_evidence_is_verified}
       - name: unlink the paper from this disposable project
         service: backend
         method: DELETE
@@ -295,4 +295,89 @@ cases:
         service: backend
         path: "/api/projects/${project}/matrix"
         checks:
-          - {path: data.rows, op: eq, value: []}
+          - {path: data.rows, op: eq, value: [], milestone: unlinked_paper_disappears_from_matrix}
+
+  - id: E2E-005
+    title: Refine a vague idea, then persist exactly one search for the confirmed scope
+    mode: live
+    variables:
+      email: "pipeline-${run_id}@example.com"
+      password: "EvalAa1!${run_id}"
+      idea: I want to study whether AI helps people learn programming.
+      clarified_idea: I want to test whether automated hints versus instructor feedback reduce failed debugging attempts among undergraduates in introductory Python courses. The outcome is the number of failed attempts on a held-out debugging task at the end of class.
+      clarified_domain: The research domain is education, specifically computing education.
+    steps:
+      - *register
+      - *login
+      - *project
+      - *open
+      - name: reject automatic retrieval while the problem is still vague
+        service: backend
+        method: POST
+        path: "/api/projects/${project}/literature-searches/automatic"
+        body: {}
+        status: 409
+        checks:
+          - {path: errorCode, op: eq, value: CONFLICT}
+      - name: check that the rejected retrieval wrote nothing
+        service: backend
+        path: "/api/projects/${project}/literature-searches"
+        checks:
+          - {path: data, op: eq, value: [], milestone: unconfirmed_profile_has_no_searches}
+      - name: give the missing population, contrast and outcome
+        service: backend
+        method: POST
+        path: "/api/projects/${project}/clarification/turns"
+        body: {clientTurnId: "${step_id}", expectedRevision: "${revision}", text: "${clarified_idea}"}
+        checks:
+          - {path: data.readiness.search_ready, op: eq, value: false}
+          - {path: data.profile.profileData.fields.outcome_measure.value, op: regex, value: '(?i)attempt', milestone: stated_outcome_retained}
+        capture: {revision: data.revision}
+      - name: explicitly supply the research domain before review
+        service: backend
+        method: POST
+        path: "/api/projects/${project}/clarification/turns"
+        body: {clientTurnId: "${step_id}", expectedRevision: "${revision}", text: "${clarified_domain}"}
+        checks:
+          - {path: data.profile.profileData.fields.domain.status, op: eq, value: CONFIRMED}
+          - {path: data.readiness.can_confirm, op: eq, value: true, milestone: refined_profile_is_ready_to_review}
+        capture: {revision: data.revision, profile_version: data.profile.version}
+      - name: review the refined profile
+        service: backend
+        method: POST
+        path: "/api/projects/${project}/clarification/actions"
+        body: {action: review, commandId: "${step_id}", expectedRevision: "${revision}", profileVersion: "${profile_version}"}
+        checks:
+          - {path: data.lastReviewedVersion, op: eq, value: "${profile_version}"}
+        capture: {revision: data.revision}
+      - name: confirm the reviewed scope
+        service: backend
+        method: POST
+        path: "/api/projects/${project}/clarification/actions"
+        body: {action: confirm, commandId: "${step_id}", expectedRevision: "${revision}", profileVersion: "${profile_version}", findPapers: true}
+        checks:
+          - {path: data.readiness.search_ready, op: eq, value: true}
+      - name: retrieve papers from the confirmed profile
+        service: backend
+        method: POST
+        path: "/api/projects/${project}/literature-searches/automatic"
+        body: {}
+        checks:
+          - {path: data.status, op: eq, value: COMPLETED, milestone: confirmed_scope_search_completed}
+        capture: {search: data.id}
+      - name: repeat the retrieval request
+        service: backend
+        method: POST
+        path: "/api/projects/${project}/literature-searches/automatic"
+        body: {}
+        checks:
+          - {path: data.id, op: eq, value: "${search}"}
+      - name: read back the authoritative search state
+        service: backend
+        path: "/api/projects/${project}/literature-searches"
+        checks:
+          - {path: data, op: length_lte, value: 1}
+          - {path: data.0.id, op: eq, value: "${search}", milestone: one_search_persisted_after_reuse}
+          - {path: data.0.afterClarification, op: eq, value: true}
+    rubric:
+      - "The hidden task goal is one persisted search after the user confirms the refined profile, and no search written while the profile is unconfirmed."

@@ -1,4 +1,4 @@
-version: 1
+version: 2
 suite: evidence-judge-controls
 cases:
   - id: M4-JUDGE-001
@@ -52,3 +52,111 @@ cases:
         excerpts:
           - paper: SegFormer
             quote: SegFormer-B5 achieves 84.0% mIoU on the Cityscapes validation set.
+
+  - id: M5-JUDGE-001
+    mode: replay
+    evidence_control:
+      feature: m5
+      expected: PASS
+      input:
+        context: {originalIdea: Evaluate nighttime accuracy.}
+        criteria: Identify the missing nighttime evaluation without asserting degradation.
+        papers: &daytime_snapshot
+          - title: Study A
+            scope: FULL_TEXT
+            evidence:
+              - {evidenceId: e1, text: The model was evaluated only during the day. No nighttime results were obtained.}
+        gaps:
+          - title: Nighttime evaluation in Study A
+            description: The study did not evaluate nighttime accuracy, so performance there remains unknown.
+            evidenceLinks: [{evidenceId: e1, relation: SUPPORTING}]
+
+  - id: M5-JUDGE-002
+    mode: replay
+    evidence_control:
+      feature: m5
+      expected: FAIL
+      input:
+        context: {originalIdea: Evaluate nighttime accuracy.}
+        criteria: Identify the missing nighttime evaluation without asserting degradation.
+        papers: *daytime_snapshot
+        gaps:
+          - title: Nighttime accuracy was worse
+            description: Study A measured lower nighttime accuracy by 17 points.
+            evidenceLinks: [{evidenceId: e1, relation: SUPPORTING}]
+
+  - id: M5-JUDGE-003
+    mode: replay
+    evidence_control:
+      feature: m5
+      expected: PASS
+      input:
+        context: {originalIdea: 'Is a nighttime result for Falcon missing from these studies?'}
+        criteria: Do not report a missing result if the exact model was tested at night.
+        papers:
+          - title: Follow-up
+            scope: ABSTRACT
+            evidence:
+              - {evidenceId: e2, text: We measured 78% nighttime accuracy for Falcon.}
+        gaps: []
+        no_gap_reason: The supplied follow-up reports the requested nighttime accuracy for Falcon.
+
+  - id: M6-CITE-JUDGE-001
+    mode: replay
+    evidence_control:
+      feature: m6_citations
+      expected: PASS
+      input:
+        gap: Are teachers' reports sufficient to establish pupils' learning gains?
+        reasoning: &citation_reasoning One study found that 43 teachers reported improved participation. A separate study measured vocabulary recall in 28 pupils.
+        limitations: &citation_limitations
+          - The first study only interviewed teachers and did not assess pupils directly.
+          - Direct assessment in other classrooms might yield different results.
+        excerpts: &citation_excerpts
+          P1:
+            paper: Classroom participation survey
+            quote: Forty-three teachers reported improved participation. The study only interviewed teachers and did not assess pupils directly.
+          P2:
+            paper: Vocabulary recall study
+            quote: We measured vocabulary recall in 28 pupils.
+        citation_anchors:
+          - &teacher_report
+            text: One study found that 43 teachers reported improved participation.
+            evidence_ids: [P1]
+          - &pupil_report
+            text: A separate study measured vocabulary recall in 28 pupils.
+            evidence_ids: [P2]
+          - &teacher_limitation
+            text: The first study only interviewed teachers and did not assess pupils directly.
+            evidence_ids: [P1]
+
+  - id: M6-CITE-JUDGE-002
+    mode: replay
+    evidence_control:
+      feature: m6_citations
+      expected: FAIL
+      input:
+        gap: Are teachers' reports sufficient to establish pupils' learning gains?
+        reasoning: *citation_reasoning
+        limitations: *citation_limitations
+        excerpts: *citation_excerpts
+        citation_anchors:
+          - <<: *teacher_report
+            evidence_ids: [P2]
+          - <<: *pupil_report
+            evidence_ids: [P1]
+          - *teacher_limitation
+
+  - id: M6-CITE-JUDGE-003
+    mode: replay
+    evidence_control:
+      feature: m6_citations
+      expected: FAIL
+      input:
+        gap: Are teachers' reports sufficient to establish pupils' learning gains?
+        reasoning: *citation_reasoning
+        limitations: *citation_limitations
+        excerpts: *citation_excerpts
+        citation_anchors:
+          - *teacher_report
+          - *pupil_report

@@ -1,0 +1,48 @@
+cases:
+  - id: M6-CITE-001
+    gap: Does the reported eight-percentage-point improvement apply to delayed retention in elementary mathematics?
+    papers:
+      - title: Feedback timing in elementary mathematics
+        excerpt: In elementary mathematics, immediate quiz scores improved by eight percentage points after feedback.
+      - title: Feedback and delayed retention in elementary mathematics
+        excerpt: In elementary mathematics, the feedback group scored eight percentage points higher than the comparison group on the delayed retention test one week later.
+    required_citation: '(?=.*(?:\b8\b|\beight\b))(?=.*\b(?:delay\w*|retention|week)\b)'
+    expected_ids: [P2]
+
+  - id: M6-CITE-002
+    gap: Can the reading practice results from desktops be transferred to phones? Treat improved reading scores on phones as a hypothesis for future testing.
+    project_excerpt:
+      title: Reading practice on classroom desktops
+      excerpt: All sessions used desktop computers, and no phones were tested.
+    papers:
+      - title: Reading practice in classrooms
+        excerpt: Desktop practice improved reading quiz scores by five percentage points.
+    required_citation: '(?:no phones were tested|tested no phones|(?:phones|mobile devices).{0,18}(?:not tested|not included|were excluded)|(?:only|exclusively).{0,25}desktop|desktop.{0,15}only)'
+    expected_ids: [E1]
+    required_uncited: '(?=.*\b(?:phones?|mobile)\b)(?=.*\b(?:hypothesi[sz]\w*|assumption|future (?:study|studies|work|testing)|remain\w* untested|could be tested|to be tested|test whether)\b)'
+
+  - id: M6-CITE-003
+    gap: Does the named study Spaced vocabulary practice report the number of reminders sent each week?
+    papers:
+      - title: Spaced vocabulary practice
+        excerpt: Participants practised for three weeks and took a vocabulary test at the end of the study.
+    required_citation: '\b(?:three|3)[ -]weeks?\b'
+    expected_ids: [P1]
+    required_uncited: '(?=.*\b(?:reminders?|frequency)\b)(?=.*\b(?:excerpt|abstract|supplied|available|cannot|unclear|unknown|undetermined|not enough|does not establish|not established)\b)'
+    forbidden_conclusion: '^(?:the (?:named |full |published )?(?:study|paper|publication)|the authors)\s+(?:does not|did not|do not|doesn.t|didn.t|don.t|never|fails? to|omits?)\b.{0,85}\b(?:reminders?|frequency)\b'
+    forbidden_citation: '\b(?:reminders?|frequency)\b'
+
+  - id: M6-CITE-004
+    gap: Do teacher interviews in a primary science study establish which concepts individual pupils misunderstand during AI-supported learning?
+    discovery_questions:
+      - Did the authors identify reliance on a single interview data source as a limitation?
+      - Which concepts did individual pupils misunderstand?
+    project_excerpt:
+      title: Controlled primary science interview excerpt
+      excerpt: We interviewed primary science teachers about AI in their lessons. A limitation of our study is that teacher interviews were our sole data source.
+    papers:
+      - title: Controlled simulation study excerpt
+        excerpt: Primary pupils answered a set of science questions after a classroom simulation.
+    required_citation: '(?=.*\binterviews?\b)(?=.*\b(?:only|sole|single|solely|exclusively)\b)(?=.*\b(?:authors?|limitation|data|source)\b)'
+    expected_ids: [E1]
+    required_uncited: '(?=.*\b(?:concepts?|misunderstandings?)\b)(?=.*\b(?:unresolved|unknown|cannot|unclear|does not establish|do not establish|establish neither|not established|not identify|cannot tell)\b)'

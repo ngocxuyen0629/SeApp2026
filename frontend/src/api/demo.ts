@@ -223,7 +223,7 @@ export const demo = {
     const set = (sid: StageId, status: StageStatus) => { const s = b.project.stages.find((x) => x.id === sid); if (s) s.status = status }
     set(stage, 'completed')
     if (i >= 0 && i < JOURNEY.length - 1) set(JOURNEY[i + 1], 'in_progress')
-    return pause(undefined, 120)
+    return pause(journeyOf(b), 120)
   },
   setProfileField: async (id: string, field: string, value: string | string[]) => {
     const b = find(id)

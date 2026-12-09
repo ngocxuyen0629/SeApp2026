@@ -1,0 +1,193 @@
+version: 1
+cases:
+  - id: M6-DUP-CLASSROOM
+    existing:
+      E1:
+        title: Pair teacher judgments with pupil explanations
+        question: Do teacher judgments identify the same misconceptions that pupils reveal after AI simulations?
+        method: Collect teacher judgments and pupil explanations about the same concepts after each simulation.
+      E2:
+        title: Check explanations after simulations
+        question: Do explanation checkpoints improve delayed understanding?
+        method: Randomly assign classes to a checkpoint or usual instruction, then test conceptual understanding a week later.
+    proposals:
+      - title: Triangulate pupil and teacher evidence
+        question: Which misconceptions are seen by teachers and also appear in pupils' explanations after the simulations?
+        method: Pair teacher assessments with pupil explanations on the same concepts after each simulation.
+        expected: DUPLICATE_E1
+      - title: Trial an explanation-check routine
+        question: Does adding explanation checks lead to better conceptual understanding a week later?
+        method: Randomize classes to usual instruction or the new checkpoint routine and compare their delayed scores.
+        expected: DUPLICATE_E2
+      - title: Locate moments of misunderstanding
+        question: At what moments does correct simulation use mask weak conceptual explanations?
+        method: Use simulation logs and pupil think-aloud recordings to identify when misconceptions emerge.
+        expected: DISTINCT
+      - title: Compare checkpoint timing
+        question: Do checks during a simulation work better than checks at its end?
+        method: Randomize classrooms between mid-simulation and end-of-simulation checks; test recall a week later.
+        expected: DISTINCT
+      - title: Another way to check pupils' understanding
+        question: How can we check what pupils understand?
+        method: Not specified.
+        expected: UNCERTAIN
+  - id: M6-DUP-SEGMENTATION
+    existing:
+      E1:
+        title: Profile segmentation at varied input sizes
+        question: How does input resolution affect accuracy and latency on one embedded device?
+        method: Sweep image resolution while fixing architecture, weights and device; record mIoU and latency.
+    proposals:
+      - title: Measure the resolution trade-off
+        question: What accuracy and latency trade-off comes from resizing inputs on the same embedded hardware?
+        method: Vary input size on one fixed model and device; measure latency and mIoU.
+        expected: DUPLICATE_E1
+      - title: Profile segmentation at varied input sizes!
+        question: HOW DOES INPUT RESOLUTION AFFECT ACCURACY AND LATENCY ON ONE EMBEDDED DEVICE?
+        method: Sweep image resolution while fixing architecture, weights and device; record mIoU and latency.
+        expected: DUPLICATE_E1
+      - title: Profile segmentation at varied input sizes
+        question: How does input resolution affect energy per frame?
+        method: Hold the network and device fixed and use an external power meter; the outcome is energy, not mIoU or latency.
+        expected: DISTINCT
+      - title: Compare deployment hardware
+        question: Does one embedded platform offer better latency at equal accuracy?
+        method: Fix input resolution and model; benchmark them across different accelerator boards.
+        expected: DISTINCT
+  - id: M6-DUP-SCREENING
+    existing:
+      E1:
+        title: Replicate screening benchmarks across fields
+        question: Does abstract-screening recall transfer to a second research discipline?
+        method: Replay frozen models on two pre-labeled systematic-review corpora and compare recall at a fixed workload.
+    proposals:
+      - title: Test cross-discipline recall
+        question: Does the same screening model retain recall when moving between two research fields?
+        method: Run unchanged models over two labeled review datasets from different disciplines, measuring recall for the same screening workload.
+        expected: DUPLICATE_E1
+      - title: Replicate screening benchmarks across fields
+        question: Does abstract-screening recall transfer to a second research discipline?
+        method: Recruit reviewers and prospectively randomize teams to assisted and unassisted screening in a new field.
+        expected: DISTINCT
+      - title: Audit screening fairness
+        question: Are papers from specific regions excluded more often?
+        method: Use the same review corpora, compare exclusion error rates by study region and audit disagreements.
+        expected: DISTINCT
+      - title: Validate screening transfer
+        question: Can the results generalize?
+        method: Use another validation approach; details are not known.
+        expected: UNCERTAIN
+  - id: M6-DUP-PLANNING
+    existing:
+      E1:
+        title: Compare planner retries after tool errors
+        question: Do retries recover agents from transient tool failures?
+        method: Inject temporary tool errors into a frozen task suite and compare retries versus abort on task completion.
+      E2:
+        title: Compare planning under token limits
+        question: How does a fixed token budget affect task completion?
+        method: Run identical tasks with different enforced token caps and measure completion and cost without injecting faults.
+    proposals:
+      - title: Fault recovery by retrying
+        question: Does retrying a failed tool call improve the chance of solving the task when errors are short-lived?
+        method: Simulate transient failures on the same frozen tasks; compare completion for aborting versus retrying.
+        expected: DUPLICATE_E1
+      - title: Cost and success under budget caps
+        question: What completion and cost differences arise from stricter token limits?
+        method: Vary the token limit on identical tasks without simulated failures and compare completion rates and cost.
+        expected: DUPLICATE_E2
+      - title: Detect silent tool corruption
+        question: Can an agent detect valid-looking but incorrect tool outputs?
+        method: Inject incorrect values in successful tool responses and measure detection against a trusted reference.
+        expected: DISTINCT
+      - title: Delay-aware retries
+        question: Do exponential backoff and fixed-delay retries differ when errors are transient?
+        method: Compare two retry timing schedules rather than comparing retries with abort.
+        expected: DISTINCT
+  - id: M6-DUP-BILINGUAL
+    existing:
+      E1:
+        title: Observe feedback use in novice programming
+        question: When do novice programmers ignore correct hints from an AI tutor?
+        method: Code screen recordings and think-aloud accounts from novice programmers using the same tutor.
+    proposals:
+      - title: Quan sát người mới học lập trình sử dụng gợi ý
+        question: Khi nào người mới học lập trình bỏ qua gợi ý đúng của trợ giảng AI?
+        method: Mã hóa bản ghi màn hình và lời nói thành tiếng của người mới khi họ dùng cùng một trợ giảng.
+        expected: DUPLICATE_E1
+      - title: Tác động của vị trí hiển thị gợi ý
+        question: Hiển thị gợi ý cạnh dòng lỗi có làm tăng tỷ lệ sử dụng gợi ý đúng không?
+        method: Chia ngẫu nhiên người mới vào hai giao diện hiển thị gợi ý khác nhau, rồi đo tỷ lệ sử dụng.
+        expected: DISTINCT
+      - title: Observe feedback use in novice programming
+        question: When do novice programmers ignore correct hints from an AI tutor?
+        method: Survey learners weekly about why they ignored hints; do not collect recordings or think-aloud data.
+        expected: DISTINCT
+      - title: Follow up on tutor hints
+        question: When do novice programmers ignore correct hints from an AI tutor?
+        method: To be decided.
+        expected: UNCERTAIN
+  - id: M6-DUP-DIRECT-ASSESSMENT
+    # Titles, questions and methods transcribed from the authenticated Directions UI.
+    # Labels are a first-pass manual review of the question, evidence and study design.
+    # The first three titles form the reference list for this case, not a claim about creation order.
+    # "Compare pupil and teacher accounts" belongs to another gap and is outside this comparison.
+    existing:
+      E1:
+        title: Paired teacher–pupil evidence on understanding after AI-supported simulations
+        question: In selected AI-supported primary science lessons, where do teacher judgments of pupils’ conceptual understanding agree or disagree with pupils’ own explanations and concept-assessment responses?
+        method: >-
+          Conduct a small mixed-methods study with approximately 4–6 teachers and their classes in one accessible setting, preferably Saudi primary schools if feasible.
+          Select one curriculum topic already taught using AI-supported simulations. Obtain a brief pre-lesson concept assessment and a post-lesson assessment with explanation prompts; interview a purposive subsample of pupils spanning response patterns.
+          Before teachers see assessment results, interview them about anticipated learning, observed understanding, and likely misconceptions.
+          Compare matched teacher judgments and pupil evidence using a concept-specific coding rubric, with independent double-coding of a subset. Treat pre–post changes descriptively rather than as causal effects of AI.
+      E2:
+        title: Tracing where pupil explanations break down during AI-supported science activities
+        question: At which points in AI-supported primary science activities do pupils produce scientifically inaccurate explanations, and how do teachers interpret those same episodes?
+        method: >-
+          Run a focused observational case study in 2–3 classes over a short science unit. Identify a small set of curriculum concepts and collect brief pupil explanation prompts before, during, and after selected activities.
+          Record focal-group interactions and screen activity where permitted, documenting actual AI outputs or simulation states.
+          Use selected episodes in separate, age-appropriate pupil recall interviews and teacher stimulated-recall interviews.
+          Construct episode-level timelines connecting task demands, AI interactions, pupil explanations, and teacher interpretations; examine alternative explanations such as prior misconceptions or confusing task wording.
+      E3:
+        title: Piloting an explanation-check routine within AI-supported primary science
+        question: Does adding a brief explain–check–revise routine to AI-supported primary science lessons improve assessed conceptual understanding and teachers’ recognition of unresolved misconceptions compared with the same lessons without the routine?
+        method: >-
+          First pilot curriculum-aligned explanation prompts and scoring rubrics. Then conduct a small cluster-randomized feasibility study, for example across 6–8 classes if access permits, comparing existing AI-supported lessons with the same lessons plus a standardized explanation-check routine.
+          Collect baseline, immediate post-unit, and short delayed concept assessments; obtain teachers’ predictions of pupil difficulties before they inspect assessment results and interview them after the unit.
+          Assess recruitment, fidelity, assessment completion, teacher–pupil agreement, and exploratory differences in learning with uncertainty intervals.
+          Do not treat this pilot as a definitive effectiveness trial; use its estimates to plan a larger study.
+    proposals:
+      - title: Pilot explanation checkpoints as a supplement to AI-supported science instruction
+        question: Is it feasible to embed brief pupil explanation checkpoints in AI-supported primary science lessons, and do they help teachers detect and address difficulties that routine judgments miss?
+        method: >-
+          Co-design 2–3 short prediction-and-explanation checkpoints for one unit with 4–6 teachers. Pilot them in a small set of classes, using staggered introduction across classes where scheduling permits.
+          Collect teachers’ judgments before each checkpoint, score pupils’ responses independently, and document subsequent instructional changes.
+          Use baseline and end-of-unit concept assessments plus interviews about workload, interpretation and usefulness.
+          Prespecify feasibility outcomes such as completion, usable-response rates and teacher time; treat learning comparisons as exploratory rather than a definitive efficacy test.
+        # Staggered rollout and formative teacher use, versus E3's randomized comparison of learning.
+        expected: DISTINCT
+      - title: Trace moments when successful simulation use masks weak conceptual explanation
+        question: During AI-supported primary science activities, which observed interaction episodes coincide with pupils’ difficulties explaining or transferring the target concept, and how do teachers interpret those episodes?
+        method: >-
+          Observe approximately 12–18 pupil pairs across 2–3 lessons on one concept. Record task screens and pupil talk where consent permits, and document AI outputs or feedback.
+          At predefined activity points, use brief explanation probes and a final transfer task.
+          Interview teachers using selected episodes, eliciting their interpretations before revealing independently scored pupil explanations where practical.
+          Code sequences connecting feedback, pupil actions, explanations and teacher interpretations, including contrasting cases of strong understanding.
+          Treat sequence patterns as candidate mechanisms, not causal proof.
+        # Same episode-level observation and teacher-interpretation design as E2, with a transfer task added.
+        expected: DUPLICATE_E2
+      - title: Triangulate teacher judgments with pupils’ explanations in one AI-supported science unit
+        question: In a Saudi primary science unit using AI-supported simulations, where do teachers’ judgments of pupil understanding agree or disagree with pupils’ concept assessments and explanations?
+        method: >-
+          Recruit approximately 4–6 teachers and their classes, ideally from the original study if access and consent permit.
+          Select one curriculum-aligned unit already using AI-supported simulations. Administer short concept assessments before and after the unit, including explanation and transfer items.
+          Before seeing assessment results, ask teachers to predict class-level difficulties and explain their judgments in interviews.
+          Conduct brief pupil explanation interviews with a purposive subsample representing different response patterns.
+          Compare teacher judgments with assessed understanding using descriptive agreement summaries and qualitative case matrices; do not treat pre–post change as evidence of an AI effect.
+        expected: DUPLICATE_E1
+      - title: Assess pupil explanations alongside teacher interviews
+        question: Which concept-specific misunderstandings are apparent in pupil assessments alongside teacher accounts of AI-supported primary science lessons?
+        method: Develop and check concept-specific explanation tasks for the lessons studied, then compare pupils’ responses with teacher interviews.
+        # No detail on whether interviews elicit matched judgments before assessment or whether responses are assessed pre/post.
+        expected: UNCERTAIN

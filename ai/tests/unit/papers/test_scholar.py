@@ -87,6 +87,19 @@ def test_semantic_scholar_normalize_and_base_url():
     assert meta.citation_count == 3
 
 
+@pytest.mark.parametrize(("external_ids", "doi"), [
+    ({"ArXiv": "2212.04356"}, "10.48550/arXiv.2212.04356"),
+    ({"ArXiv": "solv-int/9702001v2"}, "10.48550/arXiv.solv-int/9702001"),
+    ({"DOI": "10.2/xyz", "ArXiv": "2212.04356"}, "10.2/xyz"),
+    ({"ArXiv": "invalid"}, None),
+])
+def test_semantic_scholar_uses_verified_arxiv_id_when_doi_is_missing(external_ids, doi):
+    paper = {"paperId": "abc", "title": "S2 paper", "externalIds": external_ids}
+    meta = SemanticScholarClient()._to_metadata(paper)
+    assert meta.doi == doi
+    assert json.loads(meta.metadata_json)["externalIds"] == external_ids
+
+
 def test_search_route_returns_camel_case(monkeypatch):
     async def fake_search(query, per_page=0, page=1):
         return [PaperMetadata(source_provider="openalex", external_id="W1", title="T")]

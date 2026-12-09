@@ -7,6 +7,8 @@ Serialized with camelCase aliases to match contract
 from pydantic import BaseModel, ConfigDict, Field as PydField
 from pydantic.alias_generators import to_camel
 
+from app.core.citation_anchors import CitationAnchor
+
 
 class CamelModel(BaseModel):
     model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
@@ -21,6 +23,13 @@ class GapInput(CamelModel):
 class GapEvidenceInput(CamelModel):
     text: str
     paper_title: str | None = None
+    evidence_id: str | None = None
+
+
+class ExistingDirection(CamelModel):
+    title: str
+    research_question: str = ""
+    method: str = ""
 
 
 class VerifyGapRequest(CamelModel):
@@ -30,6 +39,8 @@ class VerifyGapRequest(CamelModel):
     max_queries: int = PydField(default=3, ge=1, le=6)
     max_papers: int = PydField(default=8, ge=1, le=30)
     has_direction_drafts: bool = False
+    existing_directions: list[ExistingDirection] = PydField(default_factory=list)
+    discovery_questions: list[str] = PydField(default_factory=list)
 
 
 STANCES = ("SUPPORTING", "CONTRADICTING", "CONTEXTUAL")
@@ -74,6 +85,7 @@ class DirectionItem(CamelModel):
     novelty: ScoreItem | None = None
     feasibility: ScoreItem | None = None
     impact: ScoreItem | None = None
+    citation_anchors: list[CitationAnchor] = PydField(default_factory=list)
 
 
 class VerifyGapResponse(CamelModel):
@@ -89,3 +101,4 @@ class VerifyGapResponse(CamelModel):
     directions: list[DirectionItem] = []
     iterations: int = 0
     stop_reason: str = ""
+    citation_anchors: list[CitationAnchor] = PydField(default_factory=list)

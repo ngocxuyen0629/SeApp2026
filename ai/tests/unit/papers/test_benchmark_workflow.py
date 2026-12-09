@@ -10,7 +10,10 @@ from pydantic import SecretStr
 from app.api import papers
 from app.main import app
 from app.papers import benchmark_nodes as suggestions, workflow
-from app.papers.schemas import BenchmarkOrigin, PaperMetadata, ProfileBenchmarkRequest
+from app.papers.schemas import (
+    BenchmarkOrigin, PaperMetadata, ProfileBenchmarkEvidence, ProfileBenchmarkQuote,
+    ProfileBenchmarkRequest, ProfileBenchmarkSuggestion,
+)
 
 
 PATH = '/api/v1/papers/profile-benchmark-suggestions'
@@ -76,6 +79,38 @@ def test_suggestion_workflow_stops_if_tavily_returns_no_sources(monkeypatch):
     assert asyncio.run(workflow.suggest_benchmarks({'research_problem': 'Classify synthetic samples'})) == []
     search.assert_awaited_once_with('synthetic benchmark')
     decide.assert_awaited_once()
+
+
+def test_origin_fallback_reuses_sources_for_only_unresolved_benchmarks(monkeypatch):
+    async def search(query, *, domains):
+        name = query.split('"')[1].removeprefix('we introduce ')
+        return [{'url': f'https://example.org/{name}', 'title': f'{name}: The original benchmark',
+                 'content': f'{name} is introduced to evaluate synthetic tasks.'}]
+
+    async def decide(model, _, data):
+        calls.append((model, [group['name'] for group in data]))
+        hit = data[0]['sources'][0]
+        return {'origins': [{'benchmark': 0, 'source': 0, 'title': hit['title'], 'quote': hit['content']}]}
+
+    calls = []
+    search_mock = AsyncMock(side_effect=search)
+    monkeypatch.setattr(suggestions.settings, 'm3_llm_model', 'cx/gpt-6.1-terra')
+    monkeypatch.setattr(suggestions, 'create_chat_model', lambda *, model, **_: model)
+    monkeypatch.setattr(suggestions, '_search', search_mock)
+    monkeypatch.setattr(suggestions, '_decide', decide)
+    items = [
+        ProfileBenchmarkSuggestion(
+            name=name, originalPaperUrl='https://example.org/', reason='Matches the task',
+            evidence=ProfileBenchmarkEvidence(task=ProfileBenchmarkQuote(url='https://example.org/', quote=name)),
+        )
+        for name in ('Alpha', 'Beta')
+    ]
+
+    asyncio.run(suggestions._find_origins(items))
+
+    assert calls == [('cx/gpt-6.1-terra', ['Alpha', 'Beta']), ('cx/gpt-6.2-sol', ['Beta'])]
+    assert search_mock.await_count == 4
+    assert [item.origin.url for item in items] == ['https://example.org/Alpha', 'https://example.org/Beta']
 
 
 def test_retries_transient_llm_connection_error_once(monkeypatch):

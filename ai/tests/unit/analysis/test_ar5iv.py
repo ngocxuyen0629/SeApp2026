@@ -88,8 +88,18 @@ def test_ar5iv_retries_only_transient_failures(monkeypatch, status):
     starts = []
 
     async def check():
+        loop = asyncio.get_running_loop()
+        now = loop.time()
+
+        async def advance_clock(seconds):
+            nonlocal now
+            now += seconds
+
+        monkeypatch.setattr(loop, "time", lambda: now)
+        monkeypatch.setattr(ar5iv.asyncio, "sleep", advance_clock)
+
         async def respond(request):
-            starts.append(asyncio.get_running_loop().time())
+            starts.append(now)
             if len(starts) == 1:
                 if status is None:
                     raise httpx.ReadTimeout("read stalled", request=request)

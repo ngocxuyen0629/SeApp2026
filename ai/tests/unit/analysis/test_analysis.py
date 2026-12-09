@@ -1,16 +1,18 @@
 import asyncio
 import base64
-from collections import Counter
 
 import httpx
 import pymupdf
 import pytest
-from fastapi import HTTPException
+from fastapi import FastAPI, HTTPException
+from fastapi.testclient import TestClient
 from langchain_core.messages import AIMessage
 from openai import APIConnectionError, APITimeoutError
 
 from app.analysis import extraction, workflow
 from app.analysis.schemas import AnalyzeRequest
+from app.analysis.source_spans import attach_source_quotes, make_blocks
+from app.api.analysis import router
 from app.core.config import Settings, settings
 from app.core.llm.factory import create_chat_model
 
@@ -23,6 +25,7 @@ def test_clean_drops_unverbatim_quotes_and_blank_fields():
             "methodology": {"value": "BERT", "items": [], "confidence": 2, "evidence": [
                 {"text": "we use bert on squad."}, {"text": "invented quote"}]},
             "limitations": {"value": "  ", "items": [], "evidence": [{"text": "Results improve."}]},
+            "research_objective": {"value": "Predict outcomes", "evidence": [{"text": "invented quote"}]},
         },
         "confidence": 0.5,
     }
@@ -30,6 +33,7 @@ def test_clean_drops_unverbatim_quotes_and_blank_fields():
     assert [q.text for q in out.fields["methodology"].evidence] == ["we use bert on squad."]
     assert out.fields["methodology"].confidence == 1.0
     assert out.fields["limitations"].evidence == []
+    assert out.fields["research_objective"].value is None
     assert len(out.fields) == 9
 
 
@@ -40,7 +44,7 @@ def test_request_accepts_camel_case():
 
 def test_analysis_reads_uploaded_pdf(monkeypatch):
     calls = []
-    monkeypatch.setattr(extraction, "_call_tool", _fake_tool(calls))
+    monkeypatch.setattr(extraction, "_call_tool", _fake_tool(calls, block_id="B0002"))
     with pymupdf.open() as document:
         document.new_page().insert_text((72, 72), "First page without the quoted result.")
         document.new_page().insert_text((72, 72), "Sentence about SQuAD.")
@@ -52,28 +56,18 @@ def test_analysis_reads_uploaded_pdf(monkeypatch):
     assert result.fields["methodology"].evidence[0].location == "PDF p. 2"
 
 
-def _fake_tool(calls):
+def _fake_tool(calls, *, block_id="B0001"):
     async def fake(system, prompt):
         calls.append(prompt)
-        quote = "Sentence about SQuAD."
-        f = {k: {"value": None, "items": [], "evidence": [], "confidence": 0.1} for k in workflow.FIELDS}
-        if "part" in prompt.split("\n")[3] or "Candidates" in prompt:
-            pass
-        f["methodology"] = {"value": "BERT", "items": [], "evidence": [{"text": quote}], "confidence": 0.9}
-        return {"fields": f, "confidence": 0.8}
+        return {"fields": {"methodology": {
+            "value": "BERT", "confidence": 0.9,
+            "evidence_spans": [{"start_block": block_id, "end_block": None, "text": "Sentence about SQuAD."}],
+        }}, "confidence": 0.8}
     return fake
 
 
-def test_split_chunks_respects_limits():
-    text = "\n\n".join(f"paragraph {i} " + "x" * 900 for i in range(300))
-    chunks = extraction.split_chunks(text)
-    assert 1 < len(chunks) <= settings.max_chunks
-    assert all(len(c) <= settings.chunk_chars * 1.5 for c in chunks)
-    assert extraction.split_chunks("short") == ["short"]
-
-
 @pytest.mark.parametrize(("override", "expected"), [
-    (None, "cx/gpt-6.1-terra"),
+    (None, "cx/gpt-6.2-sol"),
     ("m4-alternate", "m4-alternate"),
     ("", "shared-model"),
 ])
@@ -106,29 +100,6 @@ def test_m4_model_setting_is_independent_of_shared_model(monkeypatch, override, 
     assert shared.model_name == "shared-model"
 
 
-def test_gateway_connection_retry_only_replays_failed_chunk(monkeypatch):
-    calls = Counter()
-
-    class Model:
-        def bind_tools(self, *args, **kwargs):
-            return self
-
-        async def ainvoke(self, messages):
-            chunk = messages[-1].content.rsplit("\n", 1)[-1]
-            calls[chunk] += 1
-            if chunk == "retry me" and calls[chunk] == 1:
-                raise APIConnectionError(request=httpx.Request("POST", "https://gateway.example"))
-            return chunk
-
-    monkeypatch.setattr(extraction, "create_chat_model", lambda **kwargs: Model())
-    monkeypatch.setattr(extraction, "tool_arguments", lambda message, name: {"chunk": message})
-
-    result = asyncio.run(extraction.extract_chunks("Title", ["success", "retry me"]))
-
-    assert result == [{"chunk": "success"}, {"chunk": "retry me"}]
-    assert calls == {"success": 1, "retry me": 2}
-
-
 @pytest.mark.parametrize(("error", "attempts"), [
     (APIConnectionError, 2),
     (APITimeoutError, 1),
@@ -157,22 +128,55 @@ def test_gateway_retry_is_bounded_and_only_handles_connection_errors(monkeypatch
     assert len(calls) == attempts
 
 
-def test_fulltext_chunked_flow(monkeypatch):
+def test_fulltext_at_token_limit_is_extracted_once_without_truncation(monkeypatch):
+    calls = []
+    monkeypatch.setattr(extraction, "_call_tool", _fake_tool(calls))
+    text = "a" + " a" * 63_999
+    req = AnalyzeRequest(title="T", full_text=text)
+    out = asyncio.run(workflow.analyze_paper(req))
+    assert out.scope == "FULL_TEXT"
+    assert len(calls) == 1
+    numbered = calls[0].split("Full text:\n", 1)[1]
+    assert " ".join(block.split("] ", 1)[1] for block in numbered.split("\n\n")) == text
+
+
+def test_spans_restore_original_text_and_reject_wrong_locations_or_partial_scores():
+    text = "Table 1. Test accuracy\n\nAtlas: 83.58\n\nDescription continues."
+    spans = [
+        {"start_block": "B0001", "end_block": "B0002", "text": "Test accuracy atlas: 83.58"},
+        {"start_block": "B0001", "end_block": None, "text": "83.58"},
+        {"start_block": "B0002", "end_block": None, "text": "83.5"},
+        {"start_block": "B0002", "end_block": None, "text": "58"},
+        {"start_block": "B0001", "end_block": "B0003", "text": "Table 1."},
+        {"start_block": "B0003", "end_block": "B0002", "text": "Atlas: 83.58"},
+        {"start_block": "B0002", "end_block": None, "text": "83.58"},
+    ]
+    result = attach_source_quotes({"fields": {"main_findings": {"evidence_spans": spans}}}, text, make_blocks(text))
+    assert result["fields"]["main_findings"]["evidence"] == [
+        {"text": "Test accuracy\n\nAtlas: 83.58"}, {"text": "83.58"},
+    ]
+
+
+@pytest.mark.parametrize("source", ["fullText", "pdfBase64", "abstractText"])
+def test_oversized_analysis_returns_413_without_model_call(monkeypatch, source):
+    text = "a" + " a" * 64_000
     calls = []
     monkeypatch.setattr(extraction, "_call_tool", _fake_tool(calls))
 
-    async def fake_fetch(doi, url, **kwargs):
-        pages = ["Sentence about SQuAD. " + "y" * 900 for _ in range(150)]
-        return workflow.PdfText("\n\n".join(pages), pages)
+    async def read_uploaded(*args, **kwargs):
+        return workflow.PdfText(text, [text])
 
-    monkeypatch.setattr(workflow, "fetch_full_text", fake_fetch)
-    req = AnalyzeRequest(title="T", abstract_text="abs", doi="10.1/x", allow_full_text=True)
-    out = asyncio.run(workflow.analyze_paper(req))
-    assert out.scope == "FULL_TEXT"
-    assert len(calls) > 2  # several chunk calls plus the merge call
-    assert out.fields["methodology"].value == "BERT"
-    assert [q.text for q in out.fields["methodology"].evidence] == ["Sentence about SQuAD."]
-    assert out.fields["methodology"].evidence[0].location is None
+    monkeypatch.setattr(workflow, "read_pdf", read_uploaded)
+    body = {"title": "T", "abstractText": "A short abstract.",
+            source: "cGRm" if source == "pdfBase64" else text}
+    app = FastAPI()
+    app.include_router(router)
+    with TestClient(app) as client:
+        response = client.post("/api/v1/papers/analyze", json=body)
+
+    assert response.status_code == 413
+    assert "too large" in response.json()["detail"]
+    assert not calls
 
 
 def test_falls_back_to_abstract_then_metadata(monkeypatch):
@@ -262,42 +266,6 @@ def test_graph_routes_metadata_without_model_call(monkeypatch):
     req = AnalyzeRequest(title="T", scope="FULL_TEXT")
     assert _graph_nodes(req) == ["resolve_source", "metadata"]
     assert asyncio.run(workflow.analyze_paper(req)).scope == "METADATA"
-
-
-def test_graph_splits_extracts_merges_and_validates_long_full_text(monkeypatch):
-    monkeypatch.setattr(settings, "single_pass_chars", 30)
-    monkeypatch.setattr(settings, "chunk_chars", 40)
-    calls = []
-    monkeypatch.setattr(extraction, "_call_tool", _fake_tool(calls))
-    req = AnalyzeRequest(title="T", full_text="Sentence about SQuAD.\n\n" + "y" * 35)
-    assert _graph_nodes(req) == [
-        "resolve_source", "split_chunks", "extract_chunks", "merge_chunks", "extract_full_text", "validate_evidence",
-    ]
-    assert len(calls) == 3
-
-
-def test_graph_falls_back_when_the_merge_times_out(monkeypatch):
-    monkeypatch.setattr(settings, "single_pass_chars", 30)
-    monkeypatch.setattr(settings, "chunk_chars", 40)
-    monkeypatch.setattr(settings, "fulltext_analysis_timeout_seconds", 0.2)
-    calls = []
-    extract = _fake_tool(calls)
-
-    async def tool(system, prompt):
-        if system == extraction.MERGE_PROMPT:
-            calls.append(prompt)
-            await asyncio.sleep(5)
-        return await extract(system, prompt)
-
-    monkeypatch.setattr(extraction, "_call_tool", tool)
-    req = AnalyzeRequest(title="T", abstract_text="Sentence about SQuAD.",
-                         full_text="Sentence about SQuAD.\n\n" + "y" * 35)
-    assert _graph_nodes(req) == [
-        "resolve_source", "split_chunks", "extract_chunks", "extract_full_text",
-        "extract_abstract", "validate_evidence",
-    ]
-    assert "Candidates per field:" in calls[-2]
-    assert "Abstract:" in calls[-1]
 
 
 def test_graph_returns_504_on_full_text_timeout_without_abstract(monkeypatch):

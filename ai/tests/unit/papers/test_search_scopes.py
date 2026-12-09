@@ -101,3 +101,38 @@ def test_empty_profile_search_only_retries_a_rewritten_single_scope(monkeypatch,
     }
     assert calls == expected
     assert fallback_calls == ([] if queries == ['narrow rewrite'] else queries)
+
+
+@pytest.mark.parametrize('primary_matches,fallback_matches,declared_title,expected', [
+    (False, True, True, 'original'),
+    (False, False, True, 'related'),
+    (True, True, True, 'primary-original'),
+    (False, True, False, 'related'),
+])
+def test_named_work_lookup_uses_fallback_only_when_primary_lacks_title(
+    monkeypatch, primary_matches, fallback_matches, declared_title, expected
+):
+    title = 'Contrastive Learning of Robust Scene Representations'
+    related = PaperMetadata(external_id='related', source_provider='semanticscholar', title='A related paper')
+    primary = related.model_copy(update={'external_id': 'primary-original', 'title': title}) if primary_matches else related
+    fallback = PaperMetadata(
+        external_id='original', source_provider='openalex',
+        title='Contrastive Learning of Robust Scene Representations:' if fallback_matches else 'Another paper',
+    )
+    fallback_queries = []
+
+    async def plan(*args, **kwargs):
+        return {'relation': 'single', 'literature_query': title, 'literature_query_is_title': declared_title}
+
+    async def search_openalex(query, *args, **kwargs):
+        fallback_queries.append(query)
+        return [fallback]
+
+    monkeypatch.setattr(models, '_json', plan)
+    monkeypatch.setattr(models._scholar, 'search', lambda *args, **kwargs: asyncio.sleep(0, [primary]))
+    monkeypatch.setattr(models._openalex, 'search', search_openalex)
+    request = ProfileSearchRequest(query=f'Find {title} by Lee.', limit=5)
+    state = asyncio.run(models.plan_search({'request': request}))
+    result = asyncio.run(models.retrieve_papers({'request': request, **state}))
+    assert result['papers'][0].external_id == expected
+    assert fallback_queries == ([title] if declared_title and not primary_matches else [])

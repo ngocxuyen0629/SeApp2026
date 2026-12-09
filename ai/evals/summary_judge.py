@@ -19,9 +19,11 @@ Return the citation labels used in the summary for each met criterion, or an emp
 Accept any combination of sources that supports the claim; rubric source labels are examples.
 Report every critical error anywhere in the summary, even outside the checklist: unsupported or swapped scores,
 wrong split or method attribution, overclaiming from abstracts, choosing one side of contradictory evidence without
-justification, or ranking incompatible or insufficiently described setups. Explain which cited evidence is missing
-or conflicts. A substantive unsupported factual claim is also a critical error. Omitting an optional criterion is
-not an error. Do not treat the rubric itself as an evidence source. Use the tool to return your assessment."""
+justification, or ranking incompatible or insufficiently described setups. Check the exact source wording for
+each disputed detail, and distinguish a missing required finding from an incorrect factual claim. Explain which
+cited evidence is missing or conflicts. A substantive unsupported factual claim is also a critical error.
+Omitting an optional criterion is not an error. In citation and evidence arrays use only exact unbracketed source
+labels, never quotes or prose. Do not treat the rubric itself as an evidence source. Use the tool to return your assessment."""
 
 _CITATION = re.compile(r"\[(E\d+)\]")
 

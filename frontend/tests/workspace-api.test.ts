@@ -5,12 +5,29 @@ vi.mock('../src/api/http', () => ({ apiRequest: vi.fn(), apiBlob: vi.fn(), apiEv
 } }))
 vi.mock('../src/api/demo', () => ({ demoEnabled: () => false, demo: {} }))
 import { ApiError, apiBlob, apiEventStream, apiRequest } from '../src/api/http'
-import { askAgent, discoverBenchmarkSuggestions, getPaperPdfFile, getProject, getSearchBenchmarkEvidence, getSearchStage, listPaperPdfs, searchAfterClarification, searchOpenAlexPapers, uploadPaperPdf } from '../src/api/client'
+import { askAgent, discoverBenchmarkSuggestions, getPaperGraph, getPaperPdfFile, getProject, getSearchBenchmarkEvidence, getSearchStage, listPaperPdfs, searchAfterClarification, searchOpenAlexPapers, uploadPaperPdf } from '../src/api/client'
 import type { ProjectBundle } from '../src/types'
 
 beforeEach(() => {
   vi.mocked(apiRequest).mockReset()
   vi.mocked(apiEventStream).mockReset()
+})
+
+it('builds only direct citation links when the API has no similarity data', async () => {
+  const seed = { id: 'local-id', title: 'Seed', year: 2020, citationCount: 10 }
+  const other = { id: 'W2', title: 'Related paper', year: 2019, publicationPeriod: '2019', citationCount: 2 }
+  vi.mocked(apiRequest).mockResolvedValueOnce({
+    paperId: 'W1', publicationPeriod: '2020-06', citations: [other, other], references: [{ ...other, id: 'W3' }],
+  })
+  expect(await getPaperGraph('project', seed)).toEqual({
+    seedId: 'W1', similarityAvailable: false,
+    graph: {
+      papers: [{ ...seed, id: 'W1', publicationPeriod: '2020-06' }, other, { ...other, id: 'W3' }],
+      edges: [],
+      citationEdges: [{ source: 'W2', target: 'W1' }, { source: 'W1', target: 'W3' }],
+    },
+  })
+  expect(apiRequest).toHaveBeenCalledExactlyOnceWith('GET', '/projects/project/papers/local-id/citation-graph?similarity=true')
 })
 
 it('uploads a PDF as multipart and lists it without running analysis', async () => {
@@ -88,9 +105,19 @@ const bundle = {
   papers: [], analyses: [], gaps: [], directions: [], messages: [],
 } as unknown as ProjectBundle
 
+it('routes replies to clarification when a draft journey was marked done early', async () => {
+  vi.mocked(apiRequest).mockResolvedValueOnce({ displayText: 'Profile updated.' })
+  const profileMeta = { version: 1, status: 'IN_PROGRESS', searchReady: false, canReview: false,
+    canConfirm: false, blocking: ['MISSING:domain'], lastReviewedVersion: null }
+  const reply = await askAgent({ ...bundle, profileMeta }, 'Computing education')
+  expect(reply.message).toMatchObject({ clarification: true, text: 'Profile updated.' })
+  expect(apiRequest).toHaveBeenCalledExactlyOnceWith('POST', '/projects/p/clarification/turns',
+    expect.objectContaining({ text: 'Computing education' }))
+})
+
 it('starts the automatic search directly and uses its saved status after reload', async () => {
   vi.mocked(apiRequest).mockResolvedValueOnce({ id: 'search', status: 'COMPLETED' })
-  await searchAfterClarification(bundle, vi.fn())
+  await searchAfterClarification({ ...bundle, automaticSearchRequested: true }, vi.fn())
   expect(apiRequest).toHaveBeenCalledExactlyOnceWith('POST', '/projects/p/literature-searches/automatic', {}, 450000)
   vi.mocked(apiRequest).mockImplementation(async (_method, path) => {
     if (path === '/projects/p') return { id: 'p', title: 'Test', currentStage: 'LITERATURE_DISCOVERY',
@@ -104,6 +131,15 @@ it('starts the automatic search directly and uses its saved status after reload'
   })
   expect(await getProject('p')).toMatchObject({ automaticSearchCompleted: true, messages: [] })
   expect(apiRequest.mock.calls.some(([, path]) => path.includes('/chat/'))).toBe(false)
+})
+
+it('uses the confirmed-profile search and links results when Papers was opened too early', async () => {
+  vi.mocked(apiRequest).mockResolvedValueOnce({ results: [{ paper: { id: 'paper-1' } }] }).mockResolvedValueOnce({})
+  const profileMeta = { version: 1, status: 'CLARIFIED', searchReady: true, canReview: true,
+    canConfirm: true, blocking: [], lastReviewedVersion: 1 }
+  await searchAfterClarification({ ...bundle, profileMeta }, vi.fn())
+  expect(apiRequest).toHaveBeenNthCalledWith(1, 'POST', '/projects/p/literature-searches', {}, 450000)
+  expect(apiRequest).toHaveBeenNthCalledWith(2, 'POST', '/projects/p/papers/paper-1')
 })
 
 it('analyses selected papers without writing a workspace report', async () => {
@@ -134,7 +170,7 @@ it('reports a real search in Vietnamese without an extra model request, even dur
   expect(result.message.text).toContain('1 new paper was added')
   expect(result.message.text).toContain('Sleep and memory')
   expect(apiRequest).toHaveBeenCalledTimes(2)
-  expect(apiRequest).toHaveBeenNthCalledWith(1, 'POST', '/projects/p/literature-searches', { query: 'Sleep and memory' })
+  expect(apiRequest).toHaveBeenNthCalledWith(1, 'POST', '/projects/p/literature-searches', { query: 'Sleep and memory' }, undefined)
   expect(apiRequest).toHaveBeenNthCalledWith(2, 'POST', '/projects/p/papers/new')
 })
 

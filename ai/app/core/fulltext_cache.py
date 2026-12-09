@@ -31,13 +31,13 @@ class CachedDocument:
     tables: list[dict]
 
     def analysis_text(self) -> str:
-        # Put the split-aware rows before the prose so long-paper truncation keeps them.
+        # Put the split-aware rows before the prose.
         captions = defaultdict(set)
         for table in self.tables:
             grid = tuple(tuple(row) for row in table.get("rows", []))
             captions[grid].add((table["caption"], table.get("scope", "")))
         groups = []
-        budget = min(_MAX_TABLE_CHARS, settings.chunk_chars * settings.max_chunks // 4)
+        budget = _MAX_TABLE_CHARS
         for table in self.tables:
             rows = table.get("rows", [])
             if len(rows) < 2 or not all(len(row) == len(rows[0]) for row in rows):
@@ -162,6 +162,8 @@ def _lookup(path, ttl, doi, source_url):
     else:
         return None
     with closing(_connect(path)) as db:
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE name = 'documents'").fetchone():
+            return None
         row = db.execute(
             "SELECT source_url, source_kind, fetched_at, text, tables FROM documents "
             f"WHERE fetched_at > ? AND {clause} ORDER BY {order} LIMIT 1",

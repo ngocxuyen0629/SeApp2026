@@ -14,6 +14,7 @@ import { RegisterPage } from '@/features/auth/RegisterPage'
 import { HomePage } from '@/features/workspace/HomePage'
 import { ProjectPage } from '@/features/workspace/ProjectPage'
 import { EvidencePage } from '@/features/workspace/EvidencePage'
+import { EvidencePdfPage } from '@/features/workspace/pdf/EvidencePdfPage'
 import { useDocumentTitle } from '@/lib/useDocumentTitle'
 
 export default function App() {
@@ -35,6 +36,7 @@ export default function App() {
 
             {/* Workspace: signed-in users only */}
             <Route element={<RequireAuth />}>
+              <Route path="projects/:projectId/evidence/:evidenceId/pdf" element={<EvidencePdfPage />} />
               <Route element={<Workspace />}>
                 <Route path="projects" element={<HomePage />} />
                 <Route path="projects/:projectId" element={<ProjectPage />} />

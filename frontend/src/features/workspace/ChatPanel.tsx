@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react'
 import clsx from 'clsx'
 import { Check, ChevronDown, Send, Sparkles } from 'lucide-react'
 import { useProject } from '@/store/project'
+import { isClarifying } from '@/lib/progress'
 import { describeError } from '@/api/client'
 import { AgentText } from './AgentText'
 import { BusyNotice } from './shared'
@@ -31,7 +32,7 @@ export function ChatPanel({ onSend, onStartIdea, retryStart }: {
   retryStart?: boolean
 }) {
   const { bundle, thinking: busy, liveReply, retryClarification, cancelClarification } = useProject()
-  const clarifying = !!bundle && bundle.project.stages?.find((s) => s.id === 'clarify')?.status !== 'completed'
+  const clarifying = !!bundle && isClarifying(bundle)
   // Saved reports and tagged workflow turns stay out. An untagged request is still pending: once clarification is
   // done, a request in flight is a workflow step, so it stays out too.
   const messages = (bundle?.messages ?? []).filter((m) => m.clarification ?? !(busy && !clarifying && m.role === 'user'))
@@ -95,9 +96,8 @@ export function ChatPanel({ onSend, onStartIdea, retryStart }: {
         {messages.length === 0 && !thinking && !pendingTurn && (
           <div className="mx-auto mt-10 flex max-w-sm flex-col items-center text-center">
             <Avatar />
-            <p className="mt-3 font-display text-2xl text-ink">Let’s sharpen your idea</p>
             <p className="mt-1.5 text-sm text-ink-soft">
-              I will ask a few short questions so I can find the right papers. You can answer “I’m not sure” to any of them.
+              You can answer “I’m not sure.”
             </p>
             <button type="button" onClick={onStartIdea ?? (() => send(bundle?.project.originalIdea.trim() ?? ''))} disabled={!bundle?.project.originalIdea}
               className="btn-aurora mt-5 inline-flex h-11 items-center rounded-full px-6 text-sm font-semibold disabled:opacity-40">
@@ -105,15 +105,28 @@ export function ChatPanel({ onSend, onStartIdea, retryStart }: {
             </button>
           </div>
         )}
-        {messages.map((m) => (
-          <div key={m.id} className={clsx('agent-turn flex', m.role === 'user' && 'justify-end')}>
-            {m.role === 'agent' && <Avatar />}
-            <div className={m.role === 'user' ? 'bg-brand max-w-[85%] whitespace-pre-wrap rounded-2xl rounded-br-md px-4 py-2.5 text-sm font-medium leading-relaxed text-white' : 'min-w-0 flex-1 py-1 text-base text-ink'}>
-              {m.role === 'agent' ? <AgentText text={m.explain && !m.text.includes(m.explain) ? `${m.explain}\n\n${m.text}` : m.text}
-                options={m.options} evidenceReferences={m.evidenceReferences} /> : m.text}
+        {messages.map((m) => {
+          const showReplies = m === last && clarifying && !thinking
+          return (
+            <div key={m.id} className={clsx('agent-turn flex', m.role === 'user' && 'justify-end')}>
+              {m.role === 'agent' && <Avatar />}
+              <div className={m.role === 'user' ? 'bg-brand max-w-[85%] whitespace-pre-wrap rounded-2xl rounded-br-md px-4 py-2.5 text-sm font-medium leading-relaxed text-white' : 'min-w-0 flex-1 py-1 text-base text-ink'}>
+                {m.role === 'agent' ? <AgentText text={m.explain && !m.text.includes(m.explain) ? `${m.explain}\n\n${m.text}` : m.text}
+                  options={showReplies ? undefined : m.options} evidenceReferences={m.evidenceReferences} /> : m.text}
+                {m.role === 'agent' && showReplies && !!m.options?.length && (
+                  <div className="mt-2 flex flex-wrap gap-2">
+                    {m.options.map((option, index) => (
+                      <button key={index} type="button" disabled={busy || !!pendingTurn} onClick={() => send(option)}
+                        className="rounded-xl border border-line px-3 py-2 text-left text-sm text-brand hover:bg-sunken focus-visible:outline-2 focus-visible:outline-brand disabled:opacity-50">
+                        {option}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
             </div>
-          </div>
-        ))}
+          )
+        })}
         {thinking && liveReply && (
           <div className="flex items-start">
             <Avatar />
@@ -164,7 +177,7 @@ export function ChatPanel({ onSend, onStartIdea, retryStart }: {
         <BusyNotice active={thinking} after={12} />
         {pendingTurn && (
           <div className="rounded-xl border border-warn/30 bg-warn-bg px-3 py-3 text-sm text-ink" role="alert">
-            <p>The AI stopped {PHASE[pendingTurn.phase] ?? `at the ${pendingTurn.phase.toLowerCase()} step`}, so your last message has no reply yet. Try again, or cancel that turn before you send another message.</p>
+            <p>The AI stopped {PHASE[pendingTurn.phase] ?? `at the ${pendingTurn.phase.toLowerCase()} step`}.</p>
             {recoveryError && <p className="mt-1 text-warn">{recoveryError}</p>}
             <div className="mt-2 flex gap-2">
               <button type="button" onClick={() => recover('retry')} disabled={thinking} className="rounded-full bg-brand px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-40">Try again</button>
@@ -175,8 +188,8 @@ export function ChatPanel({ onSend, onStartIdea, retryStart }: {
         {reviewing && (
           <div className="text-sm text-ink-soft" role="status">
             <p>{bundle?.profileMeta?.canConfirm
-              ? 'Your research profile has enough detail now. Review it on the right, then press “Confirm & find papers”.'
-              : 'Your research profile shows what still needs clarifying. You can keep adding to your idea here.'}</p>
+              ? 'Review and confirm your profile.'
+              : 'Check the missing details in your profile.'}</p>
           </div>
         )}
         <div ref={end} />
@@ -184,7 +197,7 @@ export function ChatPanel({ onSend, onStartIdea, retryStart }: {
       </div>
 
       {!clarifying ? <p className="chat-reading-width shrink-0 pb-3 text-center text-xs text-ink-faint lg:pb-5">
-        Your profile is confirmed, so this conversation is closed. The next steps run in their own tabs: Papers, Compare, Gaps and Directions.
+        Conversation closed
       </p> : <form onSubmit={submit} className="chat-reading-width shrink-0 pb-3 lg:pb-5">
         <div className="chat-composer relative">
           <div className="flex items-end gap-2 p-1.5">
@@ -192,7 +205,7 @@ export function ChatPanel({ onSend, onStartIdea, retryStart }: {
             <textarea id="msg" rows={1} value={draft} disabled={!!pendingTurn}
               onChange={(e) => setDraft(e.target.value)}
               onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(draft.trim()) } }}
-              placeholder="Answer, or add more about your idea…"
+              placeholder="Write a reply…"
               className="chat-input" />
             <button type="submit" aria-label="Send" title="Send" disabled={!draft.trim() || busy || !!pendingTurn}
               className="chat-send">

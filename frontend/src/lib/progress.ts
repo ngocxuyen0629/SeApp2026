@@ -1,8 +1,14 @@
-import type { ProjectSummary, StageId, StageState } from '@/types'
+import type { ProjectBundle, ProjectSummary, StageId, StageState } from '@/types'
 import { STAGES } from '@/lib/labels'
 
 /** The six steps of the journey (everything after "idea", which is part of Clarify and not a numbered step). */
 export const JOURNEY: StageId[] = ['clarify', 'literature', 'understand', 'gaps', 'validate', 'direction']
+
+export function isClarifying({ profileMeta, project }: ProjectBundle): boolean {
+  // Older journeys could be marked done with a draft profile.
+  return profileMeta ? profileMeta.status !== 'CLARIFIED'
+    : project.stages?.find((s) => s.id === 'clarify')?.status !== 'completed'
+}
 
 export function stageLabel(id: StageId): string {
   return STAGES.find((s) => s.id === id)?.label ?? id

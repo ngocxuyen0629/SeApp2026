@@ -79,7 +79,6 @@ export function LoginPage() {
   return (
     <AuthShell headline={<>Pick up where your last paper left <em className="text-aurora">off.</em></>}>
       <h1>Sign in</h1>
-      <p className="mt-1.5 text-sm text-ink-soft">Use your email to open your research projects.</p>
 
       {list.length > 0 && (
         <div ref={summary} role="alert" tabIndex={-1} aria-labelledby="err-title"

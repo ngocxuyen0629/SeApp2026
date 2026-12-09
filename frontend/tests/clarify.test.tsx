@@ -145,7 +145,7 @@ describe('Clarification in the shared chat', () => {
   it('points to the profile beside the chat when every question is answered', () => {
     set(bundle({ messages: [user('u0', 'idea'), agent('a1', 'Q1'), user('u1', 'A1')] }))
     render(<ChatPanel onSend={vi.fn()} />)
-    expect(screen.getByText(/Your research profile shows what still needs clarifying/)).toBeInTheDocument()
+    expect(screen.getByText('Check the missing details in your profile.')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /^Open (Clarify|Understand)$/ })).toBeNull()
   })
 
@@ -189,13 +189,17 @@ describe('Clarification in the shared chat', () => {
     const ready = bundle({ messages: convo, profileMeta: { version: 1, status: 'IN_PROGRESS', searchReady: true, canReview: true, canConfirm: true, blocking: [], lastReviewedVersion: 1 } })
     set(ready)
     const { rerender } = render(<ChatPanel onSend={vi.fn()} />)
-    expect(screen.getByText(/Your research profile has enough detail now/)).toBeVisible()
+    expect(screen.getByText('Review and confirm your profile.')).toBeVisible()
     set({ ...ready, project: { ...ready.project, stages: [{ id: 'clarify', status: 'completed' }] } })
     rerender(<ChatPanel onSend={vi.fn()} />)
-    expect(screen.queryByText(/Your research profile has enough detail now/)).toBeNull()
+    expect(screen.getByLabelText('Message')).toBeEnabled()
+    expect(screen.queryByText('Conversation closed')).toBeNull()
+    set({ ...ready, profileMeta: { ...ready.profileMeta!, status: 'CLARIFIED' }, project: { ...ready.project, stages: [{ id: 'clarify', status: 'completed' }] } })
+    rerender(<ChatPanel onSend={vi.fn()} />)
+    expect(screen.queryByText('Review and confirm your profile.')).toBeNull()
     expect(screen.getByText(convo[1].text)).toBeInTheDocument()
     expect(screen.queryByLabelText('Message')).toBeNull()
-    expect(screen.getByText(/The next steps run in their own tabs/)).toBeInTheDocument()
+    expect(screen.getByText('Conversation closed')).toBeInTheDocument()
   })
 
   it('leaves workflow requests and saved reports out of the clarifying chat', () => {
@@ -267,13 +271,13 @@ describe('ProfilePanel (numbered details, search terms)', () => {
     set(bundle({ profile: fields, profileMeta: meta({ status: 'CLARIFIED' }) }, true))
     const onAsk = vi.fn()
     render(<ProfilePanel onAsk={onAsk} />)
-    await userEvent.click(screen.getByRole('button', { name: /Find papers with this profile/ }))
+    await userEvent.click(screen.getByRole('button', { name: 'Find papers' }))
     expect(onAsk).toHaveBeenCalledWith('Find papers')
   })
 
   it('does not offer it before confirming', () => {
     set(bundle({ profile: fields, profileMeta: meta() }))
     render(<ProfilePanel onAsk={vi.fn()} />)
-    expect(screen.queryByRole('button', { name: /Find papers with this profile/ })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Find papers' })).toBeNull()
   })
 })

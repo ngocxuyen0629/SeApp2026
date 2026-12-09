@@ -59,7 +59,7 @@
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .matrix-quote-card:popover-open {
+  .evidence-citation-card:popover-open {
     animation: matrix-quote-open 220ms var(--ease-out);
   }
 

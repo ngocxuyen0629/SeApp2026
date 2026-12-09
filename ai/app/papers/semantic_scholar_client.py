@@ -6,6 +6,7 @@ and an in-process cache for repeated (query, per_page, page) calls.
 import asyncio
 import json
 import os
+import re
 from datetime import date, timezone
 from email.utils import parsedate_to_datetime
 from math import isfinite
@@ -16,6 +17,7 @@ from urllib.parse import quote
 import httpx
 
 from ..core.config import settings
+from ..core.paper_identity import arxiv_id
 from .schemas import PaperMetadata
 
 DEFAULT_BASE_URL = "https://api.semanticscholar.org"
@@ -176,7 +178,11 @@ class SemanticScholarClient:
 
     def _to_metadata(self, p: dict) -> PaperMetadata:
         authors = [a.get("name") for a in (p.get("authors") or []) if a.get("name")]
-        doi = (p.get("externalIds") or {}).get("DOI")
+        identifiers = p.get("externalIds") or {}
+        doi = identifiers.get("DOI")
+        if not doi and (identifier := arxiv_id(identifiers.get("ArXiv"))):
+            # The arXiv DOI identifies the work; keep the original versioned ID in metadata.
+            doi = "10.48550/arXiv." + re.sub(r"v\d+$", "", identifier, flags=re.I)
         return PaperMetadata(
             source_provider="semanticscholar",
             external_id=p.get("paperId"),

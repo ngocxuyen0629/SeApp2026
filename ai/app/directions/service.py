@@ -26,6 +26,7 @@ from ..core.llm.structured import tool_arguments
 from ..core.paper_identity import arxiv_id, is_arxiv, normalize_doi, source_identifier, title_key
 from ..papers.openalex_client import OpenAlexClient
 from ..papers.schemas import PaperMetadata
+from .clef import remove_duplicate_directions
 from .prompts import (
     GAP_VERIFY_SYSTEM,
     classification_prompt,
@@ -34,6 +35,8 @@ from .prompts import (
     scope_prompt,
     synthesis_prompt,
 )
+from app.core.citation_anchors import CitationAnchor, validated_anchors
+
 from .schemas import (
     DirectionItem,
     FoundPaper,
@@ -256,15 +259,63 @@ async def _synthesize(model_factory, req: VerifyGapRequest, papers: list[FoundPa
         "feasibility": SCORE_SCHEMA,
         "impact": SCORE_SCHEMA,
         "known_limitations": {"type": "array", "items": {"type": "string"}},
+        "citation_anchors": {"type": "array", "items": _schema({
+            "text": {"type": "string"},
+            "evidence_ids": {"type": "array", "items": {"type": "string"}},
+        }, ["text", "evidence_ids"])},
         "pdf_candidate_id": {"type": ["string", "null"]},
     }, ["verdict", "reasoning_summary"])
     project_evidence = "\n".join(
-        f"- {item.paper_title or 'Source title unavailable'}: {item.text}" for item in req.gap_evidence
+        f"- {f'E{i}' if item.evidence_id and item.text.strip() else '(context only)'} "
+        f"{item.paper_title or 'Source title unavailable'}: {item.text}"
+        for i, item in enumerate(req.gap_evidence, 1)
     )
-    prompt = synthesis_prompt(f"{req.gap.title}\n{req.gap.description}", items, project_evidence)
+    prompt = synthesis_prompt(f"{req.gap.title}\n{req.gap.description}", items, project_evidence, req.discovery_questions)
     raw = await _tool_call(model_factory, "synthesize_verification", schema, prompt)
     raw.setdefault("known_limitations", [])
     return raw
+
+
+def _citation_anchors(raw: dict, reasoning: str, req: VerifyGapRequest, excerpts: list[str | None],
+                      papers: list[FoundPaper]) -> list[CitationAnchor]:
+    allowed = {f"E{i}" for i, item in enumerate(req.gap_evidence, 1) if item.evidence_id and item.text.strip()}
+    allowed.update(f"P{i}" for i, (excerpt, paper) in enumerate(zip(excerpts, papers), 1)
+                   if excerpt and _norm(excerpt) and _norm(excerpt) in _norm(paper.quote or ""))
+    passages = [reasoning, *(item for item in raw.get("known_limitations", []) if isinstance(item, str))]
+    return validated_anchors(raw.get("citation_anchors"), passages, allowed)
+
+
+_SOURCE_LABEL = re.compile(r"\[(?P<bracketed>[EP][1-9]\d*)\]|\b(?P<bare>[EP][1-9]\d*)\b")
+
+
+def _name_sources(reasoning: str, raw: dict, req: VerifyGapRequest, scope_papers: list[tuple[FoundPaper, str | None]]) -> str:
+    names = {
+        f"E{i}": item.paper_title or "the project source"
+        for i, item in enumerate(req.gap_evidence, 1) if item.evidence_id and item.text.strip()
+    }
+    names.update({f"P{i}": paper.title or "the validation source" for i, (paper, _) in enumerate(scope_papers, 1)})
+    # Keep identifiers that were already part of the supplied research text.
+    source_text = "\n".join([
+        req.gap.title, req.gap.description,
+        *(f"{item.paper_title or ''}\n{item.text}" for item in req.gap_evidence),
+        *(f"{paper.title}\n{paper.quote or ''}\n{text or ''}" for paper, text in scope_papers),
+    ])
+    for match in _SOURCE_LABEL.finditer(source_text):
+        names.pop(match.group("bracketed") or match.group("bare"), None)
+
+    def replace(match):
+        label = match.group("bracketed") or match.group("bare")
+        if label not in names:
+            return match.group()
+        name = re.sub(r"([\\`*_\[\]<>$])", r"\\\1", names[label])
+        return f"“{name}”"
+
+    raw["known_limitations"] = [_SOURCE_LABEL.sub(replace, text) for text in raw["known_limitations"]]
+    raw["citation_anchors"] = [
+        anchor.model_copy(update={"text": _SOURCE_LABEL.sub(replace, anchor.text)})
+        for anchor in raw["citation_anchors"]
+    ]
+    return _SOURCE_LABEL.sub(replace, reasoning)
 
 
 async def _check_scope(model_factory, req: VerifyGapRequest,
@@ -396,28 +447,47 @@ NO_SEARCH_REASON = "No papers were found for the verification queries, so the ga
 
 async def _directions(
     model_factory, req: VerifyGapRequest, verdict: str, reasoning: str, *, draft: bool = False,
+    papers: list[FoundPaper] | None = None,
 ) -> list[DirectionItem]:
+    sources = {
+        f"E{i}": f"{item.paper_title or 'Project source'}: {item.text}"
+        for i, item in enumerate(req.gap_evidence, 1) if item.evidence_id and item.text.strip()
+    }
+    sources.update({f"P{i}": f"{paper.title}: {paper.quote}"
+                    for i, paper in enumerate(papers or [], 1) if paper.quote and paper.quote.strip()})
     direction = {"type": "object", "properties": {
         "title": {"type": "string"}, "research_question": {"type": "string"}, "rationale": {"type": "string"},
         "method": {"type": "string"}, "resources": {"type": "array", "items": {"type": "string"}},
         "contribution": {"type": "string"}, "uncertainties": {"type": "array", "items": {"type": "string"}},
-        "novelty": SCORE_SCHEMA, "feasibility": SCORE_SCHEMA, "impact": SCORE_SCHEMA},
+        "novelty": SCORE_SCHEMA, "feasibility": SCORE_SCHEMA, "impact": SCORE_SCHEMA,
+        "citation_anchors": {"type": "array", "items": _schema({
+            "text": {"type": "string"}, "evidence_ids": {"type": "array", "items": {"type": "string"}},
+        }, ["text", "evidence_ids"])}},
         "required": ["title", "research_question"]}
     schema = _schema({"directions": {"type": "array", "items": direction}}, ["directions"])
     raw = await _tool_call(
         model_factory, "propose_research_directions", schema,
-        directions_prompt(f"{req.gap.title}\n{req.gap.description}", verdict, reasoning, draft=draft),
+        directions_prompt(f"{req.gap.title}\n{req.gap.description}", verdict, reasoning,
+                          existing="\n".join(d.model_dump_json() for d in req.existing_directions), draft=draft,
+                          excerpts="\n".join(f"- {ref} {excerpt}" for ref, excerpt in sources.items())),
     )
     out = []
     for d in raw.get("directions", [])[:3]:
-        out.append(DirectionItem(
+        novelty = _gap_score(d.get("novelty"))
+        item = DirectionItem(
             title=d.get("title", ""), research_question=d.get("research_question", ""),
             rationale=d.get("rationale", ""), method=d.get("method", ""),
             resources=[r for r in d.get("resources", []) if r], contribution=d.get("contribution", ""),
             uncertainties=[u for u in d.get("uncertainties", []) if u],
-            novelty=None if draft else _gap_score(d.get("novelty")), feasibility=_gap_score(d.get("feasibility")),
+            novelty=None if draft and novelty and novelty.value is not None else novelty,
+            feasibility=_gap_score(d.get("feasibility")),
             impact=_gap_score(d.get("impact")),
-        ))
+        )
+        item.citation_anchors = validated_anchors(
+            d.get("citation_anchors"), [item.rationale, item.method, *item.resources, item.contribution, *item.uncertainties],
+            set(sources),
+        )
+        out.append(item)
     return out
 
 
@@ -556,7 +626,8 @@ class VerificationEngine:
     def route_after_classify(self, state: GraphState):
         if state.get("matches"):
             return "synthesize"
-        return END if state["req"].has_direction_drafts else "directions"
+        req = state["req"]
+        return END if req.has_direction_drafts or req.existing_directions else "directions"
 
     async def synthesize(self, state: GraphState) -> dict:
         result = await self._assess(state)
@@ -613,12 +684,14 @@ class VerificationEngine:
                          or (metadata.abstract_text if metadata else None))
                         for key, _, metadata in state["matches"] if key in state["classified"]]
         papers = [p for p, _ in scope_papers]
+        excerpts = [p.quote for p in papers]
         raw = await _synthesize(self.model_factory, req, papers, [text for _, text in scope_papers])
         verdict = raw.get("verdict") if raw.get("verdict") in VERDICTS else "NEEDS_REVIEW"
         insufficient = bool(raw.get("insufficient_evidence")) or not any(
             p.stance in ("SUPPORTING", "CONTRADICTING") for p in papers)
         needs_more_search = bool(raw.get("insufficient_evidence"))
         reasoning = str(raw.get("reasoning_summary") or "")
+        original_reasoning = reasoning
         scope = None
         if not insufficient and verdict != "NEEDS_REVIEW":
             try:
@@ -641,6 +714,16 @@ class VerificationEngine:
                 raw["known_limitations"].append("The verification scope check was unavailable.")
         if insufficient:
             verdict = "NEEDS_REVIEW"
+        if reasoning != original_reasoning and req.discovery_questions:
+            # A failed scope check invalidates the broader verdict, not facts about the original study.
+            project_findings = dict.fromkeys(
+                anchor.text for anchor in _citation_anchors(raw, original_reasoning, req, excerpts, papers)
+                if anchor.text in original_reasoning and all(ref.startswith("E") for ref in anchor.evidence_ids)
+            )
+            if project_findings:
+                reasoning += "\n\n" + " ".join(project_findings)
+        raw["citation_anchors"] = _citation_anchors(raw, reasoning, req, excerpts, papers)
+        reasoning = _name_sources(reasoning, raw, req, scope_papers)
         return {"synthesis": raw, "verdict": verdict, "insufficient": insufficient,
                 "needs_more_search": needs_more_search, "reasoning": reasoning, "scope_check": scope}
 
@@ -653,15 +736,14 @@ class VerificationEngine:
         return "directions"
 
     async def directions(self, state: GraphState) -> dict:
-        draft = not state.get("matches")
+        no_matches = not state.get("matches")
         try:
             dirs = await _directions(
                 self.model_factory, state["req"], state.get("verdict", "NEEDS_REVIEW"),
-                NO_SEARCH_REASON if draft else state.get("reasoning", ""), draft=draft)
+                NO_SEARCH_REASON if no_matches else state.get("reasoning", ""),
+                draft=no_matches or state.get("insufficient", False), papers=self.ordered_papers(state))
         except VerificationError:
-            if not draft:
-                raise
-            return {"limitations": state.get("limitations", []) + ["Unverified direction drafts could not be generated"]}
+            return {"limitations": state.get("limitations", []) + ["AI direction proposals could not be generated."]}
         return {"direction_list": dirs}
 
     def ordered_papers(self, state: GraphState) -> list[FoundPaper]:
@@ -692,8 +774,10 @@ async def verify_gap(
     timeout_seconds: float = 240,
     progress=None,
 ) -> VerifyGapResponse:
-    model_factory = model_factory or (lambda **kw: create_chat_model(**kw))
+    model_factory = model_factory or (lambda **kw: create_chat_model(model=settings.m6_llm_model, **kw))
     engine = VerificationEngine(model_factory, searcher or OpenAlexClient(), progress)
+    clock = asyncio.get_running_loop().time
+    deadline = clock() + timeout_seconds
     try:
         async with asyncio.timeout(timeout_seconds):
             state = await engine.build_graph().ainvoke({"req": req})
@@ -702,12 +786,14 @@ async def verify_gap(
 
     queries = state.get("queries", [])
     papers = engine.ordered_papers(state)
+    directions = await remove_duplicate_directions(
+        req.existing_directions, state.get("direction_list", []), deadline - clock())
     if not papers:
         return VerifyGapResponse(
             queries=queries, verdict="NEEDS_REVIEW", insufficient_evidence=True,
             reasoning_summary=NO_SEARCH_REASON,
             known_limitations=["No counter-evidence search results"] + state.get("limitations", []),
-            directions=state.get("direction_list", []),
+            directions=directions,
             iterations=state.get("rounds", 1), stop_reason="NO_SEARCH_RESULTS",
         )
 
@@ -722,7 +808,8 @@ async def verify_gap(
         novelty=_gap_score(raw.get("novelty")),
         feasibility=_gap_score(raw.get("feasibility")),
         impact=_gap_score(raw.get("impact")),
-        directions=state.get("direction_list", []),
+        directions=directions,
         iterations=state.get("rounds", 1),
         stop_reason="COMPLETED",
+        citation_anchors=raw.get("citation_anchors", []),
     )

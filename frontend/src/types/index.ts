@@ -80,7 +80,6 @@ export interface Paper {
   url: string
   citations: number
   citationsKnown?: boolean
-  relevance: number // 0–100, used to sort, never to hide
   abstract: string
   level: ExtractionLevel
   selection: 'candidate' | 'selected' | 'excluded'
@@ -154,6 +153,8 @@ export interface CounterSearch {
   paperIds: string[]
 }
 
+export interface CitationAnchor { text: string; evidenceIds: string[] }
+
 export interface Gap {
   id: string
   title: string
@@ -161,6 +162,7 @@ export interface Gap {
   type: GapType
   claimOrigin?: 'explicit_limitation' | 'system_inference'
   verificationBrief?: {
+    citationAnchors?: CitationAnchor[]
     claim?: string
     scope?: { problem?: string; population?: string | null; context?: string | null; method?: string | null; dataset?: string | null; outcome?: string | null }
     assumptions?: { id: string; statement: string }[]
@@ -178,6 +180,7 @@ export interface Gap {
   stopReason?: string
   updatedAt: string
   verification?: {
+    citationAnchors?: CitationAnchor[] | null
     status: string
     insufficientEvidence: boolean
     novelty: ScoreItem | null; feasibility: ScoreItem | null; impact: ScoreItem | null
@@ -191,6 +194,7 @@ export interface ScoreItem { value: number | null; rationale: string } // 1–5,
 export interface Direction {
   id: string
   gapId: string
+  citationAnchors?: CitationAnchor[]
   rank: number
   title: string
   problemStatement: string

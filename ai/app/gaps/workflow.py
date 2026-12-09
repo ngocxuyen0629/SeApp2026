@@ -186,7 +186,7 @@ def _build_graph():
 
 async def run_gap_workflow(request: GenerateGapsRequest) -> GenerateGapsResponse:
     trace = []
-    runtime = {"llmCallCount": 0, "model": settings.m5_llm_model if settings.m5_llm_model is not None else settings.llm_model,
+    runtime = {"llmCallCount": 0, "model": settings.m5_llm_model or settings.llm_model,
                "promptVersion": settings.m5_prompt_version, "graphVersion": GRAPH_VERSION,
                "runId": str(request.run_id), "invocationId": str(uuid4())}
     initial: GapWorkflowState = {"request": request.model_copy(deep=True), "candidates": [], "draftAnnotations": {},

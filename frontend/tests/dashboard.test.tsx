@@ -106,7 +106,7 @@ describe('HomePage', () => {
     expect(stat('Projects')).toHaveTextContent('3')
     expect(stat('Projects')).toHaveTextContent('2 in progress')
     expect(stat('Papers found')).toHaveTextContent('50')
-    expect(stat('Gaps proposed')).toHaveTextContent('10')
+    expect(stat('Proposed gaps')).toHaveTextContent('10')
     // (1 + 2 + 6 steps done) of 18
     expect(stat('Average progress')).toHaveTextContent('50%')
   })
@@ -183,7 +183,7 @@ describe('HomePage: search, sort, layout and what is waiting', () => {
   it('narrows the list to what was typed in the search box, by title or field', () => {
     renderHome(projects, vi.fn(), 'psych')
     expect(links()).toEqual(['/projects/p1'])
-    expect(screen.getByText(/1 matching/)).toBeInTheDocument()
+    expect(screen.getByText('1 match')).toBeInTheDocument()
   })
 
   it('says so when nothing matches', () => {
