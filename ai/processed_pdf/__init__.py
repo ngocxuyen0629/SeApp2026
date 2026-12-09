@@ -1,4 +1,4 @@
-"""Standalone PDF reading primitives for paper analysis and comparison."""
+"""Shared PDF reading primitives for research workflows."""
 
 import asyncio
 import logging
@@ -33,6 +33,7 @@ def clean_pdf_text(text: str) -> str:
 class PdfText:
     text: str
     pages: list[str]
+    archive_sha256: str | None = None
 
 
 def extract_pdf_text(pdf: bytes) -> PdfText:

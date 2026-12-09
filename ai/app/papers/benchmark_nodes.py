@@ -7,9 +7,9 @@ from typing import TypedDict
 
 import httpx
 from openai import APIConnectionError, APIStatusError
+from processed_pdf.open_access import public_web_url
 
 from ..core.llm.factory import create_chat_model
-from ..core.open_access import public_web_url
 from ..core.paper_identity import arxiv_id, benchmark_pattern, normalize_doi, title_key
 from .openalex_client import OpenAlexClient
 from .schemas import BenchmarkOrigin, ProfileBenchmarkEvidence, ProfileBenchmarkQuote, ProfileBenchmarkSuggestion
@@ -131,7 +131,7 @@ async def _attach_openalex_id(origin: BenchmarkOrigin):
             if not identifier:
                 params['query'] = origin.title
             async with httpx.AsyncClient(timeout=6, trust_env=False) as client:
-                response = await _scholar.request(client, 'GET', path, params=params)
+                response = await _scholar.request(client, path, params=params)
                 response.raise_for_status()
                 match = response.json()
             if not identifier:

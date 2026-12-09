@@ -18,11 +18,12 @@ class Settings(BaseSettings):
     m5_llm_timeout_seconds: float = 240
     m5_graph_timeout_seconds: float = 270
     m5_llm_max_tokens: int = 8192
-    m5_prompt_version: str = "m5-gap-v2"
+    m5_prompt_version: str = "m5-gap-v3"
     m5_llm_model: str | None = None
     m5_max_concurrent_runs: int = 2
     openalex_base_url: str = "https://api.openalex.org"
     openalex_api_key: SecretStr | None = None
+    scholar_gateway_url: str = ""
     tavily_api_key: SecretStr | None = None
     cloudflare_account_id: str = ""
     cloudflare_api_token: SecretStr | None = None

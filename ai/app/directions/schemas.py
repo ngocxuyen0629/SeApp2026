@@ -29,6 +29,7 @@ class VerifyGapRequest(CamelModel):
     profile_summary: str = ""
     max_queries: int = PydField(default=3, ge=1, le=6)
     max_papers: int = PydField(default=8, ge=1, le=30)
+    has_direction_drafts: bool = False
 
 
 STANCES = ("SUPPORTING", "CONTRADICTING", "CONTEXTUAL")
@@ -46,6 +47,9 @@ class FoundPaper(CamelModel):
     stance: str = "CONTEXTUAL"
     claim: str = ""
     quote: str | None = None
+    pdf_page: int | None = PydField(default=None, ge=1)
+    location: str | None = None
+    section_url: str | None = None
     confidence: float = 0.0
 
 

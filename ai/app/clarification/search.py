@@ -17,12 +17,10 @@ def initial_search_query(profile: Profile) -> str | None:
     if not evaluate_readiness(profile).can_confirm:
         return None
     data = profile.profile_data
-    if keywords_current(profile):
-        keywords = data.search_keywords.limited()
-        terms = keywords.core_terms + keywords.synonyms + keywords.optional_terms
+    core_terms = data.search_keywords.limited().core_terms
+    if keywords_current(profile) or (data.keyword_state == "STALE" and core_terms):
+        terms = core_terms
     else:
-        terms = []
-    if not terms:
         fields = data.fields
         terms = [
             value.value

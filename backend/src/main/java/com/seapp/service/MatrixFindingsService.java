@@ -65,7 +65,8 @@ public class MatrixFindingsService {
                     sources.add(new MatrixFindings.Source(label, title, scope, key,
                             benchmarkEvidence ? "" : field.value(), evidence.text()));
                     String url = evidence.sourceUrl() != null ? evidence.sourceUrl() : paper.paper().sourceUrl();
-                    references.add(new MatrixFindings.Reference(label, evidence.id(), title, evidence.text(), evidence.location(), url));
+                    references.add(new MatrixFindings.Reference(label, evidence.id(), title, evidence.text(),
+                            evidence.location(), url, evidence.sectionUrl()));
                 }
             }
         }

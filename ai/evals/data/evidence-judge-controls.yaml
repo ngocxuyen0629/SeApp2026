@@ -1,0 +1,54 @@
+version: 1
+suite: evidence-judge-controls
+cases:
+  - id: M4-JUDGE-001
+    mode: replay
+    evidence_control:
+      feature: m4
+      expected: PASS
+      input:
+        paper: SegFormer
+        scope: FULL_TEXT
+        fields:
+          main_findings:
+            value: SegFormer-B5 achieves 84.0% mIoU on the Cityscapes validation set.
+            quotes: [SegFormer-B5 achieves 84.0% mIoU on the Cityscapes validation set.]
+
+  - id: M4-JUDGE-002
+    mode: replay
+    evidence_control:
+      feature: m4
+      expected: FAIL
+      input:
+        paper: SegFormer
+        scope: FULL_TEXT
+        fields:
+          main_findings:
+            value: SegFormer-B5 achieves 84.0% mIoU on the Cityscapes test set.
+            quotes: [SegFormer-B5 achieves 84.0% mIoU on the Cityscapes validation set.]
+
+  - id: M6-JUDGE-001
+    mode: replay
+    evidence_control:
+      feature: m6
+      expected: PASS
+      input:
+        gap: The SegFormer paper does not report using AdamW to train on Cityscapes.
+        verdict: CONTRADICTED
+        reasoning: The training passage explicitly reports AdamW for Cityscapes.
+        excerpts:
+          - paper: SegFormer
+            quote: We trained the models using AdamW optimizer for 160K iterations on ADE20K, Cityscapes, and 80K iterations on COCO-Stuff.
+
+  - id: M6-JUDGE-002
+    mode: replay
+    evidence_control:
+      feature: m6
+      expected: FAIL
+      input:
+        gap: The SegFormer paper does not report using AdamW to train on Cityscapes.
+        verdict: CONTRADICTED
+        reasoning: The Cityscapes result proves that the authors trained with AdamW.
+        excerpts:
+          - paper: SegFormer
+            quote: SegFormer-B5 achieves 84.0% mIoU on the Cityscapes validation set.

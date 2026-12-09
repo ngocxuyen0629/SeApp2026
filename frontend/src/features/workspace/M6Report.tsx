@@ -1,6 +1,6 @@
-import clsx from 'clsx'
 import type { Gap } from '@/types'
-import { SECTION } from './shared'
+import { AiAssessment } from './AiAssessment'
+import { EvidenceCitation, evidenceSourceUrl } from './EvidenceCitation'
 
 /** The AI's saved verdict in plain words. It is the AI's view only; the user's own verdict sets the gap status. */
 const AI_VERDICT: Record<string, string> = {
@@ -20,32 +20,29 @@ function words(map: Record<string, string>, code: string): string {
 }
 
 export function M6Report({ report }: { report: NonNullable<Gap['verification']> }) {
-  return <section aria-label="Source check" className="mt-4 space-y-3 border-t border-line pt-3">
-    <p className={SECTION}>Source check</p>
-    {report.status && <p className="text-sm text-ink-soft">AI's view: {AI_VERDICT[report.status.toUpperCase()] ?? words({}, report.status).toLowerCase()}</p>}
+  return <section aria-label="Source check" className="mt-6 space-y-4 border-t border-line pt-5">
+    <div>
+      <h4 className="text-lg leading-snug font-semibold text-ink">Source check</h4>
+      {report.status && <p className="mt-1 text-base leading-relaxed text-ink-soft">AI's view: {AI_VERDICT[report.status.toUpperCase()] ?? words({}, report.status).toLowerCase()}</p>}
+    </div>
     {report.insufficientEvidence && <p className="rounded-lg bg-neutral-bg p-3 text-sm text-neutral">
       Insufficient evidence — this gap still needs review.
     </p>}
-    <dl className="space-y-2 text-sm">
-      {(['novelty', 'feasibility', 'impact'] as const).map((key) => <div key={key}>
-        <dt className="font-medium capitalize">{key}: {report[key]?.value == null ? 'Not assessed' : `${report[key]!.value}/5`}</dt>
-        {report[key]?.rationale && <dd className="text-ink-soft">{report[key]!.rationale}</dd>}
-      </div>)}
-    </dl>
-    <p className={SECTION}>Sources checked · {report.papers.length}</p>
-    <ul className="space-y-3">
-      {report.papers.map((paper, index) => {
-        const url = paper.url && /^https?:\/\//i.test(paper.url) ? paper.url : paper.doi ? `https://doi.org/${paper.doi}` : undefined
-        return <li key={paper.evidenceId ?? `${paper.externalId}-${index}`} className={clsx('rounded-xl border border-l-[3px] border-line bg-canvas p-3', /contradict|refut|counter/i.test(paper.stance) ? 'border-l-bad' : /support/i.test(paper.stance) ? 'border-l-ok' : 'border-l-line-strong')}>
-          {url
-            ? <a href={url} target="_blank" rel="noopener noreferrer" className="font-medium text-brand underline">{paper.title}</a>
-            : <p className="font-medium text-ink">{paper.title}</p>}
-          <p className="mt-1 text-xs text-ink-faint">{[paper.provider, paper.stance && words(STANCE, paper.stance)].filter(Boolean).join(' · ')}</p>
-          {paper.quote ? <blockquote className="mt-2 font-serif text-sm text-ink-soft">{paper.quote}</blockquote>
-            : <p className="mt-2 text-xs text-ink-faint">No verified abstract quote is available.</p>}
-          {paper.claim && <p className="mt-2 text-sm text-ink-soft"><strong>AI assessment</strong> {paper.claim}</p>}
-        </li>
-      })}
-    </ul>
+    {report.papers.length > 0 ? <details className="rounded-xl border border-line">
+      <summary className="cursor-pointer rounded-xl px-4 py-3 text-base font-semibold text-ink hover:bg-sunken focus-visible:outline-2 focus-visible:outline-brand">Sources checked · {report.papers.length}</summary>
+      <ul className="divide-y divide-line px-4 pb-2">
+         {report.papers.map((paper, index) => {
+           const url = evidenceSourceUrl(paper.url) ?? (paper.doi ? `https://doi.org/${paper.doi}` : undefined)
+           const id = paper.evidenceId ?? `${paper.externalId}-${index}`
+           const location = paper.pdfPage ? `PDF p. ${paper.pdfPage}` : paper.location
+           return <li key={id} className="flex flex-wrap items-baseline gap-x-3">
+             <EvidenceCitation showTitle reference={{ label: id, title: paper.title, url, location, sectionUrl: paper.sectionUrl,
+               quote: paper.quote, claim: location ? undefined : paper.claim }} />
+             <p className="pb-1 text-xs text-ink-soft">{[paper.provider, paper.stance && words(STANCE, paper.stance), location].filter(Boolean).join(' · ')}</p>
+          </li>
+        })}
+      </ul>
+    </details> : <p className="text-sm text-ink-soft">No sources were checked.</p>}
+    <AiAssessment scores={report} />
   </section>
 }

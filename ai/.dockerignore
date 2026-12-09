@@ -4,7 +4,7 @@
 !constraints.txt
 !app/
 !app/**
-!pdf_reader/
-!pdf_reader/*.py
+!processed_pdf/
+!processed_pdf/*.py
 app/**/__pycache__/
 app/**/*.py[cod]

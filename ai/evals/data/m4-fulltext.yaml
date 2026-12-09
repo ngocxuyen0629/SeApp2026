@@ -1,12 +1,12 @@
-version: 3
+version: 4
 suite: m4-fulltext
 # Live public sources: no supplied abstract or cached DOI for the HTML-only cases.
 cases:
   - id: M4-FT-001
-    title: Keep the available abstract when arXiv lookup is disabled
+    title: Keep the supplied abstract when full-text retrieval is disabled
     mode: live
     steps:
-      - name: Analyze Attention Is All You Need without downloading from arXiv
+      - name: Analyze the supplied abstract without full-text retrieval
         service: ai
         method: POST
         path: /api/v1/papers/analyze
@@ -14,7 +14,7 @@ cases:
           title: Attention Is All You Need
           sourceUrl: https://arxiv.org/abs/1706.03762
           abstractText: The Transformer replaces recurrence and convolution with attention mechanisms for sequence transduction.
-          allowFullText: true
+          allowFullText: false
         checks:
           - {path: scope, op: eq, value: ABSTRACT}
           - {path: fields.methodology.evidence.0.location, op: eq, value: Abstract}
@@ -127,3 +127,19 @@ cases:
     rubric:
       - Does the analysis use only the supplied public abstract when the publisher PDF is unavailable?
       - This isolates publisher access by omitting DOI lookup; it does not test alternate repository copies.
+
+  - id: M4-FT-008
+    title: Cite the ar5iv section from Transformer full text
+    mode: live
+    steps:
+      - name: Analyze Attention Is All You Need via ar5iv
+        service: ai
+        method: POST
+        path: /api/v1/papers/analyze
+        body:
+          title: Attention Is All You Need
+          sourceUrl: https://arxiv.org/abs/1706.03762
+          allowFullText: true
+        checks:
+          - {path: scope, op: eq, value: FULL_TEXT}
+          - {path: fields.methodology.evidence.0.sectionUrl, op: regex, value: '^https://ar5iv\.labs\.arxiv\.org/html/1706\.03762#.'}

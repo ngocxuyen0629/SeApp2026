@@ -23,6 +23,7 @@ export interface DirectionDto {
     researchQuestion: string | null; resources: string[]; contribution: string | null; uncertainties: string[]
     novelty: number | null; noveltyRationale: string; feasibility: number | null; feasibilityRationale: string
     impact: number | null; impactRationale: string
+    unverifiedDraft?: boolean
   }
 }
 
@@ -112,16 +113,20 @@ const UNSCORED = { value: 0, rationale: 'Not assessed yet' }
 
 export function toDirection(d: DirectionDto, rank: number): Direction {
   const details = d.details
+  const problemStatement = (d.problemStatement ?? '').replace(/\*\*([^*\n]+)\*\*/g, '$1')
   const assessed = details?.novelty != null && details.feasibility != null && details.impact != null
+  const unknown = details?.unverifiedDraft ? { value: null, rationale: '' } : UNSCORED
   return {
-    id: d.id, gapId: d.gapId ?? '', rank, title: d.title, problemStatement: d.problemStatement ?? '',
-    researchQuestion: details?.researchQuestion ?? d.problemStatement ?? '', rationale: d.rationale ?? '', method: d.proposedMethod ?? '',
+    id: d.id, gapId: d.gapId ?? '', rank, title: d.title, problemStatement,
+    researchQuestion: details?.researchQuestion ?? problemStatement, rationale: d.rationale ?? '', method: d.proposedMethod ?? '',
     resources: details?.resources ?? [], contribution: details?.contribution ?? '', counterEvidence: [],
     uncertainties: details?.uncertainties ?? [],
-    novelty: details?.novelty == null ? UNSCORED : { value: details.novelty, rationale: details.noveltyRationale },
-    feasibility: details?.feasibility == null ? UNSCORED : { value: details.feasibility, rationale: details.feasibilityRationale },
-    impact: details?.impact == null ? UNSCORED : { value: details.impact, rationale: details.impactRationale },
-    feasibilityFactors: [], selection: DIRECTION_STATUS[d.selectionStatus] ?? 'proposed', assessed,
+    novelty: details?.novelty == null ? unknown : { value: details.novelty, rationale: details.noveltyRationale },
+    feasibility: details?.feasibility == null ? unknown : { value: details.feasibility, rationale: details.feasibilityRationale },
+    impact: details?.impact == null ? unknown : { value: details.impact, rationale: details.impactRationale },
+    feasibilityFactors: [], selection: DIRECTION_STATUS[d.selectionStatus] ?? 'proposed',
+    assessed: details?.unverifiedDraft || assessed, unverifiedDraft: details?.unverifiedDraft,
+    source: details?.unverifiedDraft ? 'verification' : undefined,
   }
 }
 
@@ -254,10 +259,12 @@ export function toProfileMeta(view: ClarificationView | null): ProfileMeta | nul
   }
 }
 
-/** Blocking reasons come as codes such as "MISSING:domain"; say what is wrong in plain words. */
+/** Blocking reasons come as codes such as "MISSING:domain" or "MISSING:target|context"; say what is wrong in plain words. */
 export function describeBlocking(code: string): string {
   const [kind, field] = code.split(':')
-  const label = field ? (FIELD_LABELS[field]?.[0] ?? field) : ''
+  const label = field
+    ? field.split('|').map((part) => FIELD_LABELS[part]?.[0] ?? part).join(' or ')
+    : ''
   switch (kind) {
     case 'MISSING': return `${label || 'A required detail'} is still missing`
     case 'UNCONFIRMED': return `${label || 'A required detail'} has not been confirmed by you yet`

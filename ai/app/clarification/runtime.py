@@ -12,7 +12,7 @@ import httpx
 from langgraph.errors import GraphRecursionError
 
 from ..core.errors import ApiProblem
-from .context import ContextBudgetExceeded
+from .context import ContextBudgetExceeded, build_context
 from .schemas import (
     ActionRequest,
     QuestionView,
@@ -20,10 +20,10 @@ from .schemas import (
     pending_view,
     profile_view,
 )
-from .models import LocalCommand, Reply
+from .models import Composition, LocalCommand, Reply
 from .offline import OfflineLlmClient
 from .rules import REQUIRED_FIELDS, evaluate_readiness, issue_fingerprint
-from .search import initial_search_query
+from .search import initial_search_query, keywords_current
 from .service import ClarificationService
 from .store import SqliteSessionStore
 from .workflow import build_graph
@@ -150,6 +150,25 @@ class ApiRuntime:
     def require_revision(session, expected_revision):
         if session.revision != expected_revision:
             raise ApiProblem(409, "REVISION_CONFLICT", "The session has changed; please reload.", session)
+
+    async def _refresh_keywords_for_confirm(self, service, session):
+        llm = service.graph.turn_engine.llm
+        if llm is None:
+            return None
+        profile = session.current_profile
+        recent = session.recent_messages
+        history = service.store.history_before(recent[0].sequence) if recent else ()
+        try:
+            context = build_context(
+                session, phase="compose", candidate=profile, target=None, history=history
+            )
+            async with asyncio.timeout(min(15, self.settings.timeout_seconds)):
+                raw = await llm.compose(context, None)
+            composition = Composition.model_validate(raw)
+            limited = composition.search_keywords.limited()
+            return limited if limited.core_terms else None
+        except (ValueError, TimeoutError, ConnectionError, OSError):
+            return None
 
     def execute(self, store, session, operation, *, model=False, on_event=None):
         async def invoke():
@@ -358,9 +377,28 @@ class ApiRuntime:
                             409, "ISSUE_ALREADY_RESOLVED", "The issue has already been resolved.", current
                         )
                     service.displayed_issues[issue.id] = request.issue_fingerprint
-                return service.apply_local_command(current, command, profile_version=request.profile_version)
+                refreshed_keywords = None
+                if (
+                    request.action == "confirm"
+                    and evaluate_readiness(current.current_profile).can_confirm
+                    and not keywords_current(current.current_profile)
+                ):
+                    refreshed_keywords = await self._refresh_keywords_for_confirm(service, current)
+                return service.apply_local_command(
+                    current,
+                    command,
+                    profile_version=request.profile_version,
+                    refreshed_keywords=refreshed_keywords,
+                )
 
-            result = self.execute(store, session, operation)
+            needs_model = (
+                request.action == "confirm"
+                and not self.settings.offline
+                and (self.llm_factory is not None or self.settings.api_key is not None)
+                and evaluate_readiness(session.current_profile).can_confirm
+                and not keywords_current(session.current_profile)
+            )
+            result = self.execute(store, session, operation, model=needs_model)
             if request.action == "skip":
                 return self.view(store, result.session, result)
             notices = {"confirm": "Profile confirmed.", "review": "Reviewed the current version."}

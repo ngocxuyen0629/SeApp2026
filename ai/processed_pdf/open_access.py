@@ -1,23 +1,35 @@
 """Open-access PDF lookup, download, and text extraction shared by paper workflows."""
 import asyncio
 import ipaddress
+import logging
+import re
 import socket
+from collections.abc import Callable
 from email.utils import parsedate_to_datetime
 from html.parser import HTMLParser
 from time import perf_counter, time
 from urllib.parse import quote, urljoin
 
 import httpx
-from pdf_reader import PdfText, read_pdf
 
-from .config import settings
-from .paper_identity import arxiv_id, is_arxiv, normalize_doi, title_key
+from app.core.config import settings
+from app.core.paper_identity import arxiv_id, is_arxiv, normalize_doi, title_key
+
+from . import PdfText, read_pdf
+from .archive import archive_pdf
 
 MAX_PDF_BYTES = 25 * 1024 * 1024
 MAX_HTML_BYTES = 512 * 1024
+_PDF_ATTEMPT_SECONDS = 8
+_OPENALEX_PDF_LINKS_SECONDS = 12
 _ARXIV_INTERVAL_SECONDS = 15
 _arxiv_next_start = 0.0
 _arxiv_download: tuple[str, asyncio.Task] | None = None
+log = logging.getLogger(__name__)
+
+
+class PdfFetchTimeout(TimeoutError):
+    """A download timed out and no fallback provided a readable PDF."""
 
 
 def public_web_url(url):
@@ -45,20 +57,26 @@ def is_public_http_url(url: str) -> bool:
 
 
 async def _openalex_locations(client, doi):
-    if not doi:
-        return [], []
+    bare = normalize_doi(doi).removeprefix("https://dx.doi.org/").removeprefix("http://dx.doi.org/")
+    if not bare:
+        return [], [], None
     try:
-        bare = normalize_doi(doi).removeprefix("https://dx.doi.org/").removeprefix("http://dx.doi.org/")
-        response = await client.get(f"{settings.openalex_base_url}/works/doi:{quote(bare, safe='/')}")
+        async with asyncio.timeout(_PDF_ATTEMPT_SECONDS):
+            response = await client.get(f"{settings.openalex_base_url}/works/doi:{quote(bare, safe='/')}")
         response.raise_for_status()
         work = response.json()
-    except (httpx.HTTPError, ValueError):
-        return [], []
+    except (TimeoutError, httpx.HTTPError, ValueError):
+        return [], [], None
     locations = [work.get("best_oa_location") or {}]
     locations.extend(loc for loc in work.get("locations") or [] if loc.get("is_oa"))
+    cached_pdf = (work.get("content_urls") or {}).get("pdf")
+    work_id = (work.get("id") or "").rsplit("/", 1)[-1]
+    if (normalize_doi(work.get("doi")) != bare or not re.fullmatch(r"W[0-9]+", work_id)
+            or cached_pdf != f"https://content.openalex.org/works/{work_id}.pdf"):
+        cached_pdf = None
     return ([loc.get("pdf_url") for loc in locations if loc.get("pdf_url")],
             [loc.get("landing_page_url") for loc in locations if loc.get("landing_page_url")]
-            + [(work.get("open_access") or {}).get("oa_url")])
+            + [(work.get("open_access") or {}).get("oa_url")], cached_pdf)
 
 
 class _ArticlePdfLinks(HTMLParser):
@@ -90,7 +108,8 @@ class _ArticlePdfLinks(HTMLParser):
             self.href = None
 
 
-async def _download(client, url, *, allow_html=False, deferred_arxiv=None, max_requests=5):
+async def _download(client, url, *, allow_html=False, deferred_arxiv=None, max_requests=5, headers=None,
+                    pdf_started=None):
     # Follow a bounded chain and apply the same public-address policy to each hop.
     try:
         for _ in range(max_requests):
@@ -100,9 +119,10 @@ async def _download(client, url, *, allow_html=False, deferred_arxiv=None, max_r
                 return None
             if not await asyncio.to_thread(is_public_http_url, url):
                 return None
-            async with client.stream("GET", url, follow_redirects=False) as response:
+            async with client.stream("GET", url, headers=headers, follow_redirects=False) as response:
                 if response.next_request is not None:
                     url = str(response.next_request.url)
+                    headers = None  # The OpenAlex key belongs only on the first request.
                     continue
                 if is_arxiv(url) and response.status_code in {429, 503}:
                     _respect_arxiv_retry_after(response.headers.get("Retry-After"))
@@ -111,12 +131,17 @@ async def _download(client, url, *, allow_html=False, deferred_arxiv=None, max_r
                 html = allow_html and "html" in response.headers.get("content-type", "").lower()
                 body = bytearray()
                 async for chunk in response.aiter_bytes():
+                    had_signature = len(body) >= 5
                     body += chunk
                     if len(body) >= 5:
                         pdf = body.startswith(b"%PDF-")
                         if (not pdf and not html) or len(body) > (MAX_PDF_BYTES if pdf else MAX_HTML_BYTES):
                             return None
+                        if pdf and not had_signature and pdf_started:
+                            pdf_started()
                 return str(response.url), bytes(body)
+    except httpx.TimeoutException:
+        raise
     except (httpx.HTTPError, httpx.InvalidURL, ValueError):
         return None
     return None
@@ -136,7 +161,7 @@ def _respect_arxiv_retry_after(value):
     _arxiv_next_start = max(_arxiv_next_start, until)
 
 
-async def _fetch_arxiv(identifier):
+async def fetch_arxiv_pdf(identifier, *, wait=False):
     global _arxiv_next_start, _arxiv_download
 
     async def download():
@@ -144,33 +169,59 @@ async def _fetch_arxiv(identifier):
         try:
             async with asyncio.timeout(8), httpx.AsyncClient(timeout=8, headers={"User-Agent": "Scholia/0.1"}) as client:
                 return await _download(client, f"https://arxiv.org/pdf/{identifier}", max_requests=1)
-        except TimeoutError:
+        except (TimeoutError, httpx.TimeoutException):
             return None
         finally:
             _arxiv_next_start = max(_arxiv_next_start, perf_counter() + _ARXIV_INTERVAL_SECONDS)
 
-    # shortcut: the AI service runs one worker; share this limiter before running multiple replicas.
-    now = perf_counter()
-    if _arxiv_download is not None:
-        previous, pending = _arxiv_download
-        if previous == identifier and (not pending.done() or now < _arxiv_next_start):
-            return await asyncio.shield(pending)
-        if not pending.done():
+    while True:
+        now = perf_counter()
+        if _arxiv_download is not None:
+            previous, pending = _arxiv_download
+            if previous == identifier and (not pending.done() or now < _arxiv_next_start):
+                return await asyncio.shield(pending)
+            if not pending.done():
+                if not wait:
+                    return None
+                await asyncio.shield(pending)
+                continue
+        if now >= _arxiv_next_start:
+            break
+        if not wait:
             return None
-    if now < _arxiv_next_start:
-        return None  # A different paper can fall back to its abstract rather than waiting.
-    _arxiv_next_start = now + _ARXIV_INTERVAL_SECONDS
+        await asyncio.sleep(_arxiv_next_start - now)
+    _arxiv_next_start = perf_counter() + _ARXIV_INTERVAL_SECONDS
     task = asyncio.create_task(download())
     _arxiv_download = (identifier, task)
     return await asyncio.shield(task)
 
 
+async def _fetch_arxiv(identifier):
+    if not (gateway := settings.scholar_gateway_url.rstrip("/")):
+        return await fetch_arxiv_pdf(identifier)
+    key = settings.clarification_service_key
+    try:
+        async with httpx.AsyncClient(timeout=31) as client:
+            response = await client.get(
+                f"{gateway}/arxiv/pdf", params={"identifier": identifier},
+                headers={"X-Service-Key": key.get_secret_value() if key else ""},
+            )
+            if response.status_code == 200:
+                return str(response.url), response.content
+    except httpx.HTTPError:
+        pass
+    return None
+
+
 async def fetch_full_text(doi: str | None, source_url: str | None, *, title: str = "",
-                          read_pdf_tables: bool = False) -> PdfText | None:
-    """Best effort: returns None whenever no readable open-access PDF is found."""
+                          read_pdf_tables: bool = False, retain_pdf: bool = False,
+                          native_pages_only: bool = False, landing_pdf_timeout: float | None = None,
+                          raise_on_timeout: bool = False, progress: Callable[[str], None] | None = None) -> PdfText | None:
+    """Return a readable PDF, or optionally report a timeout after trying the fallbacks."""
     started = perf_counter()
     expected_title = title_key(title)
     seen = set()
+    timed_out = False
     arxiv_candidates = dict.fromkeys(filter(None, (arxiv_id(source_url), arxiv_id(doi))))
 
     async def read_download(result, *, verify_title=False):
@@ -180,19 +231,42 @@ async def fetch_full_text(doi: str | None, source_url: str | None, *, title: str
         remaining = settings.fulltext_fetch_timeout_seconds - (perf_counter() - started) - 1
         try:
             document = await read_pdf(result[1], timeout=remaining, read_pdf_tables=read_pdf_tables,
-                                      models_path=None if read_pdf_tables else settings.pdf_docling_models_path)
+                                       models_path=None if read_pdf_tables or native_pages_only else settings.pdf_docling_models_path)
         except (RuntimeError, ValueError):
             return None
         if verify_title and (not expected_title or expected_title not in title_key(" ".join(document.pages[:2]))):
             return None
-        return document if len(document.text) > 2000 else None
+        if len(document.text) <= 2000:
+            return None
+        if retain_pdf:
+            try:
+                document.archive_sha256 = await asyncio.to_thread(archive_pdf, result[1])
+            except OSError:
+                log.warning("Could not archive PDF used for a citation", exc_info=True)
+        return document
 
-    async def fetch_once(client, url, *, allow_html=False):
-        request = (url, allow_html)
+    async def fetch_once(client, url, *, allow_html=False, headers=None, timeout=None, finish_stream=False):
+        nonlocal timed_out
+        request = (url, allow_html, bool(headers))
         if not url or request in seen:
             return None
         seen.add(request)
-        return await _download(client, url, allow_html=allow_html, deferred_arxiv=arxiv_candidates)
+        if progress:
+            progress("finding_pdf")
+        try:
+            async with asyncio.timeout(_PDF_ATTEMPT_SECONDS if timeout is None else timeout) as deadline:
+                def pdf_started():
+                    if progress:
+                        progress("downloading_pdf")
+                    if finish_stream:
+                        # HTTP read inactivity and the caller's total PDF deadline still apply.
+                        deadline.reschedule(None)
+
+                return await _download(client, url, allow_html=allow_html, deferred_arxiv=arxiv_candidates,
+                                       headers=headers, pdf_started=pdf_started)
+        except (TimeoutError, httpx.TimeoutException):
+            timed_out = True
+            return None
 
     async with httpx.AsyncClient(timeout=8, headers={"User-Agent": "Scholia/0.1"}) as client:
         parsed = public_web_url(source_url)
@@ -200,12 +274,22 @@ async def fetch_full_text(doi: str | None, source_url: str | None, *, title: str
         if document := await read_download(await fetch_once(client, direct)):
             return document
 
-        pdf_urls, landing_urls = await _openalex_locations(client, doi)
+        pdf_urls, landing_urls, cached_pdf = await _openalex_locations(client, doi)
         for url in filter(None, (*pdf_urls, *landing_urls)):
             if is_arxiv(url) and (identifier := arxiv_id(url)):
                 arxiv_candidates.setdefault(identifier)
+        pdf_urls.extend(url for url in landing_urls
+                        if (parsed := public_web_url(url)) and parsed.path.lower().endswith(".pdf"))
+        publisher_deadline = perf_counter() + _OPENALEX_PDF_LINKS_SECONDS
         for url in list(dict.fromkeys(url for url in pdf_urls if not is_arxiv(url)))[:4]:
-            if document := await read_download(await fetch_once(client, url)):
+            remaining = publisher_deadline - perf_counter()
+            if remaining <= 0:
+                break
+            if document := await read_download(await fetch_once(client, url, timeout=min(remaining, _PDF_ATTEMPT_SECONDS))):
+                return document
+        if cached_pdf and expected_title and (key := settings.openalex_api_key):
+            result = await fetch_once(client, cached_pdf, headers={"Authorization": f"Bearer {key.get_secret_value()}"})
+            if document := await read_download(result, verify_title=True):
                 return document
 
         # shortcut: one HTML hop on curated landing pages only; expand if full-text coverage needs it.
@@ -225,10 +309,15 @@ async def fetch_full_text(doi: str | None, source_url: str | None, *, title: str
                     url = urljoin(final_url, href)
                 except ValueError:
                     continue
-                if document := await read_download(
-                    await fetch_once(client, url), verify_title=True,
-                ):
+                if document := await read_download(await fetch_once(
+                    client, url, timeout=landing_pdf_timeout, finish_stream=landing_pdf_timeout is not None,
+                ), verify_title=True):
                     return document
     if settings.m4_arxiv_fallback and arxiv_candidates:
-        return await read_download(await _fetch_arxiv(next(iter(arxiv_candidates))), verify_title=bool(expected_title))
+        if document := await read_download(
+            await _fetch_arxiv(next(iter(arxiv_candidates))), verify_title=bool(expected_title),
+        ):
+            return document
+    if timed_out and raise_on_timeout:
+        raise PdfFetchTimeout("PDF download timed out")
     return None

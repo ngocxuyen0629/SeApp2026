@@ -23,7 +23,7 @@ public final class AiPaperAnalysis {
 
     /** {@code scope} is what the AI service really used (METADATA / ABSTRACT / FULL_TEXT). */
     @JsonIgnoreProperties(ignoreUnknown = true)
-    public record Response(Map<String, Field> fields, Double confidence, String scope) {
+    public record Response(Map<String, Field> fields, Double confidence, String scope, String pdfSha256) {
     }
 
     @JsonIgnoreProperties(ignoreUnknown = true)
@@ -31,6 +31,6 @@ public final class AiPaperAnalysis {
     }
 
     @JsonIgnoreProperties(ignoreUnknown = true)
-    public record Quote(String text, String location) {
+    public record Quote(String text, String location, String sectionUrl, String sourceUrl) {
     }
 }

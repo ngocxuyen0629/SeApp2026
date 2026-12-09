@@ -77,8 +77,8 @@ import lombok.extern.slf4j.Slf4j;
 public class GapDiscoveryService {
 
     static final String WORKFLOW_TYPE = "GAP_DISCOVERY";
-    /** The AI engine accepts 1-20 papers per snapshot. */
-    static final int MAX_PAPERS = 20;
+    /** Match the AI request schema's maximum papers per snapshot. */
+    static final int MAX_PAPERS = 10;
     static final int DEFAULT_MAX_GAPS = 5;
 
     private final ProjectAccessService projectAccess;

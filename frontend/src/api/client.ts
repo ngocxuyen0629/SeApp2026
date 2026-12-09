@@ -17,14 +17,22 @@ import {
 export type ResultsTab = 'overview' | 'profile' | 'papers' | 'matrix' | 'gaps' | 'directions' | 'evidence' | 'activity'
 export interface CitationPaper {
   id: string; title: string; year: number | null; citationCount: number | null; publicationPeriod: string | null
+  publicationDate?: string | null
 }
-export interface CitationNeighborhood {
-  paperId: string; publicationPeriod: string | null; citations: CitationPaper[]; references: CitationPaper[]
+export interface PaperGraphData {
+  papers: CitationPaper[]; edges: SimilarityEdge[]; citationEdges: CitationEdge[]
+}
+export interface CitationEdge { source: string; target: string }
+export interface SimilarityEdge extends CitationEdge {
+  score: number; sharedReferences: number; sharedCitations: number
 }
 
-export function getCitationNeighborhood(projectId: string, paperId: string, expand?: string) {
-  const path = `/projects/${projectId}/papers/${paperId}/citation-graph`
-  return apiRequest<CitationNeighborhood>('GET', expand ? `${path}?${new URLSearchParams({ expand })}` : path)
+export async function getPaperGraph(projectId: string, paperId: string) {
+  const result = await apiRequest<{ paperId: string; similarity?: PaperGraphData }>(
+    'GET', `/projects/${projectId}/papers/${paperId}/citation-graph?similarity=true`,
+  )
+  if (!result?.similarity?.citationEdges) throw new Error('OpenAlex graph is unavailable. Try again.')
+  return { seedId: result.paperId, graph: result.similarity }
 }
 
 export interface AgentReply { message: ChatMessage; tab?: ResultsTab; reload?: boolean }
@@ -45,7 +53,7 @@ interface PaperDto {
 }
 interface EvidenceDto {
   id: string; field: string; text: string; location: string | null; type: string
-  verificationStatus: string; paperId: string
+  verificationStatus: string; paperId: string; sourceUrl?: string | null; sectionUrl?: string | null
 }
 interface FieldDto { value: string; reported: boolean; evidence: EvidenceDto[] }
 interface AnalysisDto { createdAt: string; fields: Record<string, FieldDto>; analysisScope?: PaperAnalysis['scope'] }
@@ -143,7 +151,8 @@ function toAnalysis(paperId: string, a: AnalysisDto, evidence: Evidence[]): Pape
     cells[key] = { value: f.reported ? f.value : null, origin: 'extracted', evidenceId: f.evidence?.[0]?.id, evidenceIds: f.evidence?.map((item) => item.id) }
     for (const e of f.evidence ?? []) {
       evidence.push({
-        id: e.id, paperId, quote: e.text, location: e.location ?? undefined,
+        id: e.id, paperId, quote: e.text, location: e.location ?? undefined, sourceUrl: e.sourceUrl ?? undefined,
+        sectionUrl: e.sectionUrl ?? undefined,
         kind: EVIDENCE_KIND[e.type] ?? 'context', verification: VERIFICATION[e.verificationStatus] ?? 'unverifiable',
       })
     }
@@ -530,13 +539,20 @@ async function executeAgent(bundle: ProjectBundle, text: string, requestedGapId?
         return reply('This gap is no longer available. Reload the project and choose another gap.', 'gaps', undefined, true)
       }
       const res = await verifyGap(bundle.project.id, requestedGapId, update)
-      const proposals = res.directions.filter((direction) => direction.source === 'verification' && direction.selection === 'proposed').length
+      const proposals = res.directions.filter((direction) =>
+        direction.source === 'verification' && !direction.unverifiedDraft && direction.selection === 'proposed').length
+      const hasDrafts = res.paperCount === 0 && res.directions.some((d) => d.unverifiedDraft || d.source !== 'verification')
       const extra = proposals
         ? ` ${proposals} research ${proposals === 1 ? 'direction was' : 'directions were'} proposed.`
-        : ' No research directions were proposed from this result.'
+        : hasDrafts
+          ? ' Unverified direction drafts are available in Directions.'
+          : ' No research directions were proposed from this result.'
       const status = { candidate: 'not verified yet', needs_verification: 'needs more verification', evidence_supported: 'supported by evidence', refuted: 'not supported by evidence' }[res.gap.status]
+      const summary = res.paperCount === 0
+        ? `No papers were found to verify “${res.gap.title}”: ${status}.`
+        : `Checked “${res.gap.title}” against ${res.paperCount} ${res.paperCount === 1 ? 'paper' : 'papers'}: ${status}.`
       return reply(
-        `Checked “${res.gap.title}” against ${res.paperCount} ${res.paperCount === 1 ? 'paper' : 'papers'}: ${status}.${extra}`,
+        `${summary}${extra}`,
         'gaps', undefined, true)
     } catch (e) {
       const why = e instanceof ApiError && e.message ? ` (${e.message})` : ' because of the AI service or the literature source'
@@ -635,8 +651,8 @@ export async function deleteProject(projectId: string): Promise<void> {
 
 interface GapSummaryDto { id: string; title: string; description: string; gapType: string; verificationStatus: string; createdAt: string }
 interface AssessmentDto { value: number | null; rationale: string }
-interface ReportPaperDto { provider: string; externalId: string | null; title: string; year: number | null; venue: string | null; doi: string | null; url: string | null; stance: string; claim: string; quote: string | null; confidence: number | null; evidenceId: string | null }
-interface DirectionReportDto { id: string; title: string; researchQuestion: string; rationale: string; method: string; resources: string[]; contribution: string; uncertainties: string[]; novelty: number | null; noveltyRationale: string; feasibility: number | null; feasibilityRationale: string; impact: number | null; impactRationale: string; selection: string; verificationProposal?: boolean }
+interface ReportPaperDto { provider: string; externalId: string | null; title: string; year: number | null; venue: string | null; doi: string | null; url: string | null; stance: string; claim: string; quote: string | null; confidence: number | null; evidenceId: string | null; pdfPage?: number | null; location?: string | null; sectionUrl?: string | null }
+interface DirectionReportDto { id: string; title: string; researchQuestion: string; rationale: string; method: string; resources: string[]; contribution: string; uncertainties: string[]; novelty: number | null; noveltyRationale: string; feasibility: number | null; feasibilityRationale: string; impact: number | null; impactRationale: string; selection: string; verificationProposal?: boolean; unverifiedDraft?: boolean }
 interface VerificationReportDto {
   snapshotId?: string; gapId: string; gapTitle: string; gapDescription: string; gapType?: string; status: string; reasoningSummary: string; knownLimitations: string[]
   insufficientEvidence: boolean; novelty: AssessmentDto | null; feasibility: AssessmentDto | null; impact: AssessmentDto | null
@@ -665,7 +681,7 @@ function mapReport(r: VerificationReportDto): { gap: Gap; directions: Direction[
       explanation: p.claim, claimKind: 'system_inference' as const,
     })),
     relatedPaperIds: [], checks: [], counterSearches: [],
-    knownLimitations: r.knownLimitations.filter(Boolean), questions: r.directions.map((d) => d.researchQuestion),
+    knownLimitations: r.knownLimitations.filter(Boolean), questions: r.directions.map((d) => d.researchQuestion).filter(Boolean),
     iterations: { used: 1, max: 1 }, stopReason: r.insufficientEvidence ? 'insufficient evidence' : undefined,
     updatedAt: new Date().toISOString(),
     verification: { status: r.status, insufficientEvidence: r.insufficientEvidence, novelty: r.novelty,
@@ -680,6 +696,8 @@ function mapReport(r: VerificationReportDto): { gap: Gap; directions: Direction[
     impact: { value: d.impact, rationale: d.impactRationale },
     feasibilityFactors: [], selection: DIRECTION_STATUS[d.selection] ?? 'proposed',
     source: d.verificationProposal === false ? undefined : 'verification',
+    unverifiedDraft: d.unverifiedDraft,
+    assessed: d.verificationProposal === false ? false : undefined,
   }))
   return { gap, directions, paperCount: r.papers.length }
 }
@@ -699,7 +717,8 @@ function toExtraEvidence(e: EvidenceSummaryDto): Evidence {
   const loc = e.sourceLocation ?? {}
   const kind = EVIDENCE_KIND[e.evidenceType] ?? 'context'
   const verification = VERIFICATION[e.verificationStatus] ?? 'unverifiable'
-  if (e.paperId) return { id: e.id, paperId: e.paperId, quote: e.evidenceText, location: str(loc.location), kind, verification }
+  const sectionUrl = str(loc.sectionUrl)
+  if (e.paperId) return { id: e.id, paperId: e.paperId, quote: e.evidenceText, location: str(loc.location), sourceUrl: str(loc.url), sectionUrl, kind, verification }
   const abstractOnly = loc.abstractOnly === true
   const provider = str(loc.provider) ?? 'External source'
   const quote = str(loc.quote) ?? ''
@@ -707,7 +726,8 @@ function toExtraEvidence(e: EvidenceSummaryDto): Evidence {
   return {
     id: e.id, paperId: '', kind, verification, quote,
     claim: str(loc.claim) ?? (quote ? undefined : str(e.evidenceText)),
-    location: quote ? `${provider} · ${abstractOnly ? 'abstract only' : 'quote from the source'}` : undefined,
+    location: str(loc.location) ?? (quote ? `${provider} · ${abstractOnly ? 'abstract only' : 'quote from the source'}` : undefined),
+    sectionUrl,
     external: {
       title: str(loc.title) ?? 'Untitled source', provider, year: typeof loc.year === 'number' ? loc.year : undefined,
       venue: str(loc.venue), doi, url: str(loc.url) ?? (doi ? `https://doi.org/${doi}` : undefined), abstractOnly,
@@ -907,6 +927,10 @@ export async function verifyGap(projectId: string, gapId: string, update?: Updat
   update?.({ type: 'status', text: 'Finding sources and checking evidence for the gap…' })
   const report = await apiRequest<VerificationReportDto>('POST', `/projects/${projectId}/gaps/${gapId}/verification`)
   return { ...mapReport(report), snapshotId: report.snapshotId }
+}
+
+export async function getVerificationProgress(projectId: string, gapId: string) {
+  return apiRequest<{ phase: string }>('GET', `/projects/${projectId}/gaps/${gapId}/verification/progress`, undefined, 5000)
 }
 
 /** Persists a direction choice through the M6 endpoint; callers handle failures. */

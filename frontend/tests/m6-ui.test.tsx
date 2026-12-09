@@ -13,27 +13,61 @@ beforeEach(() => {
     evidence: [], papers: [], directions: [{ id: 'direction', gapId: 'gap', title: 'Replication', rank: 1,
       selection: 'proposed', researchQuestion: 'Does it generalise?', rationale: '', method: '', uncertainties: [],
       novelty: { value: null, rationale: 'Unknown novelty' }, feasibility: { value: 4, rationale: '' }, impact: { value: null, rationale: '' } }],
-    gaps: [{ id: 'gap', title: 'Candidate gap', description: '', type: 'Methodological', status: 'needs_verification',
-      reasoning: '', relatedPaperIds: [], links: [], checks: [], questions: [], knownLimitations: [], updatedAt: '2026-11-10',
-      verification: { insufficientEvidence: true, novelty: null, feasibility: null, impact: null, papers: [
+    gaps: [{ id: 'gap', title: 'Candidate gap', description: 'Few studies measure delayed retention.', type: 'Methodological', status: 'needs_verification',
+      reasoning: 'Most studies measured immediate performance.', relatedPaperIds: [], links: [], checks: [], questions: [], knownLimitations: ['Abstracts only.'], updatedAt: '2026-11-10',
+      verificationBrief: { claim: 'Delayed retention is rarely measured.', scope: { population: 'First-year students' } },
+      verification: { insufficientEvidence: true, novelty: { value: 4, rationale: 'Comparison is uncommon.' }, feasibility: null, impact: null, papers: [
         { title: 'Published source', provider: 'openalex', url: 'https://example.org/source', externalId: 'W1',
           stance: 'CONTEXTUAL', quote: 'Exact abstract quote.', claim: 'Limited evidence', evidenceId: 'e1' },
+        { title: 'PDF source', provider: 'openalex', url: 'https://example.org/pdf', externalId: 'W2',
+          stance: 'CONTRADICTING', quote: 'Verbatim PDF quote.', claim: 'Verbatim PDF quote.', pdfPage: 6, evidenceId: 'e2' },
       ] } }],
   }
 })
 
-it('shows unknown direction scores without inventing a numeric value', () => {
+it('shows direction estimates only when requested, without inventing unknown scores', async () => {
   render(<DirectionsPanel />)
-  expect(screen.getByRole('img', { name: 'Novelty: Not assessed' })).toBeVisible()
-  expect(screen.getByRole('img', { name: 'Feasibility: 4 out of 5' })).toBeVisible()
+  expect(screen.getByText('feasibility: 4/5')).not.toBeVisible()
+  await userEvent.click(screen.getByText('AI assessment (for reference)'))
+  expect(screen.getByText('novelty: Not assessed')).toBeVisible()
+  expect(screen.getByText('feasibility: 4/5')).toBeVisible()
   expect(screen.getByText(/Unknown novelty/)).toBeVisible()
+  expect(screen.getByText(/without a validated scoring rubric/)).toBeVisible()
 })
 
-it('renders M6 source titles, links, real quotes and the evidence limitation', () => {
+it('labels fallback directions as unverified drafts and shows only available scores', async () => {
+  const bundle = store.bundle as { directions: { unverifiedDraft?: boolean }[] }
+  bundle.directions[0].unverifiedDraft = true
+  render(<DirectionsPanel compact />)
+  expect(screen.getByText('Unverified draft — no papers found')).toBeVisible()
+  expect(screen.queryByRole('columnheader', { name: /novelty|feasibility|impact/i })).not.toBeInTheDocument()
+  await userEvent.click(screen.getByRole('button', { name: 'View details: Replication' }))
+  await userEvent.click(screen.getByText('AI assessment (for reference)'))
+  expect(screen.getByText('novelty: Not assessed')).toBeVisible()
+  expect(screen.getByText('feasibility: 4/5')).toBeVisible()
+})
+
+it('shows a concise M6 summary and keeps the full report available on demand', async () => {
   render(<GapsPanel wide={true} onAsk={vi.fn()} />)
-  expect(screen.getByRole('link', { name: 'Published source' })).toHaveAttribute('href', 'https://example.org/source')
-  expect(screen.getByText('Exact abstract quote.')).toBeVisible()
+  expect(screen.getByText('Delayed retention is rarely measured.')).toBeVisible()
   expect(screen.getByText(/Insufficient evidence/)).toBeVisible()
+  expect(screen.getByText('novelty: 4/5')).not.toBeVisible()
+  expect(screen.queryByText('Exact abstract quote.')).not.toBeInTheDocument()
+  expect(screen.getByText('Comparison is uncommon.')).not.toBeVisible()
+  expect(screen.getByText('First-year students')).not.toBeVisible()
+  await userEvent.click(screen.getByText('Sources checked · 2'))
+  await userEvent.click(screen.getByRole('button', { name: 'Published source' }))
+  expect(screen.getByRole('link', { name: 'Open source' })).toHaveAttribute('href', 'https://example.org/source')
+  expect(screen.getByText('Exact abstract quote.')).toBeVisible()
+  expect(screen.getByText(/openalex · Challenges · PDF p\. 6/)).toBeVisible()
+  await userEvent.click(screen.getByRole('button', { name: 'PDF source' }))
+  expect(screen.getByText('Verbatim PDF quote.')).toBeVisible()
+  await userEvent.click(screen.getByText('AI assessment (for reference)'))
+  expect(screen.getByText('novelty: 4/5')).toBeVisible()
+  expect(screen.getByText('Comparison is uncommon.')).toBeVisible()
+  await userEvent.click(screen.getByText('Research details and limitations'))
+  expect(screen.getByText('First-year students')).toBeVisible()
+  expect(screen.getByText('Abstracts only.')).toBeVisible()
 })
 
 it('verifies the open gap and shows an actionable failure on that gap', async () => {
@@ -42,4 +76,21 @@ it('verifies the open gap and shows an actionable failure on that gap', async ()
   await userEvent.click(screen.getByRole('button', { name: 'Validate this gap' }))
   expect(onAsk).toHaveBeenCalledWith('Verify “Candidate gap”', 'gap')
   expect(await screen.findByRole('alert')).toBeVisible()
+})
+
+it('opens the cited HTML section and the companion arXiv PDF separately', async () => {
+  const bundle = store.bundle as { gaps: { verification: { papers: object[] } }[] }
+  bundle.gaps[0].verification.papers.push({
+    title: 'ar5iv source', provider: 'openalex', externalId: 'W3', stance: 'CONTRADICTING',
+    quote: 'Exact quote from the HTML.', location: 'HTML · 4.1 Experimental Settings',
+    url: 'https://arxiv.org/pdf/2105.15203', sectionUrl: 'https://ar5iv.labs.arxiv.org/html/2105.15203#S4.SS1',
+  })
+  render(<GapsPanel wide onAsk={vi.fn()} />)
+  await userEvent.click(screen.getByText('Sources checked · 3'))
+  await userEvent.click(screen.getByRole('button', { name: 'ar5iv source' }))
+  expect(screen.getByText('Exact quote from the HTML.')).toBeVisible()
+  expect(screen.getByRole('link', { name: 'Open HTML excerpt' }))
+    .toHaveAttribute('href', 'https://ar5iv.labs.arxiv.org/html/2105.15203#S4.SS1')
+  expect(screen.getByRole('link', { name: 'Open arXiv PDF' }))
+    .toHaveAttribute('href', 'https://arxiv.org/pdf/2105.15203')
 })

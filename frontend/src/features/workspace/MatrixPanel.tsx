@@ -1,14 +1,15 @@
 import { useCallback, useId, useLayoutEffect, useRef, useState } from 'react'
 import clsx from 'clsx'
-import { ArrowRight, ArrowUpRight, CheckCircle2, FileUp, Quote, X } from 'lucide-react'
+import { ArrowRight, CheckCircle2, FileUp, Quote, X } from 'lucide-react'
 import { analyzePaper, describeError, uploadPaperPdf } from '@/api/client'
 import { demoEnabled } from '@/api/demo'
 import { DEFAULT_MATRIX_FIELDS, FIELDS, authorsShort } from '@/lib/labels'
 import { useProject } from '@/store/project'
 import type { Evidence, MatrixFieldKey, Paper } from '@/types'
 import { AgentText } from './AgentText'
-import { evidenceSourceUrl } from './EvidenceCitation'
+import { EvidenceSourceLink } from './EvidenceCitation'
 import { NextStep } from './GapsPanel'
+import { CitationGraphButton, PaperCitationGraph, type CitationRoot } from './PaperCitationGraph'
 import { AskButton, BusyNotice, RankBadge, SECTION, Toolbar, byRank } from './shared'
 
 interface Picked { paperId: string; field: MatrixFieldKey; evidenceId: string; trigger: HTMLButtonElement }
@@ -39,6 +40,7 @@ export function MatrixPanel({ onAsk, onNext, compact = false }: {
   const findingsId = useId()
   const quoteId = useId()
   const [picked, setPicked] = useState<Picked | null>(null)
+  const [graphPaper, setGraphPaper] = useState<CitationRoot | null>(null)
   const closeQuote = useCallback(() => setPicked(null), [])
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState('all')
@@ -214,6 +216,8 @@ export function MatrixPanel({ onAsk, onNext, compact = false }: {
                        <FileUp aria-hidden size={14} />Add PDF
                      </button>}
                     {paper.doi && <span className="mt-1 block truncate font-mono text-[0.68rem] font-normal text-ink-faint">DOI: {paper.doi}</span>}
+                    <CitationGraphButton paper={{ id: paper.id, title: paper.title, year: paper.year || null,
+                      citationCount: paper.citationsKnown === false ? null : paper.citations }} onOpen={setGraphPaper} />
                   </th>
                   {fields.map((f) => {
                     const cell = a.cells[f.key]
@@ -268,6 +272,7 @@ export function MatrixPanel({ onAsk, onNext, compact = false }: {
             </tbody>
           </table>
       </div>
+      <PaperCitationGraph key={projectId} projectId={projectId} paper={graphPaper} onClose={() => setGraphPaper(null)} />
       {comparison?.keyFindings && <section aria-labelledby={findingsId} className="comparison-summary mt-4 min-w-0 rounded-2xl bg-surface p-4 shadow-[var(--shadow-card)]">
         <h2 id={findingsId} className="font-sans text-lg font-semibold text-ink">Comparison summary</h2>
         <p className="mb-2 text-xs text-ink-soft">From the last saved comparison.</p>
@@ -307,7 +312,6 @@ function CellQuotePopover({ id, cellQuote, citations, value, paper, field, trigg
 }) {
   const { evidence } = cellQuote
   const panel = useRef<HTMLElement>(null)
-  const url = evidenceSourceUrl(cellQuote.url || paper.url, evidence.location)
 
   useLayoutEffect(() => {
     const card = panel.current
@@ -372,7 +376,8 @@ function CellQuotePopover({ id, cellQuote, citations, value, paper, field, trigg
           <blockquote className="rounded-lg bg-canvas px-3 py-2.5 text-base leading-relaxed text-ink sm:text-sm"><q>{evidence.quote}</q></blockquote>
           <div className="mt-2 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 text-xs leading-relaxed">
             <span>{evidence.location ? `Location: ${evidence.location}` : 'No location was reported for this quote.'}</span>
-            {url && <a href={url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-0.5 font-medium text-brand underline decoration-brand/40 underline-offset-2 hover:decoration-brand">Open source<ArrowUpRight aria-hidden size={12} /></a>}
+            <EvidenceSourceLink source={evidence.sourceUrl || cellQuote.url || paper.url} sectionUrl={evidence.sectionUrl} location={evidence.location}
+              className="font-medium text-brand underline decoration-brand/40 underline-offset-2 hover:decoration-brand" />
           </div>
         </div>
         <details className="mt-2 text-xs text-ink-soft">

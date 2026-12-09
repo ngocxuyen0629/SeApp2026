@@ -9,7 +9,7 @@ from .rendering import local_reply, question_text, render_export, render_review
 from .rules import REQUIRED_FIELDS, apply_analysis, confirm_profile, evaluate_readiness, issue_fingerprint
 
 
-def apply_command(service, session, command, *, profile_version=None):
+def apply_command(service, session, command, *, profile_version=None, refreshed_keywords=None):
     session = normalize_question_history(session)
     store = service.store
     language = session.reply_language
@@ -196,6 +196,10 @@ def apply_command(service, session, command, *, profile_version=None):
         candidate = confirm_profile(
             profile, profile_version if profile_version is not None else session.last_reviewed_version
         )
+        if refreshed_keywords and refreshed_keywords.limited().core_terms:
+            candidate.profile_data.search_keywords = refreshed_keywords.limited()
+            candidate.profile_data.keyword_state = "CURRENT"
+            candidate.profile_data.keyword_version = candidate.version
         text = "Profile confirmed." if english else "Đã xác nhận hồ sơ."
     elif name == "export":
         path = store.export_profile(session.id, json.loads(render_export(profile)))

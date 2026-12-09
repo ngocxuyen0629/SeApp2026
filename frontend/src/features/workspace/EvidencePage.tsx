@@ -10,6 +10,7 @@ import { KIND_LABEL, downloadText, evidencePack, evidenceStats, filterEvidence, 
 import type { Evidence, Paper } from '@/types'
 import { useDocumentTitle } from '@/lib/useDocumentTitle'
 import { ProjectLoadError, Stat } from './shared'
+import { EvidenceSourceLink } from './EvidenceCitation'
 
 const card = 'rounded-xl border border-line bg-surface'
 
@@ -150,7 +151,7 @@ function EvidenceCard({ e, paper, gaps }: { e: Evidence; paper?: Paper; gaps: st
         <>
           <h3 className="mt-3 font-sans text-base font-semibold leading-snug tracking-normal text-ink">{e.external.title}</h3>
           <p className="mt-0.5 font-mono text-[0.72rem] text-ink-faint">{[e.external.venue, e.external.year, e.external.doi && `DOI: ${e.external.doi}`].filter(Boolean).join(' · ')}</p>
-          {e.external.url && /^https?:\/\//i.test(e.external.url) && <a href={e.external.url} target="_blank" rel="noopener noreferrer" className="mt-0.5 inline-block text-xs">Open source</a>}
+          <EvidenceSourceLink source={e.external.url} sectionUrl={e.sectionUrl} location={e.location} className="mt-0.5 inline-block text-xs" />
           <p className="mt-1 text-xs text-ink-faint">Found by a literature check, not one of this project’s papers.</p>
         </>
       )}
@@ -159,6 +160,8 @@ function EvidenceCard({ e, paper, gaps }: { e: Evidence; paper?: Paper; gaps: st
           <h3 className="mt-3 font-sans text-base font-semibold leading-snug tracking-normal text-ink">{authorsShort(paper.authors)} ({paper.year})</h3>
           <p className="text-sm text-ink-soft">{paper.title}</p>
           <p className="mt-0.5 font-mono text-[0.72rem] text-ink-faint">{[paper.venue, paper.doi && `DOI: ${paper.doi}`].filter(Boolean).join(' · ')}</p>
+          {(e.sourceUrl || e.sectionUrl) && <EvidenceSourceLink source={e.sourceUrl} sectionUrl={e.sectionUrl} location={e.location}
+            className="mt-1 text-xs font-medium text-brand underline" />}
         </>
       )}
       {e.quote && <blockquote className="mt-3 flex gap-2.5 rounded-lg border-l-4 border-brand bg-brand-soft/60 px-3.5 py-3 font-serif text-[0.95rem] leading-relaxed text-ink">

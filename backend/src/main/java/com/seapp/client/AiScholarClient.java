@@ -105,6 +105,11 @@ public class AiScholarClient {
                 .body(seed).retrieve().body(CitationNeighborhood.class);
     }
 
+    public byte[] citationPdf(String digest) {
+        return citationClient.get().uri("/api/v1/papers/citation-pdfs/{digest}/file", digest)
+                .retrieve().body(byte[].class);
+    }
+
     private String normalizeProvider(String provider) {
         if (provider == null || provider.isBlank()) {
             return "openalex";

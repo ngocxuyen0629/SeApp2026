@@ -81,20 +81,6 @@ export function Card({ className, children, ...rest }: HTMLAttributes<HTMLElemen
   return <section className={clsx('rounded-lg border border-line bg-surface', className)} {...rest}>{children}</section>
 }
 
-/** 1–5 score as filled pips plus the number, so it never relies on color alone. */
-export function ScorePips({ value, label }: { value: number; label: string }) {
-  return (
-    <span className="inline-flex items-center gap-1.5" role="img" aria-label={`${label}: ${value} out of 5`}>
-      <span aria-hidden className="flex gap-0.5">
-        {[1, 2, 3, 4, 5].map((i) => (
-          <span key={i} className={clsx('h-2 w-3.5 rounded-[2px]', i <= value ? 'bg-brand' : 'bg-line')} />
-        ))}
-      </span>
-      <span aria-hidden className="tabular text-sm font-semibold">{value}</span>
-    </span>
-  )
-}
-
 export function Skeleton({ className }: { className?: string }) {
   return <div aria-hidden className={clsx('skeleton', className)} />
 }

@@ -60,6 +60,22 @@ def target_suffix(phase, target):
     return "\nengine_target=" + (target.model_dump_json() if target else "null")
 
 
+def explored_perspectives(messages, *, limit: int = 9, max_item_chars: int = 160) -> list[str]:
+    """Keep the most recent unique prior perspective/option prompts bounded for compose."""
+    seen: set[str] = set()
+    ordered: list[str] = []
+    for message in messages:
+        if message.role != "ASSISTANT" or message.kind == "CANCEL" or not message.reply:
+            continue
+        for raw in message.reply.options:
+            cleaned = " ".join(raw.split())[:max_item_chars].strip()
+            key = cleaned.casefold()
+            if cleaned and key not in seen:
+                seen.add(key)
+                ordered.append(cleaned)
+    return ordered[-limit:]
+
+
 def build_context(
     session: Session, *, phase: Literal["analyze", "refine", "compose"], candidate: Profile | None = None,
     target: QuestionTarget | None = None, history=(), focus=None, web_history=(),
@@ -104,6 +120,8 @@ def build_context(
             mandatory.update(
                 response_mode="SUGGESTIONS", suggestion_count=count, generate_keywords=False
             )
+        if angles := explored_perspectives(chain(history, session.recent_messages[:-1])):
+            mandatory["explored_perspectives"] = angles
     elif phase == "refine":
         analysis = session.pending_turn.analysis
         mandatory["clarification_focus"] = focus.question
@@ -185,6 +203,9 @@ def build_context(
         # Compress only the model payload; validators still receive the original messages.
         wire_sources = _compact_sources(profile, sources)
         payload = encode(selected)
+        if len(payload) > budget and "explored_perspectives" in mandatory:
+            mandatory.pop("explored_perspectives", None)
+            payload = encode(selected)
         if len(payload) > budget:
             raise ContextBudgetExceeded("Mandatory clarification context exceeds the character budget")
     # Preserve a bounded extractive memory independently of the six-turn verbatim window.

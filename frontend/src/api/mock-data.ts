@@ -232,25 +232,37 @@ export const gaps: Gap[] = [
     id: 'g3', title: 'No controlled studies in Southeast Asian university settings',
     description: 'A review suggests most samples come from North America and Europe. One regional pilot exists, but it has no control group.',
     type: 'Context', status: 'needs_verification',
-    reasoning: 'The review states a geographic skew, but absence in our retrieved set is weak evidence. Searches were English-language, on one source. The original wording “no studies” was contradicted by a pilot and has been narrowed to “no controlled studies”.',
+    verificationBrief: {
+      claim: 'The retrieved papers do not identify a **controlled evaluation** of LLM programming tutors in Southeast Asian universities.',
+      scope: {
+        population: 'University students in Southeast Asia',
+        context: 'Introductory programming courses',
+        method: 'Controlled comparison of an LLM tutor with another form of instruction',
+        outcome: 'Programming performance or retention',
+      },
+      assumptions: [
+        { id: 'regional-coverage', statement: 'The **English-language search** may have missed locally published studies.' },
+      ],
+      refutationCriteria: [
+        { questionId: 'c5', observation: 'A study in a Southeast Asian university includes a **control group** and reports **learning outcomes** for an LLM programming tutor.', effect: 'REFUTE', scopeMatch: 'Same population, intervention, and outcomes' },
+      ],
+    },
+    reasoning: 'Most studies in the review are from North America or Europe. The Vietnamese pilot confirms that regional research exists, but it **has no control group**. The gap is limited to **controlled evaluations**.',
     links: [
       { evidenceId: 'e9', relation: 'supporting', claimKind: 'explicit_limitation', explanation: '84% of studies are from North America or Europe.' },
       { evidenceId: 'e10', relation: 'supporting', claimKind: 'explicit_limitation', explanation: 'Authors call for non-Western samples.' },
-      { evidenceId: 'e12', relation: 'contradicting', claimKind: 'system_inference', explanation: 'A Vietnamese pilot exists, so a claim of “no studies” would be too strong.' },
+      { evidenceId: 'e12', relation: 'contradicting', claimKind: 'system_inference', explanation: 'A Vietnamese pilot exists, so a claim of **“no studies”** would be too strong.' },
     ],
     relatedPaperIds: ['p6', 'p8'],
     checks: [
-      { id: 'c1', label: 'Evidence addresses the claim', result: 'pass', detail: 'Review reports a geographic skew.' },
-      { id: 'c2', label: 'Sources identified', result: 'pass', detail: 'All links resolve.' },
-      { id: 'c3', label: 'No over-interpretation', result: 'warn', detail: 'Narrowed from “no studies” to “no controlled studies”; re-check wording.' },
-      { id: 'c4', label: 'Independent sources', result: 'warn', detail: 'Support comes mostly from one review.' },
-      { id: 'c5', label: 'Counter-evidence search', result: 'warn', detail: 'Non-English literature not searched.' },
+      { id: 'c1', label: 'Check which **regional databases** and languages the review covered.', result: 'warn', detail: 'Support comes mostly from one review.' },
+      { id: 'c5', label: 'Look for studies in **local-language venues** that report a **control group**.', result: 'warn', detail: 'Non-English literature not searched.' },
     ],
     counterSearches: [
       { query: 'LLM programming tutor Vietnam OR Thailand OR Indonesia university', source: 'OpenAlex', resultsReviewed: 11, relevantFound: 1, paperIds: ['p8'] },
     ],
-    knownLimitations: ['English-language queries only.', 'Search budget nearly used (2 of 3 rounds).'],
-    questions: ['Do controlled evaluations of LLM tutors in Southeast Asian universities show comparable effects?'],
+    knownLimitations: ['The search used **English-language queries only**.', 'Search budget nearly used (2 of 3 rounds).'],
+    questions: ['What do **controlled studies in Southeast Asian universities** report about the effects of LLM tutors on programming outcomes?'],
     iterations: { used: 2, max: 3 }, updatedAt: '2026-10-12T10:40:00Z',
   },
   {

@@ -118,10 +118,11 @@ public class GapVerificationService {
                     .startedAt(Instant.now()).expiresAt(Instant.now().plusSeconds(300)).build());
             return new Prepared(run.getId(), new AiGapVerification.Request(
                     new AiGapVerification.GapInput(gap.getTitle(), gap.getDescription(), gap.getGapType().name()),
-                    gapEvidenceInputs(gap), project.getOriginalIdea(), 3, 8));
+                    gapEvidenceInputs(gap), project.getOriginalIdea(), 3, 8,
+                    directionRepository.findByGapId(gapId).stream().anyMatch(this::isReusableDraft)));
         });
         try {
-            var ai = aiClient.verifyGap(prepared.request());
+            var ai = aiClient.verifyGap(prepared.request(), prepared.runId());
             if (ai == null) throw new GapVerificationException("M6_INVALID_OUTPUT", null);
             return transactions.execute(tx -> {
                 var project = access.requireOwned(userId, projectId);
@@ -156,6 +157,16 @@ public class GapVerificationService {
             if (ex instanceof ApiException api) throw api;
             throw new GapVerificationException("M6_PERSISTENCE_ERROR", ex);
         }
+    }
+
+    public GapVerificationClient.Progress progress(UUID userId, UUID projectId, UUID gapId) {
+        access.requireOwned(userId, projectId);
+        ownedGap(projectId, gapId);
+        return snapshots.findByGapIdAndStatus(gapId, "RUNNING").stream()
+                .filter(snapshot -> snapshot.getExpiresAt().isAfter(Instant.now()))
+                .findFirst()
+                .map(snapshot -> aiClient.progress(snapshot.getId()))
+                .orElse(new GapVerificationClient.Progress("validating"));
     }
 
     /** The persisted verification report for a gap, rebuilt from the database. */
@@ -218,6 +229,11 @@ public class GapVerificationService {
     private GapVerificationReportResponse persist(ResearchGap gap, AiGapVerification.Response ai, UUID runId) {
         List<ReportPaperDto> papers = new ArrayList<>();
         List<DirectionReportDto> directions = new ArrayList<>();
+        boolean unverifiedDrafts = "NO_SEARCH_RESULTS".equals(ai.stopReason());
+        var existingDirections = directionRepository.findByGapId(gap.getId()).stream()
+                .filter(d -> d.getSelectionStatus() == DirectionStatus.SELECTED
+                        || (unverifiedDrafts && isReusableDraft(d)))
+                .map(DirectionReportDto::of).toList();
 
         List<Evidence> saved = new ArrayList<>();
         for (AiGapVerification.FoundPaper p : ai.papers()) {
@@ -230,10 +246,18 @@ public class GapVerificationService {
             if (p.venue() != null) provenance.put("venue", p.venue());
             if (p.doi() != null) provenance.put("doi", p.doi());
             if (p.url() != null) provenance.put("url", p.url());
-            provenance.put("abstractOnly", p.quote() == null);
+            provenance.put("abstractOnly", p.pdfPage() == null && p.sectionUrl() == null);
             provenance.put("stance", stance(p));
             provenance.put("claim", p.claim() == null ? "" : p.claim());
             if (p.quote() != null) provenance.put("quote", p.quote());
+            if (p.pdfPage() != null) {
+                provenance.put("pdfPage", p.pdfPage());
+                provenance.put("location", "PDF p. " + p.pdfPage());
+            }
+            if (p.sectionUrl() != null) {
+                provenance.put("sectionUrl", p.sectionUrl());
+                provenance.put("location", p.location());
+            }
 
             Evidence evidence = evidenceRepository.save(Evidence.builder()
                     .project(gap.getProject())
@@ -293,14 +317,15 @@ public class GapVerificationService {
                     .expectedContribution(d.contribution())
                     .remainingUncertainties(join(d.uncertainties()))
                     .counterEvidenceSummary(summary(contradicting.size(), supporting.size()))
-                    .noveltyScore(score(d.novelty()))
+                    .noveltyScore(unverifiedDrafts ? null : score(d.novelty()))
                     .feasibilityScore(score(d.feasibility()))
                     .impactScore(score(d.impact()))
-                    .totalScore(total(d))
+                    .totalScore(unverifiedDrafts ? null : total(d))
                     .scoreMethod(json(Map.of(
-                            "novelty", rationaleOf(d.novelty()),
+                            "novelty", unverifiedDrafts ? "" : rationaleOf(d.novelty()),
                             "feasibility", rationaleOf(d.feasibility()),
-                            "impact", rationaleOf(d.impact()))))
+                            "impact", rationaleOf(d.impact()),
+                            "unverifiedDraft", unverifiedDrafts)))
                     .selectionStatus(DirectionStatus.PROPOSED)
                     .createdAt(Instant.now())
                     .build());
@@ -316,9 +341,7 @@ public class GapVerificationService {
                         .build());
             }
         }
-        directionRepository.findByGapId(gap.getId()).stream()
-                .filter(d -> d.getSelectionStatus() == DirectionStatus.SELECTED)
-                .map(DirectionReportDto::of).forEach(directions::add);
+        directions.addAll(existingDirections);
         return new GapVerificationReportResponse(gap.getId(), gap.getTitle(), gap.getDescription(), gapTypeOf(gap),
                 ai.verdict(), ai.reasoningSummary(), ai.knownLimitations(), Boolean.TRUE.equals(ai.insufficientEvidence()),
                 scoreOf(gap.getNoveltyAssessment()), scoreOf(gap.getFeasibilityAssessment()),
@@ -326,6 +349,11 @@ public class GapVerificationService {
     }
 
     // ---- helpers -------------------------------------------------------------------------------
+
+    private boolean isReusableDraft(ResearchDirection direction) {
+        return direction.getSelectionStatus() != DirectionStatus.REJECTED
+                && (direction.getScoreMethod() == null || DirectionReportDto.isUnverifiedDraft(direction));
+    }
 
     private static String gapTypeOf(ResearchGap gap) {
         return gap.getGapType() == null ? null : gap.getGapType().name();

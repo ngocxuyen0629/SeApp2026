@@ -3,14 +3,43 @@ import asyncio
 import time
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 from langchain_core.messages import AIMessage
 
+from app.api import gaps
 from app.gaps import nodes
-from app.gaps.runtime import provider_call
+from app.gaps.runtime import GapRunLimiter, M5BodyLimit, provider_call
 from app.gaps.schemas import Candidate, GenerateGapsRequest
+
+
+def test_generate_caps_papers_and_retains_the_http_body_limit(monkeypatch):
+    workflow = AsyncMock(return_value={
+        "model": "test", "promptVersion": "test", "graphVersion": "test",
+        "warnings": [], "workflowTrace": [], "gaps": [],
+    })
+    monkeypatch.setattr(gaps, "configuration_issues", lambda: [])
+    monkeypatch.setattr(gaps, "run_gap_workflow", workflow)
+    app = FastAPI()
+    app.add_middleware(M5BodyLimit)
+    app.include_router(gaps.router)
+    app.state.m5_limiter = GapRunLimiter(1)
+    papers = [
+        {"paperId": str(uuid4()), "title": "Study", "analysisId": str(uuid4()),
+         "analysisVersion": 1, "scope": "FULL_TEXT", "fields": {},
+         "evidence": [{"evidenceId": str(uuid4()), "field": "methodology", "text": "a" * 13000}]}
+        for _ in range(11)
+    ]
+    payload = {"runId": str(uuid4()), "context": {"originalIdea": "Retention", "profileMissing": True}}
+    with TestClient(app) as client:
+        assert client.post("/api/v1/gaps/generate", json={**payload, "papers": papers[:10]}).status_code == 200
+        assert client.post("/api/v1/gaps/generate", json={**payload, "papers": papers}).status_code == 422
+        oversized = {**payload, "context": {**payload["context"], "originalIdea": "a" * 1048576}, "papers": papers[:1]}
+        assert client.post("/api/v1/gaps/generate", json=oversized).status_code == 413
+    workflow.assert_awaited_once()
 
 
 def test_provider_call_binds_tools_and_invokes_gateway():

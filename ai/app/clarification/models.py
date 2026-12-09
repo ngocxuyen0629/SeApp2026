@@ -126,22 +126,27 @@ class KeywordGroups(Model):
     synonyms: list[Text] = Field(default_factory=list, max_length=100)
     optional_terms: list[Text] = Field(default_factory=list, max_length=100)
 
-    def limited(self, limit: int = 5) -> "KeywordGroups":
-        """Keep a small, ordered, case-insensitively unique keyword set."""
+    def limited(
+        self, limit: int = 5, *, synonym_limit: int = 3, optional_limit: int = 3
+    ) -> "KeywordGroups":
+        """Keep bounded, ordered, case-insensitively unique keyword groups."""
+        caps = {
+            "core_terms": max(0, limit),
+            "synonyms": max(0, synonym_limit),
+            "optional_terms": max(0, optional_limit),
+        }
         selected = {"core_terms": [], "synonyms": [], "optional_terms": []}
         seen = set()
-        remaining = max(0, limit)
-        for group in selected:
+        for group, cap in caps.items():
             for raw in getattr(self, group):
+                if len(selected[group]) >= cap:
+                    break
                 term = raw.strip()
                 key = term.casefold()
                 if not term or key in seen:
                     continue
                 selected[group].append(term)
                 seen.add(key)
-                remaining -= 1
-                if not remaining:
-                    return type(self)(**selected)
         return type(self)(**selected)
 
 

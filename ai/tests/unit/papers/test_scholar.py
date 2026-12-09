@@ -6,10 +6,12 @@ from email.utils import formatdate
 import httpx
 import pytest
 from fastapi.testclient import TestClient
+from pydantic import SecretStr
 
 from app import main
 from app.api import papers
 from app.papers import semantic_scholar_client as semanticscholar
+from app.papers import search_nodes
 from app.papers.openalex_client import OpenAlexClient, reconstruct_abstract
 from app.papers.schemas import PaperMetadata
 from app.papers.semantic_scholar_client import SemanticScholarClient
@@ -129,6 +131,50 @@ def scholar_clock(monkeypatch):
     return clock
 
 
+@pytest.mark.parametrize(("outcomes", "status"), [
+    ([httpx.ConnectError, 200], 200),
+    ([httpx.ReadTimeout, 503, 200], 200),
+    ([502, 502, 502], 502),
+    ([401], 502),
+])
+def test_profile_search_retries_only_transient_failures(monkeypatch, scholar_clock, outcomes, status):
+    queries = []
+    attempts = []
+
+    def respond(request):
+        outcome = outcomes[len(queries)]
+        queries.append(dict(request.url.params))
+        attempts.append(scholar_clock())
+        if isinstance(outcome, type):
+            raise outcome("temporary provider failure", request=request)
+        return httpx.Response(outcome, json={"data": [{"paperId": "recovered", "title": "A paper"}]})
+
+    client_class = httpx.AsyncClient
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kwargs: client_class(
+        transport=httpx.MockTransport(respond), **kwargs))
+    monkeypatch.setattr(papers.settings, "clarification_service_key", SecretStr("test-key"))
+    monkeypatch.setattr(search_nodes, "_scholar", SemanticScholarClient())
+    if status == 502:
+        async def unavailable(*args, **kwargs):
+            raise httpx.ConnectError("OpenAlex is unavailable")
+
+        monkeypatch.setattr(search_nodes._openalex, "search", unavailable)
+
+    with TestClient(main.app) as client:
+        response = client.post("/api/v1/papers/profile-search", headers={"X-Service-Key": "test-key"},
+                               json={"query": "graph learning", "cutoff": "2024-01-01",
+                                     "fields": {"search_scopes": {"relation": "single"}}})
+
+    assert response.status_code == status
+    if status == 200:
+        assert [paper["externalId"] for paper in response.json()] == ["recovered"]
+    assert len(queries) == len(outcomes)
+    assert all(query == queries[0] for query in queries)
+    assert queries[0]["publicationDateOrYear"] == "2024-01-01:"
+    if len(attempts) > 1:
+        assert attempts[1] - attempts[0] == pytest.approx(1.1)
+
+
 @pytest.mark.parametrize("retry_after", ["6", formatdate(1_700_000_006, usegmt=True)])
 def test_m3_search_uses_result_after_provider_cooldown(monkeypatch, scholar_clock, retry_after):
     monkeypatch.setattr(semanticscholar, "time", lambda: 1_700_000_000 + scholar_clock(), raising=False)
@@ -142,7 +188,7 @@ def test_m3_search_uses_result_after_provider_cooldown(monkeypatch, scholar_cloc
 
     async def search():
         async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
-            response = await SemanticScholarClient().request(client, "GET", "/graph/v1/paper/search/bulk",
+            response = await SemanticScholarClient().request(client, "/graph/v1/paper/search/bulk",
                                                                params={"query": "test"})
             return response.json()
 
@@ -162,8 +208,8 @@ def test_semantic_scholar_shares_backoff_across_requests(scholar_clock):
     async def search():
         async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
             with pytest.raises(httpx.RequestError):
-                await SemanticScholarClient().request(client, "GET", "/first", params={})
-            return await SemanticScholarClient().request(client, "GET", "/second", params={})
+                await SemanticScholarClient().request(client, "/first", params={})
+            return await SemanticScholarClient().request(client, "/second", params={})
 
     assert asyncio.run(search()).status_code == 200
     assert [path for path, _ in attempts] == ["/first", "/first", "/first", "/second"]
@@ -190,11 +236,11 @@ def test_parallel_search_waits_for_the_same_provider_cooldown(monkeypatch, schol
 
         monkeypatch.setattr(semanticscholar.asyncio, "sleep", sleep)
         async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
-            retry = asyncio.create_task(SemanticScholarClient().request(client, "GET", "/first", params={}))
+            retry = asyncio.create_task(SemanticScholarClient().request(client, "/first", params={}))
             async with asyncio.timeout(1):
                 await sleeping.wait()
             with pytest.raises(semanticscholar.SemanticScholarBusy):
-                await SemanticScholarClient(timeout=3).request(client, "GET", "/parallel", params={})
+                await SemanticScholarClient(timeout=3).request(client, "/parallel", params={})
             release.set()
             return await retry
 

@@ -24,6 +24,7 @@
 | `ai/app/` | Python FastAPI service; `main.py` mounts routes; `api/` HTTP contracts; `core/` shared configuration/LLM integration |
 | `ai/app/clarification/` | M2 conversation, profile rules, prompts, response rendering and persisted sessions |
 | `ai/app/papers/`, `analysis/`, `gaps/`, `directions/` | Literature retrieval, paper understanding, gap discovery, verification/directions logic |
+| `ai/processed_pdf/` | Shared open-access PDF lookup and download, page text extraction, and optional table readers |
 | `ai/tests/`, `ai/docs/` | AI tests and service documentation |
 | `docker-compose.yml` | Main frontend/backend/AI/PostgreSQL stack |
 | `docs/`, `.superpowers/` | Ignored local reports, plans and session notes; never force-add these |

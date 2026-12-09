@@ -6,7 +6,7 @@ import type { ReactNode } from 'react'
 import { Quote } from 'lucide-react'
 import { analyses, directions, evidence, gaps, papers } from '@/api/mock-data'
 import type { MatrixFieldKey } from '@/types'
-import { Badge, ScorePips } from '@/components/ui'
+import { Badge } from '@/components/ui'
 import { GapStatusBadge, VerificationBadge } from '@/components/badges'
 import { FIELDS, authorsShort } from '@/lib/labels'
 
@@ -110,14 +110,10 @@ export function DirectionPreview() {
         <p className="text-xs font-semibold text-ink-soft">Research question</p>
         <p className="mt-0.5 font-serif text-[1.0625rem] leading-snug">{d.researchQuestion}</p>
       </div>
-      <div className="mt-4 space-y-3">
-        {([['Novelty', d.novelty], ['Feasibility', d.feasibility], ['Impact', d.impact]] as const).map(([name, s]) => (
-          <div key={name}>
-            <div className="flex items-center justify-between text-sm"><span className="font-semibold">{name}</span>{s.value === null ? <span>Not assessed</span> : <ScorePips value={s.value} label={name} />}</div>
-            <p className="mt-0.5 text-xs text-ink-soft">{s.rationale}</p>
-          </div>
-        ))}
-      </div>
+      {d.method && <div className="mt-4 text-sm">
+        <p className="font-semibold">Proposed method</p>
+        <p className="mt-1 text-ink-soft">{d.method}</p>
+      </div>}
       <div className="mt-4 flex gap-2 border-t border-line pt-3">
         <span className="inline-flex h-8 items-center rounded-md bg-brand px-3 text-sm font-medium text-white">Choose this</span>
       </div>

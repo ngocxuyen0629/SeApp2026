@@ -1,30 +1,14 @@
 import clsx from 'clsx'
-import { useCallback, useEffect, useRef, useState } from 'react'
-import { ArrowRight, Check, Compass, FileText, Gauge, Layers, Target } from 'lucide-react'
+import { Fragment, useCallback, useEffect, useRef, useState, type Ref } from 'react'
+import { ArrowRight, Check, ChevronRight, Compass, FileText, Layers, Target } from 'lucide-react'
 import type { ResultsTab } from '@/api/client'
 import { useProject } from '@/store/project'
 import type { Direction } from '@/types'
 import { CARD, H3, SECTION, Stat, StatRow, stagger } from './shared'
 import { NextStep } from './GapsPanel'
 import { OutlineModal } from './OutlineModal'
-
-function Score({ label, value, i, rationale }: { label: string; value: number | null; i: number; rationale: string }) {
-  return (
-    <span className="block rounded-lg border border-line bg-canvas p-3">
-      <span className="block" role="img" aria-label={`${label}: ${value === null ? 'Not assessed' : `${value} out of 5`}`}>
-        <span aria-hidden className="flex items-baseline justify-between gap-2">
-          <span className="text-xs font-medium text-ink-soft">{label}</span>
-          <span className="tabular font-display text-xl leading-none text-brand">{value ?? '—'}<span className="font-sans text-xs text-ink-faint"> / 5</span></span>
-        </span>
-        <span aria-hidden className="mt-2 block h-1.5 overflow-hidden rounded-full bg-line">
-          <span className="pip-in block h-full rounded-full bg-brand" style={{ width: `${value === null ? 0 : (value / 5) * 100}%`, ...stagger(i) }} />
-        </span>
-      </span>
-      {value === null && <span className="mt-1.5 block text-xs text-ink-faint">Not assessed{rationale ? ` — ${rationale}` : ''}</span>}
-      {value !== null && rationale && <span className="mt-1.5 block text-xs text-ink-faint">{rationale}</span>}
-    </span>
-  )
-}
+import { AiAssessment } from './AiAssessment'
+import { AgentText } from './AgentText'
 
 /**
  * The last step of the journey. Directions are not generated here: gap discovery drafts some and validating a gap
@@ -44,7 +28,7 @@ export function DirectionsPanel({ compact = false, onNavigate }: { compact?: boo
   useEffect(() => {
     if (!compact || !picked) return
     detail.current?.focus({ preventScroll: true })
-    detail.current?.scrollIntoView?.({ block: 'start' })
+    detail.current?.scrollIntoView?.({ block: 'nearest' })
   }, [compact, picked])
 
   const closeOutline = useCallback(() => setOutline(false), [])
@@ -59,6 +43,12 @@ export function DirectionsPanel({ compact = false, onNavigate }: { compact?: boo
       setSaving(null)
     }
   }
+  const renderDetail = (direction: Direction) => (
+    <DirectionDetail direction={direction} gap={gapTitle.get(direction.gapId)}
+      detailRef={compact ? detail : undefined} busy={saving !== null}
+      saving={saving === direction.id} failed={failedChoice === direction.id}
+      onChoose={() => void choose(direction)} />
+  )
   return (
     <>
       {b.loadErrors?.verification && <p role="alert" className="mb-3 rounded-xl bg-bad-bg p-3 text-sm text-bad">
@@ -68,39 +58,48 @@ export function DirectionsPanel({ compact = false, onNavigate }: { compact?: boo
       {!compact && <><header className="tab-hero mb-4">
         <p className={SECTION}>Research direction formulation</p>
         <h2 className="mt-1 font-sans text-xl font-semibold tracking-normal text-ink">Directions &amp; research questions</h2>
-        <p className="mt-1.5 text-sm text-ink-soft">Each direction came out of a gap, with the question it would answer and how it scores. The final decision is yours.</p>
+        <p className="mt-1.5 text-sm text-ink-soft">Review the question and approach for each proposed direction before choosing one.</p>
       </header>
       <StatRow>
         <Stat icon={Compass} label="Directions" value={list.length} tone="brand" />
         <Stat icon={Target} label="Chosen" value={chosen} tone={chosen ? 'ok' : 'neutral'} hint="You pick one" />
         <Stat icon={Layers} label="Gaps covered" value={new Set(list.map((d) => d.gapId)).size} />
-        <Stat icon={Gauge} label="Scored" value={list.filter((d) => d.assessed !== false).length} hint={list.some((d) => d.assessed !== false) ? 'Out of 5 each' : 'Not available yet'} />
       </StatRow></>}
       {compact && <>
         <header className="mb-3">
           <h2 className="font-sans text-lg font-semibold tracking-normal text-ink">Choose direction</h2>
-          <p className="mt-0.5 text-sm text-ink-soft">Directions proposed from validated gaps, scored for novelty, feasibility and impact.</p>
+          <p className="mt-1 max-w-prose text-sm leading-relaxed text-ink-soft">Open a direction to review its research question and proposed method before choosing one.</p>
         </header>
-        {list.length > 0 && <p className="mb-3 text-sm text-ink-soft">Open a direction to see its research question, assessment and selection controls.</p>}
         {list.length > 0 && <div role="region" aria-label="Research directions table" data-dock-focus tabIndex={0}
-          className="mb-3 overflow-x-auto rounded-xl border border-line bg-surface focus-visible:outline-2 focus-visible:outline-brand">
-          <table className="w-full min-w-[32rem] text-left text-sm">
-            <caption className="sr-only">Proposed research directions and their assessments. Scores are out of five.</caption>
-            <thead className="bg-sunken text-xs text-ink-soft"><tr><th scope="col" className="p-3">Direction</th><th scope="col" className="p-3">Novelty / 5</th><th scope="col" className="p-3">Feasibility / 5</th><th scope="col" className="p-3">Impact / 5</th></tr></thead>
-            <tbody>{list.map((d) => <tr key={d.id} className="border-t border-line align-top">
-              <th scope="row" className="p-3 font-medium">
-                <button type="button" aria-expanded={picked === d.id}
-                  aria-label={`${picked === d.id ? 'Hide details' : 'View details'}: ${d.title}`}
-                  onClick={() => setPicked(picked === d.id ? null : d.id)}
-                  className="min-h-11 rounded-sm text-left focus-visible:outline-2 focus-visible:outline-brand">
-                  <span className="block text-ink">{d.title}</span>
-                  <span className="mt-1 block text-xs text-ink-soft">{d.source === 'verification' ? 'Proposed after validating the gap' : 'Early draft from gap search'}</span>
-                  <span className="mt-1 block text-xs text-brand underline underline-offset-2">{picked === d.id ? 'Hide details' : 'View details'}</span>
-                </button>
-                {d.selection === 'selected' && <span className="mt-1 block text-xs text-ok">Your direction</span>}
-              </th>
-              {[d.novelty, d.feasibility, d.impact].map((score, i) => <td key={i} className="p-3 text-ink-soft">{d.assessed === false || score.value === null ? 'Not assessed' : score.value}</td>)}
-            </tr>)}</tbody>
+          className="overflow-x-auto rounded-xl border border-line bg-surface focus-visible:outline-2 focus-visible:outline-brand">
+          <table className="w-full text-left text-sm">
+            <caption className="sr-only">Proposed research directions</caption>
+            <thead className="bg-sunken text-sm text-ink-soft"><tr><th scope="col" className="py-2.5 pr-4 pl-9">Direction</th></tr></thead>
+            <tbody>{list.map((d) => {
+              const open = picked === d.id
+              const gap = gapTitle.get(d.gapId)
+              return <Fragment key={d.id}>
+                <tr className={clsx('border-t border-line', open && 'bg-brand-soft/40')}>
+                  <th scope="row" className="px-4 py-1">
+                    <button type="button" aria-expanded={open}
+                      aria-label={`${open ? 'Hide details' : 'View details'}: ${d.title}`}
+                      onClick={() => setPicked(open ? null : d.id)}
+                      className={clsx('group flex min-h-11 w-full items-start gap-1.5 rounded-sm py-2.5 text-left leading-snug focus-visible:outline-2 focus-visible:outline-brand',
+                        open ? 'text-brand' : 'text-ink hover:text-brand')}>
+                      <ChevronRight aria-hidden size={14} className={clsx('mt-0.5 shrink-0', open ? 'rotate-90' : 'text-ink-soft')} />
+                      <span className="min-w-0 font-medium [overflow-wrap:anywhere] group-hover:underline group-hover:underline-offset-2">{d.title}</span>
+                    </button>
+                    <div className="-mt-1 mb-2 ml-5 space-y-1 text-xs font-normal text-ink-soft [overflow-wrap:anywhere]">
+                      {d.selection === 'selected' && <p className="font-medium text-ok">Your direction</p>}
+                      {d.unverifiedDraft ? <p>Unverified draft — no papers found</p>
+                        : d.source === 'verification' && <p>Proposed after validating the gap</p>}
+                      {gap && <p>From gap: {gap}</p>}
+                    </div>
+                  </th>
+                </tr>
+                {open && <tr className="border-t border-line"><td className="p-0">{renderDetail(d)}</td></tr>}
+              </Fragment>
+            })}</tbody>
           </table>
         </div>}
       </>}
@@ -113,51 +112,65 @@ export function DirectionsPanel({ compact = false, onNavigate }: { compact?: boo
           Go to Gaps <ArrowRight aria-hidden size={15} />
         </button>}
       </div>}
-      <ul className="space-y-3">
-        {list.filter((d) => !compact || d.id === picked).map((d: Direction, i) => {
-          const isChosen = d.selection === 'selected'
-          return (
-            <li key={d.id} style={stagger(i)} className={clsx(CARD, 'relative overflow-hidden !rounded-xl', isChosen && '!border-brand')}>
-              {isChosen && <span aria-hidden className="bg-brand absolute inset-y-0 left-0 w-1" />}
-              <section ref={compact ? detail : undefined} tabIndex={compact ? -1 : undefined}
-                aria-label={`Details: ${d.title}`} className="rounded-sm focus-visible:outline-2 focus-visible:outline-brand">
-                {isChosen && <p className="mb-2 text-xs font-medium text-ok">Your direction</p>}
-                <h3 className={H3}>{d.title}</h3>
-                {d.researchQuestion && <p className="mt-2 rounded-lg border-l-[3px] border-brand bg-canvas px-3 py-2 font-serif text-sm italic text-ink">{d.researchQuestion}</p>}
-                {gapTitle.get(d.gapId) && <p className="mt-1.5 text-xs text-ink-faint">From gap: {gapTitle.get(d.gapId)}</p>}
-                <button type="button" onClick={() => void choose(d)} aria-pressed={isChosen} disabled={saving !== null}
-                  className={clsx('mt-3 inline-flex h-10 items-center gap-1 rounded-lg px-4 text-sm font-medium disabled:opacity-50',
-                    isChosen ? 'btn-aurora' : 'border border-line-strong bg-surface text-ink hover:border-brand hover:text-brand')}>
-                  {isChosen && <Check aria-hidden size={14} strokeWidth={3} />}
-                  {saving === d.id ? 'Saving…' : isChosen ? 'Chosen' : 'Choose this'}
-                </button>
-                {failedChoice === d.id && <p role="alert" className="mt-2 text-sm text-bad">Could not save your choice. Try again.</p>}
-                {d.assessed === false ? (
-                  <p className="mt-3 text-xs text-ink-faint">Not scored yet. Novelty, feasibility and impact have not been assessed, so this list is not a ranking.</p>
-                ) : (
-                  <div className="mt-3 grid gap-3 [grid-template-columns:repeat(auto-fit,minmax(min(100%,14rem),1fr))]">
-                    <Score label="Novelty" {...d.novelty} i={i} />
-                    <Score label="Feasibility" {...d.feasibility} i={i} />
-                    <Score label="Impact" {...d.impact} i={i} />
-                  </div>
-                )}
-                {(d.rationale || d.method || (d.resources?.length ?? 0) > 0 || d.contribution || d.uncertainties.length > 0) && (
-                  <div className="mt-3 space-y-2 border-t border-line pt-3 text-sm text-ink-soft">
-                    {d.rationale && <div><p className={SECTION}>Why</p><p>{d.rationale}</p></div>}
-                    {d.method && <div><p className={SECTION}>Method</p><p>{d.method}</p></div>}
-                    {(d.resources?.length ?? 0) > 0 && <div><p className={SECTION}>Resources</p><ul className="list-disc pl-4">{d.resources.map((resource, index) => <li key={index}>{resource}</li>)}</ul></div>}
-                    {d.contribution && <div><p className={SECTION}>Expected contribution</p><p>{d.contribution}</p></div>}
-                    {d.uncertainties.length > 0 && <div><p className={SECTION}>Still uncertain</p><ul className="list-disc pl-4">{d.uncertainties.map((uncertainty, index) => <li key={index}>{uncertainty}</li>)}</ul></div>}
-                  </div>
-                )}
-              </section>
-            </li>
-          )
-        })}
-      </ul>
+      {!compact && list.length > 0 && <ul className="space-y-3">
+        {list.map((d, i) => <li key={d.id} style={stagger(i)} className={clsx(CARD, '!p-0 !rounded-xl', d.selection === 'selected' && '!border-brand')}>
+          {renderDetail(d)}
+        </li>)}
+      </ul>}
       {list.length > 0 && <NextStep label={<><FileText aria-hidden size={15} /> Write an outline</>}
         onClick={chosen ? () => setOutline(true) : undefined} missing={chosen ? undefined : 'Choose a direction first.'} />}
       {outline && <OutlineModal bundle={b} onClose={closeOutline} />}
     </>
   )
+}
+
+function DirectionDetail({ direction: d, gap, detailRef, busy, saving, failed, onChoose }: {
+  direction: Direction; gap?: string; detailRef?: Ref<HTMLElement>; busy: boolean; saving: boolean
+  failed: boolean; onChoose: () => void
+}) {
+  const chosen = d.selection === 'selected'
+  const hasFurtherDetails = d.rationale || d.contribution || d.resources?.length || d.uncertainties.length
+
+  return <section ref={detailRef} tabIndex={detailRef ? -1 : undefined} aria-label={`Details: ${d.title}`}
+    className="card-in min-w-0 p-4 [overflow-wrap:anywhere] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-brand sm:p-6">
+    <header className="flex flex-wrap items-start justify-between gap-x-8 gap-y-4">
+      <div className="min-w-0 flex-1 basis-72">
+        {!detailRef && <>
+          {chosen && <p className="mb-2 text-xs font-medium text-ok">Your direction</p>}
+          <h3 className={H3}>{d.title}</h3>
+          {gap && <p className="mt-1 text-xs text-ink-soft">From gap: {gap}</p>}
+          {d.unverifiedDraft && <p className="mt-1 text-xs text-ink-soft">Unverified draft — no papers found</p>}
+        </>}
+        {d.researchQuestion && <div className={clsx('max-w-prose', !detailRef && 'mt-4')}>
+          <h4 className="mb-1 text-sm font-semibold text-ink">Research question</h4>
+          <div className="text-base leading-relaxed text-ink"><AgentText text={d.researchQuestion} /></div>
+        </div>}
+      </div>
+      <div>
+        <button type="button" onClick={onChoose} aria-pressed={chosen} disabled={busy}
+          className={clsx('inline-flex min-h-11 items-center gap-1 rounded-full px-4 py-2 text-sm font-semibold disabled:opacity-50',
+            chosen ? 'btn-aurora' : 'border border-line-strong bg-surface text-ink hover:border-brand hover:text-brand')}>
+          {chosen && <Check aria-hidden size={14} strokeWidth={3} />}
+          {saving ? 'Saving…' : chosen ? 'Chosen' : 'Choose this'}
+        </button>
+        {failed && <p role="alert" className="mt-2 text-sm text-bad">Could not save your choice. Try again.</p>}
+      </div>
+    </header>
+    {d.method && <div className="mt-5 max-w-prose text-sm leading-relaxed text-ink-soft">
+      <h4 className="mb-1 font-semibold text-ink">Proposed method</h4>
+      <AgentText text={d.method} />
+    </div>}
+    {!!hasFurtherDetails && <details className="mt-5 rounded-xl border border-line text-sm leading-relaxed">
+      <summary className="cursor-pointer rounded-xl px-4 py-3 font-semibold text-ink hover:bg-sunken focus-visible:outline-2 focus-visible:outline-brand">Research details and limitations</summary>
+      <div className="max-w-prose space-y-3 px-4 pb-4 text-ink-soft">
+        {d.rationale && <div><h4 className="font-semibold text-ink">Why this direction</h4><AgentText text={d.rationale} /></div>}
+        {!!d.resources?.length && <div><h4 className="font-semibold text-ink">Resources</h4><ul className="list-disc pl-5">{d.resources.map((resource, index) => <li key={index}><AgentText text={resource} /></li>)}</ul></div>}
+        {d.contribution && <div><h4 className="font-semibold text-ink">Expected contribution</h4><AgentText text={d.contribution} /></div>}
+        {d.uncertainties.length > 0 && <div><h4 className="font-semibold text-ink">Still uncertain</h4><ul className="list-disc pl-5">{d.uncertainties.map((uncertainty, index) => <li key={index}><AgentText text={uncertainty} /></li>)}</ul></div>}
+      </div>
+    </details>}
+    {d.assessed === false
+      ? <p className="mt-3 text-xs text-ink-soft">No AI assessment available.</p>
+      : <AiAssessment scores={d} />}
+  </section>
 }

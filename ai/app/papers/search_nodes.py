@@ -2,20 +2,25 @@
 
 import asyncio
 import json
+import logging
 import re
 from itertools import zip_longest
 from typing import TypedDict
 
+import httpx
 from langsmith import tracing_context
 from pydantic import ValidationError
 
 from ..core.llm.factory import create_chat_model
-from ..core.paper_identity import title_key
+from ..core.paper_identity import normalize_doi, title_key
+from .openalex_client import OpenAlexClient
 from .schemas import PaperMetadata, ProfileSearchRequest, ScopePlan
 from .semantic_scholar_client import SemanticScholarClient
 from .services import UpstreamFailure, decide
 
 _scholar = SemanticScholarClient()
+_openalex = OpenAlexClient(timeout=12)
+log = logging.getLogger(__name__)
 
 
 class ProfileSearchState(TypedDict, total=False):
@@ -36,21 +41,45 @@ async def plan_search(state: ProfileSearchState):
 async def retrieve_papers(state: ProfileSearchState):
     request = state['request']
     batches = await asyncio.gather(*(
-        _scholar.search(query, request.limit, 1, from_publication_date=request.cutoff)
+        _search_query(query, request, original_query=state.get('fallback_query'))
         for query in state['queries']
     ), return_exceptions=True)
     successful = [batch for batch in batches if isinstance(batch, list)]
     if not successful:
         raise batches[0]
-    # A model rewrite can be too narrow; keep the confirmed query and the same cutoff.
-    if not any(successful) and (fallback := state.get('fallback_query')):
-        successful = [await _scholar.search(fallback, request.limit, 1, from_publication_date=request.cutoff)]
     papers = {}
     for layer in zip_longest(*successful):
         for paper in layer:
             if paper is not None:
-                papers.setdefault(paper.external_id, paper)
+                identity = normalize_doi(paper.doi) or (paper.source_provider, paper.external_id)
+                papers.setdefault(identity, paper)
     return {'papers': list(papers.values())[:request.limit]}
+
+
+async def _search_query(query, request, *, original_query):
+    scholar_error = None
+    search_args = (request.limit, 1)
+    cutoff = request.cutoff
+    try:
+        papers = await _scholar.search(query, *search_args, from_publication_date=cutoff)
+        # Try the confirmed wording before switching sources if the model rewrite was too narrow.
+        if not papers and original_query:
+            query = original_query
+            papers = await _scholar.search(query, *search_args, from_publication_date=cutoff)
+        if papers:
+            return papers
+    except httpx.HTTPError as exc:
+        if isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code not in {429, 500, 502, 503, 504}:
+            raise
+        scholar_error = exc
+    log.info("Using OpenAlex after Semantic Scholar: %s",
+             type(scholar_error).__name__ if scholar_error else "no results")
+    try:
+        return await _openalex.search(query, *search_args, from_publication_date=cutoff)
+    except httpx.HTTPError as fallback_error:
+        if scholar_error:
+            raise scholar_error from fallback_error
+        return []
 
 
 _SURVEY_REQUEST = re.compile(r'\b(?:survey|overview|landscape|khảo sát|tổng quan|tìm hiểu các benchmark)\b', re.I)

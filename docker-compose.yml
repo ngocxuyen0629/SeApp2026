@@ -14,23 +14,50 @@ services:
       interval: 5s
       retries: 10
 
-  ai:
+  scholar-gateway:
     build: ./ai
+    scale: ${SCHOLAR_GATEWAY_REPLICAS:-1}
+    command: ["uvicorn", "app.papers.gateway:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "1", "--no-access-log"]
+    environment:
+      CLARIFICATION_SERVICE_KEY: ${CLARIFICATION_SERVICE_KEY:-}
+      SEMANTIC_SCHOLAR_API_KEY: ${SEMANTIC_SCHOLAR_API_KEY:-}
+      SEMANTIC_SCHOLAR_BASE_URL: ${SEMANTIC_SCHOLAR_BASE_URL:-https://api.semanticscholar.org}
+      OPENALEX_API_KEY: ${OPENALEX_API_KEY:-}
+      OPENALEX_BASE_URL: ${OPENALEX_BASE_URL:-https://api.openalex.org}
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/health', timeout=2)"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+    networks:
+      - scholar
+
+  ai:
+    image: ${SEAPP_AI_IMAGE:-${COMPOSE_PROJECT_NAME}-ai}
+    build: ./ai
+    pull_policy: ${SEAPP_AI_PULL_POLICY:-missing}
     env_file: .env
     environment:
-      # Override only when the local gateway needs the Docker host address.
+      # Override only when the local LLM gateway needs the Docker host address.
       LLM_BASE_URL: ${DOCKER_LLM_BASE_URL:-${LLM_BASE_URL}}
+      SCHOLAR_GATEWAY_URL: http://scholar-gateway:8000
+      M4_ARXIV_FALLBACK: ${M4_ARXIV_FALLBACK:-false}
       CLARIFICATION_SERVICE_KEY: ${CLARIFICATION_SERVICE_KEY:-}
       CLARIFICATION_DATA_DIR: /var/lib/clarification
       FULLTEXT_CACHE_PATH: ${FULLTEXT_CACHE_PATH:-/var/lib/paper-cache/fulltext.sqlite}
       CLARIFICATION_OFFLINE: ${CLARIFICATION_OFFLINE:-false}
       CLARIFICATION_TIMEOUT_SECONDS: ${CLARIFICATION_TIMEOUT_SECONDS:-60}
       CLARIFICATION_COMPOSE_QUESTIONS: ${CLARIFICATION_COMPOSE_QUESTIONS:-false}
-    ports:
-      - "${AI_PORT:-8000}:8000"
+    depends_on:
+      scholar-gateway:
+        condition: service_healthy
+        required: false
     volumes:
       - clarification-data:/var/lib/clarification
       - paper-cache:/var/lib/paper-cache
+    networks:
+      - default
+      - scholar
 
   backend:
     build: ./backend
@@ -67,3 +94,8 @@ volumes:
   pgdata:
   clarification-data:
   paper-cache:
+
+networks:
+  scholar:
+    name: ${SCHOLAR_NETWORK_NAME:-${COMPOSE_PROJECT_NAME}_scholar}
+    external: ${SCHOLAR_NETWORK_EXTERNAL:-false}

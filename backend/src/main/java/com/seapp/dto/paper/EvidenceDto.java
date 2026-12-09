@@ -22,5 +22,6 @@ public record EvidenceDto(
         String sourceUrl,
         String doi,
         String claim,
-        String quote) {
+        String quote,
+        String sectionUrl) {
 }
