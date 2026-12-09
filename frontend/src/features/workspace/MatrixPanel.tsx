@@ -9,6 +9,7 @@ import type { Evidence, MatrixFieldKey, Paper } from '@/types'
 import { AgentText } from './AgentText'
 import { EvidenceSourceLink } from './EvidenceCitation'
 import { NextStep } from './GapsPanel'
+import { CitationGraphButton, PaperCitationGraph, type CitationRoot } from './PaperCitationGraph'
 import { AskButton, BusyNotice, RankBadge, SECTION, Toolbar, byRank } from './shared'
 
 interface Picked { paperId: string; field: MatrixFieldKey; evidenceId: string; trigger: HTMLButtonElement }
@@ -39,6 +40,7 @@ export function MatrixPanel({ onAsk, onNext, compact = false }: {
   const findingsId = useId()
   const quoteId = useId()
   const [picked, setPicked] = useState<Picked | null>(null)
+  const [graphPaper, setGraphPaper] = useState<CitationRoot | null>(null)
   const closeQuote = useCallback(() => setPicked(null), [])
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState('all')
@@ -214,6 +216,8 @@ export function MatrixPanel({ onAsk, onNext, compact = false }: {
                        <FileUp aria-hidden size={14} />Add PDF
                      </button>}
                     {paper.doi && <span className="mt-1 block truncate font-mono text-[0.68rem] font-normal text-ink-faint">DOI: {paper.doi}</span>}
+                    <CitationGraphButton paper={{ id: paper.id, title: paper.title, year: paper.year || null,
+                      citationCount: paper.citationsKnown === false ? null : paper.citations }} onOpen={setGraphPaper} />
                   </th>
                   {fields.map((f) => {
                     const cell = a.cells[f.key]
@@ -268,6 +272,7 @@ export function MatrixPanel({ onAsk, onNext, compact = false }: {
             </tbody>
           </table>
       </div>
+      <PaperCitationGraph key={projectId} projectId={projectId} paper={graphPaper} onClose={() => setGraphPaper(null)} />
       {comparison?.keyFindings && <section aria-labelledby={findingsId} className="comparison-summary mt-4 min-w-0 rounded-2xl bg-surface p-4 shadow-[var(--shadow-card)]">
         <h2 id={findingsId} className="font-sans text-lg font-semibold text-ink">Comparison summary</h2>
         <p className="mb-2 text-xs text-ink-soft">From the last saved comparison.</p>

@@ -33,7 +33,10 @@ public class PaperCitationService {
     private final AiScholarClient scholar;
     private final ObjectMapper json;
 
-    public CitationNeighborhood get(UUID userId, UUID projectId, UUID paperId, String expand) {
+    public CitationNeighborhood get(UUID userId, UUID projectId, UUID paperId, String expand, boolean similarity) {
+        if (similarity && expand != null) {
+            throw new IllegalArgumentException("Similarity is available for the selected project paper only.");
+        }
         if (expand != null && !OPENALEX_ID.matcher(expand).matches()) {
             throw new IllegalArgumentException("Invalid OpenAlex paper ID.");
         }
@@ -43,14 +46,14 @@ public class PaperCitationService {
                     .or(() -> searchResults.existsBySearch_Project_IdAndPaper_Id(projectId, paperId)
                             ? papers.findById(paperId) : Optional.empty())
                     .orElseThrow(() -> new ResourceNotFoundException("Paper not found in this project."));
-            if (expand != null) return new CitationNeighborhood.Seed(expand, null, null, null, false);
+            if (expand != null) return new CitationNeighborhood.Seed(expand, null, null, null, false, false);
             String externalId = paper.getExternalId();
             String openalexId = "openalex".equals(paper.getSourceProvider()) && externalId != null
                     && OPENALEX_ID.matcher(externalId).matches() ? externalId : null;
             String url = paper.getSourceUrl();
             return new CitationNeighborhood.Seed(openalexId, paper.getDoi(),
                     url != null && url.length() <= 2048 ? url : null,
-                    openalexId == null ? null : publicationPeriod(paper), true);
+                    openalexId == null ? null : publicationPeriod(paper), true, similarity);
         });
         try {
             var result = scholar.citationNeighborhood(seed);
@@ -60,9 +63,11 @@ public class PaperCitationService {
             if (ex.getStatusCode().value() == 404) {
                 throw new ResourceNotFoundException("Could not identify this paper in OpenAlex. A DOI or indexed arXiv ID is needed.");
             }
-            throw new AiServiceException("Could not load citations from OpenAlex. Try again.", ex);
+            throw new AiServiceException(similarity ? "Could not load similar papers from OpenAlex. Try again."
+                    : "Could not load citations from OpenAlex. Try again.", ex);
         } catch (RestClientException ex) {
-            throw new AiServiceException("Could not load citations from OpenAlex. Try again.", ex);
+            throw new AiServiceException(similarity ? "Could not load similar papers from OpenAlex. Try again."
+                    : "Could not load citations from OpenAlex. Try again.", ex);
         }
     }
 

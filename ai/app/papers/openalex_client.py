@@ -10,6 +10,7 @@ import httpx
 
 from ..core.config import settings
 from .schemas import PaperMetadata
+from .similarity_graph import build_similarity_graph, citing_index
 from ..core.paper_identity import arxiv_id, normalize_doi, source_identifier
 
 DEFAULT_BASE_URL = "https://api.openalex.org"
@@ -17,6 +18,7 @@ _CITATIONS = re.compile(r"(?:^|\s)cites:(W[0-9]+)\s*$", re.I)
 _WORK_ID = re.compile(r"W[0-9]{1,22}")
 _GRAPH_FIELDS = "id,display_name,publication_year,publication_date,publication_date_precision,cited_by_count"
 _GRAPH_NEIGHBOR_LIMIT = 10
+_SIMILARITY_FIELDS = f"{_GRAPH_FIELDS},referenced_works"
 
 
 def _publication_period(work: dict) -> str | None:
@@ -26,6 +28,17 @@ def _publication_period(work: dict) -> str | None:
             return value[:7]
     year = work.get("publication_year")
     return str(year) if year else None
+
+
+def _work_id(value: str) -> str:
+    short_id = value.rsplit("/", 1)[-1]
+    return short_id if _WORK_ID.fullmatch(short_id) else ""
+
+
+def _graph_paper(paper_id, work):
+    return {"id": paper_id, "title": work.get("display_name") or paper_id,
+            "year": work.get("publication_year"), "citationCount": work.get("cited_by_count"),
+            "publicationPeriod": _publication_period(work)}
 
 
 class OpenAlexClient:
@@ -95,29 +108,32 @@ class OpenAlexClient:
             work = r.json()
         return self._to_metadata(work) if work else None
 
+    async def _graph_seed(self, client, openalex_id, doi, source_url, fields):
+        lookup = openalex_id
+        if not _WORK_ID.fullmatch(openalex_id or ""):
+            preprint = arxiv_id(source_url)
+            identifier = normalize_doi(doi) or (f"10.48550/arxiv.{preprint}" if preprint else "")
+            if not identifier:
+                raise LookupError("No OpenAlex ID, DOI or arXiv ID")
+            lookup = source_identifier("openalex", identifier)
+        response = await client.get(f"{self.base_url}/works/{quote(lookup, safe='')}", params={"select": fields})
+        if response.status_code == 404:
+            raise LookupError("Paper is not indexed by OpenAlex")
+        response.raise_for_status()
+        work = response.json()
+        paper_id = _work_id(work.get("id") or "")
+        if not paper_id:
+            raise LookupError("Paper is not indexed by OpenAlex")
+        return paper_id, work
+
     async def citation_neighborhood(self, openalex_id: str | None, doi: str | None, source_url: str | None,
-                                    publication_period: str | None = None, load_period: bool = False) -> dict:
+                                     publication_period: str | None = None, load_period: bool = False) -> dict:
         async with self._client() as client:
             known_id = bool(_WORK_ID.fullmatch(openalex_id or ""))
             if not known_id or (load_period and publication_period is None):
-                lookup = openalex_id
-                if not known_id:
-                    preprint = arxiv_id(source_url)
-                    identifier = normalize_doi(doi) or (f"10.48550/arxiv.{preprint}" if preprint else "")
-                    if not identifier:
-                        raise LookupError("No OpenAlex ID, DOI or arXiv ID")
-                    lookup = source_identifier("openalex", identifier)
-                response = await client.get(f"{self.base_url}/works/{quote(lookup, safe='')}", params={
-                    "select": "id,publication_year,publication_date,publication_date_precision",
-                })
-                if response.status_code == 404:
-                    raise LookupError("Paper is not indexed by OpenAlex")
-                response.raise_for_status()
-                work = response.json()
+                openalex_id, work = await self._graph_seed(
+                    client, openalex_id, doi, source_url, "id,publication_year,publication_date,publication_date_precision")
                 publication_period = _publication_period(work)
-                openalex_id = work["id"].rsplit("/", 1)[-1]
-                if not _WORK_ID.fullmatch(openalex_id):
-                    raise LookupError("Paper is not indexed by OpenAlex")
 
             async def neighbors(relation: str) -> list[dict]:
                 response = await client.get(f"{self.base_url}/works", params={
@@ -127,11 +143,9 @@ class OpenAlexClient:
                 response.raise_for_status()
                 papers = []
                 for work in response.json()["results"][:_GRAPH_NEIGHBOR_LIMIT]:
-                    paper_id = (work.get("id") or "").rsplit("/", 1)[-1]
-                    if _WORK_ID.fullmatch(paper_id) and paper_id != openalex_id:
-                        papers.append({"id": paper_id, "title": work.get("display_name") or paper_id,
-                                       "year": work.get("publication_year"), "citationCount": work.get("cited_by_count"),
-                                       "publicationPeriod": _publication_period(work)})
+                    paper_id = _work_id(work.get("id") or "")
+                    if paper_id and paper_id != openalex_id:
+                        papers.append(_graph_paper(paper_id, work))
                 return papers
 
             # Wait for both reads before closing their shared client, even when one fails.
@@ -142,6 +156,58 @@ class OpenAlexClient:
                     raise result
             return {"paperId": openalex_id, "publicationPeriod": publication_period,
                     "citations": citations, "references": references}
+
+    async def similarity_neighborhood(self, openalex_id: str | None, doi: str | None, source_url: str | None) -> dict:
+        async with self._client() as client:
+            seed_id, seed = await self._graph_seed(client, openalex_id, doi, source_url, _SIMILARITY_FIELDS)
+
+            async def list_works(filter_value, limit, **params):
+                response = await client.get(f"{self.base_url}/works", params={
+                    "filter": filter_value, "per_page": limit, "select": _SIMILARITY_FIELDS, **params,
+                })
+                response.raise_for_status()
+                return {paper_id: work for work in response.json()["results"][:limit]
+                        if (paper_id := _work_id(work.get("id") or ""))}
+
+            def reference_ids(work):
+                return list(dict.fromkeys(short_id for value in work.get("referenced_works") or []
+                                          if (short_id := _work_id(value))))
+
+            async def batch(ids):
+                return await list_works(f"openalex_id:{'|'.join(ids)}", len(ids))
+
+            seed_refs = reference_ids(seed)
+            refs = seed_refs[:100]
+            reads = await asyncio.gather(
+                list_works(f"cites:{seed_id}", 100, sort="cited_by_count:desc"),
+                *(batch(refs[i:i + 50]) for i in range(0, len(refs), 50)),
+                return_exceptions=True,
+            )
+            for result in reads:
+                if isinstance(result, BaseException):
+                    raise result
+            citations, *reference_pages = reads
+            works = {seed_id: seed}
+            for page in [citations, *reference_pages]:
+                works.update(page)
+            references = {paper_id: set(reference_ids(work)) for paper_id, work in works.items()}
+            witnesses = tuple(works)
+            incoming = citing_index({paper_id: references[paper_id] for paper_id in citations})
+            excluded = set(works) | set(seed_refs)
+            extra_ids = sorted(incoming.keys() - excluded, key=lambda paper_id: (-len(incoming[paper_id]), paper_id))[:30]
+            for paper_id, work in (await batch(extra_ids) if extra_ids else {}).items():
+                targets = set(reference_ids(work))
+                if paper_id not in works and seed_id not in targets:
+                    works[paper_id] = work
+                    references[paper_id] = targets
+
+        papers = {paper_id: {
+            **_graph_paper(paper_id, work),
+            "publicationDate": work.get("publication_date") if work.get("publication_date_precision") == "day" else None,
+        } for paper_id, work in works.items()}
+        graph = build_similarity_graph(seed_id, papers, references, witnesses)
+        return {"paperId": seed_id, "publicationPeriod": _publication_period(seed), "citations": [], "references": [],
+                "similarity": graph}
 
     def _to_metadata(self, w: dict) -> PaperMetadata:
         openalex_id = w.get("id")

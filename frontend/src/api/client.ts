@@ -17,14 +17,22 @@ import {
 export type ResultsTab = 'overview' | 'profile' | 'papers' | 'matrix' | 'gaps' | 'directions' | 'evidence' | 'activity'
 export interface CitationPaper {
   id: string; title: string; year: number | null; citationCount: number | null; publicationPeriod: string | null
+  publicationDate?: string | null
 }
-export interface CitationNeighborhood {
-  paperId: string; publicationPeriod: string | null; citations: CitationPaper[]; references: CitationPaper[]
+export interface PaperGraphData {
+  papers: CitationPaper[]; edges: SimilarityEdge[]; citationEdges: CitationEdge[]
+}
+export interface CitationEdge { source: string; target: string }
+export interface SimilarityEdge extends CitationEdge {
+  score: number; sharedReferences: number; sharedCitations: number
 }
 
-export function getCitationNeighborhood(projectId: string, paperId: string, expand?: string) {
-  const path = `/projects/${projectId}/papers/${paperId}/citation-graph`
-  return apiRequest<CitationNeighborhood>('GET', expand ? `${path}?${new URLSearchParams({ expand })}` : path)
+export async function getPaperGraph(projectId: string, paperId: string) {
+  const result = await apiRequest<{ paperId: string; similarity?: PaperGraphData }>(
+    'GET', `/projects/${projectId}/papers/${paperId}/citation-graph?similarity=true`,
+  )
+  if (!result?.similarity?.citationEdges) throw new Error('OpenAlex graph is unavailable. Try again.')
+  return { seedId: result.paperId, graph: result.similarity }
 }
 
 export interface AgentReply { message: ChatMessage; tab?: ResultsTab; reload?: boolean }
