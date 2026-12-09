@@ -21,7 +21,7 @@ class Settings(BaseSettings):
     m5_llm_timeout_seconds: float = 240
     m5_graph_timeout_seconds: float = 270
     m5_llm_max_tokens: int = 8192
-    m5_prompt_version: str = "m5-gap-v3"
+    m5_prompt_version: str = "m5-gap-v4"
     m5_llm_model: str = "cx/gpt-6.1-terra"
     m5_max_concurrent_runs: int = 2
     m6_llm_model: str = "cx/gpt-6.1-terra"

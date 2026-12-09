@@ -7,6 +7,8 @@ Serialized with camelCase aliases to match contract
 from pydantic import BaseModel, ConfigDict, Field as PydField
 from pydantic.alias_generators import to_camel
 
+from app.core.citation_anchors import CitationAnchor
+
 
 class CamelModel(BaseModel):
     model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
@@ -38,6 +40,7 @@ class VerifyGapRequest(CamelModel):
     max_papers: int = PydField(default=8, ge=1, le=30)
     has_direction_drafts: bool = False
     existing_directions: list[ExistingDirection] = PydField(default_factory=list)
+    discovery_questions: list[str] = PydField(default_factory=list)
 
 
 STANCES = ("SUPPORTING", "CONTRADICTING", "CONTEXTUAL")
@@ -82,11 +85,6 @@ class DirectionItem(CamelModel):
     novelty: ScoreItem | None = None
     feasibility: ScoreItem | None = None
     impact: ScoreItem | None = None
-
-
-class CitationAnchor(CamelModel):
-    text: str
-    evidence_ids: list[str]
 
 
 class VerifyGapResponse(CamelModel):

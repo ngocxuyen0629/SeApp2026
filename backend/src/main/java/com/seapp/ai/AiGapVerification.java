@@ -15,7 +15,13 @@ public final class AiGapVerification {
 
     public record Request(GapInput gap, List<EvidenceIn> gapEvidence,
             String profileSummary, int maxQueries, int maxPapers, boolean hasDirectionDrafts,
-            List<ExistingDirection> existingDirections) {
+            List<ExistingDirection> existingDirections, List<String> discoveryQuestions) {
+        public Request(GapInput gap, List<EvidenceIn> gapEvidence,
+                String profileSummary, int maxQueries, int maxPapers, boolean hasDirectionDrafts,
+                List<ExistingDirection> existingDirections) {
+            this(gap, gapEvidence, profileSummary, maxQueries, maxPapers, hasDirectionDrafts,
+                    existingDirections, List.of());
+        }
     }
 
     public record ExistingDirection(String title, String researchQuestion, String method) {

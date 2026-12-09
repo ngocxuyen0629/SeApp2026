@@ -154,6 +154,8 @@ export interface CounterSearch {
   paperIds: string[]
 }
 
+export interface CitationAnchor { text: string; evidenceIds: string[] }
+
 export interface Gap {
   id: string
   title: string
@@ -161,6 +163,7 @@ export interface Gap {
   type: GapType
   claimOrigin?: 'explicit_limitation' | 'system_inference'
   verificationBrief?: {
+    citationAnchors?: CitationAnchor[]
     claim?: string
     scope?: { problem?: string; population?: string | null; context?: string | null; method?: string | null; dataset?: string | null; outcome?: string | null }
     assumptions?: { id: string; statement: string }[]
@@ -178,7 +181,7 @@ export interface Gap {
   stopReason?: string
   updatedAt: string
   verification?: {
-    citationAnchors?: { text: string; evidenceIds: string[] }[] | null
+    citationAnchors?: CitationAnchor[] | null
     status: string
     insufficientEvidence: boolean
     novelty: ScoreItem | null; feasibility: ScoreItem | null; impact: ScoreItem | null

@@ -6,6 +6,8 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 from pydantic.alias_generators import to_camel
 
+from app.core.citation_anchors import CitationAnchor
+
 Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 GapType = Literal["THEORETICAL", "METHODOLOGICAL", "DATASET", "CONTEXT", "POPULATION", "EVALUATION", "REPRODUCIBILITY", "APPLICATION", "OTHER"]
 ClaimOrigin = Literal["POTENTIAL_GAP", "EXPLICIT_LIMITATION"]
@@ -196,6 +198,7 @@ class VerificationBrief(Contract):
     refutation_criteria: list[RefutationCriterion] = Field(min_length=1)
     internal_comparison: InternalComparison
     provenance: Provenance
+    citation_anchors: list[CitationAnchor] = Field(default_factory=list)
 
 
 class EvidenceLink(Contract):
@@ -249,6 +252,7 @@ class BriefAnnotations(Contract):
     verification_questions: list[VerificationQuestion] = Field(min_length=1)
     refutation_criteria: list[RefutationCriterion] = Field(min_length=1)
     unresolved_issues: list[str] = Field(default_factory=list)
+    citation_anchors: list[CitationAnchor] = Field(default_factory=list)
 
 
 class BriefAnnotationsOutput(Contract):

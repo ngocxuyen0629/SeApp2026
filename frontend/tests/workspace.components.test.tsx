@@ -696,6 +696,7 @@ describe('GapsPanel and DirectionsPanel', () => {
     await userEvent.click(screen.getByText('Research details and limitations'))
     expect(screen.getByText('Rural students')).toBeInTheDocument()
     expect(screen.getByText('urban', { selector: 'strong' })).toBeVisible()
+    await userEvent.click(screen.getByText('Gap discovery checklist'))
     expect(screen.getByText('rural multi-site study', { selector: 'strong' })).toBeVisible()
   })
 
