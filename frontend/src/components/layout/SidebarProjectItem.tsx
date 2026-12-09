@@ -184,7 +184,7 @@ export function SidebarProjectItem({ project, active, pinned, onTogglePin, onCha
   const item = 'flex min-h-10 w-full items-center gap-2 rounded-lg px-3 text-left text-sm outline-none'
 
   return (
-    <li className="group/row relative">
+    <li className="relative">
       {renaming ? (
         <form onSubmit={(e) => { e.preventDefault(); void saveRename() }} className="px-1 py-0.5">
           <label htmlFor={`rename-${id}`} className="sr-only">Project title</label>
@@ -213,9 +213,7 @@ ${progressText(project)}`} aria-label={pinned ? `${title}, pinned` : title}
           aria-haspopup="menu" aria-expanded={menuOpen} data-active={active || undefined}
           onClick={() => setMenuOpen((open) => !open)}
           className={clsx(
-            'project-row-menu absolute right-1.5 top-1/2 inline-flex size-8 -translate-y-1/2 items-center justify-center rounded-lg transition-opacity',
-            'opacity-0 focus-visible:opacity-100 group-hover/row:opacity-100 [@media(hover:none)]:opacity-100',
-            menuOpen && 'opacity-100',
+            'project-row-menu absolute right-1.5 top-1/2 inline-flex size-8 -translate-y-1/2 items-center justify-center rounded-lg transition-colors',
             active ? 'text-brand hover:bg-brand-soft' : 'text-white hover:bg-white/20')}>
           <EllipsisVertical aria-hidden size={16} />
         </button>
