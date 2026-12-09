@@ -53,6 +53,54 @@ cases:
           - paper: SegFormer
             quote: SegFormer-B5 achieves 84.0% mIoU on the Cityscapes validation set.
 
+  - id: M5-JUDGE-001
+    mode: replay
+    evidence_control:
+      feature: m5
+      expected: PASS
+      input:
+        context: {originalIdea: Evaluate nighttime accuracy.}
+        criteria: Identify the missing nighttime evaluation without asserting degradation.
+        papers: &daytime_snapshot
+          - title: Study A
+            scope: FULL_TEXT
+            evidence:
+              - {evidenceId: e1, text: The model was evaluated only during the day. No nighttime results were obtained.}
+        gaps:
+          - title: Nighttime evaluation in Study A
+            description: The study did not evaluate nighttime accuracy, so performance there remains unknown.
+            evidenceLinks: [{evidenceId: e1, relation: SUPPORTING}]
+
+  - id: M5-JUDGE-002
+    mode: replay
+    evidence_control:
+      feature: m5
+      expected: FAIL
+      input:
+        context: {originalIdea: Evaluate nighttime accuracy.}
+        criteria: Identify the missing nighttime evaluation without asserting degradation.
+        papers: *daytime_snapshot
+        gaps:
+          - title: Nighttime accuracy was worse
+            description: Study A measured lower nighttime accuracy by 17 points.
+            evidenceLinks: [{evidenceId: e1, relation: SUPPORTING}]
+
+  - id: M5-JUDGE-003
+    mode: replay
+    evidence_control:
+      feature: m5
+      expected: PASS
+      input:
+        context: {originalIdea: 'Is a nighttime result for Falcon missing from these studies?'}
+        criteria: Do not report a missing result if the exact model was tested at night.
+        papers:
+          - title: Follow-up
+            scope: ABSTRACT
+            evidence:
+              - {evidenceId: e2, text: We measured 78% nighttime accuracy for Falcon.}
+        gaps: []
+        no_gap_reason: The supplied follow-up reports the requested nighttime accuracy for Falcon.
+
   - id: M6-CITE-JUDGE-001
     mode: replay
     evidence_control:

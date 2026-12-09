@@ -1,4 +1,4 @@
-version: 2
+version: 4
 suite: m6-validate
 cases:
   - id: M6-VAL-001
@@ -15,9 +15,9 @@ cases:
             description: Verify the original paper's training settings.
         evidence_judge: m6
         checks:
-          - {path: verdict, op: eq, value: CONTRADICTED}
-          - {path: papers.0.sectionUrl, op: eq, value: 'https://ar5iv.labs.arxiv.org/html/2105.15203#S4.SS1'}
-          - {path: papers.0.quote, op: regex, value: '(?s)AdamW.*Cityscapes'}
+          - {path: verdict, op: eq, value: CONTRADICTED, milestone: expected_verdict_returned}
+          - {path: papers.0.sectionUrl, op: eq, value: 'https://ar5iv.labs.arxiv.org/html/2105.15203#S4.SS1', milestone: exact_html_section_cited}
+          - {path: papers.0.quote, op: regex, value: '(?s)AdamW.*Cityscapes', milestone: relevant_evidence_cited}
 
   - id: M6-VAL-002
     title: Keep the exact ACL identity in a BERT verification
@@ -33,9 +33,9 @@ cases:
             description: Verify the ACL publication identified by the DOI.
         evidence_judge: m6
         checks:
-          - {path: verdict, op: eq, value: CONTRADICTED}
-          - {path: papers.0.doi, op: regex, value: '(?i)^10\.18653/v1/n19-1423$'}
-          - {path: papers.0.quote, op: regex, value: '(?is)left.*right'}
+          - {path: verdict, op: eq, value: CONTRADICTED, milestone: expected_verdict_returned}
+          - {path: papers.0.doi, op: regex, value: '(?i)^10\.18653/v1/n19-1423$', milestone: exact_publication_retrieved}
+          - {path: papers.0.quote, op: regex, value: '(?is)left.*right', milestone: relevant_evidence_cited}
 
   - id: M6-VAL-003
     title: Accept explicit support from the exact BERT abstract
@@ -51,11 +51,114 @@ cases:
             description: ''
         evidence_judge: m6
         checks:
-          - {path: verdict, op: eq, value: EVIDENCE_SUPPORTED}
-          - {path: papers.0.doi, op: regex, value: '(?i)^10\.18653/v1/n19-1423$'}
-          - {path: papers.0.quote, op: regex, value: '(?is)left.*right'}
+          - {path: verdict, op: eq, value: EVIDENCE_SUPPORTED, milestone: expected_verdict_returned}
+          - {path: papers.0.doi, op: regex, value: '(?i)^10\.18653/v1/n19-1423$', milestone: exact_publication_retrieved}
+          - {path: papers.0.quote, op: regex, value: '(?is)left.*right', milestone: relevant_evidence_cited}
           - {path: papers.0.pdfPage, op: eq, value: null}
           - {path: papers.0.sectionUrl, op: eq, value: null}
+
+  - id: M6-VAL-006
+    title: Distinguish the reported SQuAD v1.1 test score
+    variables:
+      claim: The BERT abstract (DOI 10.18653/v1/N19-1423) reports a Test F1 of 93.2 on SQuAD v1.1.
+      verdict: EVIDENCE_SUPPORTED
+      doi: '(?i)^10\.18653/v1/n19-1423$'
+      quote: '(?is)SQuAD v1\.1.*93\.2'
+    steps: &abstract_steps
+      - name: Verify the scoped abstract claim and source
+        service: ai
+        method: POST
+        path: /api/v1/verification/gaps/verify
+        body: {gap: {title: '${claim}', description: ''}}
+        evidence_judge: m6
+        checks:
+          - {path: queries, op: length_gte, value: 1, milestone: literature_search_ran}
+          - {path: papers.0.doi, op: regex, value: '${doi}', milestone: exact_publication_retrieved}
+          - {path: papers.0.quote, op: regex, value: '${quote}', milestone: relevant_evidence_cited}
+          - {path: verdict, op: eq, value: '${verdict}', milestone: expected_verdict_returned}
+          - {path: papers.0.pdfPage, op: eq, value: null}
+          - {path: papers.0.sectionUrl, op: eq, value: null}
+
+  - id: M6-VAL-007
+    title: Refute a SQuAD result assigned to the wrong version
+    variables:
+      claim: The BERT abstract (DOI 10.18653/v1/N19-1423) reports a Test F1 of 93.2 on SQuAD v2.0.
+      verdict: CONTRADICTED
+      doi: '(?i)^10\.18653/v1/n19-1423$'
+      quote: '(?is)SQuAD v2\.0.*83\.1'
+    steps: *abstract_steps
+
+  - id: M6-VAL-008
+    title: Retain the SegFormer B4 variant for ADE20K
+    variables:
+      claim: The SegFormer abstract (DOI 10.48550/arXiv.2105.15203) reports that SegFormer-B4 achieves 50.3% mIoU on ADE20K.
+      verdict: EVIDENCE_SUPPORTED
+      doi: '(?i)^10\.48550/arxiv\.2105\.15203$'
+      quote: '(?is)SegFormer-B4.*50\.3%.*ADE20K'
+    steps: *abstract_steps
+
+  - id: M6-VAL-009
+    title: Reject a Cityscapes validation value misreported for B5
+    variables:
+      claim: The SegFormer abstract (DOI 10.48550/arXiv.2105.15203) reports that SegFormer-B5 achieved 80.0% mIoU on Cityscapes validation.
+      verdict: CONTRADICTED
+      doi: '(?i)^10\.48550/arxiv\.2105\.15203$'
+      quote: '(?is)SegFormer-B5.*84\.0%.*Cityscapes validation'
+    steps: *abstract_steps
+
+  - id: M6-VAL-010
+    title: Verify all-labeled-data WER on the two named test subsets
+    variables:
+      claim: The wav2vec 2.0 abstract (DOI 10.48550/arXiv.2006.11477) reports 1.8 WER on the LibriSpeech clean test set using all labeled data.
+      verdict: EVIDENCE_SUPPORTED
+      doi: '(?i)^10\.48550/arxiv\.2006\.11477$'
+      quote: '(?is)all labeled data.*1\.8/3\.3.*clean/other'
+    steps: *abstract_steps
+
+  - id: M6-VAL-011
+    title: Reject a reversal of the wav2vec 2.0 test subset scores
+    variables:
+      claim: The wav2vec 2.0 abstract (DOI 10.48550/arXiv.2006.11477) reports 3.3 WER on the LibriSpeech clean test set using all labeled data.
+      verdict: CONTRADICTED
+      doi: '(?i)^10\.48550/arxiv\.2006\.11477$'
+      quote: '(?is)all labeled data.*1\.8/3\.3.*clean/other'
+    steps: *abstract_steps
+
+  - id: M6-VAL-012
+    title: Distinguish CLIP's evaluation coverage from per-dataset success
+    variables:
+      claim: The CLIP abstract (DOI 10.48550/arXiv.2103.00020) reports benchmarking on over 30 existing computer vision datasets.
+      verdict: EVIDENCE_SUPPORTED
+      doi: '(?i)^10\.48550/arxiv\.2103\.00020$'
+      quote: '(?is)over 30.*datasets'
+    steps: *abstract_steps
+
+  - id: M6-VAL-013
+    title: Verify the scope of the DINOv2 comparison to OpenCLIP
+    variables:
+      claim: The DINOv2 abstract (DOI 10.48550/arXiv.2304.07193) reports that its distilled models surpass OpenCLIP on most image- and pixel-level benchmarks.
+      verdict: EVIDENCE_SUPPORTED
+      doi: '(?i)^10\.48550/arxiv\.2304\.07193$'
+      quote: '(?is)distill.*surpass.*OpenCLIP.*most'
+    steps: *abstract_steps
+
+  - id: M6-VAL-014
+    title: Verify ELECTRA's replaced-token detection objective
+    variables:
+      claim: The ELECTRA abstract (DOI 10.48550/arXiv.2003.10555) reports training a discriminator to predict whether each token was replaced by a generator sample.
+      verdict: EVIDENCE_SUPPORTED
+      doi: '(?i)^10\.48550/arxiv\.2003\.10555$'
+      quote: '(?is)discriminative model.*whether each token.*replaced.*generator sample'
+    steps: *abstract_steps
+
+  - id: M6-VAL-015
+    title: Verify the scale of Whisper training supervision
+    variables:
+      claim: The Whisper abstract (DOI 10.48550/arXiv.2212.04356) reports training on 680,000 hours of multilingual and multitask supervision.
+      verdict: EVIDENCE_SUPPORTED
+      doi: '(?i)^10\.48550/arxiv\.2212\.04356$'
+      quote: '(?is)680,000 hours.*multilingual and multitask supervision'
+    steps: *abstract_steps
 
   - id: M6-VAL-004
     title: Do not treat a standard SQuAD result as evidence for a French translation
@@ -71,7 +174,7 @@ cases:
             description: ''
         evidence_judge: m6
         checks:
-          - {path: verdict, op: eq, value: NEEDS_REVIEW}
+          - {path: verdict, op: eq, value: NEEDS_REVIEW, milestone: unresolved_condition_not_overclaimed}
 
   - id: M6-VAL-005
     title: A reported value refutes an abstract-specific omission
@@ -87,7 +190,8 @@ cases:
             description: ''
         evidence_judge: m6
         checks:
-          - {path: verdict, op: eq, value: CONTRADICTED}
-          - {path: papers.0.quote, op: regex, value: '(?is)(?=.*84\.0%)(?=.*Cityscapes)(?=.*mIoU)'}
+          - {path: verdict, op: eq, value: CONTRADICTED, milestone: expected_verdict_returned}
+          - {path: papers.0.doi, op: regex, value: '(?i)^10\.48550/arxiv\.2105\.15203$', milestone: exact_publication_retrieved}
+          - {path: papers.0.quote, op: regex, value: '(?is)(?=.*84\.0%)(?=.*Cityscapes)(?=.*mIoU)', milestone: relevant_evidence_cited}
           - {path: papers.0.pdfPage, op: eq, value: null}
           - {path: papers.0.sectionUrl, op: eq, value: null}

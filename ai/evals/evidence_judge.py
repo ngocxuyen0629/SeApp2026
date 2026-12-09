@@ -1,4 +1,4 @@
-"""Semantic checks for M4 paper analysis and M6 gap verification."""
+"""Semantic checks for analysis, gap generation and gap verification."""
 import json
 import os
 from functools import cache
@@ -17,11 +17,20 @@ INSTRUCTIONS = {
     "m4": """Evaluate whether each substantive field value or item is supported by that field's own quotes.
     Accept empty fields and explicit abstention. Flag material unsupported claims, swapped metrics or splits,
     misattribution, and inferences presented as reported facts. Do not reward style or length.""",
+    "m5": """Evaluate the returned gaps against the requested scope, source excerpts and case criteria.
+    Check each substantive premise against its own linked source; use other excerpts to check for
+    counterexamples, not to credit unsupported premises. Preserve population, dataset, split, protocol
+    and abstract/full-text scope. A missing detail is not proof of a paper-wide or literature-wide gap.
+    Accept an empty result if the requested gap is resolved or the case calls for abstention. When
+    evidence exposes a concrete unresolved limitation required by the case, an empty result does not pass.
+    Check core claims and case requirements rather than style, length or suggested method preferences.""",
     "m6": """Evaluate whether the verdict and its core reasoning follow from the cited excerpts and paper metadata.
     A decisive verdict must establish every material condition. Silence in an excerpt cannot establish a
     paper-wide omission. Accept NEEDS_REVIEW when the explanation identifies a material unresolved condition
     and the cited evidence cannot settle it. Do not require the paper title inside the quote when metadata
-    identifies it. Flag unsupported ancillary claims in the reason even if they do not change the verdict.""",
+    identifies it. When run_context is present, it records the original evidence supplied to the endpoint and
+    the queries used to retrieve its cited excerpts; rely on it for provenance, not as scientific evidence.
+    Flag unsupported ancillary claims in the reason even if they do not change the verdict.""",
     "m6_citations": """Grade the inline citations in the reasoning and limitations, sentence by sentence.
     For each citation anchor, use only the excerpts whose IDs it lists. A relevant excerpt elsewhere
     does not repair a wrong citation. Each listed excerpt must support at least one substantive part
@@ -58,6 +67,19 @@ def verification_input(gap, verdict, reasoning, limitations, papers):
         "excerpts": [{"paper": paper["title"], "doi": paper.get("doi"), "quote": paper["quote"],
                       "scope": "full text" if paper.get("sectionUrl") or paper.get("pdfPage") else "abstract"}
                      for paper in papers if paper.get("quote")],
+    }
+
+
+def gap_generation_input(request, response, criteria):
+    return {
+        "context": request["context"],
+        "criteria": criteria,
+        "papers": [{"title": paper["title"], "scope": paper["scope"],
+                    "evidence": paper["evidence"]} for paper in request["papers"]],
+        "gaps": [{key: gap[key] for key in (
+            "title", "description", "reasoningSummary", "knownLimitations", "evidenceLinks", "verificationBrief",
+        )} for gap in response["gaps"]],
+        "no_gap_reason": response.get("noGapReason"),
     }
 
 

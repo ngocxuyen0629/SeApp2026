@@ -1,0 +1,50 @@
+version: 2
+suite: m3-profile-search
+cases:
+  - id: M3-PROFILE-001
+    title: Retrieve the original ELECTRA paper, not a downstream application
+    variables:
+      query: Find ELECTRA Pre-training Text Encoders as Discriminators Rather than Generators by Clark and colleagues.
+      gold: [10.48550/arxiv.2003.10555]
+    steps: &profile_steps
+      - name: Search the confirmed profile and require a gold work in the top five
+        service: ai
+        method: POST
+        path: /api/v1/papers/profile-search
+        body: {query: '${query}', limit: 5}
+        retrieval: {path: '$', key: doi, gold: '${gold}', k: 5, require_hit: true, milestone: correct_work_retrieved}
+
+  - id: M3-PROFILE-002
+    title: Distinguish wav2vec 2.0 from the original wav2vec
+    variables:
+      query: Find wav2vec 2.0 A Framework for Self-Supervised Learning of Speech Representations by Baevski and colleagues.
+      gold: [10.48550/arxiv.2006.11477]
+    steps: *profile_steps
+
+  - id: M3-PROFILE-003
+    title: Resolve the Whisper paper by title and model alias
+    variables:
+      query: Find the original Whisper paper Robust Speech Recognition via Large-Scale Weak Supervision by Radford and colleagues.
+      gold: [10.48550/arxiv.2212.04356]
+    steps: *profile_steps
+
+  - id: M3-PROFILE-004
+    title: Distinguish DINOv2 from earlier DINO work
+    variables:
+      query: Find DINOv2 Learning Robust Visual Features without Supervision by Oquab and colleagues.
+      gold: [10.48550/arxiv.2304.07193]
+    steps: *profile_steps
+
+  - id: M3-PROFILE-005
+    title: Retrieve CLIP by the published title rather than the acronym alone
+    variables:
+      query: Find the original CLIP paper Learning Transferable Visual Models From Natural Language Supervision by Radford and colleagues.
+      gold: [10.48550/arxiv.2103.00020]
+    steps: *profile_steps
+
+  - id: M3-PROFILE-006
+    title: Distinguish original ALIGN from other vision-language alignment research
+    variables:
+      query: Find the original ALIGN paper Scaling Up Visual and Vision-Language Representation Learning With Noisy Text Supervision by Jia and colleagues.
+      gold: [10.48550/arxiv.2102.05918]
+    steps: *profile_steps

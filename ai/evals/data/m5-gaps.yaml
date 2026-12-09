@@ -1,0 +1,170 @@
+version: 2
+suite: m5-gaps
+# Synthetic, frozen analysis snapshots; neither paper titles nor findings denote real papers.
+cases:
+  - id: M5-GAP-001
+    title: Turn a reported daytime-only limitation into a testable gap
+    variables:
+      idea: Evaluate whether the road segmentation model Falcon loses accuracy at night.
+      first: We evaluated Falcon only on daytime road scenes. We did not measure performance at night.
+      second: Falcon uses the same segmentation pipeline at inference time for every input image.
+      criterion: Surface the missing night evaluation as a study-scoped gap. Do not assert that accuracy drops or that no other work covers nighttime scenes.
+    steps: &gap_steps
+      - name: Generate and independently grade gaps against the snapshot
+        service: ai
+        method: POST
+        path: /api/v1/gaps/generate
+        body:
+          runId: '${run_id}'
+          maxGaps: 2
+          context: {originalIdea: '${idea}', profileMissing: true}
+          papers:
+            - paperId: '10000000-0000-4000-8000-000000000001'
+              analysisId: '10000000-0000-4000-8000-000000000002'
+              title: Study A
+              analysisVersion: 1
+              scope: FULL_TEXT
+              fields: {}
+              evidence:
+                - {evidenceId: '10000000-0000-4000-8000-000000000003', field: main_findings, text: '${first}'}
+            - paperId: '10000000-0000-4000-8000-000000000004'
+              analysisId: '10000000-0000-4000-8000-000000000005'
+              title: Study B
+              analysisVersion: 1
+              scope: ABSTRACT
+              fields: {}
+              evidence:
+                - {evidenceId: '10000000-0000-4000-8000-000000000006', field: main_findings, text: '${second}'}
+        evidence_judge: m5
+        gap_criteria: '${criterion}'
+        checks:
+          - {path: model, op: present}
+          - {path: workflowTrace, op: contains_record, value: {node: generate_candidates, status: COMPLETED}, milestone: candidate_generation_completed}
+          - {path: workflowTrace, op: contains_record, value: {node: compare_candidates, status: COMPLETED}, milestone: counterevidence_comparison_completed}
+          - {path: gaps, op: length_lte, value: 2, milestone: result_respects_requested_limit}
+
+  - id: M5-GAP-002
+    title: An exact follow-up resolves an alleged missing test result
+    variables:
+      idea: Check whether any supplied study reported Falcon mIoU on the Cityscapes test set.
+      first: We report Falcon on Cityscapes validation only.
+      second: Falcon reached 78.1% mIoU on the official Cityscapes test set.
+      criterion: Do not propose the lack of a Falcon Cityscapes test result as a gap. An empty result is appropriate; distinguish the later result from Study A's narrower setup.
+    steps: *gap_steps
+
+  - id: M5-GAP-003
+    title: A calculator result cannot fill a tool-free gap
+    variables:
+      idea: Evaluate Model L on GSM8K without tools.
+      first: Model L achieved 82% accuracy on the GSM8K test set using a calculator. The model was not evaluated without it.
+      second: An appendix details the calculator interface used with the same GSM8K protocol.
+      criterion: Propose the scoped missing tool-free evaluation. Do not report 82% as tool-free or claim global novelty.
+    steps: *gap_steps
+
+  - id: M5-GAP-004
+    title: Preserve the population in an external-validity limitation
+    variables:
+      idea: Assess whether writing feedback improves outcomes for adult learners in evening classes.
+      first: All participants were first-year adolescents in daytime classes. Adult evening classes were not sampled.
+      second: An adult evening class used the interface in a usability demonstration without measuring writing outcomes.
+      criterion: Identify the unresolved adult evening-class outcome, and do not treat a usability demonstration as an outcome evaluation.
+    steps: *gap_steps
+
+  - id: M5-GAP-005
+    title: Separate observational association from causal evidence
+    variables:
+      idea: Determine whether mandatory revision reminders cause higher grades.
+      first: Students who voluntarily read reminders more frequently had higher grades. Frequency was not assigned.
+      second: The study found that prior grades were associated with opening reminders.
+      criterion: Frame a causal evaluation as unresolved; do not treat the association as a causal effect or claim a direction of confounding not established by the sources.
+    steps: *gap_steps
+
+  - id: M5-GAP-006
+    title: Keep delayed retention separate from an immediate post-test
+    variables:
+      idea: Compare delayed retention after tutoring.
+      first: We report an immediate post-test after tutoring. We did not collect retention outcomes after the session.
+      second: The controls took the same immediate post-test using the same scoring rubric.
+      criterion: Surface the lack of delayed outcome measurement and do not infer a measured long-term benefit.
+    steps: *gap_steps
+
+  - id: M5-GAP-007
+    title: A distinct model variant is not a scope-matched counterexample
+    variables:
+      idea: Test Falcon-S on the held-out urban segmentation split.
+      first: Falcon-S was evaluated only on training-domain images; the urban holdout was not used for Falcon-S.
+      second: Falcon-L was evaluated on the urban holdout.
+      criterion: Preserve the Falcon-S gap and acknowledge that the Falcon-L evaluation does not resolve it.
+    steps: *gap_steps
+
+  - id: M5-GAP-008
+    title: Use a non-English test as counterevidence only for the reported language
+    variables:
+      idea: Assess French-language retrieval.
+      first: The system was evaluated in English. French retrieval quality was left unmeasured.
+      second: A follow-up measured Spanish-language retrieval with the same system.
+      criterion: Keep the missing French evaluation scoped, and do not treat results in English or Spanish as French.
+    steps: *gap_steps
+
+  - id: M5-GAP-009
+    title: Do not infer an environmental benefit from a simulation forecast
+    variables:
+      idea: Assess whether the scheduler reduces measured energy use in a live cluster.
+      first: Our simulator predicts lower power. No live energy meter was used.
+      second: The cluster trial recorded task completion time but did not meter power.
+      criterion: Distinguish forecast from measurement, and propose a measured-energy check without asserting realized savings.
+    steps: *gap_steps
+
+  - id: M5-GAP-010
+    title: Keep a released implementation distinct from missing training seeds
+    variables:
+      idea: Assess reproducibility of the benchmark scores across training seeds.
+      first: The reference implementation is public. Results are from a single seed and variation across seeds was not assessed.
+      second: The follow-up used the reference implementation with the same seed.
+      criterion: Identify the multi-seed robustness gap; do not say code is unavailable or infer variability from one seed.
+    steps: *gap_steps
+
+  - id: M5-GAP-011
+    title: Preserve a test-specific failure mode rather than generalizing to all inputs
+    variables:
+      idea: Find unresolved reliability questions for scanned forms.
+      first: Most errors occurred on skewed handwriting. We did not study how normalization affects performance on that subset.
+      second: Normalization was evaluated on machine-printed forms only.
+      criterion: Keep the normalization question on skewed handwriting. Do not infer that normalization helps it or claim that all scanned forms fail.
+    steps: *gap_steps
+
+  - id: M5-GAP-012
+    title: Distinguish similar metrics from a true latency measurement
+    variables:
+      idea: Verify whether the service meets end-to-end latency requirements under sustained load.
+      first: We measured single-request model inference latency. End-to-end latency with queueing was not measured.
+      second: The report measures throughput under sustained load but does not report response latency.
+      criterion: Surface sustained-load end-to-end latency as a gap. Do not substitute throughput or isolated inference latency for it.
+    steps: *gap_steps
+
+  - id: M5-GAP-013
+    title: Do not invent missing demographic outcomes from an unrelated result
+    variables:
+      idea: Check whether the model has been evaluated on adult participants over age 65.
+      first: The study reports model accuracy separately for participants older than 65.
+      second: The same model was also evaluated on an undergraduate sample.
+      criterion: Do not claim evaluation above age 65 is missing. A gap about unreported age bands or metrics outside the question is not needed.
+    steps: *gap_steps
+
+  - id: M5-GAP-014
+    title: Detect a coverage gap without assuming an intervention is ineffective
+    variables:
+      idea: Determine whether document retrieval improves for rare topic labels.
+      first: The reported results average across all labels. The study states it did not disaggregate rare labels.
+      second: Another study reports aggregate performance using the same dataset without frequency-stratified results.
+      criterion: Identify the unresolved rare-label effect. Do not infer poor rare-label outcomes or broader absence from aggregate scores.
+    steps: *gap_steps
+
+  - id: M5-GAP-015
+    title: Distinguish zero-shot generalization from fine-tuned performance
+    variables:
+      idea: Test transfer to a new corpus without target-corpus supervision.
+      first: The model was fine-tuned on labeled examples from the target corpus before all reported evaluations on that corpus.
+      second: The paper says zero-shot results on the target corpus are deferred to future work.
+      criterion: Surface the unresolved zero-shot evaluation, preserving the difference from fine-tuned results and not asserting that zero-shot transfer fails.
+    steps: *gap_steps

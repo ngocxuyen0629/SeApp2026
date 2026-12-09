@@ -8,7 +8,23 @@ from fastapi.testclient import TestClient
 
 from app.analysis import extraction
 from app.api.analysis import router as analysis_router
+from app.gaps.schemas import GenerateGapsRequest
 from evals.run_pipeline import HERE, matches, run_case
+
+
+@pytest.mark.parametrize("suites", [
+    ("m2-clarification",),
+    ("m3-search", "m3-benchmark-paper-search", "m3-profile-search"),
+    ("m4-summary-quality",),
+    ("m5-gaps",),
+    ("m6-validate",),
+])
+def test_each_milestone_has_at_least_fifteen_distinct_live_cases(suites):
+    ids = []
+    for suite in suites:
+        dataset = yaml.safe_load((HERE / "data" / f"{suite}.yaml").read_text(encoding="utf-8"))
+        ids.extend(case["id"] for case in dataset["cases"] if case.get("mode", "live") == "live")
+    assert len(ids) == len(set(ids)) >= 15
 
 
 @pytest.mark.parametrize(("quote", "expected"), [
@@ -75,6 +91,66 @@ def test_pipeline_failed_step_blocks_dependent_requests():
     assert [step["name"] for step in result["steps"]] == ["first"]
 
 
+def test_agent_progress_preserves_completed_milestones_when_a_later_step_fails():
+    case = {"id": "partial-progress", "steps": [
+        {"name": "confirm", "service": "ai", "path": "/confirm",
+         "checks": [{"path": "state", "op": "eq", "value": "CONFIRMED", "milestone": "confirmed"}]},
+        {"name": "search", "service": "ai", "path": "/search",
+         "checks": [{"path": "results", "op": "length_gte", "value": 1, "milestone": "retrieved"}]},
+        {"name": "save", "service": "ai", "path": "/save",
+         "checks": [{"path": "saved", "op": "eq", "value": True, "milestone": "persisted"}]},
+    ]}
+
+    def respond(request):
+        assert request.url.path in ("/confirm", "/search")
+        return httpx.Response(200, json={"state": "CONFIRMED", "results": []})
+
+    with httpx.Client(base_url="http://fixture", transport=httpx.MockTransport(respond)) as client:
+        result = run_case(case, {"ai": client})
+    assert result["status"] == "FAIL"
+    assert result["milestones"] == {"confirmed": "PASS", "retrieved": "FAIL", "persisted": "NOT_REACHED"}
+    assert result["progress_rate"] == pytest.approx(1 / 3)
+
+
+def test_profile_eval_requires_top_k_identity_not_just_http_success():
+    dataset = yaml.safe_load((HERE / "data" / "m3-profile-search.yaml").read_text(encoding="utf-8"))
+    case = dataset["cases"][0]
+    data = [{"doi": "10.48550/arxiv.2003.00000"}]
+    with httpx.Client(base_url="http://fixture", transport=httpx.MockTransport(
+        lambda _: httpx.Response(200, json=data)
+    )) as client:
+        assert run_case(case, {"ai": client})["status"] == "FAIL"
+        data.append({"doi": case["variables"]["gold"][0]})
+        assert run_case(case, {"ai": client})["status"] == "PASS"
+
+
+def test_m5_eval_sends_a_valid_snapshot_and_grades_against_the_same_excerpts():
+    dataset = yaml.safe_load((HERE / "data" / "m5-gaps.yaml").read_text(encoding="utf-8"))
+    for case in dataset["cases"]:
+        def respond(request):
+            snapshot = GenerateGapsRequest.model_validate_json(request.content)
+            assert snapshot.papers[0].evidence[0].text == case["variables"]["first"]
+            return httpx.Response(200, json={
+                "gaps": [], "noGapReason": "Unresolved.", "model": "fixture",
+                "workflowTrace": [
+                    {"node": "generate_candidates", "status": "COMPLETED"},
+                    {"node": "compare_candidates", "status": "COMPLETED"},
+                ],
+            })
+
+        def judge(feature, payload):
+            assert feature == "m5"
+            assert payload["criteria"] == case["variables"]["criterion"]
+            assert payload["papers"][1]["evidence"][0]["text"] == case["variables"]["second"]
+            return {"verdict": "UNCLEAR", "reason": "Fixture"}
+
+        with httpx.Client(base_url="http://fixture", transport=httpx.MockTransport(respond)) as client:
+            result = run_case(case, {"ai": client}, evidence_judge=judge)
+        assert result["steps"][0]["rule_status"] == "PASS"
+        assert result["progress_rate"] == 1
+        assert result["status"] == "FAIL"
+
+
 def test_summary_judge_cannot_use_fields_ignored_by_the_writer():
     dataset = yaml.safe_load((HERE / "data" / "m4-summary-quality.yaml").read_text(encoding="utf-8"))
     case = next(case for case in dataset["cases"] if case["id"] == "M4-SQ-006")
@@ -139,13 +215,19 @@ def test_m4_semantic_grade_does_not_override_source_checks(expected_scope, judge
 def test_m6_judges_endpoint_evidence_without_source_arm_or_expected_verdict():
     dataset = yaml.safe_load((HERE / "data" / "m6-validate.yaml").read_text(encoding="utf-8"))
     case = dataset["cases"][0]
-    data = {"verdict": "CONTRADICTED", "reasoningSummary": "The paper reports AdamW.",
+    data = {"verdict": "CONTRADICTED", "reasoningSummary": "The paper reports AdamW.", "iterations": 1,
+            "queries": [{"query": "doi:10.48550/arxiv.2105.15203"}],
             "papers": [{"title": "SegFormer", "quote": "We use AdamW for Cityscapes.",
                         "sectionUrl": "https://ar5iv.labs.arxiv.org/html/2105.15203#S4.SS1"}]}
 
     def judge(feature, payload):
         assert feature == "m6"
-        assert set(payload) == {"gap", "verdict", "reasoning", "limitations", "excerpts"}
+        assert set(payload) == {"gap", "verdict", "reasoning", "limitations", "excerpts", "run_context"}
+        assert payload["run_context"] == {
+            "original_evidence": [],
+            "search_queries": data["queries"],
+            "search_rounds": 1,
+        }
         assert payload["excerpts"] == [
             {"paper": "SegFormer", "doi": None, "quote": "We use AdamW for Cityscapes.", "scope": "full text"},
         ]
@@ -156,6 +238,7 @@ def test_m6_judges_endpoint_evidence_without_source_arm_or_expected_verdict():
     )) as client:
         result = run_case(case, {"ai": client}, evidence_judge=judge)
     assert result["status"] == result["steps"][0]["rule_status"] == "PASS"
+    assert result["steps"][0]["search_rounds"] == 1
 
 
 def m4_case(case_id):

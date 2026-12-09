@@ -17,7 +17,9 @@ import yaml
 from dotenv import dotenv_values
 
 from app.analysis.key_findings import KeyFindingsRequest
-from evals.evidence_judge import DEFAULT_JUDGE_MODEL, analysis_input, build_evidence_judge, verification_input
+from evals.evidence_judge import (
+    DEFAULT_JUDGE_MODEL, analysis_input, build_evidence_judge, gap_generation_input, verification_input,
+)
 from evals.run_m2 import build_question_judge
 from evals.summary_judge import build_summary_judge
 from evals.run_m2 import run_case as run_m2_case
@@ -135,6 +137,11 @@ def matches(actual, operation, expected):
         return isinstance(actual, list) and len(actual) == len({
             json.dumps(item, sort_keys=True) for item in actual
         })
+    if operation == "contains_record":
+        return isinstance(actual, list) and any(
+            isinstance(record, dict) and all(key in record and record[key] == item for key, item in expected.items())
+            for record in actual
+        )
     if operation == "gte":
         return isinstance(actual, (int, float)) and actual >= expected
     if operation == "lte":
@@ -202,6 +209,12 @@ def run_case(case, clients, service_keys=None, *, summary_judge=None, evidence_j
         return result
     if missing := set(step["service"] for step in case["steps"]) - clients.keys():
         return dict(result, status="SKIP", reason=f"No URL for {', '.join(sorted(missing))}")
+    milestones = {
+        item["milestone"]: "NOT_REACHED"
+        for step in case["steps"]
+        for item in (*step.get("checks", []), step.get("retrieval", {}))
+        if item.get("milestone")
+    }
     case_start = perf_counter()
     variables = {"run_id": str(uuid4())}
     try:
@@ -247,20 +260,39 @@ def run_case(case, clients, service_keys=None, *, summary_judge=None, evidence_j
             for check in step.get("checks", []):
                 actual = lookup(data, check["path"])
                 expected = expand(check.get("value"), variables)
-                if not matches(actual, check["op"], expected):
+                passed = matches(actual, check["op"], expected)
+                if name := check.get("milestone"):
+                    milestones[name] = "PASS" if passed else "FAIL"
+                if not passed:
                     entry["failures"].append({"path": check["path"], "op": check["op"],
                                               "expected": redact(expected), "actual": redact(actual) if actual is not MISSING else None,
                                               "missing": actual is MISSING})
             if "retrieval" in step:
-                entry["retrieval"] = retrieval_metrics(data, step["retrieval"])
+                spec = expand(step["retrieval"], variables)
+                entry["retrieval"] = retrieval_metrics(data, spec)
+                if name := spec.get("milestone"):
+                    milestones[name] = "PASS" if entry["retrieval"]["hit_at_k"] else "FAIL"
+                if spec.get("require_hit") and not entry["retrieval"]["hit_at_k"]:
+                    entry["failures"].append({"retrieval": "No gold work in top k."})
             feature = step.get("evidence_judge")
             if judge_analysis and path == "/api/v1/papers/analyze":
                 feature = "m4"
             if feature:
                 entry["rule_status"] = "FAIL" if entry["failures"] else "PASS"
-                payload = analysis_input(body, data) if feature == "m4" else verification_input(
-                    body["gap"], data["verdict"], data["reasoningSummary"], data.get("knownLimitations", []), data["papers"],
-                )
+                if feature == "m4":
+                    payload = analysis_input(body, data)
+                elif feature == "m5":
+                    payload = gap_generation_input(body, data, expand(step["gap_criteria"], variables))
+                else:
+                    payload = verification_input(
+                        body["gap"], data["verdict"], data["reasoningSummary"], data.get("knownLimitations", []), data["papers"],
+                    )
+                    entry["search_rounds"] = data.get("iterations")
+                    payload["run_context"] = {
+                        "original_evidence": body.get("gapEvidence", body.get("gap_evidence", [])),
+                        "search_queries": data.get("queries", []),
+                        "search_rounds": entry["search_rounds"],
+                    }
                 grade = entry["evidence_judge"] = evidence_judge(feature, payload)
                 if grade["verdict"] != "PASS":
                     entry["failures"].append({"evidence_judge": grade["verdict"]})
@@ -284,6 +316,9 @@ def run_case(case, clients, service_keys=None, *, summary_judge=None, evidence_j
         result.update(status="ERROR", reason=type(error).__name__)
     except (ValueError, KeyError, TypeError) as error:
         result.update(status="ERROR", reason=str(error))
+    if milestones:
+        result["milestones"] = milestones
+        result["progress_rate"] = sum(status == "PASS" for status in milestones.values()) / len(milestones)
     result["duration_ms"] = round((perf_counter() - case_start) * 1000, 1)
     return result
 
@@ -297,7 +332,7 @@ def main():
     parser.add_argument("--mode", choices=("all", "contract", "live", "replay"), default="all")
     parser.add_argument("--repeat", type=int, default=1)
     parser.add_argument("--label", help="Record the model or configuration label in the report")
-    parser.add_argument("--judge-model", help=f"Judge override (M4/M6 default: {DEFAULT_JUDGE_MODEL}; M2: LLM_MODEL)")
+    parser.add_argument("--judge-model", help=f"Judge override (default: {DEFAULT_JUDGE_MODEL})")
     parser.add_argument("--list", action="store_true", help="List matching cases without sending requests")
     parser.add_argument("--timeout", type=float, default=300, help="Timeout per request in seconds")
     args = parser.parse_args()
@@ -329,7 +364,7 @@ def main():
         return 0
 
     local = dotenv_values(HERE.parents[1] / ".env", encoding="utf-8-sig")
-    judge = build_question_judge(local, args.judge_model)
+    judge = build_question_judge(local, args.judge_model or DEFAULT_JUDGE_MODEL)
     summary_judge = build_summary_judge(local, args.judge_model or DEFAULT_JUDGE_MODEL)
     evidence_judge = build_evidence_judge(args.judge_model or DEFAULT_JUDGE_MODEL, local)
     key = os.environ.get("CLARIFICATION_SERVICE_KEY") or local.get("CLARIFICATION_SERVICE_KEY")
@@ -374,10 +409,14 @@ def main():
             for step in row.get("steps", []):
                 if metric := step.get("retrieval"):
                     retrieval[metric["k"]].append(metric)
+        progress = [row["progress_rate"] for row in rows if "progress_rate" in row]
+        all_repeats_passed = sum(all(state == "PASS" for state in outcomes) for outcomes in eligible)
         summaries[name] = {"counts": dict(Counter(row["status"] for row in rows)),
                            "median_step_ms": median(timers) if timers else None,
-                           "all_repeats_passed_cases": sum(all(state == "PASS" for state in outcomes) for outcomes in eligible),
+                           "all_repeats_passed_cases": all_repeats_passed,
+                           "all_repeats_pass_rate": all_repeats_passed / len(eligible) if eligible else None,
                            "evaluated_cases": len(eligible),
+                           "mean_progress_rate": sum(progress) / len(progress) if progress else None,
                            "retrieval": {k: {
                                "queries": len(metrics),
                                "hit_rate": sum(m["hit_at_k"] for m in metrics) / len(metrics),
