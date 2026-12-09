@@ -36,6 +36,33 @@ it('shows direction estimates only when requested, without inventing unknown sco
   expect(screen.getByText(/without a validated scoring rubric/)).toBeVisible()
 })
 
+it('shows the cited validation evidence for a direction’s source gap', async () => {
+  const bundle = store.bundle as {
+    gaps: { verification: { citationAnchors?: object[] } }[]
+    directions: { rationale: string; method: string; citationAnchors?: object[] }[]
+  }
+  bundle.gaps[0].verification.citationAnchors = [
+    { text: 'Most studies measured immediate performance.', evidenceIds: ['e1'] },
+  ]
+  Object.assign(bundle.directions[0], {
+    rationale: 'A previous study measured immediate performance.',
+    method: 'Propose a six-month follow-up.',
+    citationAnchors: [{ text: 'A previous study measured immediate performance.', evidenceIds: ['e1'] }],
+  })
+  render(<DirectionsPanel compact />)
+  await userEvent.click(screen.getByRole('button', { name: 'View details: Replication' }))
+  const section = screen.getByRole('region', { name: 'Details: Replication' })
+  await userEvent.click(within(section).getByText('Research details and limitations'))
+  expect(within(within(section).getByText(/A previous study measured/)).getByRole('button', { name: '[S1]' })).toBeVisible()
+  expect(within(within(section).getByText('Propose a six-month follow-up.')).queryByRole('button')).not.toBeInTheDocument()
+  const sources = within(section).getByText('Evidence for the source gap')
+  expect(sources.closest('details')).not.toHaveAttribute('open')
+  await userEvent.click(sources)
+  const finding = within(sources.closest('details')!).getByText(/Most studies measured immediate performance/)
+  await userEvent.click(within(finding).getByRole('button', { name: '[S1]' }))
+  expect(within(screen.getByRole('region', { name: 'Evidence [S1]' })).getByText('Exact abstract quote.')).toBeVisible()
+})
+
 it('labels fallback directions as unverified drafts and shows only available scores', async () => {
   const bundle = store.bundle as { directions: { unverifiedDraft?: boolean }[] }
   bundle.directions[0].unverifiedDraft = true

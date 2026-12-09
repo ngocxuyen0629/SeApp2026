@@ -655,7 +655,7 @@ export async function deleteProject(projectId: string): Promise<void> {
 interface GapSummaryDto { id: string; title: string; description: string; gapType: string; verificationStatus: string; createdAt: string }
 interface AssessmentDto { value: number | null; rationale: string }
 interface ReportPaperDto { provider: string; externalId: string | null; title: string; year: number | null; venue: string | null; doi: string | null; url: string | null; stance: string; claim: string; quote: string | null; confidence: number | null; evidenceId: string | null; pdfPage?: number | null; location?: string | null; sectionUrl?: string | null }
-interface DirectionReportDto { id: string; title: string; researchQuestion: string; rationale: string; method: string; resources: string[]; contribution: string; uncertainties: string[]; novelty: number | null; noveltyRationale: string; feasibility: number | null; feasibilityRationale: string; impact: number | null; impactRationale: string; selection: string; verificationProposal?: boolean; unverifiedDraft?: boolean }
+interface DirectionReportDto { id: string; title: string; researchQuestion: string; rationale: string; method: string; resources: string[]; contribution: string; uncertainties: string[]; novelty: number | null; noveltyRationale: string; feasibility: number | null; feasibilityRationale: string; impact: number | null; impactRationale: string; selection: string; verificationProposal?: boolean; unverifiedDraft?: boolean; citationAnchors?: Direction['citationAnchors'] }
 interface VerificationReportDto {
   snapshotId?: string; gapId: string; gapTitle: string; gapDescription: string; gapType?: string; status: string; reasoningSummary: string; knownLimitations: string[]
   insufficientEvidence: boolean; novelty: AssessmentDto | null; feasibility: AssessmentDto | null; impact: AssessmentDto | null
@@ -694,7 +694,7 @@ function mapReport(r: VerificationReportDto): { gap: Gap; directions: Direction[
   const directions: Direction[] = r.directions.map((d, i) => ({
     id: d.id, gapId: r.gapId, rank: i + 1, title: d.title.replace(/^\s*\d+[.)]\s+/, ''), problemStatement: d.rationale,
     researchQuestion: d.researchQuestion, rationale: d.rationale, method: d.method,
-    resources: d.resources, contribution: d.contribution, counterEvidence: [], uncertainties: d.uncertainties,
+    resources: d.resources, contribution: d.contribution, counterEvidence: [], uncertainties: d.uncertainties, citationAnchors: d.citationAnchors,
     novelty: { value: d.novelty, rationale: d.noveltyRationale },
     feasibility: { value: d.feasibility, rationale: d.feasibilityRationale },
     impact: { value: d.impact, rationale: d.impactRationale },

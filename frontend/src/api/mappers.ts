@@ -24,6 +24,7 @@ export interface DirectionDto {
     novelty: number | null; noveltyRationale: string; feasibility: number | null; feasibilityRationale: string
     impact: number | null; impactRationale: string
     unverifiedDraft?: boolean
+    citationAnchors?: Direction['citationAnchors']
   }
 }
 
@@ -120,7 +121,7 @@ export function toDirection(d: DirectionDto, rank: number): Direction {
     id: d.id, gapId: d.gapId ?? '', rank, title: d.title, problemStatement,
     researchQuestion: details?.researchQuestion ?? problemStatement, rationale: d.rationale ?? '', method: d.proposedMethod ?? '',
     resources: details?.resources ?? [], contribution: details?.contribution ?? '', counterEvidence: [],
-    uncertainties: details?.uncertainties ?? [],
+    uncertainties: details?.uncertainties ?? [], citationAnchors: details?.citationAnchors,
     novelty: details?.novelty == null ? unknown : { value: details.novelty, rationale: details.noveltyRationale },
     feasibility: details?.feasibility == null ? unknown : { value: details.feasibility, rationale: details.feasibilityRationale },
     impact: details?.impact == null ? unknown : { value: details.impact, rationale: details.impactRationale },

@@ -85,6 +85,7 @@ class DirectionItem(CamelModel):
     novelty: ScoreItem | None = None
     feasibility: ScoreItem | None = None
     impact: ScoreItem | None = None
+    citation_anchors: list[CitationAnchor] = PydField(default_factory=list)
 
 
 class VerifyGapResponse(CamelModel):

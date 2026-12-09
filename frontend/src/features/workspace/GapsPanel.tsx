@@ -1,13 +1,14 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import clsx from 'clsx'
 import { ArrowRight, CheckCheck, ChevronRight, CircleHelp, Lightbulb, Quote } from 'lucide-react'
-import { describeError, getVerificationProgress, loadMissingEvidence, type ResultsTab } from '@/api/client'
+import { describeError, getVerificationProgress, type ResultsTab } from '@/api/client'
 import { Badge } from '@/components/ui'
 import { GapStatusBadge } from '@/components/badges'
 import { useProject } from '@/store/project'
-import type { Evidence, EvidenceReference, Gap } from '@/types'
+import type { Gap } from '@/types'
 import { AskButton, BusyNotice, Chips, H3, Stat, StatRow, Toolbar, stagger } from './shared'
-import { M6Report, validationCitation } from './M6Report'
+import { M6Report } from './M6Report'
+import { GAP_EVIDENCE_RELATION, useGapSources } from './useGapSources'
 import { AgentText } from './AgentText'
 import { AiAssessment } from './AiAssessment'
 import { EvidenceCitation } from './EvidenceCitation'
@@ -17,7 +18,6 @@ const EFFECT: Record<string, string> = { REFUTE: 'Would refute the gap', NARROW:
 const SCOPE_KEY: Record<string, string> = {
   problem: 'Problem', population: 'Population', context: 'Context', method: 'Method', dataset: 'Dataset', outcome: 'Outcome',
 }
-const RELATION = { supporting: 'Supports this claim', contradicting: 'Challenges this claim', contextual: 'Context' }
 /** A known label for a code, else the code in sentence case (underscores as spaces). Free text with spaces is kept. */
 function readable(map: Record<string, string>, key: string | null | undefined): string {
   if (!key) return ''
@@ -231,63 +231,8 @@ function GapDetail({ id, gap: g, onAsk }: { id?: string; gap: Gap; onAsk: AskAbo
   const brief = g.verificationBrief
   const hasResearchDetails = brief?.scope || brief?.assumptions?.length || brief?.refutationCriteria?.length
     || g.verification || g.checks.length || g.questions.length || g.knownLimitations.length
-  const localEvidence = bundle!.evidence
-  const [extra, setExtra] = useState<Evidence[]>([])
-  const checkedIds = new Set(g.verification?.papers.map((paper) => paper.evidenceId))
-  const links = g.links.filter((link) => !checkedIds.has(link.evidenceId))
-  const needsEvidence = links.some((link) => !localEvidence.some((e) => e.id === link.evidenceId))
-  useEffect(() => {
-    if (!projectId || !needsEvidence) return
-    let live = true
-    loadMissingEvidence(projectId, localEvidence.map(({ id }) => id))
-      .then((items) => { if (live) setExtra(items) })
-      .catch(() => { if (live) setExtra([]) })
-    return () => { live = false }
-  }, [projectId, needsEvidence, localEvidence])
-  const quote = new Map([...extra, ...localEvidence].map((e) => [e.id, e]))
-  const papers = new Map(bundle!.papers.map((p) => [p.id, p]))
-  const linkedEvidence = links.map((link, index) => {
-    const evidence = quote.get(link.evidenceId)
-    const paper = evidence && papers.get(evidence.paperId)
-    const reference: EvidenceReference | undefined = evidence && {
-      label: `E${index + 1}`, evidenceId: evidence.id,
-      title: paper?.title ?? evidence.external?.title ?? 'Source details unavailable',
-      url: evidence.sourceUrl || evidence.external?.url || paper?.url || (paper?.doi ? `https://doi.org/${paper.doi}` : undefined),
-      quote: evidence.quote, location: evidence.location, sectionUrl: evidence.sectionUrl,
-    }
-    return { link, evidence, paper, reference }
-  })
-  const references = new Map<string, EvidenceReference>()
-  const anchors = g.verification ? g.verification.citationAnchors : brief?.citationAnchors
-  if (anchors?.length) {
-    for (const reference of [...linkedEvidence.map((row) => row.reference), ...(g.verification?.papers ?? []).map(validationCitation)]) {
-      if (reference?.evidenceId && reference.quote && !references.has(reference.evidenceId)) {
-        references.set(reference.evidenceId, reference)
-      }
-    }
-  }
-  const citedText = (text: string) => {
-    const insertions = new Map<number, Set<EvidenceReference>>()
-    for (const anchor of anchors ?? []) {
-      const start = text.indexOf(anchor.text)
-      if (!anchor.text || start < 0 || start !== text.lastIndexOf(anchor.text)) continue
-      const end = start + anchor.text.length
-      const citations = insertions.get(end) ?? new Set<EvidenceReference>()
-      for (const id of anchor.evidenceIds) {
-        const reference = references.get(id)
-        if (reference) citations.add(reference)
-      }
-      if (citations.size) insertions.set(end, citations)
-    }
-    let markdown = text
-    const used = new Set<EvidenceReference>()
-    for (const [end, citations] of [...insertions].sort(([a], [b]) => b - a)) {
-      citations.forEach((citation) => used.add(citation))
-      const markers = [...citations].map(({ label }) => `[[${label}]](#report-evidence-${label})`).join(' ')
-      markdown = `${markdown.slice(0, end)} ${markers}${markdown.slice(end)}`
-    }
-    return <AgentText text={markdown} evidenceReferences={used.size ? [...used] : undefined} />
-  }
+  const { linkedEvidence, citedText } = useGapSources(g)
+  const stage = g.verification ? 'validation' : 'discovery'
   const evidenceSections = [
     { label: 'Compared papers', rows: linkedEvidence.filter(({ paper }) => paper) },
     { label: 'Other linked evidence', rows: linkedEvidence.filter(({ paper }) => !paper) },
@@ -318,20 +263,20 @@ function GapDetail({ id, gap: g, onAsk }: { id?: string; gap: Gap; onAsk: AskAbo
           {verificationError && <p role="alert" className="mt-2 text-sm text-bad">{verificationError}</p>}
         </div>
       </header>
-      <p className="mt-3 max-w-prose text-sm leading-relaxed text-ink-soft">{g.description}</p>
+      <div className="mt-3 max-w-prose text-sm leading-relaxed text-ink-soft">{citedText(g.description, 'discovery')}</div>
       {brief?.claim && <div className="mt-4">
         <h4 className="text-sm font-semibold text-ink">Claim to check</h4>
-        <div className="mt-1 max-w-prose text-base text-ink sm:text-sm"><AgentText text={brief.claim} /></div>
+        <div className="mt-1 max-w-prose text-base text-ink sm:text-sm">{citedText(brief.claim, 'discovery')}</div>
       </div>}
        {(g.reasoning || g.verification) && <div className="mt-5">
         {g.reasoning && <details className="border-t border-line">
           <summary className="min-h-11 cursor-pointer rounded-md py-3 text-sm font-medium text-ink hover:text-brand focus-visible:outline-2 focus-visible:outline-brand">Why the AI thinks so</summary>
-          <div className="max-w-prose pb-3 text-sm text-ink-soft">{citedText(g.reasoning)}</div>
+          <div className="max-w-prose pb-3 text-sm text-ink-soft">{citedText(g.reasoning, stage)}</div>
         </details>}
          {g.verification && <M6Report report={g.verification} />}
        </div>}
 
-      {links.length > 0 && <section aria-label="Linked evidence" className="divide-y divide-line border-t border-line">
+      {linkedEvidence.length > 0 && <section aria-label="Linked evidence" className="divide-y divide-line border-t border-line">
         {evidenceSections.map(({ label, rows }) => {
           if (!rows.length) return null
           const groups = new Map<string, typeof rows>()
@@ -341,7 +286,7 @@ function GapDetail({ id, gap: g, onAsk }: { id?: string; gap: Gap; onAsk: AskAbo
             if (group) group.push(row)
             else groups.set(key, [row])
           }
-          return <details key={label} open={!g.verification}>
+           return <details key={label}>
             <summary className="min-h-11 cursor-pointer rounded-md py-3 text-sm font-medium text-ink hover:text-brand focus-visible:outline-2 focus-visible:outline-brand">
               {label} · {rows.length} {rows.length === 1 ? 'excerpt' : 'excerpts'}
             </summary>
@@ -358,7 +303,7 @@ function GapDetail({ id, gap: g, onAsk }: { id?: string; gap: Gap; onAsk: AskAbo
                          <div className="leading-6">{reference && <EvidenceCitation reference={reference} />}</div>
                          <div className="min-w-0"><AgentText text={link.explanation || 'Linked excerpt'} /></div>
                          <span className="col-start-2 text-xs leading-6 @xl:col-start-3"
-                           title="Evidence relationship as recorded in the gap">{RELATION[link.relation]}</span>
+                           title="Evidence relationship as recorded in the gap">{GAP_EVIDENCE_RELATION[link.relation]}</span>
                        </li>
                      ))}
                   </ul>
@@ -373,7 +318,7 @@ function GapDetail({ id, gap: g, onAsk }: { id?: string; gap: Gap; onAsk: AskAbo
         <summary className="min-h-11 cursor-pointer rounded-md py-3 text-sm font-medium text-ink hover:text-brand focus-visible:outline-2 focus-visible:outline-brand">Research details and limitations</summary>
         <div className="pb-4">
           {g.knownLimitations.length > 0 && <Block title="Keep in mind">
-            <ul className="list-disc space-y-0.5 pl-5 text-sm text-ink-soft">{g.knownLimitations.map((k) => <li key={k}>{citedText(k)}</li>)}</ul>
+            <ul className="list-disc space-y-0.5 pl-5 text-sm text-ink-soft">{g.knownLimitations.map((k) => <li key={k}>{citedText(k, stage)}</li>)}</ul>
           </Block>}
           {g.verification && <div className="mt-3"><AiAssessment scores={g.verification} /></div>}
           {brief?.scope && <Block title="Research scope"><dl className="space-y-1 text-sm text-ink-soft">

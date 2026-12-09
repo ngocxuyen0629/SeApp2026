@@ -3,12 +3,15 @@ import { Fragment, useCallback, useEffect, useRef, useState, type Ref } from 're
 import { ArrowRight, Check, ChevronRight, Compass, FileText, Layers, Target } from 'lucide-react'
 import type { ResultsTab } from '@/api/client'
 import { useProject } from '@/store/project'
-import type { Direction } from '@/types'
+import type { Direction, Gap } from '@/types'
 import { CARD, H3, SECTION, Stat, StatRow, stagger } from './shared'
 import { NextStep } from './GapsPanel'
 import { OutlineModal } from './OutlineModal'
 import { AiAssessment } from './AiAssessment'
 import { AgentText } from './AgentText'
+import { EvidenceCitation } from './EvidenceCitation'
+import { M6Report } from './M6Report'
+import { GAP_EVIDENCE_RELATION, useGapSources } from './useGapSources'
 
 /**
  * The last step of the journey. Directions are not generated here: gap discovery drafts some and validating a gap
@@ -19,7 +22,7 @@ export function DirectionsPanel({ compact = false, onNavigate }: { compact?: boo
   const b = bundle!
   const list = b.directions
   const chosen = list.filter((d) => d.selection === 'selected').length
-  const gapTitle = new Map(b.gaps.map((g) => [g.id, g.title]))
+  const gaps = new Map(b.gaps.map((g) => [g.id, g]))
   const [picked, setPicked] = useState<string | null>(null)
   const [saving, setSaving] = useState<string | null>(null)
   const [failedChoice, setFailedChoice] = useState<string | null>(null)
@@ -44,7 +47,7 @@ export function DirectionsPanel({ compact = false, onNavigate }: { compact?: boo
     }
   }
   const renderDetail = (direction: Direction) => (
-    <DirectionDetail direction={direction} gap={gapTitle.get(direction.gapId)}
+    <DirectionDetail direction={direction} gap={gaps.get(direction.gapId)}
       detailRef={compact ? detail : undefined} busy={saving !== null}
       saving={saving === direction.id} failed={failedChoice === direction.id}
       onChoose={() => void choose(direction)} />
@@ -67,17 +70,16 @@ export function DirectionsPanel({ compact = false, onNavigate }: { compact?: boo
       </StatRow></>}
       {compact && <>
         <header className="mb-3">
-          <h2 className="font-sans text-lg font-semibold tracking-normal text-ink">Choose direction</h2>
-          <p className="mt-1 max-w-prose text-sm leading-relaxed text-ink-soft">Open a direction to review its research question and proposed method before choosing one.</p>
+          <h2 className="font-sans text-lg font-semibold tracking-normal text-ink">Directions</h2>
         </header>
         {list.length > 0 && <div role="region" aria-label="Research directions table" data-dock-focus tabIndex={0}
           className="overflow-x-auto rounded-xl border border-line bg-surface focus-visible:outline-2 focus-visible:outline-brand">
           <table className="w-full text-left text-sm">
             <caption className="sr-only">Proposed research directions</caption>
-            <thead className="bg-sunken text-sm text-ink-soft"><tr><th scope="col" className="py-2.5 pr-4 pl-9">Direction</th></tr></thead>
+            <thead className="sr-only"><tr><th scope="col">Direction</th></tr></thead>
             <tbody>{list.map((d) => {
               const open = picked === d.id
-              const gap = gapTitle.get(d.gapId)
+              const gap = gaps.get(d.gapId)?.title
               return <Fragment key={d.id}>
                 <tr className={clsx('border-t border-line', open && 'bg-brand-soft/40')}>
                   <th scope="row" className="px-4 py-1">
@@ -90,10 +92,10 @@ export function DirectionsPanel({ compact = false, onNavigate }: { compact?: boo
                       <span className="min-w-0 font-medium [overflow-wrap:anywhere] group-hover:underline group-hover:underline-offset-2">{d.title}</span>
                     </button>
                     <div className="-mt-1 mb-2 ml-5 space-y-1 text-xs font-normal text-ink-soft [overflow-wrap:anywhere]">
-                      {d.selection === 'selected' && <p className="font-medium text-ok">Your direction</p>}
+                      {gap && <p className="text-sm font-medium text-brand">From gap: {gap}</p>}
+                       {d.selection === 'selected' && <p className="font-medium text-ok">Your direction</p>}
                       {d.unverifiedDraft ? <p>Unverified draft — no papers found</p>
-                        : d.source === 'verification' && <p>Proposed after validating the gap</p>}
-                      {gap && <p>From gap: {gap}</p>}
+                          : d.source === 'verification' && <p>Proposed after validating the gap</p>}
                     </div>
                   </th>
                 </tr>
@@ -105,7 +107,7 @@ export function DirectionsPanel({ compact = false, onNavigate }: { compact?: boo
       </>}
       {list.length === 0 && !b.loadErrors?.verification && <div className="rounded-xl border border-dashed border-line-strong px-4 py-6 text-center text-sm text-ink-soft">
         <p>{b.gaps.length
-          ? 'No directions yet. Validate a gap to get proposed directions: open a gap on the Gaps tab and choose “Validate this gap”.'
+          ? 'No directions yet. Validate a gap to get proposed directions: open a gap on the Gaps tab and choose ?Validate this gap?.'
           : 'No directions yet. Validate a gap to get proposed directions. This project has no gaps yet, so find gaps on the Gaps tab first.'}</p>
         {onNavigate && <button type="button" onClick={() => onNavigate('gaps')}
           className="btn-aurora mt-3 inline-flex min-h-10 items-center gap-2 rounded-full px-5 text-sm font-semibold">
@@ -125,11 +127,13 @@ export function DirectionsPanel({ compact = false, onNavigate }: { compact?: boo
 }
 
 function DirectionDetail({ direction: d, gap, detailRef, busy, saving, failed, onChoose }: {
-  direction: Direction; gap?: string; detailRef?: Ref<HTMLElement>; busy: boolean; saving: boolean
+  direction: Direction; gap?: Gap; detailRef?: Ref<HTMLElement>; busy: boolean; saving: boolean
   failed: boolean; onChoose: () => void
 }) {
   const chosen = d.selection === 'selected'
   const hasFurtherDetails = d.rationale || d.contribution || d.resources?.length || d.uncertainties.length
+  const sources = useGapSources(gap)
+  const withSources = (text: string) => sources.citedText(text, d.citationAnchors ?? [])
 
   return <section ref={detailRef} tabIndex={detailRef ? -1 : undefined} aria-label={`Details: ${d.title}`}
     className="card-in min-w-0 p-4 [overflow-wrap:anywhere] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-brand sm:p-6">
@@ -138,7 +142,7 @@ function DirectionDetail({ direction: d, gap, detailRef, busy, saving, failed, o
         {!detailRef && <>
           {chosen && <p className="mb-2 text-xs font-medium text-ok">Your direction</p>}
           <h3 className={H3}>{d.title}</h3>
-          {gap && <p className="mt-1 text-xs text-ink-soft">From gap: {gap}</p>}
+          {gap && <p className="mt-1 text-sm font-medium text-brand">From gap: {gap.title}</p>}
           {d.unverifiedDraft && <p className="mt-1 text-xs text-ink-soft">Unverified draft — no papers found</p>}
         </>}
         {d.researchQuestion && <div className={clsx('max-w-prose', !detailRef && 'mt-4')}>
@@ -158,19 +162,46 @@ function DirectionDetail({ direction: d, gap, detailRef, busy, saving, failed, o
     </header>
     {d.method && <div className="mt-5 max-w-prose text-sm leading-relaxed text-ink-soft">
       <h4 className="mb-1 font-semibold text-ink">Proposed method</h4>
-      <AgentText text={d.method} />
+      {withSources(d.method)}
     </div>}
+    {gap && <DirectionGapSources gap={gap} {...sources} />}
     {!!hasFurtherDetails && <details className="mt-5 rounded-xl border border-line text-sm leading-relaxed">
       <summary className="cursor-pointer rounded-xl px-4 py-3 font-semibold text-ink hover:bg-sunken focus-visible:outline-2 focus-visible:outline-brand">Research details and limitations</summary>
       <div className="max-w-prose space-y-3 px-4 pb-4 text-ink-soft">
-        {d.rationale && <div><h4 className="font-semibold text-ink">Why this direction</h4><AgentText text={d.rationale} /></div>}
-        {!!d.resources?.length && <div><h4 className="font-semibold text-ink">Resources</h4><ul className="list-disc pl-5">{d.resources.map((resource, index) => <li key={index}><AgentText text={resource} /></li>)}</ul></div>}
-        {d.contribution && <div><h4 className="font-semibold text-ink">Expected contribution</h4><AgentText text={d.contribution} /></div>}
-        {d.uncertainties.length > 0 && <div><h4 className="font-semibold text-ink">Still uncertain</h4><ul className="list-disc pl-5">{d.uncertainties.map((uncertainty, index) => <li key={index}><AgentText text={uncertainty} /></li>)}</ul></div>}
+        {d.rationale && <div><h4 className="font-semibold text-ink">Why this direction</h4>{withSources(d.rationale)}</div>}
+        {!!d.resources?.length && <div><h4 className="font-semibold text-ink">Resources</h4><ul className="list-disc pl-5">{d.resources.map((resource, index) => <li key={index}>{withSources(resource)}</li>)}</ul></div>}
+        {d.contribution && <div><h4 className="font-semibold text-ink">Expected contribution</h4>{withSources(d.contribution)}</div>}
+        {d.uncertainties.length > 0 && <div><h4 className="font-semibold text-ink">Still uncertain</h4><ul className="list-disc pl-5">{d.uncertainties.map((uncertainty, index) => <li key={index}>{withSources(uncertainty)}</li>)}</ul></div>}
       </div>
     </details>}
     {d.assessed === false
       ? <p className="mt-3 text-xs text-ink-soft">No AI assessment available.</p>
       : <AiAssessment scores={d} />}
   </section>
+}
+
+function DirectionGapSources({ gap, linkedEvidence, citedText }: { gap: Gap } & ReturnType<typeof useGapSources>) {
+  const compared = linkedEvidence.filter(({ reference }) => reference?.quote?.trim())
+  const checked = gap.verification
+  if (!compared.length && !checked?.papers.length) return null
+
+  return <details className="mt-5 rounded-xl border border-line text-sm">
+    <summary className="cursor-pointer rounded-xl px-4 py-3 font-semibold text-ink hover:bg-sunken focus-visible:outline-2 focus-visible:outline-brand">Evidence for the source gap</summary>
+    <div className="space-y-3 px-4 pb-4 text-ink-soft">
+      {gap.reasoning && <div className="max-w-prose">{citedText(gap.reasoning, checked ? 'validation' : 'discovery')}</div>}
+      {!!checked?.papers.length && <M6Report report={checked} />}
+      {compared.length > 0 && <div>
+        <h4 className="font-semibold text-ink">Compared-paper excerpts</h4>
+        <ul className="mt-2 space-y-2">{compared.map(({ link, reference }) => reference && (
+          <li key={`${link.evidenceId}:${link.relation}`} className="flex items-baseline gap-2">
+            <EvidenceCitation reference={reference} />
+            <div className="min-w-0">
+              <AgentText text={link.explanation || reference.title} />
+              <p className="text-xs">{GAP_EVIDENCE_RELATION[link.relation]}</p>
+            </div>
+          </li>
+        ))}</ul>
+      </div>}
+    </div>
+  </details>
 }

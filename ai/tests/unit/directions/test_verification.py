@@ -347,6 +347,28 @@ def test_direction_prompt_compares_saved_directions_and_accepts_no_new_ones(monk
     assert "Return an empty directions list" in prompts[1]
 
 
+def test_direction_citations_require_saved_excerpts_and_matching_text(monkeypatch):
+    async def propose(model_factory, name, schema, prompt):
+        assert "P1" in prompt and "Teachers were interviewed." in prompt
+        return {"directions": [{
+            "title": "Assess pupils directly", "research_question": "How do pupils explain the concept?",
+            "rationale": "The study interviewed teachers.",
+            "method": "Ask pupils to explain the concept.",
+            "citation_anchors": [
+                {"text": "The study interviewed teachers.", "evidence_ids": ["P1", "P2", "P1"]},
+                {"text": "The study assessed pupils directly.", "evidence_ids": ["P1"]},
+            ],
+        }]}
+
+    monkeypatch.setattr(svc, "_tool_call", propose)
+    sources = [svc.FoundPaper(provider="openalex", title="Classroom study", quote="Teachers were interviewed."),
+               svc.FoundPaper(provider="openalex", title="No saved excerpt")]
+    proposal, = asyncio.run(svc._directions(None, gap_req(), "NEEDS_REVIEW", "", papers=sources))
+    assert [(anchor.text, anchor.evidence_ids) for anchor in proposal.citation_anchors] == [
+        ("The study interviewed teachers.", ["P1"]),
+    ]
+
+
 def test_insufficient_first_round_triggers_second_search():
     w1 = paper()
     w3 = paper(title="External validation study", doi="10.2/y", external_id="W3",

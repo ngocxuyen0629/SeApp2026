@@ -195,6 +195,7 @@ export interface ScoreItem { value: number | null; rationale: string } // 1–5,
 export interface Direction {
   id: string
   gapId: string
+  citationAnchors?: CitationAnchor[]
   rank: number
   title: string
   problemStatement: string

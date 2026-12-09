@@ -140,6 +140,9 @@ public class GapVerificationService {
                 ObjectNode snapshotJson = JSON.valueToTree(report);
                 // Older QA backends still read these shared snapshots with a strict report schema.
                 snapshotJson.remove("citationAnchors");
+                snapshotJson.path("directions").forEach(node -> {
+                    if (node instanceof ObjectNode direction) direction.remove("citationAnchors");
+                });
                 snapshot.setReportJson(json(snapshotJson));
                 snapshot.setStatus("COMPLETED");
                 snapshots.save(snapshot);
@@ -346,6 +349,7 @@ public class GapVerificationService {
         gap.setReviewedAt(Instant.now());
         gapRepository.save(gap);
 
+        var citationSources = citationSources(prepared.request().gapEvidence(), papers);
         for (AiGapVerification.Direction d : proposals) {
             ResearchQuestion question = questionRepository.save(ResearchQuestion.builder()
                     .project(gap.getProject())
@@ -377,7 +381,8 @@ public class GapVerificationService {
                             "novelty", unverifiedDrafts ? "" : rationaleOf(d.novelty()),
                             "feasibility", rationaleOf(d.feasibility()),
                             "impact", rationaleOf(d.impact()),
-                            "unverifiedDraft", unverifiedDrafts)))
+                            "unverifiedDraft", unverifiedDrafts,
+                            "citationAnchors", directionCitations(d, citationSources))))
                     .selectionStatus(DirectionStatus.PROPOSED)
                     .createdAt(Instant.now())
                     .build());
@@ -394,16 +399,17 @@ public class GapVerificationService {
             }
         }
         directions.addAll(existingDirections);
+        var passages = new ArrayList<String>();
+        passages.add(ai.reasoningSummary());
+        if (ai.knownLimitations() != null) passages.addAll(ai.knownLimitations());
         return new GapVerificationReportResponse(gap.getId(), gap.getTitle(), gap.getDescription(), gapTypeOf(gap),
                 ai.verdict(), ai.reasoningSummary(), ai.knownLimitations(), Boolean.TRUE.equals(ai.insufficientEvidence()),
                 scoreOf(gap.getNoveltyAssessment()), scoreOf(gap.getFeasibilityAssessment()),
                 scoreOf(gap.getImpactAssessment()), papers, directions, runId,
-                resolveCitations(ai, prepared.request().gapEvidence(), papers));
+                resolveCitations(ai.citationAnchors(), citationSources, passages));
     }
 
-    private static List<GapVerificationReportResponse.CitationAnchor> resolveCitations(AiGapVerification.Response ai,
-            List<AiGapVerification.EvidenceIn> original, List<ReportPaperDto> checked) {
-        if (ai.citationAnchors() == null || ai.citationAnchors().isEmpty()) return List.of();
+    private static Map<String, UUID> citationSources(List<AiGapVerification.EvidenceIn> original, List<ReportPaperDto> checked) {
         Map<String, UUID> allowed = new LinkedHashMap<>();
         for (int i = 0; i < original.size(); i++) {
             var source = original.get(i);
@@ -415,11 +421,25 @@ public class GapVerificationService {
             var source = checked.get(i);
             if (source.quote() != null && !source.quote().isBlank()) allowed.put("P" + (i + 1), source.evidenceId());
         }
-        var resolved = new ArrayList<GapVerificationReportResponse.CitationAnchor>();
+        return allowed;
+    }
+
+    private static List<GapVerificationReportResponse.CitationAnchor> directionCitations(AiGapVerification.Direction direction,
+            Map<String, UUID> sources) {
         var passages = new ArrayList<String>();
-        passages.add(Objects.toString(ai.reasoningSummary(), ""));
-        if (ai.knownLimitations() != null) passages.addAll(ai.knownLimitations());
-        for (var anchor : ai.citationAnchors()) {
+        passages.add(direction.rationale());
+        passages.add(direction.method());
+        passages.add(direction.contribution());
+        if (direction.resources() != null) passages.addAll(direction.resources());
+        if (direction.uncertainties() != null) passages.addAll(direction.uncertainties());
+        return resolveCitations(direction.citationAnchors(), sources, passages);
+    }
+
+    private static List<GapVerificationReportResponse.CitationAnchor> resolveCitations(
+            List<AiGapVerification.CitationAnchor> anchors, Map<String, UUID> allowed, List<String> passages) {
+        if (anchors == null || anchors.isEmpty()) return List.of();
+        var resolved = new ArrayList<GapVerificationReportResponse.CitationAnchor>();
+        for (var anchor : anchors) {
             if (anchor == null || anchor.text() == null || anchor.text().isBlank() || anchor.evidenceIds() == null) continue;
             var matches = passages.stream().filter(text -> text != null && text.contains(anchor.text())).toList();
             if (matches.size() != 1 || matches.getFirst().indexOf(anchor.text()) != matches.getFirst().lastIndexOf(anchor.text())) continue;

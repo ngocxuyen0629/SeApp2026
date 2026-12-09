@@ -66,6 +66,12 @@ public final class AiGapVerification {
     @JsonIgnoreProperties(ignoreUnknown = true)
     public record Direction(String title, String researchQuestion, String rationale, String method,
             List<String> resources, String contribution, List<String> uncertainties,
-            Assessment novelty, Assessment feasibility, Assessment impact) {
+            Assessment novelty, Assessment feasibility, Assessment impact, List<CitationAnchor> citationAnchors) {
+        public Direction(String title, String researchQuestion, String rationale, String method,
+                List<String> resources, String contribution, List<String> uncertainties,
+                Assessment novelty, Assessment feasibility, Assessment impact) {
+            this(title, researchQuestion, rationale, method, resources, contribution, uncertainties,
+                    novelty, feasibility, impact, List.of());
+        }
     }
 }

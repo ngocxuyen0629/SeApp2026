@@ -12,6 +12,7 @@ const client = vi.hoisted(() => ({
   searchOpenAlexPapers: vi.fn(), getSearchStage: vi.fn(),
   toSearchPaper: (paper: Paper) => paper,
   listPaperPdfs: vi.fn(), getSearchBenchmarkEvidence: vi.fn(), uploadPaperPdf: vi.fn(), analyzePaper: vi.fn(),
+  loadMissingEvidence: vi.fn().mockResolvedValue([]),
   describeError: (e: unknown) => (e instanceof Error ? e.message : 'failed'),
 }))
 vi.mock('../src/api/client', () => client)
@@ -599,6 +600,9 @@ describe('GapsPanel and DirectionsPanel', () => {
     expect(within(detail).getByText('Author-stated limitation')).toBeInTheDocument()
     expect(within(detail).getByText('Is there a six-month study?')).toBeInTheDocument()
     expect(within(detail).getByText('Does it last six months?')).toBeInTheDocument()
+    const compared = within(evidence).getByText(/Compared papers/)
+    expect(compared.closest('details')).not.toHaveAttribute('open')
+    await userEvent.click(compared)
     expect(within(evidence).getByText('Tutoring study')).toBeVisible()
     expect(within(evidence).getByText('stated', { exact: true })).toBeVisible()
     await userEvent.click(within(evidence).getByRole('button', { name: '[E1]' }))
@@ -714,6 +718,7 @@ describe('GapsPanel and DirectionsPanel', () => {
     set(b)
     renderGaps(true)
     expect(screen.queryByRole('heading', { name: /Supports|Contradicts/ })).not.toBeInTheDocument()
+    await userEvent.click(screen.getByText(/Compared papers/))
     expect(screen.getAllByText('Supports this claim', { exact: true })).toHaveLength(2)
     expect(screen.getByText('Tutoring study')).toBeVisible()
     const contradictRow = screen.getByText('Challenges this claim', { exact: true }).closest('li')!
