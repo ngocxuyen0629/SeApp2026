@@ -65,26 +65,25 @@ describe('Clarification in the shared chat', () => {
   it('shows every message chronologically without clarification cards, steps or field labels', () => {
     set(bundle({ messages: convo, clarification: { pending: { field: 'outcome_measure', reason: 'MISSING' }, searchQuery: null, keywords: { core: [], synonyms: [], optional: [] } } }))
     const { container } = render(<ChatPanel onSend={vi.fn()} />)
-    expect([...container.querySelectorAll('.agent-turn')].map((turn) => turn.querySelector('.agent-markdown')?.textContent ?? turn.textContent)).toEqual([
-      ...convo.slice(0, -1).map((m) => m.text),
-      'I will not assume a measure for you.\nWhat would count as working better?',
-    ])
+    const turns = [...container.querySelectorAll('.agent-turn')]
+    expect(turns.slice(0, -1).map((turn) => turn.querySelector('.agent-markdown')?.textContent ?? turn.textContent))
+      .toEqual(convo.slice(0, -1).map((m) => m.text))
+    expect(turns.at(-1)).toHaveTextContent('What would count as working better?')
     expect(screen.getByText('University undergraduates')).toBeVisible()
     expect(screen.getByText('I will not assume a measure for you.')).toBeVisible()
     expect(screen.queryByRole('region', { name: 'Starting idea' })).toBeNull()
     expect(screen.queryByRole('list', { name: 'Clarifying steps' })).toBeNull()
     expect(screen.queryByText('Missing · Measure')).toBeNull()
-    expect(screen.getAllByRole('button').map((b) => b.textContent)).toEqual(['Exam scores', 'Retention', 'I don’t know yet', ''])
+    expect(screen.getAllByRole('button')).toEqual([screen.getByRole('button', { name: 'Send', exact: true })])
     expect(screen.getByLabelText('Message')).toHaveAttribute('rows', '1')
     expect(screen.queryByRole('button', { name: 'Save draft' })).toBeNull()
   })
 
-  it('sends a quick reply as the answer', async () => {
+  it('shows structured choices as text without quick-reply buttons', () => {
     set(bundle({ messages: convo }))
-    const onSend = vi.fn()
-    render(<ChatPanel onSend={onSend} />)
-    await userEvent.click(screen.getByRole('button', { name: 'I don’t know yet' }))
-    expect(onSend).toHaveBeenCalledWith('I don’t know yet')
+    render(<ChatPanel onSend={vi.fn()} />)
+    expect(screen.getByText('I don’t know yet', { selector: 'li' })).toBeVisible()
+    expect(screen.queryByRole('button', { name: 'I don’t know yet' })).not.toBeInTheDocument()
   })
 
   it('sends a typed answer, clears the box and forgets the saved draft', async () => {
@@ -119,8 +118,8 @@ describe('Clarification in the shared chat', () => {
     render(<ChatPanel onSend={onSend} />)
 
     expect(screen.getByLabelText('Message')).toBeDisabled()
-    expect(screen.getByRole('button', { name: 'Exam scores' })).toBeDisabled()
-    await userEvent.click(screen.getByRole('button', { name: 'Exam scores' }))
+    expect(screen.getByRole('button', { name: 'Send', exact: true })).toBeDisabled()
+    expect(screen.getByText('Exam scores', { selector: 'li' })).toBeVisible()
     expect(onSend).not.toHaveBeenCalled()
     await userEvent.click(screen.getByRole('button', { name: 'Try again' }))
     expect(store.retryClarification).toHaveBeenCalledWith('turn-1')

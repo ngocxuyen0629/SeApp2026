@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { render, screen, fireEvent } from '@testing-library/react'
+import { render, screen } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { toChatMessage, replyFromView, type ClarificationView } from '../src/api/mappers'
 import { ApiError, apiBlob, apiEventStream, apiRequest } from '../src/api/http'
@@ -250,20 +250,19 @@ it('keeps SUGGESTIONS display content even if an older reply includes a question
   expect(result.options).toEqual(structured.options)
 })
 
-it('sends the complete original value of a formatted suggestion', () => {
+it('keeps the formatted suggestion and its original value readable as text', () => {
   const option = '  Chấm theo mục — Ghi điểm riêng.\n• Đúng ý được một điểm.  '
   const reply = { kind: 'SUGGESTIONS', options: [option] }
   const displayText = '### 1. Chấm theo mục\n\nGhi điểm riêng.\n\n- Đúng ý được một điểm.'
   const message = toChatMessage({ id: 'a', sequence: 1, role: 'ASSISTANT', text: displayText, reply, timestamp: '' })
   store.bundle = { project: { id: 'p', originalIdea: 'Sleep and memory' }, messages: [message] }
-  const onSend = vi.fn()
-  render(<ChatPanel onSend={onSend} />)
+  render(<ChatPanel onSend={vi.fn()} />)
   expect(screen.getByRole('heading', { name: '1. Chấm theo mục' })).toBeVisible()
-  fireEvent.click(screen.getByRole('button', { name: /Chấm theo mục — Ghi điểm riêng/ }))
-  expect(onSend).toHaveBeenCalledExactlyOnceWith(option)
+  expect(screen.getByText(/Chấm theo mục — Ghi điểm riêng/, { selector: 'li' })).toBeVisible()
+  expect(screen.queryByRole('button', { name: /Chấm theo mục — Ghi điểm riêng/ })).not.toBeInTheDocument()
 })
 
-it.each([false, true])('keeps the suggestion list and offers replies while Clarify is open (complete: %s)', (completed) => {
+it.each([false, true])('keeps each suggestion once as text (Clarify complete: %s)', (completed) => {
   const options = ['Chỉ tính ý trọn vẹn: thiếu vị trí được 0 điểm.', 'Cho điểm một phần: thiếu vị trí được 0,5 điểm.', 'Chấm riêng ai, làm gì và ở đâu.']
   const displayText = `3 hướng gợi ý từ hồ sơ hiện có (chưa xác nhận):\n${options.map((o, i) => `${i + 1}. ${o}`).join('\n')}\nBạn có thể chọn một hướng, kết hợp hoặc yêu cầu điều chỉnh.`
   const reply = { kind: 'SUGGESTIONS', options, explanation: 'Đây là ví dụ, chưa phải thước đo đã chọn.' }
@@ -275,19 +274,14 @@ it.each([false, true])('keeps the suggestion list and offers replies while Clari
   ] }
   const onSend = vi.fn()
   const { container, rerender } = render(<ChatPanel onSend={onSend} />)
-  for (const option of options) expect(container.textContent?.split(option).length).toBe(completed ? 2 : 3)
+  for (const option of options) expect(container.textContent?.split(option).length).toBe(2)
   const explanationText = screen.getByText('Đây là ví dụ, chưa phải thước đo đã chọn.')
   expect(explanationText).toBeVisible()
   expect(container.querySelector('.agent-markdown p')).toBe(explanationText)
   expect(screen.queryByText('Giải thích thêm')).not.toBeInTheDocument()
   expect(container.querySelector('.agent-markdown ol')?.children).toHaveLength(3)
   expect(container.textContent).toContain('Bạn có thể chọn một hướng, kết hợp hoặc yêu cầu điều chỉnh.')
-  if (completed) {
-    expect(screen.queryByRole('button', { name: options[1], exact: true })).toBeNull()
-  } else {
-    fireEvent.click(screen.getByRole('button', { name: options[1], exact: true }))
-    expect(onSend).toHaveBeenCalledWith(options[1])
-  }
+  expect(screen.queryByRole('button', { name: options[1], exact: true })).toBeNull()
   store.bundle.messages = [...store.bundle.messages, { id: 'u2', role: 'user', text: 'Để sau' }, { id: 'a2', role: 'agent', text: 'Bạn muốn tìm tài liệu trước không?' }]
   rerender(<ChatPanel onSend={onSend} />)
   for (const option of options) expect(container.textContent?.split(option).length).toBe(2)
@@ -311,5 +305,8 @@ it.each([
   expect(container.querySelector('.agent-markdown p')).toHaveTextContent(text)
   expect(container.querySelectorAll('.agent-markdown li')).toHaveLength(3)
   expect(container.querySelector('details')).toBeNull()
-  for (const option of options) expect(screen.getByRole('button', { name: option, exact: true })).toBeVisible()
+  for (const option of options) {
+    expect(screen.getByText(option, { selector: 'li' })).toBeVisible()
+    expect(screen.queryByRole('button', { name: option, exact: true })).not.toBeInTheDocument()
+  }
 })

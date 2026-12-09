@@ -82,7 +82,8 @@ export function OverviewPanel({ onNavigate }: { onNavigate: (tab: ResultsTab) =>
             {finished ? 'Review directions' : `Continue: ${DOCK_LABELS[nextTab]}`} <ArrowRight aria-hidden size={16} />
           </button>
         </div>
-        <div className="mt-5 overflow-x-auto pb-1">
+        {/* Padding (cancelled by the negative margin) gives the current step's pulse ring and the hover scale room, which overflow-x would otherwise clip. */}
+        <div className="-mx-3 mt-2 overflow-x-auto px-3 py-3">
           <div className="min-w-[32rem]">
             <StageStepper tone="light" label="Research journey" currentId={finished ? undefined : currentId}
               items={steps.map((s) => ({ id: s.id, label: stageLabel(s.id), status: s.status, note: notes[s.id] }))}
