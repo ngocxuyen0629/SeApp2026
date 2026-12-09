@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { render, screen } from '@testing-library/react'
+import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, expect, it, vi } from 'vitest'
 const store = vi.hoisted(() => ({ bundle: null as unknown, thinking: false, refresh: vi.fn(), setDirection: vi.fn() }))
@@ -50,32 +50,58 @@ it('labels fallback directions as unverified drafts and shows only available sco
 it('shows a concise M6 summary and keeps the full report available on demand', async () => {
   render(<GapsPanel wide={true} onAsk={vi.fn()} />)
   expect(screen.getByText('Delayed retention is rarely measured.')).toBeVisible()
-  expect(screen.getByText(/Insufficient evidence/)).toBeVisible()
+  expect(screen.getByText(/Insufficient evidence/)).not.toBeVisible()
   expect(screen.getByText('novelty: 4/5')).not.toBeVisible()
   expect(screen.queryByText('Exact abstract quote.')).not.toBeInTheDocument()
   expect(screen.getByText('Comparison is uncommon.')).not.toBeVisible()
   expect(screen.getByText('First-year students')).not.toBeVisible()
-  await userEvent.click(screen.getByText('Sources checked · 2'))
-  await userEvent.click(screen.getByRole('button', { name: 'Published source' }))
-  expect(screen.getByRole('link', { name: 'Open source' })).toHaveAttribute('href', 'https://example.org/source')
+  const sources = screen.getByText('Validation sources')
+  expect(sources.closest('summary')).toHaveTextContent('Validation sources · Inconclusive · 2 sources')
+  await userEvent.click(sources)
+  expect(screen.getByText(/Insufficient evidence/)).toBeVisible()
+  await userEvent.click(screen.getByRole('button', { name: '[S1]' }))
+  const published = screen.getByRole('region', { name: 'Evidence [S1]' })
+  expect(within(published).getByRole('link', { name: 'Open source' })).toHaveAttribute('href', 'https://example.org/source')
   expect(screen.getByText('Exact abstract quote.')).toBeVisible()
-  expect(screen.getByText(/openalex · Challenges · PDF p\. 6/)).toBeVisible()
-  await userEvent.click(screen.getByRole('button', { name: 'PDF source' }))
+  expect(screen.getByText('Challenges')).toBeVisible()
+  await userEvent.click(screen.getByRole('button', { name: '[S2]' }))
+  expect(screen.getByText('Location: PDF p. 6')).toBeVisible()
   expect(screen.getByText('Verbatim PDF quote.')).toBeVisible()
+  await userEvent.click(screen.getByText('Research details and limitations'))
   await userEvent.click(screen.getByText('AI assessment (for reference)'))
   expect(screen.getByText('novelty: 4/5')).toBeVisible()
   expect(screen.getByText('Comparison is uncommon.')).toBeVisible()
-  await userEvent.click(screen.getByText('Research details and limitations'))
   expect(screen.getByText('First-year students')).toBeVisible()
   expect(screen.getByText('Abstracts only.')).toBeVisible()
 })
 
-it('verifies the open gap and shows an actionable failure on that gap', async () => {
+it('keeps Validate available without showing empty validation results', async () => {
+  const bundle = store.bundle as { gaps: { verification?: object }[] }
+  delete bundle.gaps[0].verification
   const onAsk = vi.fn().mockRejectedValueOnce(new Error('Gateway unavailable'))
   render(<GapsPanel wide={true} onAsk={onAsk} />)
+  expect(screen.queryByText('No saved source check')).not.toBeInTheDocument()
+  expect(screen.queryByText('Validation sources')).not.toBeInTheDocument()
   await userEvent.click(screen.getByRole('button', { name: 'Validate this gap' }))
   expect(onAsk).toHaveBeenCalledWith('Verify “Candidate gap”', 'gap')
   expect(await screen.findByRole('alert')).toBeVisible()
+})
+
+it('opens cited excerpts inline in reasoning and limitations', async () => {
+  const bundle = store.bundle as { gaps: { verification: { citationAnchors?: object[] } }[] }
+  bundle.gaps[0].verification.citationAnchors = [
+    { text: 'Most studies measured immediate performance.', evidenceIds: ['e1', 'unknown'] },
+    { text: 'Abstracts only.', evidenceIds: ['e2'] },
+  ]
+  render(<GapsPanel wide onAsk={vi.fn()} />)
+  const reasoning = screen.getByText('Why the AI thinks so')
+  await userEvent.click(reasoning)
+  await userEvent.click(within(reasoning.closest('details')!).getByRole('button', { name: '[S1]' }))
+  expect(within(screen.getByRole('region', { name: 'Evidence [S1]' })).getByText('Exact abstract quote.')).toBeVisible()
+  const limitations = screen.getByText('Research details and limitations')
+  await userEvent.click(limitations)
+  await userEvent.click(within(limitations.closest('details')!).getByRole('button', { name: '[S2]' }))
+  expect(within(screen.getByRole('region', { name: 'Evidence [S2]' })).getByText('Location: PDF p. 6')).toBeVisible()
 })
 
 it('opens the cited HTML section and the companion arXiv PDF separately', async () => {
@@ -86,8 +112,8 @@ it('opens the cited HTML section and the companion arXiv PDF separately', async 
     url: 'https://arxiv.org/pdf/2105.15203', sectionUrl: 'https://ar5iv.labs.arxiv.org/html/2105.15203#S4.SS1',
   })
   render(<GapsPanel wide onAsk={vi.fn()} />)
-  await userEvent.click(screen.getByText('Sources checked · 3'))
-  await userEvent.click(screen.getByRole('button', { name: 'ar5iv source' }))
+  await userEvent.click(screen.getByText('Validation sources'))
+  await userEvent.click(screen.getByRole('button', { name: '[S3]' }))
   expect(screen.getByText('Exact quote from the HTML.')).toBeVisible()
   expect(screen.getByRole('link', { name: 'Open HTML excerpt' }))
     .toHaveAttribute('href', 'https://ar5iv.labs.arxiv.org/html/2105.15203#S4.SS1')

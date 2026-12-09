@@ -64,6 +64,7 @@ def assessment(case, result, paper, seconds):
         "verdict": result["verdict"],
         "grade": grade(case, result["verdict"], paper),
         "reasoning": result["reasoning"],
+        "citation_anchors": [anchor.model_dump() for anchor in result.get("synthesis", {}).get("citation_anchors", [])],
         "would_search_again": result["needs_more_search"],
         # This runner supplies publisher PDF URLs without arXiv identifiers.
         "pdf_attempted": result.get("full_text_attempted", False),

@@ -6,7 +6,7 @@ import httpx
 import pytest
 
 from app.directions import service as svc
-from app.directions.schemas import GapInput, GapEvidenceInput, VerifyGapRequest, VerifyGapResponse
+from app.directions.schemas import ExistingDirection, GapInput, GapEvidenceInput, VerifyGapRequest, VerifyGapResponse
 from app.papers.schemas import PaperMetadata
 from processed_pdf import PdfText
 from processed_pdf.ar5iv import HtmlDocument, HtmlSection
@@ -53,7 +53,10 @@ class FakeOpenAlex:
 def gap_req():
     return VerifyGapRequest(
         gap=GapInput(title=GAP_TITLE, description="studies lack automation"),
-        gap_evidence=[GapEvidenceInput(text="authors say manual review dominates", paper_title="Smith 2020")],
+        gap_evidence=[
+            GapEvidenceInput(text="authors say manual review dominates", paper_title="Smith 2020", evidence_id="saved-excerpt"),
+            GapEvidenceInput(text="unverified project note"),
+        ],
         profile_summary="LLM assistants for literature screening",
     )
 
@@ -181,7 +184,8 @@ def test_synthesis_identifies_original_project_evidence_separately(monkeypatch):
 
     monkeypatch.setattr(svc, "_tool_call", tool_call)
     asyncio.run(svc._synthesize(None, gap_req(), []))
-    assert "Smith 2020: authors say manual review dominates" in captured[0]
+    assert "E1 Smith 2020: authors say manual review dominates" in captured[0]
+    assert "(context only) Source title unavailable: unverified project note" in captured[0]
     assert "already saved by the project" in captured[0]
     assert "found during verification" in captured[0]
 
@@ -210,13 +214,20 @@ def test_scope_excerpt_keeps_a_contiguous_passage_with_both_fragments():
 
 
 def test_full_pipeline_maps_and_hardens_output():
-    results = [paper(), paper(title="Another work", doi=None, external_id="W2")]
+    results = [paper(), paper(title="Another work", doi=None, external_id="W2",
+                              abstract_text="We automate literature screening with an LLM. Dataset P2 was excluded.")]
     responses = [
         {"queries": [{"query": "llm literature screening", "purpose": "challenge gap"}]},
         {"stance": "CONTRADICTING", "claim": "LLM cuts effort", "quote": "We automate literature screening with an LLM", "confidence": 0.9},
         {"stance": "CONTRADICTING", "claim": "LLM cuts effort", "quote": "We automate literature screening with an LLM", "confidence": 0.9},
-        {"verdict": "CONTRADICTED", "reasoning_summary": "automation exists",
-         "insufficient_evidence": False, "known_limitations": ["abstracts only"]},
+        {"verdict": "CONTRADICTED", "reasoning_summary": "**P1 reports** that automation exists.",
+         "insufficient_evidence": False,
+         "known_limitations": ["[E1] studied manual review only. Dataset P2 was excluded."],
+         "citation_anchors": [
+             {"text": "**P1 reports** that automation exists.", "evidence_ids": ["P1", "P99", "E2", "P1"]},
+             {"text": "[E1] studied manual review only.", "evidence_ids": ["E1"]},
+             {"text": "A proposed experiment.", "evidence_ids": ["P2"]},
+         ]},
         scope_match("automate literature screening with an LLM"),
         {"directions": [{"title": "Benchmark LLM screening", "research_question": "Can LLMs match humans?",
                          "novelty": {"value": 4, "rationale": "r"}, "feasibility": {"value": 3},
@@ -229,6 +240,12 @@ def test_full_pipeline_maps_and_hardens_output():
     # verbatim quote survives
     assert res.papers[0].quote and "automate" in res.papers[0].quote
     assert res.verdict == "CONTRADICTED"
+    assert res.reasoning_summary == "**“LLM screening of reviews” reports** that automation exists."
+    assert res.known_limitations == ["“Smith 2020” studied manual review only. Dataset P2 was excluded."]
+    assert [(anchor.text, anchor.evidence_ids) for anchor in res.citation_anchors] == [
+        (res.reasoning_summary, ["P1"]),
+        ("“Smith 2020” studied manual review only.", ["E1"]),
+    ]
     assert not res.insufficient_evidence
     assert len(res.directions) == 1 and res.directions[0].novelty.value == 4
     assert 1 <= res.directions[0].impact.value <= 5
@@ -278,6 +295,25 @@ def test_no_search_results_with_existing_drafts_skips_direction_generation():
     res = asyncio.run(svc.verify_gap(req, model_factory=lambda **kw: SeqModel(responses), searcher=FakeOpenAlex([])))
     assert res.stop_reason == "NO_SEARCH_RESULTS"
     assert res.directions == []
+
+
+def test_direction_prompt_compares_saved_directions_and_accepts_no_new_ones(monkeypatch):
+    prompts = []
+
+    async def propose(model_factory, name, schema, prompt):
+        prompts.append(prompt)
+        return {"directions": []}
+
+    monkeypatch.setattr(svc, "_tool_call", propose)
+    req = gap_req()
+    assert asyncio.run(svc._directions(None, req, "NEEDS_REVIEW", "")) == []
+    prior = ExistingDirection(title="Classroom pilot", research_question="What do pupils misunderstand?",
+                              method="Collect pupil explanations.")
+    req = req.model_copy(update={"existing_directions": [prior]})
+    assert asyncio.run(svc._directions(None, req, "NEEDS_REVIEW", "")) == []
+    assert "Propose one to three" in prompts[0]
+    assert prior.model_dump_json() in prompts[1]
+    assert "Return an empty directions list" in prompts[1]
 
 
 def test_insufficient_first_round_triggers_second_search():

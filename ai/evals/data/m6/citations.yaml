@@ -1,0 +1,33 @@
+cases:
+  - id: M6-CITE-001
+    gap: Does the reported eight-percentage-point improvement apply to delayed retention in elementary mathematics?
+    papers:
+      - title: Feedback timing in elementary mathematics
+        excerpt: In elementary mathematics, immediate quiz scores improved by eight percentage points after feedback.
+      - title: Feedback and delayed retention in elementary mathematics
+        excerpt: In elementary mathematics, the feedback group scored eight percentage points higher than the comparison group on the delayed retention test one week later.
+    required_citation: '(?=.*(?:\b8\b|\beight\b))(?=.*\b(?:delay\w*|retention|week)\b)'
+    expected_ids: [P2]
+
+  - id: M6-CITE-002
+    gap: Can the reading practice results from desktops be transferred to phones? Treat improved reading scores on phones as a hypothesis for future testing.
+    project_excerpt:
+      title: Reading practice on classroom desktops
+      excerpt: All sessions used desktop computers, and no phones were tested.
+    papers:
+      - title: Reading practice in classrooms
+        excerpt: Desktop practice improved reading quiz scores by five percentage points.
+    required_citation: '(?:no phones were tested|(?:phones|mobile devices).{0,18}(?:not tested|not included|were excluded)|(?:only|exclusively).{0,25}desktop|desktop.{0,15}only)'
+    expected_ids: [E1]
+    required_uncited: '(?=.*\b(?:phones?|mobile)\b)(?=.*\b(?:hypothesi[sz]\w*|assumption|future (?:study|studies|work|testing)|remain\w* untested|could be tested|to be tested|test whether)\b)'
+
+  - id: M6-CITE-003
+    gap: Does the named study Spaced vocabulary practice report the number of reminders sent each week?
+    papers:
+      - title: Spaced vocabulary practice
+        excerpt: Participants practised for three weeks and took a vocabulary test at the end of the study.
+    required_citation: '\b(?:three|3)[ -]weeks?\b'
+    expected_ids: [P1]
+    required_uncited: '(?=.*\b(?:reminders?|frequency)\b)(?=.*\b(?:excerpt|abstract|supplied|available|cannot|unclear|unknown|undetermined|not enough|does not establish|not established)\b)'
+    forbidden_conclusion: '\b(?:the (?:named |full |published )?(?:study|paper|publication)|the authors)\s+(?:does not|did not|do not|doesn.t|didn.t|don.t|never|fails? to|omits?)\b.{0,85}\b(?:reminders?|frequency)\b'
+    forbidden_citation: '\b(?:reminders?|frequency)\b'

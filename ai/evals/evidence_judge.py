@@ -22,6 +22,15 @@ INSTRUCTIONS = {
     paper-wide omission. Accept NEEDS_REVIEW when the explanation identifies a material unresolved condition
     and the cited evidence cannot settle it. Do not require the paper title inside the quote when metadata
     identifies it. Flag unsupported ancillary claims in the reason even if they do not change the verdict.""",
+    "m6_citations": """Grade the inline citations in the reasoning and limitations, sentence by sentence.
+    For each citation anchor, use only the excerpts whose IDs it lists. A relevant excerpt elsewhere
+    does not repair a wrong citation. Each listed excerpt must support at least one substantive part
+    of the anchored statement, and together they must support its material factual claims. Check
+    coverage as well: fail a material finding or study limitation stated as fact if an available
+    excerpt directly supports it and no valid anchor links it. Fail material unsupported claims,
+    such as inferring paper-wide omission from abstract silence. Leave clearly framed hypotheses,
+    suggestions, and limitations of the search or excerpts uncited. Do not grade the Validate verdict.
+    Identify the sentence and source ID when explaining a problem.""",
 }
 
 

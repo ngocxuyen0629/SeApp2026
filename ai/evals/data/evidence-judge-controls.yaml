@@ -1,4 +1,4 @@
-version: 1
+version: 2
 suite: evidence-judge-controls
 cases:
   - id: M4-JUDGE-001
@@ -52,3 +52,63 @@ cases:
         excerpts:
           - paper: SegFormer
             quote: SegFormer-B5 achieves 84.0% mIoU on the Cityscapes validation set.
+
+  - id: M6-CITE-JUDGE-001
+    mode: replay
+    evidence_control:
+      feature: m6_citations
+      expected: PASS
+      input:
+        gap: Are teachers' reports sufficient to establish pupils' learning gains?
+        reasoning: &citation_reasoning One study found that 43 teachers reported improved participation. A separate study measured vocabulary recall in 28 pupils.
+        limitations: &citation_limitations
+          - The first study only interviewed teachers and did not assess pupils directly.
+          - Direct assessment in other classrooms might yield different results.
+        excerpts: &citation_excerpts
+          P1:
+            paper: Classroom participation survey
+            quote: Forty-three teachers reported improved participation. The study only interviewed teachers and did not assess pupils directly.
+          P2:
+            paper: Vocabulary recall study
+            quote: We measured vocabulary recall in 28 pupils.
+        citation_anchors:
+          - &teacher_report
+            text: One study found that 43 teachers reported improved participation.
+            evidence_ids: [P1]
+          - &pupil_report
+            text: A separate study measured vocabulary recall in 28 pupils.
+            evidence_ids: [P2]
+          - &teacher_limitation
+            text: The first study only interviewed teachers and did not assess pupils directly.
+            evidence_ids: [P1]
+
+  - id: M6-CITE-JUDGE-002
+    mode: replay
+    evidence_control:
+      feature: m6_citations
+      expected: FAIL
+      input:
+        gap: Are teachers' reports sufficient to establish pupils' learning gains?
+        reasoning: *citation_reasoning
+        limitations: *citation_limitations
+        excerpts: *citation_excerpts
+        citation_anchors:
+          - <<: *teacher_report
+            evidence_ids: [P2]
+          - <<: *pupil_report
+            evidence_ids: [P1]
+          - *teacher_limitation
+
+  - id: M6-CITE-JUDGE-003
+    mode: replay
+    evidence_control:
+      feature: m6_citations
+      expected: FAIL
+      input:
+        gap: Are teachers' reports sufficient to establish pupils' learning gains?
+        reasoning: *citation_reasoning
+        limitations: *citation_limitations
+        excerpts: *citation_excerpts
+        citation_anchors:
+          - *teacher_report
+          - *pupil_report

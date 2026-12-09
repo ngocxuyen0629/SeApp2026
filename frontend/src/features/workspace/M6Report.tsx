@@ -1,13 +1,12 @@
-import type { Gap } from '@/types'
-import { AiAssessment } from './AiAssessment'
-import { EvidenceCitation, evidenceSourceUrl } from './EvidenceCitation'
+import type { EvidenceReference, Gap } from '@/types'
+import { AgentText } from './AgentText'
+import { EvidenceCitation } from './EvidenceCitation'
 
-/** The AI's saved verdict in plain words. It is the AI's view only; the user's own verdict sets the gap status. */
 const AI_VERDICT: Record<string, string> = {
-  EVIDENCE_SUPPORTED: 'the evidence supports this gap',
-  UNSUPPORTED: 'the evidence does not support this gap',
-  CONTRADICTED: 'the evidence contradicts this gap',
-  NEEDS_REVIEW: 'needs your review',
+  EVIDENCE_SUPPORTED: 'Supported',
+  UNSUPPORTED: 'Not supported',
+  CONTRADICTED: 'Contradicted',
+  NEEDS_REVIEW: 'Inconclusive',
 }
 const STANCE: Record<string, string> = { SUPPORTING: 'Supports', CONTRADICTING: 'Challenges', CONTEXTUAL: 'Context' }
 
@@ -19,30 +18,33 @@ function words(map: Record<string, string>, code: string): string {
   return text.charAt(0).toUpperCase() + text.slice(1)
 }
 
-export function M6Report({ report }: { report: NonNullable<Gap['verification']> }) {
-  return <section aria-label="Source check" className="mt-6 space-y-4 border-t border-line pt-5">
-    <div>
-      <h4 className="text-lg leading-snug font-semibold text-ink">Source check</h4>
-      {report.status && <p className="mt-1 text-base leading-relaxed text-ink-soft">AI's view: {AI_VERDICT[report.status.toUpperCase()] ?? words({}, report.status).toLowerCase()}</p>}
-    </div>
-    {report.insufficientEvidence && <p className="rounded-lg bg-neutral-bg p-3 text-sm text-neutral">
-      Insufficient evidence — this gap still needs review.
-    </p>}
-    {report.papers.length > 0 ? <details className="rounded-xl border border-line">
-      <summary className="cursor-pointer rounded-xl px-4 py-3 text-base font-semibold text-ink hover:bg-sunken focus-visible:outline-2 focus-visible:outline-brand">Sources checked · {report.papers.length}</summary>
-      <ul className="divide-y divide-line px-4 pb-2">
-         {report.papers.map((paper, index) => {
-           const url = evidenceSourceUrl(paper.url) ?? (paper.doi ? `https://doi.org/${paper.doi}` : undefined)
-           const id = paper.evidenceId ?? `${paper.externalId}-${index}`
-           const location = paper.pdfPage ? `PDF p. ${paper.pdfPage}` : paper.location
-           return <li key={id} className="flex flex-wrap items-baseline gap-x-3">
-             <EvidenceCitation showTitle reference={{ label: id, title: paper.title, url, location, sectionUrl: paper.sectionUrl,
-               quote: paper.quote, claim: location ? undefined : paper.claim }} />
-             <p className="pb-1 text-xs text-ink-soft">{[paper.provider, paper.stance && words(STANCE, paper.stance), location].filter(Boolean).join(' · ')}</p>
-          </li>
-        })}
-      </ul>
-    </details> : <p className="text-sm text-ink-soft">No sources were checked.</p>}
-    <AiAssessment scores={report} />
-  </section>
+type Verification = NonNullable<Gap['verification']>
+
+export function validationCitation(paper: Verification['papers'][number], index: number): EvidenceReference {
+  return { label: `S${index + 1}`, title: paper.title, quote: paper.quote, evidenceId: paper.evidenceId,
+    url: paper.url || (paper.doi ? `https://doi.org/${paper.doi}` : undefined), sectionUrl: paper.sectionUrl,
+    location: paper.pdfPage ? `PDF p. ${paper.pdfPage}` : paper.location }
+}
+
+export function M6Report({ report }: { report: Verification }) {
+  const verdict = report.insufficientEvidence ? 'Inconclusive' : words(AI_VERDICT, report.status || 'NEEDS_REVIEW')
+  const count = report.papers.length
+  return <details className="border-t border-line">
+    <summary className="min-h-11 cursor-pointer rounded-md py-3 text-sm font-medium text-ink hover:text-brand focus-visible:outline-2 focus-visible:outline-brand">
+      <span>Validation sources</span>{' '}
+      <span className="text-xs font-normal tracking-tight text-ink-soft">{`· ${verdict} · ${count} ${count === 1 ? 'source' : 'sources'}`}</span>
+    </summary>
+    {report.insufficientEvidence && <p className="pb-2 text-sm text-ink-soft">Insufficient evidence to confirm this gap.</p>}
+    {count === 0 ? <p className="pb-3 text-sm text-ink-soft">No sources were checked in this validation.</p> :
+      <ul className="divide-y divide-line pb-2">
+        {report.papers.map((paper, index) => <li key={paper.evidenceId ?? `${paper.externalId}-${index}`} className="py-3">
+          <p className="text-sm font-medium text-ink">{paper.title}</p>
+          <div className="mt-1 flex flex-wrap items-baseline gap-x-2 gap-y-1 text-sm text-ink-soft">
+            {paper.claim && paper.claim.trim() !== paper.quote?.trim() && <div className="min-w-0 max-w-prose"><AgentText text={paper.claim} /></div>}
+            <span className="text-xs">{paper.stance && words(STANCE, paper.stance)}</span>
+            <EvidenceCitation reference={validationCitation(paper, index)} />
+          </div>
+        </li>)}
+      </ul>}
+  </details>
 }

@@ -692,18 +692,20 @@ describe('project page in the frame', () => {
     expect(client.searchOpenAlexPapers).toHaveBeenCalledExactlyOnceWith('p1', P1.originalIdea, undefined)
   })
 
-  it('opens details directly below the selected gap row and verifies that gap once', async () => {
+  it('expands details below the selected gap, verifies once, and collapses on a second click', async () => {
     let finish!: (value: unknown) => void
     client.askAgent.mockReturnValueOnce(new Promise((resolve) => { finish = resolve }))
     app('/projects/p1?tab=gaps')
     const inline = await screen.findByRole('region', { name: 'Gaps tools' })
-    expect(within(inline).getByRole('table')).toBeInTheDocument()
+    const list = within(inline).getByRole('list', { name: 'Candidate gaps' })
     expect(within(inline).queryByRole('region', { name: 'Details: Missing populations' })).toBeNull()
-    const open = within(inline).getByRole('button', { name: 'View details: Missing populations' })
+    const open = within(list).getByRole('button', { name: 'Missing populations' })
     await userEvent.click(open)
     const detail = within(inline).getByRole('region', { name: 'Details: Missing populations' })
-    expect(detail.closest('tr')).toBe(open.closest('tr')?.nextElementSibling)
-    expect(detail).toHaveFocus()
+    expect(open.nextElementSibling).toBe(detail)
+    expect(open).toHaveAttribute('aria-expanded', 'true')
+    expect(open).toHaveAttribute('aria-controls', detail.id)
+    expect(open).toHaveFocus()
     await userEvent.click(within(detail).getByRole('button', { name: 'Validate this gap' }))
     const running = within(detail).getByRole('button', { name: 'Validating…' })
     expect(running).toBeDisabled()
@@ -715,8 +717,10 @@ describe('project page in the frame', () => {
     expect(await screen.findByText('Verification finished.')).toBeInTheDocument()
     expect(within(detail).getByRole('button', { name: 'Validate this gap' })).toBeEnabled()
     expect(screen.getByRole('button', { name: 'Open Gaps' })).toHaveAttribute('aria-pressed', 'true')
-    await userEvent.click(within(inline).getByRole('button', { name: 'Hide details: Missing populations' }))
+    await userEvent.click(open)
     expect(detail).not.toBeInTheDocument()
+    expect(open).toHaveAttribute('aria-expanded', 'false')
+    expect(open).toHaveFocus()
   })
 
   it('shows the workflow result on Gaps without adding a chat reply', async () => {
