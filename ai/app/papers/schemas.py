@@ -47,6 +47,7 @@ class ScopePlan(BaseModel):
     survey: StrictBool = True
     scopes: list[SearchScope] = Field(default_factory=list, max_length=3)
     literature_query: str | None = Field(default=None, min_length=2, max_length=500)
+    literature_query_is_title: StrictBool = False
 
 
 class ProfileBenchmarkRequest(BaseModel):

@@ -28,6 +28,7 @@ class ProfileSearchState(TypedDict, total=False):
     request: ProfileSearchRequest
     queries: list[str]
     fallback_query: str | None
+    title_lookup: bool
     papers: list[PaperMetadata]
 
 
@@ -36,13 +37,15 @@ async def plan_search(state: ProfileSearchState):
     profile = {'query': request.query, 'originalIdea': request.original_idea, 'fields': request.fields}
     scopes = await search_profiles(profile, for_metadata=True)
     queries = list(dict.fromkeys(scope['query'] for scope in scopes))
-    return {'queries': queries, 'fallback_query': request.query if len(scopes) == 1 and request.query not in queries else None}
+    return {'queries': queries,
+            'fallback_query': request.query if len(scopes) == 1 and request.query not in queries else None,
+            'title_lookup': len(scopes) == 1 and scopes[0].get('title_lookup', False)}
 
 
 async def retrieve_papers(state: ProfileSearchState):
     request = state['request']
     batches = await asyncio.gather(*(
-        _search_query(query, request, original_query=state.get('fallback_query'))
+        _search_query(query, request, original_query=state.get('fallback_query'), title_lookup=state.get('title_lookup', False))
         for query in state['queries']
     ), return_exceptions=True)
     successful = [batch for batch in batches if isinstance(batch, list)]
@@ -57,30 +60,35 @@ async def retrieve_papers(state: ProfileSearchState):
     return {'papers': list(papers.values())[:request.limit]}
 
 
-async def _search_query(query, request, *, original_query):
+async def _search_query(query, request, *, original_query, title_lookup=False):
     scholar_error = None
+    papers = []
+    target = title_key(query) if title_lookup else ''
     search_args = (request.limit, 1)
     cutoff = request.cutoff
     try:
         papers = await _scholar.search(query, *search_args, from_publication_date=cutoff)
         # Try the confirmed wording before switching sources if the model rewrite was too narrow.
-        if not papers and original_query:
+        if not target and not papers and original_query:
             query = original_query
             papers = await _scholar.search(query, *search_args, from_publication_date=cutoff)
-        if papers:
+        if papers and (not target or any(title_key(paper.title) == target for paper in papers)):
             return papers
     except httpx.HTTPError as exc:
         if isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code not in {429, 500, 502, 503, 504}:
             raise
         scholar_error = exc
     log.info("Using OpenAlex after Semantic Scholar: %s",
-             type(scholar_error).__name__ if scholar_error else "no results")
+             type(scholar_error).__name__ if scholar_error else "no exact title match" if papers else "no results")
     try:
-        return await _openalex.search(query, *search_args, from_publication_date=cutoff)
+        fallback = await _openalex.search(query, *search_args, from_publication_date=cutoff)
     except httpx.HTTPError as fallback_error:
         if scholar_error:
             raise scholar_error from fallback_error
-        return []
+        return papers
+    if papers and not any(title_key(paper.title) == target for paper in fallback):
+        return papers
+    return fallback
 
 
 _SURVEY_REQUEST = re.compile(r'\b(?:survey|overview|landscape|khảo sát|tổng quan|tìm hiểu các benchmark)\b', re.I)
@@ -149,16 +157,25 @@ async def search_profiles(profile, *, for_metadata=False):
         'request for each topic with that exact label, retaining the applicable shared and topic-specific constraints, '
         'including dates, splits, metrics and exclusions. Do not invent requirements or a benchmark. '
         'Schema {"relation":"single|joint|independent|ambiguous","survey":true,'
-        '"scopes":[{"topic":"","request":"","survey":true}], "literature_query":null}.'
-        + (' For single and joint requests, set literature_query to a concise English Semantic Scholar keyword '
-           'query. Keep all concepts that must be satisfied together, use the confirmed scope, and do not emit '
-           'Boolean operators. For ambiguous requests leave it null.' if for_metadata else ''),
+         '"scopes":[{"topic":"","request":"","survey":true}], "literature_query":null'
+         + (', "literature_query_is_title":false' if for_metadata else '')
+         + '}.'
+         + (' For single and joint requests, set literature_query for scholarly search. If the request explicitly '
+            'names the full title of a single paper to find, copy only the title, without author names or task wording. '
+            'Set literature_query_is_title to true only in that case. '
+            'Otherwise, use concise English keywords, keeping all concepts that must be satisfied together and using '
+            'the confirmed scope. Do not emit Boolean operators. For ambiguous requests leave it null.' if for_metadata else ''),
         profile, model=settings.m3_llm_model, tokens=1000, timeout=14,
     )
     if profiles := _scope_profiles(profile, data, from_model=True):
         if for_metadata and profiles[0].get('scope_relation') in {'single', 'joint'}:
-            if query := ScopePlan.model_validate(data).literature_query:
+            plan = ScopePlan.model_validate(data)
+            if query := plan.literature_query:
                 profiles[0]['query'] = query
+                if plan.literature_query_is_title and (title := title_key(query)):
+                    profiles[0]['title_lookup'] = any(
+                        title in title_key(profile.get(field, '')) for field in ('query', 'originalIdea')
+                    )
         return profiles
     if _SURVEY_REQUEST.search(profile.get('originalIdea') or profile.get('query', '')):
         return [{**profile, 'survey': True}]
