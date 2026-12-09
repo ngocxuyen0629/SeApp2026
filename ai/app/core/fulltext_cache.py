@@ -162,6 +162,8 @@ def _lookup(path, ttl, doi, source_url):
     else:
         return None
     with closing(_connect(path)) as db:
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE name = 'documents'").fetchone():
+            return None
         row = db.execute(
             "SELECT source_url, source_kind, fetched_at, text, tables FROM documents "
             f"WHERE fetched_at > ? AND {clause} ORDER BY {order} LIMIT 1",

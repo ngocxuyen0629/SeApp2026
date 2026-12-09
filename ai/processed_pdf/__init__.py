@@ -3,7 +3,7 @@
 import asyncio
 import logging
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from threading import Lock
 
@@ -34,6 +34,7 @@ class PdfText:
     text: str
     pages: list[str]
     archive_sha256: str | None = None
+    tables_complete: bool = field(default=True, compare=False, repr=False)
 
 
 def extract_pdf_text(pdf: bytes) -> PdfText:
@@ -78,10 +79,13 @@ async def preload_docling(models_path: Path | None) -> None:
 async def read_pdf(pdf: bytes, *, models_path: Path | None = None, timeout: float = 45,
                    read_pdf_tables: bool = False) -> PdfText:
     text = extract_pdf_text(pdf)
-    if (models_path is None and not read_pdf_tables) or timeout <= 0:
+    if models_path is None and not read_pdf_tables:
         return text
     # shortcut: inspect up to four captioned pages; expand when table evidence needs broader coverage.
     candidates = [number for number, page in enumerate(text.pages, 1) if _TABLE_CAPTION.search(page)]
+    if timeout <= 0:
+        text.tables_complete = not candidates
+        return text
     if read_pdf_tables and candidates:
         from .markdown_tables import read_tables
 
@@ -95,6 +99,7 @@ async def read_pdf(pdf: bytes, *, models_path: Path | None = None, timeout: floa
                 remaining -= len(block) + 2
         if kept:
             text.text = "\n\n".join([*kept, text.text])
+        text.tables_complete = bool(kept)
         # Keep the native page text as the only quotable evidence in table mode.
         return text
     selected = candidates[:4]
@@ -107,6 +112,7 @@ async def read_pdf(pdf: bytes, *, models_path: Path | None = None, timeout: floa
     tables = await _run_docling(lambda: list(read_tables(pdf, selected, models_path)),
                                 min(timeout, conversion_budget))
     if not tables:
+        text.tables_complete = False
         return text
 
     blocks = []
@@ -119,6 +125,7 @@ async def read_pdf(pdf: bytes, *, models_path: Path | None = None, timeout: floa
         remaining -= len(table) + 2
     if blocks:
         text.text = "\n\n".join([*blocks, text.text])
+    text.tables_complete = bool(blocks)
     return text
 
 

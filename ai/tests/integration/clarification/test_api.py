@@ -62,15 +62,15 @@ def test_english_opening_and_short_followup_use_english(monkeypatch, tmp_path, c
             })
             assert response.status_code == 200
             result = response.json()
-            assert "**Suggestions to consider:**\n\n1. " in result["displayText"]
-            assert "Gợi ý" not in result["displayText"]
+            assert "**Angles to consider:**\n\n1. " in result["displayText"]
+            assert "Một vài góc nhìn để tham khảo" not in result["displayText"]
             if text == "OK":
                 assert "Choose one of the suggestions" in result["displayText"]
                 assert '“AI tutoring”' in result["displayText"]
             else:
                 assert result["pendingQuestion"]["reason"] == "EXPLORE"
                 if compose_available:
-                    assert question + "\n\n**Suggestions to consider:**" in result["displayText"]
+                    assert question + "\n\n**Angles to consider:**" in result["displayText"]
                 else:
                     assert '“AI tutoring”' in result["displayText"]
             assert "English" in compose.await_args.args[0].system_prompt
@@ -173,7 +173,7 @@ def test_clarification_help_does_not_show_profile_review(monkeypatch, tmp_path, 
             assert review.json()["lastReviewedVersion"] == reply["profile"]["version"]
 
 
-def test_ready_profile_reply_points_to_clarify_and_preserves_review(monkeypatch, tmp_path):
+def test_ready_profile_reply_points_to_confirmation_and_preserves_review(monkeypatch, tmp_path):
     headers = {"X-Service-Key": "test-key"}
     base = f"/api/v1/clarification/projects/{uuid4()}/sessions"
     session_id = str(uuid4())
@@ -190,7 +190,7 @@ def test_ready_profile_reply_points_to_clarify_and_preserves_review(monkeypatch,
         assert view["readiness"]["can_confirm"]
         assert view["lastReviewedVersion"] == view["profile"]["version"]
         assert view["profile"]["profileData"]["fields"]["topic"]["value"] == "AI tutoring"
-        assert "Clarify" in view["displayText"]
+        assert "**Confirm & find papers**" in view["displayText"]
         assert "**Xác nhận**" in view["displayText"]
         assert "MISSING_KEYWORDS" not in view["displayText"]
         assert "LlmOutputError" not in view["displayText"]
