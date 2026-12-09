@@ -2,7 +2,7 @@
 import asyncio
 import logging
 import re
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from html.parser import HTMLParser
@@ -13,6 +13,7 @@ import httpx
 
 from app.core.config import settings
 from app.core.paper_identity import arxiv_id, normalize_doi, title_key
+from app.core.processed_paper_store import load_source, save_source, source_key
 
 _BASE = "https://ar5iv.labs.arxiv.org/html/"
 _BUDGET_SECONDS = 10
@@ -200,9 +201,13 @@ async def fetch_ar5iv(doi: str | None, source_url: str | None, title: str) -> Ht
     identifier = doi_id or url_id
     if not identifier or (doi and not doi_id) or (doi_id and url_id and doi_id != url_id):
         return None
-    if not is_unversioned_id(identifier) or not title_key(title):
+    expected_title = title_key(title)
+    if not is_unversioned_id(identifier) or not expected_title:
         return None
     url = f"{_BASE}{identifier}"
+    key = source_key(identifier, expected_title)
+    if cached := await load_source("html", key):
+        return HtmlDocument([HtmlSection(**section) for section in cached["sections"]], cached["pdf_url"])
     body = await _download_html(identifier)
     if not body:
         return None
@@ -213,7 +218,7 @@ async def fetch_ar5iv(doi: str | None, source_url: str | None, title: str) -> Ht
     if not document_title.casefold().startswith(prefix.casefold()):
         log.warning("ar5iv unavailable id=%s reason=id_mismatch", identifier)
         return None
-    if title_key(document_title[len(prefix):]) != title_key(title):
+    if title_key(document_title[len(prefix):]) != expected_title:
         log.warning("ar5iv unavailable id=%s reason=title_mismatch", identifier)
         return None
     sections = []
@@ -227,4 +232,6 @@ async def fetch_ar5iv(doi: str | None, source_url: str | None, title: str) -> Ht
     if not sections:
         log.warning("ar5iv unavailable id=%s reason=no_structured_sections", identifier)
         return None
-    return HtmlDocument(sections, f"https://arxiv.org/pdf/{identifier}")
+    document = HtmlDocument(sections, f"https://arxiv.org/pdf/{identifier}")
+    await save_source(f"arxiv:{identifier}", "html", key, url, asdict(document))
+    return document

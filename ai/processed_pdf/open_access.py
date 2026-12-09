@@ -6,6 +6,7 @@ import re
 import socket
 from collections.abc import Callable
 from email.utils import parsedate_to_datetime
+from hashlib import sha256
 from html.parser import HTMLParser
 from time import perf_counter, time
 from urllib.parse import quote, urljoin
@@ -14,9 +15,10 @@ import httpx
 
 from app.core.config import settings
 from app.core.paper_identity import arxiv_id, is_arxiv, normalize_doi, title_key
+from app.core.processed_paper_store import load_source, paper_key, save_source, source_key
 
 from . import PdfText, read_pdf
-from .archive import archive_pdf
+from .archive import archive_pdf, archived_pdf_path
 
 MAX_PDF_BYTES = 25 * 1024 * 1024
 MAX_HTML_BYTES = 512 * 1024
@@ -220,18 +222,29 @@ async def fetch_full_text(doi: str | None, source_url: str | None, *, title: str
     """Return a readable PDF, or optionally report a timeout after trying the fallbacks."""
     started = perf_counter()
     expected_title = title_key(title)
+    models_path = None if read_pdf_tables or native_pages_only else settings.pdf_docling_models_path
+    parser = "tables" if read_pdf_tables else "docling" if models_path is not None else "native"
+    key = source_key(doi or "", source_url or "", expected_title, parser, str(models_path),
+                     str(settings.m4_arxiv_fallback))
+    if cached := await load_source("pdf", key):
+        digest = cached["sha256"]
+        if not retain_pdf:
+            return PdfText(cached["text"], cached["pages"])
+        # Page citations must still open the exact PDF from which these pages were read.
+        if re.fullmatch(r"[a-f0-9]{64}", digest) and (path := archived_pdf_path(digest)) and path.is_file():
+            return PdfText(cached["text"], cached["pages"], archive_sha256=digest)
     seen = set()
     timed_out = False
     arxiv_candidates = dict.fromkeys(filter(None, (arxiv_id(source_url), arxiv_id(doi))))
 
-    async def read_download(result, *, verify_title=False):
+    async def read_download(result, *, verify_title=False, arxiv_identifier=None):
         if not result or not result[1].startswith(b"%PDF-"):
             return None
         # Leave time to return the plain text before the outer fetch deadline.
         remaining = settings.fulltext_fetch_timeout_seconds - (perf_counter() - started) - 1
         try:
             document = await read_pdf(result[1], timeout=remaining, read_pdf_tables=read_pdf_tables,
-                                       models_path=None if read_pdf_tables or native_pages_only else settings.pdf_docling_models_path)
+                                      models_path=models_path)
         except (RuntimeError, ValueError):
             return None
         if verify_title and (not expected_title or expected_title not in title_key(" ".join(document.pages[:2]))):
@@ -243,6 +256,15 @@ async def fetch_full_text(doi: str | None, source_url: str | None, *, title: str
                 document.archive_sha256 = await asyncio.to_thread(archive_pdf, result[1])
             except OSError:
                 log.warning("Could not archive PDF used for a citation", exc_info=True)
+        if settings.fulltext_cache_path is not None:
+            resolved_url = (f"https://arxiv.org/pdf/{arxiv_identifier}" if arxiv_identifier
+                            else result[0].split("?", 1)[0].split("#", 1)[0])
+            digest = document.archive_sha256 or sha256(result[1]).hexdigest()
+            await save_source(
+                paper_key(doi, source_url or resolved_url), "pdf", key, resolved_url,
+                {"text": document.text, "pages": document.pages, "sha256": digest, "parser": parser},
+                reusable=document.tables_complete,
+            )
         return document
 
     async def fetch_once(client, url, *, allow_html=False, headers=None, timeout=None, finish_stream=False):
@@ -314,9 +336,9 @@ async def fetch_full_text(doi: str | None, source_url: str | None, *, title: str
                 ), verify_title=True):
                     return document
     if settings.m4_arxiv_fallback and arxiv_candidates:
-        if document := await read_download(
-            await _fetch_arxiv(next(iter(arxiv_candidates))), verify_title=bool(expected_title),
-        ):
+        identifier = next(iter(arxiv_candidates))
+        if document := await read_download(await _fetch_arxiv(identifier), verify_title=bool(expected_title),
+                                           arxiv_identifier=identifier):
             return document
     if timed_out and raise_on_timeout:
         raise PdfFetchTimeout("PDF download timed out")
