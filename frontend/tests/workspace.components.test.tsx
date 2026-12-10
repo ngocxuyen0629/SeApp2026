@@ -31,7 +31,6 @@ import { DirectionsPanel } from '../src/features/workspace/DirectionsPanel'
 import { ChatPanel } from '../src/features/workspace/ChatPanel'
 import { ChatResults } from '../src/features/workspace/ChatResults'
 import { ProjectHeader } from '../src/features/workspace/ProjectHeader'
-import { OutlineModal } from '../src/features/workspace/OutlineModal'
 
 const step = (id: Journey['steps'][number]['id'], status: Journey['steps'][number]['status'], over: Partial<Journey['steps'][number]> = {}) =>
   ({ id, status, unlocked: status !== 'not_started', canComplete: false, blockedReason: null, ...over })
@@ -45,28 +44,6 @@ function bundle(over: Partial<ProjectBundle> = {}): ProjectBundle {
   }
 }
 
-it('hides outline options by default and protects edited drafts when changing them', async () => {
-  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
-  try {
-    render(<OutlineModal bundle={bundle()} onClose={() => undefined} />)
-    expect(screen.getByRole('dialog', { name: 'Write an outline' }).parentElement?.parentElement).toBe(document.body)
-    expect(screen.getByText('Options').parentElement).not.toHaveAttribute('open')
-    await userEvent.click(screen.getByText('Options'))
-    expect(screen.queryByRole('tablist', { name: 'Document type' })).toBeNull()
-    expect(screen.getByLabelText('Citations')).toHaveValue('ieee')
-    expect(screen.getByLabelText('Depth')).toHaveValue('deep')
-    await userEvent.click(screen.getByRole('button', { name: 'Edit Markdown' }))
-    const editor = screen.getByLabelText('Outline in Markdown')
-    await userEvent.clear(editor)
-    await userEvent.type(editor, 'My draft')
-    await userEvent.selectOptions(screen.getByLabelText('Citations'), 'bibtex')
-    expect(confirm).toHaveBeenCalled()
-    expect(editor).toHaveValue('My draft')
-    expect(screen.getByLabelText('Citations')).toHaveValue('ieee')
-  } finally {
-    confirm.mockRestore()
-  }
-})
 const set = (b: ProjectBundle) => { store.bundle = b }
 
 beforeEach(() => {
@@ -628,6 +605,7 @@ describe('GapsPanel and DirectionsPanel', () => {
     expect(screen.getAllByText('From gap: No long-term data')).toHaveLength(2)
     await userEvent.click(screen.getByRole('button', { name: 'Choose this' }))
     expect(store.setDirection).toHaveBeenCalledWith('d2', 'selected')
+    expect(screen.queryByRole('button', { name: /outline/i })).toBeNull()
   })
 
   it('opens each direction directly under its row and keeps secondary details collapsed', async () => {
