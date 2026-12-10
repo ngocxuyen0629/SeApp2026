@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildOutline, citeKey, readiness, toMarkdown } from '@/lib/outline'
+import { citeKey, readiness } from '@/lib/outline'
 import type { Paper, ProjectBundle } from '@/types'
 
 const paper = (id: string, selection: Paper['selection'] = 'candidate'): Paper => ({
@@ -12,21 +12,11 @@ const bundle = (papers: Paper[]): ProjectBundle => ({
   searchScope: { sources: [], queries: [], ranAt: '', totalRetrieved: 0 },
 })
 
-describe('outline', () => {
+describe('citations and readiness', () => {
   it('builds a cite key from the first author, year and title', () => {
     expect(citeKey(paper('a'))).toBe('rostova2024latency')
   })
-  it('says what is missing instead of inventing text', () => {
-    const o = buildOutline(bundle([]), 'paper')
-    expect(o.sections[0].subs[1].filled).toBe(false)
-    expect(o.sections[3].subs[0].filled).toBe(false)
+  it('scores an empty project as not ready', () => {
     expect(readiness(bundle([])).score).toBe(0)
-  })
-  it('cites only selected papers when some are selected, in the chosen style', () => {
-    const b = bundle([paper('a', 'selected'), { ...paper('b'), title: 'Other thing entirely' }])
-    const md = toMarkdown(buildOutline(b, 'paper'), b, 'ieee', true)
-    expect(md).toContain('[1] Anna Rostova')
-    expect(md).not.toContain('Other thing')
-    expect(toMarkdown(buildOutline(b, 'paper'), b, 'bibtex', false)).toContain('\cite{rostova2024latency}')
   })
 })

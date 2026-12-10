@@ -1,12 +1,10 @@
 import clsx from 'clsx'
-import { Fragment, useCallback, useEffect, useRef, useState, type Ref } from 'react'
-import { ArrowRight, Check, ChevronRight, Compass, FileText, Layers, Target } from 'lucide-react'
+import { Fragment, useEffect, useRef, useState, type Ref } from 'react'
+import { ArrowRight, Check, ChevronRight, Compass, Layers, Target } from 'lucide-react'
 import type { ResultsTab } from '@/api/client'
 import { useProject } from '@/store/project'
 import type { Direction, Gap } from '@/types'
 import { AnimatedCollapse, CARD, H3, Stat, StatRow, stagger } from './shared'
-import { NextStep } from './GapsPanel'
-import { OutlineModal } from './OutlineModal'
 import { AiAssessment } from './AiAssessment'
 import { AgentText } from './AgentText'
 import { EvidenceCitation } from './EvidenceCitation'
@@ -16,7 +14,7 @@ import { BrandBackdrop } from './BrandPattern'
 
 /**
  * The last step of the journey. Directions are not generated here: gap discovery drafts some and validating a gap
- * proposes more, so an empty list points back to Gaps. The step ends with writing an outline for the chosen direction.
+ * proposes more, so an empty list points back to Gaps.
  */
 export function DirectionsPanel({ compact = false, onNavigate }: { compact?: boolean; onNavigate?: (tab: ResultsTab) => void }) {
   const { bundle, setDirection, refresh } = useProject()
@@ -27,7 +25,6 @@ export function DirectionsPanel({ compact = false, onNavigate }: { compact?: boo
   const [picked, setPicked] = useState<string | null>(null)
   const [saving, setSaving] = useState<string | null>(null)
   const [failedChoice, setFailedChoice] = useState<string | null>(null)
-  const [outline, setOutline] = useState(false)
   const detail = useRef<HTMLElement>(null)
   useEffect(() => {
     if (!compact || !picked) return
@@ -35,7 +32,6 @@ export function DirectionsPanel({ compact = false, onNavigate }: { compact?: boo
     detail.current?.scrollIntoView?.({ block: 'nearest' })
   }, [compact, picked])
 
-  const closeOutline = useCallback(() => setOutline(false), [])
   const choose = async (direction: Direction) => {
     setSaving(direction.id)
     setFailedChoice(null)
@@ -121,9 +117,6 @@ export function DirectionsPanel({ compact = false, onNavigate }: { compact?: boo
           {renderDetail(d)}
         </li>)}
       </ul>}
-      {list.length > 0 && <NextStep label={<><FileText aria-hidden size={15} /> Write an outline</>}
-        onClick={chosen ? () => setOutline(true) : undefined} />}
-      {outline && <OutlineModal bundle={b} onClose={closeOutline} />}
     </>
   )
 }
