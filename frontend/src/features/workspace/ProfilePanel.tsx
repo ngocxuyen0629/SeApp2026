@@ -207,7 +207,7 @@ export function ProfilePanel({ onAsk, onAutomaticSearch, onGoTo, confirmationToo
             {!confirmed && (
               <div className="mt-3">
                 <button type="button" disabled={!meta.canConfirm || waiting} onClick={confirm}
-                  className="btn-aurora inline-flex h-10 items-center gap-1.5 rounded-full px-5 text-sm font-semibold text-night disabled:opacity-40">
+                  className="inline-flex h-10 items-center gap-1.5 rounded-full bg-surface px-5 text-sm font-semibold text-brand hover:bg-brand-soft focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white disabled:bg-white/70 disabled:text-ink-soft">
                   {busy === 'confirm' && <Loader2 aria-hidden size={14} className="animate-spin" />}
                   {searchOnConfirm ? 'Confirm & find papers' : 'Confirm profile'}
                 </button>
@@ -221,7 +221,7 @@ export function ProfilePanel({ onAsk, onAutomaticSearch, onGoTo, confirmationToo
               </button>}
             {confirmed && !papersStarted && onAsk && (
               <button type="button" onClick={() => onAsk('Find papers')} disabled={thinking}
-                className="btn-aurora mt-3 inline-flex h-10 items-center gap-2 rounded-full px-5 text-sm font-semibold disabled:opacity-40">
+                className="mt-3 inline-flex h-10 items-center gap-2 rounded-full bg-surface px-5 text-sm font-semibold text-brand hover:bg-brand-soft focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white disabled:bg-white/70 disabled:text-ink-soft">
                 Find papers <ArrowRight aria-hidden size={15} />
               </button>
             )}
