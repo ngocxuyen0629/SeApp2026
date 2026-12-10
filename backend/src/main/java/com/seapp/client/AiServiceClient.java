@@ -2,6 +2,7 @@ package com.seapp.client;
 
 import java.net.http.HttpClient;
 import java.time.Duration;
+import java.util.function.Consumer;
 
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.MediaType;
@@ -53,6 +54,10 @@ public class AiServiceClient {
                 .body(AiGapGeneration.Response.class);
     }
 
+    public AiGapGeneration.Response generateGaps(AiGapGeneration.Request request, Consumer<String> progress) {
+        return AiWorkflowStream.post(gapRestClient, "/api/v1/gaps/generate/stream", request, AiGapGeneration.Response.class, progress);
+    }
+
     public AiPaperAnalysis.Response analyzePaper(AiPaperAnalysis.Request request) {
         return analysisRestClient.post()
                 .uri("/api/v1/papers/analyze")
@@ -61,6 +66,9 @@ public class AiServiceClient {
                 .body(AiPaperAnalysis.Response.class);
     }
 
+    public AiPaperAnalysis.Response analyzePaper(AiPaperAnalysis.Request request, Consumer<String> progress) {
+        return AiWorkflowStream.post(analysisRestClient, "/api/v1/papers/analyze/stream", request, AiPaperAnalysis.Response.class, progress);
+    }
     public MatrixFindings.Response writeMatrixFindings(MatrixFindings.Request request) {
         return analysisRestClient.post()
                 .uri("/api/v1/papers/key-findings")

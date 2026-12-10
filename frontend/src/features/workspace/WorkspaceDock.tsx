@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useImperativeHandle, useRef, useState, type ReactNode, type Ref } from 'react'
-import { Check, History, LayoutDashboard } from 'lucide-react'
+import { Check, LayoutDashboard } from 'lucide-react'
 import type { ResultsTab } from '@/api/client'
 import { JOURNEY } from '@/lib/progress'
 import type { Journey } from '@/types'
@@ -56,7 +56,7 @@ function StepRing({ steps }: { steps: boolean[] }) {
 export interface WorkspaceDockHandle { open: (tab: ResultsTab, focusContent?: boolean) => void }
 
 /**
- * The research steps' views in one row, Activity apart at the end of the toolbar, and exactly one view on screen. Every view that has been opened stays mounted but
+ * The research steps' views in one row and exactly one view on screen. Every view that has been opened stays mounted but
  * hidden, so Clarify keeps its chat draft, pending turn and scroll position while another view is showing.
  */
 export function WorkspaceDock({ ref, requested, onNavigate, onActiveTool, renderTool, toolbar, journey }: {
@@ -124,10 +124,6 @@ export function WorkspaceDock({ ref, requested, onNavigate, onActiveTool, render
       </nav>
       <div className="ml-auto flex min-w-0 max-w-full flex-wrap items-center justify-end gap-1">
         {toolbar}
-        <button type="button" aria-label={`Open ${DOCK_LABELS.activity}`} aria-pressed={view === 'activity'}
-          className="dock-launcher dock-activity" onClick={() => pick('activity')}>
-          <History aria-hidden size={14} />{DOCK_LABELS.activity}
-        </button>
       </div>
     </div>
     <div className="workspace-dock">

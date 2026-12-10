@@ -1,10 +1,10 @@
 import { beforeEach, expect, it, vi } from 'vitest'
 
-vi.mock('../src/api/http', () => ({ apiRequest: vi.fn(), ApiError: class extends Error {
+vi.mock('../src/api/http', () => ({ apiRequest: vi.fn(), apiEventStream: vi.fn(), ApiError: class extends Error {
   constructor(message: string, readonly status: number) { super(message) }
 } }))
 vi.mock('../src/api/demo', () => ({ demoEnabled: () => false, demo: {} }))
-import { apiRequest, ApiError } from '../src/api/http'
+import { apiRequest, apiEventStream, ApiError } from '../src/api/http'
 import { getProject, verifyGap } from '../src/api/client'
 
 const report = (gapId = 'gap') => ({
@@ -39,11 +39,14 @@ function mockProject(reportError?: number, reviewed = false) {
 beforeEach(() => { vi.mocked(apiRequest).mockReset() })
 
 it('preserves unknown M6 scores and their rationale after verify', async () => {
-  vi.mocked(apiRequest).mockResolvedValue(report())
+  vi.mocked(apiEventStream).mockImplementationOnce(async (_path, _body, receive) => {
+    receive({ type: 'result', data: report() })
+  })
   const update = vi.fn()
   const result = await verifyGap('post', 'gap', update)
   expect(update).toHaveBeenCalledWith({ type: 'status', text: 'Finding sources and checking evidence for the gap…' })
-  expect(apiRequest).toHaveBeenCalledTimes(1)
+  expect(apiEventStream).toHaveBeenCalledWith('/projects/post/gaps/gap/verification/stream', {}, expect.any(Function), 330000)
+  expect(apiRequest).not.toHaveBeenCalled()
   expect(result.directions[0].novelty).toEqual({ value: null, rationale: 'Unknown novelty' })
   expect(result.directions[0].impact.value).toBeNull()
   expect(result.directions[0].feasibility.value).toBe(4)

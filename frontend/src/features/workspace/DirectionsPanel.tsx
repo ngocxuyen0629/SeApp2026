@@ -4,7 +4,7 @@ import { ArrowRight, Check, ChevronRight, Compass, FileText, Layers, Target } fr
 import type { ResultsTab } from '@/api/client'
 import { useProject } from '@/store/project'
 import type { Direction, Gap } from '@/types'
-import { CARD, H3, Stat, StatRow, stagger } from './shared'
+import { AnimatedCollapse, CARD, H3, Stat, StatRow, stagger } from './shared'
 import { NextStep } from './GapsPanel'
 import { OutlineModal } from './OutlineModal'
 import { AiAssessment } from './AiAssessment'
@@ -12,6 +12,7 @@ import { AgentText } from './AgentText'
 import { EvidenceCitation } from './EvidenceCitation'
 import { M6Report } from './M6Report'
 import { GAP_EVIDENCE_RELATION, useGapSources } from './useGapSources'
+import { BrandBackdrop } from './BrandPattern'
 
 /**
  * The last step of the journey. Directions are not generated here: gap discovery drafts some and validating a gap
@@ -48,7 +49,7 @@ export function DirectionsPanel({ compact = false, onNavigate }: { compact?: boo
   }
   const renderDetail = (direction: Direction) => (
     <DirectionDetail direction={direction} gap={gaps.get(direction.gapId)}
-      detailRef={compact ? detail : undefined} busy={saving !== null}
+      detailRef={compact && picked === direction.id ? detail : undefined} busy={saving !== null}
       saving={saving === direction.id} failed={failedChoice === direction.id}
       onChoose={() => void choose(direction)} />
   )
@@ -67,11 +68,12 @@ export function DirectionsPanel({ compact = false, onNavigate }: { compact?: boo
         <Stat icon={Layers} label="Gaps covered" value={new Set(list.map((d) => d.gapId)).size} />
       </StatRow></>}
       {compact && <>
-        <header className="mb-3">
-          <h2 className="font-sans text-lg font-semibold tracking-normal text-ink">Directions</h2>
+        <header className={clsx('relative isolate bg-brand px-4 py-3', list.length > 0 ? 'rounded-t-xl' : 'mb-4 rounded-xl')}>
+          <BrandBackdrop variant="directions" />
+          <h2 className="font-sans text-lg font-semibold tracking-normal text-white">Directions</h2>
         </header>
         {list.length > 0 && <div role="region" aria-label="Research directions table" data-dock-focus tabIndex={0}
-          className="overflow-x-auto rounded-xl border border-line bg-surface focus-visible:outline-2 focus-visible:outline-brand">
+          className="overflow-x-auto rounded-b-xl border border-line bg-surface focus-visible:outline-2 focus-visible:outline-brand">
           <table className="w-full text-left text-sm">
             <caption className="sr-only">Proposed research directions</caption>
             <thead className="sr-only"><tr><th scope="col">Direction</th></tr></thead>
@@ -79,7 +81,7 @@ export function DirectionsPanel({ compact = false, onNavigate }: { compact?: boo
               const open = picked === d.id
               const gap = gaps.get(d.gapId)?.title
               return <Fragment key={d.id}>
-                 <tr className={clsx('border-t border-line motion-safe:transition-colors', open && 'bg-brand-soft/40')}>
+                 <tr className={clsx('border-t border-line motion-safe:transition-colors', open && 'bg-brand-soft')}>
                   <th scope="row" className="px-4 py-1">
                     <button type="button" aria-expanded={open}
                       aria-label={`${open ? 'Hide details' : 'View details'}: ${d.title}`}
@@ -97,9 +99,9 @@ export function DirectionsPanel({ compact = false, onNavigate }: { compact?: boo
                     </div>
                   </th>
                 </tr>
-                 {open && <tr className="border-t border-line"><td className="p-0">
-                   <div className="workspace-detail-expand"><div>{renderDetail(d)}</div></div>
-                 </td></tr>}
+                <tr><td className="p-0">
+                  <AnimatedCollapse open={open}>{renderDetail(d)}</AnimatedCollapse>
+                </td></tr>
               </Fragment>
             })}</tbody>
           </table>
@@ -120,7 +122,7 @@ export function DirectionsPanel({ compact = false, onNavigate }: { compact?: boo
         </li>)}
       </ul>}
       {list.length > 0 && <NextStep label={<><FileText aria-hidden size={15} /> Write an outline</>}
-        onClick={chosen ? () => setOutline(true) : undefined} missing={chosen ? undefined : 'Choose a direction first.'} />}
+        onClick={chosen ? () => setOutline(true) : undefined} />}
       {outline && <OutlineModal bundle={b} onClose={closeOutline} />}
     </>
   )

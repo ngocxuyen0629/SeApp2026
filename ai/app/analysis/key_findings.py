@@ -3,10 +3,11 @@ import asyncio
 import logging
 import re
 from itertools import groupby
+from typing import TypedDict
 
 from langchain_core.messages import HumanMessage, SystemMessage
+from langgraph.graph import END, START, StateGraph
 from langsmith import tracing_context
-from openai import APIError
 from pydantic import BaseModel, Field
 
 from ..core.config import settings
@@ -14,6 +15,13 @@ from ..core.llm.factory import create_chat_model
 
 log = logging.getLogger(__name__)
 NO_FINDINGS = "Not enough cited evidence to summarize this comparison."
+MISSING_CITATION = "COMPARE_CITATION_REQUIRED"
+
+
+class MissingComparisonCitation(ValueError):
+    pass
+
+
 MAX_SUMMARY_CHARS = 12_000
 _CITATION = re.compile(r"\[(E\d+)\]")
 _NUMBER = re.compile(r"(?<![\w.])[+−-]?(?:\d+(?:[.,]\d+)*|\.\d+)%?(?![\w%]|[.,]\d)")
@@ -52,6 +60,7 @@ differences, ratios or averages.
 Choose the Markdown layout and length that fit the evidence: paragraphs, headings, lists, or a table if useful.
 Use separate sections only when they help explain the evidence. Avoid restating the matrix or adding next steps.
 Place supporting source labels such as [E1] [E2] immediately after the claim or group of claims they support.
+When the supplied excerpts support a finding, include at least one factual statement with a valid source label.
 Group labels at the end of a paragraph, list item or table data row only when they support that whole unit.
 When a unit combines distinct findings or reports on different papers, place each citation beside its claim
 instead of collecting all labels at the end. For a cross-paper claim, cite the sources for all sides together.
@@ -74,6 +83,7 @@ class Source(BaseModel):
     field: str
     value: str
     quote: str
+    paper_id: str | None = Field(default=None, alias="paperId")
 
 
 class KeyFindingsRequest(BaseModel):
@@ -138,12 +148,8 @@ def cited_summary(text: str, quotes: dict[str, str]) -> str:
 
 def _missing_sources(sources: list[Source], analysis: str) -> list[Source]:
     labels = set(_CITATION.findall(analysis))
-    cited_papers = {source.title for source in sources if source.label in labels}
-    if len(cited_papers) != 1:
-        return []
-    missed_papers = {source.title for source in sources
-                     if source.field == "main_findings" and source.quote.strip() and source.title not in cited_papers}
-    return [source for source in sources if source.title in missed_papers and source.quote.strip()]
+    cited_papers = {source.paper_id or source.title for source in sources if source.label in labels}
+    return [source for source in sources if source.quote.strip() and (source.paper_id or source.title) not in cited_papers]
 
 
 async def _summarize(model, prompt: str, request: KeyFindingsRequest) -> str:
@@ -155,29 +161,62 @@ async def _summarize(model, prompt: str, request: KeyFindingsRequest) -> str:
     return cited_summary(response.analysis, quotes)
 
 
+class _SummaryState(TypedDict, total=False):
+    analysis: str
+    missing_sources: list[Source]
+    repaired: bool
+
+
+async def _require_cited_summary(prompt: str, request: KeyFindingsRequest) -> str:
+    async def write(_state):
+        model = create_chat_model(model=settings.m4_key_findings_llm_model, max_tokens=2400)
+        return {"analysis": await _summarize(model, prompt, request)}
+
+    async def guard(state):
+        missing = _missing_sources(request.sources, state["analysis"])
+        if missing or len(state["analysis"]) > MAX_SUMMARY_CHARS:
+            log.warning("Compare stage=guard_paper_coverage code=%s attempt=%s missing_labels=%s",
+                        MISSING_CITATION, 2 if state.get("repaired") else 1, [source.label for source in missing])
+            if state.get("repaired"):
+                raise MissingComparisonCitation("Key findings did not cite every paper with usable evidence after repair.")
+        return {"missing_sources": missing}
+
+    async def repair(state):
+        model = create_chat_model(model=settings.m4_key_findings_supplement_llm_model, max_tokens=2400)
+        repair_prompt = prompt + SUPPLEMENT_PROMPT + (
+            "\nValidation error COMPARE_CITATION_REQUIRED: papers in these excerpts were not cited. "
+            "For each supplied paper, write at least one factual sentence with its exact [E#] label."
+        )
+        request_subset = request.model_copy(update={"sources": state["missing_sources"]})
+        try:
+            supplement = await _summarize(model, repair_prompt, request_subset)
+        except (TimeoutError, ValueError):
+            supplement = NO_FINDINGS
+        analysis = state["analysis"]
+        if supplement != NO_FINDINGS:
+            analysis = supplement if analysis == NO_FINDINGS else f"{analysis}\n\n{supplement}"
+        return {"analysis": analysis, "repaired": True}
+
+    graph = StateGraph(_SummaryState)
+    graph.add_node("write_summary", write)
+    graph.add_node("guard_paper_coverage", guard)
+    graph.add_node("repair_missing_papers", repair)
+    graph.add_edge(START, "write_summary")
+    graph.add_edge("write_summary", "guard_paper_coverage")
+    graph.add_conditional_edges("guard_paper_coverage",
+                                lambda state: "repair_missing_papers" if state["missing_sources"] else END)
+    graph.add_edge("repair_missing_papers", "guard_paper_coverage")
+    result = await graph.compile().ainvoke({})
+    return result["analysis"]
+
+
 async def write_key_findings(request: KeyFindingsRequest) -> KeyFindingsResponse:
     if not any(source.quote.strip() for source in request.sources):
         return KeyFindingsResponse(analysis=NO_FINDINGS)
     prompt = PROMPT
     if request.benchmark_evidence:
         prompt += "\nDo not guess a value from ambiguous benchmark table formatting."
-    analysis = None
     with tracing_context(enabled=False):
-        try:
-            async with asyncio.timeout(60):
-                model = create_chat_model(model=settings.m4_key_findings_llm_model, max_tokens=2400)
-                analysis = await _summarize(model, prompt, request)
-                if missing := _missing_sources(request.sources, analysis):
-                    supplement_model = create_chat_model(model=settings.m4_key_findings_supplement_llm_model,
-                                                         max_tokens=2400)
-                    supplement = await _summarize(supplement_model, prompt + SUPPLEMENT_PROMPT,
-                                                  request.model_copy(update={"sources": missing}))
-                    labels = set(_CITATION.findall(supplement))
-                    cites_result = any(source.label in labels for source in missing if source.field == "main_findings")
-                    if cites_result and len(analysis) + len(supplement) + 2 <= MAX_SUMMARY_CHARS:
-                        analysis += "\n\n" + supplement
-        except (APIError, TimeoutError, ValueError) as error:
-            if analysis is None:
-                raise
-            log.warning("Comparison supplement failed (%s); keeping the initial summary", type(error).__name__)
+        async with asyncio.timeout(60):
+            analysis = await _require_cited_summary(prompt, request)
     return KeyFindingsResponse(analysis=analysis)

@@ -7,7 +7,7 @@ import type { Gap, ProjectBundle, ProjectSummary, StageState } from '../src/type
 import { papers as samplePapers } from '../src/api/mock-data'
 
 const client = vi.hoisted(() => ({
-  listProjects: vi.fn(), getProject: vi.fn(), askAgent: vi.fn(), patchPaper: vi.fn(),
+  listProjects: vi.fn(), getProject: vi.fn(), listProjectHistory: vi.fn(), askAgent: vi.fn(), patchPaper: vi.fn(),
   advanceStage: vi.fn(), selectDirection: vi.fn(), setProfileField: vi.fn(), reviewProfile: vi.fn(),
   confirmProfile: vi.fn(), searchAfterClarification: vi.fn(), verifyEvidence: vi.fn(), saveNote: vi.fn(), removePaper: vi.fn(), renameProject: vi.fn(), deleteProject: vi.fn(),
   createProject: vi.fn(), describeError: (e: unknown) => (e instanceof Error ? e.message : 'failed'),
@@ -443,11 +443,11 @@ describe('workspace frame', () => {
     expect(screen.getAllByText('No project matches your search.').length).toBeGreaterThan(0)
   })
 
-  it('Ctrl+K jumps to the search box', async () => {
+  it('does not intercept Ctrl+K for project search', async () => {
     app('/projects')
     await screen.findByRole('navigation', { name: 'Your projects' })
     await userEvent.keyboard('{Control>}k{/Control}')
-    expect(screen.getByLabelText('Search projects')).toHaveFocus()
+    expect(screen.getByLabelText('Search projects')).not.toHaveFocus()
   })
 
   it('collapses and expands the sidebar without losing project navigation or keyboard focus', async () => {
@@ -465,8 +465,8 @@ describe('workspace frame', () => {
     const allProjects = within(screen.getByRole('navigation', { name: 'Your projects' })).getByRole('link', { name: 'All projects' })
     expect(allProjects).toHaveAttribute('title', 'All projects')
     expect(screen.queryByRole('navigation', { name: 'Workspace', exact: true })).not.toBeInTheDocument()
-    await openTool('Activity')
-    expect(await screen.findByRole('region', { name: 'Activity tools' })).toBeInTheDocument()
+    await openTool('Overview')
+    expect(await screen.findByRole('region', { name: 'Overview tools' })).toBeInTheDocument()
     const projects = screen.getByRole('navigation', { name: 'Your projects' })
     await userEvent.click(within(projects).getByRole('link', { name: P2.title }))
     await waitFor(() => expect(within(screen.getByRole('navigation', { name: 'Breadcrumb' })).getByText(P2.title)).toBeInTheDocument())
@@ -491,7 +491,8 @@ describe('workspace frame', () => {
 describe('sidebar project menu', () => {
   const sidebarLinks = () => within(screen.getByRole('navigation', { name: 'Your projects' })).getAllByRole('link')
     .filter((a) => a.getAttribute('href') !== '/projects').map((a) => a.querySelector('.sidebar-label')?.textContent)
-  const groupOf = (title: string) => screen.getByRole('link', { name: new RegExp(`^${title}`) }).closest('section')?.querySelector('h2')?.textContent
+  const groupOf = (title: string) => within(screen.getByRole('navigation', { name: 'Your projects' }))
+    .getByRole('link', { name: new RegExp(`^${title}`) }).closest('section')?.querySelector('h2')?.textContent
 
   it('shows each project step as a ring, groups the list, and has one link to all projects', async () => {
     app('/projects/p2')
@@ -657,17 +658,62 @@ describe('project page in the frame', () => {
     expect(within(screen.getByRole('region', { name: 'Chat' })).queryByRole('button', { name: /tab|paper list/i })).toBeNull()
   })
 
+  it('shows the original idea in Overview even when it matches the title', async () => {
+    client.getProject.mockResolvedValue(bundleOf({ ...P1, originalIdea: P1.title }))
+    app('/projects/p1')
+    const overview = await screen.findByRole('region', { name: 'Overview tools' })
+    expect(within(overview).getByText(P1.title)).toBeVisible()
+  })
+
+  it('expands and collapses all activity without leaving Overview', async () => {
+    const project = bundleOf(P1)
+    project.history = Array.from({ length: 6 }, (_, i) => ({
+      id: `event-${i}`, title: `Activity ${i}`, at: `2026-11-0${i + 1}T10:00:00Z`, actor: 'user' as const,
+    }))
+    client.getProject.mockResolvedValue(project)
+    client.listProjectHistory.mockResolvedValue([...project.history, { id: 'older', title: 'Older activity', at: '2026-10-01T10:00:00Z', actor: 'user' }])
+    app('/projects/p1')
+    const overview = await screen.findByRole('region', { name: 'Overview tools' })
+    const activity = within(overview).getByRole('region', { name: 'Recent activity' })
+    expect(within(activity).getAllByRole('listitem')).toHaveLength(5)
+    await userEvent.click(within(activity).getByRole('button', { name: 'View all activity' }))
+    expect(await within(activity).findByText('Older activity')).toBeVisible()
+    expect(within(activity).getByRole('button', { name: 'Show less' })).toHaveAttribute('aria-expanded', 'true')
+    await userEvent.click(within(activity).getByRole('button', { name: 'Show less' }))
+    expect(within(activity).getAllByRole('listitem')).toHaveLength(5)
+    expect(within(activity).getByText('Older activity').closest('#overview-activity')).toHaveAttribute('aria-hidden', 'true')
+  })
+
+  it('keeps recent activity and offers a retry if loading all activity fails', async () => {
+    const project = bundleOf(P1)
+    project.history = Array.from({ length: 6 }, (_, i) => ({
+      id: `event-${i}`, title: `Activity ${i}`, at: `2026-11-0${i + 1}T10:00:00Z`, actor: 'user' as const,
+    }))
+    client.getProject.mockResolvedValue(project)
+    client.listProjectHistory.mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(project.history)
+    app('/projects/p1')
+    const overview = await screen.findByRole('region', { name: 'Overview tools' })
+    const activity = within(overview).getByRole('region', { name: 'Recent activity' })
+    await userEvent.click(within(activity).getByRole('button', { name: 'View all activity' }))
+    expect(await within(activity).findByRole('alert')).toHaveTextContent('Could not load all activity')
+    expect(within(activity).getAllByRole('listitem')).toHaveLength(5)
+    await userEvent.click(within(activity).getByRole('button', { name: 'View all activity' }))
+    expect(await within(activity).findByRole('button', { name: 'Show less' })).toBeVisible()
+  })
+
   it('Overview points at the step in progress and at what is waiting on the user', async () => {
     app('/projects/p1')
     const overview = await screen.findByRole('region', { name: 'Overview tools' })
-    expect(within(overview).getByText('Step 2 of 6 · Find papers', { exact: false })).toBeVisible()
+    expect(within(overview).getByRole('button', { name: /Find papers.*current step/ })).toBeVisible()
     await userEvent.click(within(overview).getByRole('button', { name: /Continue: Papers/ }))
     expect(screen.getByRole('button', { name: /^Open Papers/ })).toHaveAttribute('aria-pressed', 'true')
     await openTool('Overview')
-    await userEvent.click(within(overview).getByRole('button', { name: /2 gaps not validated yet/ }))
+    await userEvent.click(within(overview).getByRole('button', { name: 'Validate 2 gaps' }))
     expect(screen.getByRole('button', { name: /^Open Gaps/ })).toHaveAttribute('aria-pressed', 'true')
     await openTool('Overview')
-    await userEvent.click(within(overview).getByRole('button', { name: /^Compare: 0/ }))
+    const summary = within(overview).getByRole('region', { name: 'Project summary' })
+    expect(within(summary).getAllByRole('button')).toHaveLength(5)
+    await userEvent.click(within(summary).getByRole('button', { name: 'Compare: 0 papers compared' }))
     expect(screen.getByRole('button', { name: /^Open Compare/ })).toHaveAttribute('aria-pressed', 'true')
     expect(client.askAgent).not.toHaveBeenCalled()
   })

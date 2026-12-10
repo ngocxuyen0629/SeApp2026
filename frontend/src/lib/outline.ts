@@ -1,12 +1,10 @@
 import type { Paper, ProjectBundle } from '@/types'
 
-export type OutlineKind = 'paper' | 'thesis' | 'grant'
+export type OutlineKind = 'paper'
 export type CiteStyle = 'ieee' | 'bibtex'
 
 export const OUTLINE_KINDS: { id: OutlineKind; label: string; hint: string }[] = [
   { id: 'paper', label: 'Journal paper (IMRaD)', hint: 'Introduction, related work, method, evaluation, discussion' },
-  { id: 'thesis', label: 'Thesis proposal (5 chapters)', hint: 'Introduction, literature, methodology, results, conclusion' },
-  { id: 'grant', label: 'Grant application', hint: 'Significance, objectives, approach, outcomes, risks' },
 ]
 
 export interface OutlineSub { id: string; title: string; text: string; /** false when the project has nothing to put here yet. */ filled: boolean }
@@ -86,50 +84,23 @@ export function buildOutline(b: ProjectBundle, kind: OutlineKind): Outline {
         sub('1.1', 'Context and problem', problem),
         sub('1.2', 'Research gap', gapText),
         sub('1.3', 'Research question and contributions', [rq, d?.contribution].filter(Boolean).join('\n')),
-      ], gapIds, '~1,200 words'),
+      ], gapIds),
       S('s2', 'Related work', [
         sub('2.1', 'Prior studies', papers.map((p) => `${p.title} (${p.year})`).join('\n')),
         sub('2.2', 'Positioning against the gap', d?.rationale ?? gapText),
-      ], ids, '~1,500 words'),
+      ], ids),
       S('s3', 'Proposed method', [
         sub('3.1', 'Approach', d?.method),
         sub('3.2', 'Resources and data', resources),
-      ], methodIds, '~1,800 words'),
+      ], methodIds),
       S('s4', 'Evaluation', [
-        sub('4.1', 'Metrics and benchmark', b.analyses.map((a) => a.cells.metrics.value).filter(Boolean).slice(0, 3).join('\n') || undefined),
-        sub('4.2', 'Expected comparison with prior work', counter),
-      ], methodIds, '~1,500 words'),
+        sub('4.1', 'Planned metrics and benchmark', undefined),
+        sub('4.2', 'Counter-evidence from prior work', counter),
+      ], methodIds),
       S('s5', 'Discussion and limitations', [
         sub('5.1', 'Limitations and risks', [limits, uncertain].filter(Boolean).join('\n')),
-      ], gapIds, '~800 words'),
-      S('s6', 'Conclusion', [sub('6.1', 'Summary and future work', d?.contribution)], [], '~400 words'),
-    ],
-    thesis: [
-      S('s1', 'Chapter 1: Introduction', [
-        sub('1.1', 'Background and problem statement', problem),
-        sub('1.2', 'Research question', rq),
-        sub('1.3', 'Scope and contribution', d?.contribution),
       ], gapIds),
-      S('s2', 'Chapter 2: Literature review', [
-        sub('2.1', 'Reviewed studies', papers.map((p) => `${p.title} (${p.year})`).join('\n')),
-        sub('2.2', 'Research gaps found', gapText),
-      ], ids),
-      S('s3', 'Chapter 3: Methodology', [
-        sub('3.1', 'Research design', d?.method),
-        sub('3.2', 'Data and resources', resources),
-      ], methodIds),
-      S('s4', 'Chapter 4: Results and discussion', [
-        sub('4.1', 'Planned analysis', b.analyses.map((a) => a.cells.metrics.value).filter(Boolean).slice(0, 3).join('\n') || undefined),
-        sub('4.2', 'Threats and counter-evidence', [counter, uncertain].filter(Boolean).join('\n')),
-      ], methodIds),
-      S('s5', 'Chapter 5: Conclusion', [sub('5.1', 'Contributions and future work', d?.contribution)], []),
-    ],
-    grant: [
-      S('s1', 'Background and significance', [sub('1.1', 'The problem', problem), sub('1.2', 'The gap', gapText)], gapIds),
-      S('s2', 'Objectives and research question', [sub('2.1', 'Research question', rq), sub('2.2', 'Why this direction', d?.rationale)], gapIds),
-      S('s3', 'Approach', [sub('3.1', 'Method', d?.method), sub('3.2', 'Resources needed', resources)], methodIds),
-      S('s4', 'Expected outcomes', [sub('4.1', 'Contribution', d?.contribution)], []),
-      S('s5', 'Risks and mitigation', [sub('5.1', 'Known limitations and uncertainties', [limits, uncertain, counter].filter(Boolean).join('\n'))], gapIds),
+      S('s6', 'Conclusion', [sub('6.1', 'Summary and future work', d?.contribution)], []),
     ],
   }
 

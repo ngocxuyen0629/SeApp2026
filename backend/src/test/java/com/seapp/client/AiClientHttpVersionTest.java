@@ -6,6 +6,8 @@ import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
 import org.junit.jupiter.api.AfterEach;
@@ -117,6 +119,34 @@ class AiClientHttpVersionTest {
         assertThat(drafts).containsExactly("Câu hỏi nháp");
         assertThat(done.path("view").path("displayText").asText()).isEqualTo("Câu hỏi đã lưu");
         assertThat(seen.get().getFirst("X-Service-Key")).isEqualTo("secret-key");
+    }
+
+    @Test
+    void workflowMilestoneArrivesBeforeAiSendsResult() {
+        var milestone = new CountDownLatch(1);
+        server.createContext("/api/v1/gaps/generate/stream", exchange -> {
+            exchange.getRequestBody().readAllBytes();
+            exchange.getResponseHeaders().add("Content-Type", "text/event-stream");
+            exchange.sendResponseHeaders(200, 0);
+            try (var out = exchange.getResponseBody()) {
+                out.write("data: {\"type\":\"progress\",\"phase\":\"compare_candidates\"}\n\n".getBytes(StandardCharsets.UTF_8));
+                out.flush();
+                try {
+                    if (!milestone.await(3, TimeUnit.SECONDS)) return;
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                    return;
+                }
+                out.write("data: {\"type\":\"result\",\"data\":{\"gaps\":[]}}\n\n".getBytes(StandardCharsets.UTF_8));
+            }
+        });
+        var client = new AiServiceClient(url(), 5, 5, 5);
+        var result = client.generateGaps(new com.seapp.ai.AiGapGeneration.Request(UUID.randomUUID(), 1, null, java.util.List.of()),
+                phase -> {
+                    assertThat(phase).isEqualTo("compare_candidates");
+                    milestone.countDown();
+                });
+        assertThat(result.gaps()).isEmpty();
     }
 
     @Test

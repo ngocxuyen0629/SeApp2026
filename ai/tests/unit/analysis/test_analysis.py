@@ -7,7 +7,7 @@ import pytest
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 from langchain_core.messages import AIMessage
-from openai import APIConnectionError, APITimeoutError
+from openai import APIConnectionError, APITimeoutError, APIStatusError
 
 from app.analysis import extraction, workflow
 from app.analysis.schemas import AnalyzeRequest
@@ -103,9 +103,11 @@ def test_m4_model_setting_is_independent_of_shared_model(monkeypatch, override, 
 @pytest.mark.parametrize(("error", "attempts"), [
     (APIConnectionError, 2),
     (APITimeoutError, 1),
+    (503, 2),
+    (400, 1),
     (RuntimeError, 1),
 ])
-def test_gateway_retry_is_bounded_and_only_handles_connection_errors(monkeypatch, error, attempts):
+def test_gateway_retry_is_bounded_and_only_handles_transient_errors(monkeypatch, error, attempts):
     calls = []
 
     class Model:
@@ -114,6 +116,9 @@ def test_gateway_retry_is_bounded_and_only_handles_connection_errors(monkeypatch
 
         async def ainvoke(self, messages):
             calls.append(messages)
+            if isinstance(error, int):
+                request = httpx.Request("POST", "https://gateway.example")
+                raise APIStatusError("gateway error", response=httpx.Response(error, request=request), body=None)
             if issubclass(error, APIConnectionError):
                 raise error(request=httpx.Request("POST", "https://gateway.example"))
             raise error("unexpected model error")
@@ -124,8 +129,27 @@ def test_gateway_retry_is_bounded_and_only_handles_connection_errors(monkeypatch
         asyncio.run(extraction._call_tool("system", "prompt"))
 
     assert exc.value.status_code == 502
-    assert isinstance(exc.value.__cause__, error)
+    assert isinstance(exc.value.__cause__, APIStatusError if isinstance(error, int) else error)
     assert len(calls) == attempts
+
+
+def test_gateway_503_retry_can_succeed(monkeypatch):
+    calls = []
+
+    class Model:
+        def bind_tools(self, *args, **kwargs):
+            return self
+
+        async def ainvoke(self, messages):
+            calls.append(messages)
+            if len(calls) == 1:
+                request = httpx.Request("POST", "https://gateway.example")
+                raise APIStatusError("unavailable", response=httpx.Response(503, request=request), body=None)
+            return AIMessage(content="", tool_calls=[{"name": "record_analysis", "args": {"fields": {}}, "id": "m4"}])
+
+    monkeypatch.setattr(extraction, "create_chat_model", lambda **kwargs: Model())
+    assert asyncio.run(extraction._call_tool("system", "prompt")) == {"fields": {}}
+    assert len(calls) == 2
 
 
 def test_fulltext_at_token_limit_is_extracted_once_without_truncation(monkeypatch):

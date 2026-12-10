@@ -39,6 +39,7 @@ def test_generate_caps_papers_and_retains_the_http_body_limit(monkeypatch):
         assert client.post("/api/v1/gaps/generate", json={**payload, "papers": papers}).status_code == 422
         oversized = {**payload, "context": {**payload["context"], "originalIdea": "a" * 1048576}, "papers": papers[:1]}
         assert client.post("/api/v1/gaps/generate", json=oversized).status_code == 413
+        assert client.post("/api/v1/gaps/generate/stream", json=oversized).status_code == 413
     workflow.assert_awaited_once()
 
 

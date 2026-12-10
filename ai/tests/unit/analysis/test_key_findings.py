@@ -64,7 +64,9 @@ def test_benchmark_mode_drops_scores_without_a_matching_quote(monkeypatch):
     async def invoke(messages):
         assert "relevant evaluation conditions" in messages[0].content
         assert "Do not guess a value from ambiguous benchmark table formatting." in messages[0].content
-        return SimpleNamespace(text="- Test mIoU was 83.58. [E1]\n- Test mIoU was -85.14. [E2]",
+        text = ("- Cityscapes test mIoU was 85.14. [E2]" if "This is a supplement" in messages[0].content
+                else "- Test mIoU was 83.58. [E1]\n- Test mIoU was -85.14. [E2]")
+        return SimpleNamespace(text=text,
                                response_metadata={})
 
     monkeypatch.setattr(key_findings, "create_chat_model", lambda **_: SimpleNamespace(ainvoke=invoke))
@@ -74,14 +76,15 @@ def test_benchmark_mode_drops_scores_without_a_matching_quote(monkeypatch):
         {"label": "E2", "title": "B", "scope": "FULL_TEXT", "field": "methodology",
          "value": "-85.14", "quote": "Cityscapes test mIoU was 85.14."},
     ])
-    assert asyncio.run(key_findings.write_key_findings(request)).analysis == "- Test mIoU was 83.58. [E1]"
+    assert asyncio.run(key_findings.write_key_findings(request)).analysis == (
+        "- Test mIoU was 83.58. [E1]\n\n- Cityscapes test mIoU was 85.14. [E2]")
 
 
 @pytest.mark.parametrize("outcome", ["completed", "timeout", "already covered"])
 def test_summary_supplements_an_omitted_paper_with_only_its_evidence(monkeypatch, outcome):
     first = "The abstract reports that the intervention was acceptable. [E1]"
     result = "The second study reports higher retention after a week. [E2]"
-    # The initial comparison must survive a timed-out attempt to add the missing paper.
+    # A partial comparison must not replace the saved one after a failed repair.
     initial = f"{first}\n\n{result}" if outcome == "already covered" else first
     calls = []
     models = []
@@ -111,8 +114,17 @@ def test_summary_supplements_an_omitted_paper_with_only_its_evidence(monkeypatch
         key_findings.Source(label="E3", title="B", scope="FULL_TEXT", field="evaluation_metrics",
                             value="", quote="Retention measured how many details participants remembered."),
     ])
-    assert asyncio.run(key_findings.write_key_findings(request)).analysis == (
-        first if outcome == "timeout" else f"{first}\n\n{result}"
-    )
+    if outcome == "timeout":
+        with pytest.raises(key_findings.MissingComparisonCitation):
+            asyncio.run(key_findings.write_key_findings(request))
+    else:
+        assert asyncio.run(key_findings.write_key_findings(request)).analysis == f"{first}\n\n{result}"
     assert calls == ([["E1", "E2", "E3"]] if outcome == "already covered" else [["E1", "E2", "E3"], ["E2", "E3"]])
     assert models == (["first-writer"] if outcome == "already covered" else ["first-writer", "supplement-writer"])
+
+
+def test_citation_coverage_distinguishes_two_papers_with_identical_titles():
+    source = dict(title="Repeated title", scope="ABSTRACT", field="methodology", value="", quote="The intervention lasted two weeks.")
+    sources = [key_findings.Source(label="E1", paperId="first", **source),
+               key_findings.Source(label="E2", paperId="second", **source)]
+    assert [s.label for s in key_findings._missing_sources(sources, "The intervention lasted two weeks. [E1]")] == ["E2"]

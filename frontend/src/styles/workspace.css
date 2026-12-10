@@ -16,10 +16,9 @@
   to { opacity: 1; translate: 0 0; scale: 1; }
 }
 
-@keyframes workspace-detail-expand {
-  from { grid-template-rows: 0fr; }
-  to { grid-template-rows: 1fr; }
-}
+.workspace-detail-expand { display: grid; grid-template-rows: 0fr; opacity: 0; }
+.workspace-detail-expand[data-expanded="true"] { grid-template-rows: 1fr; opacity: 1; }
+.workspace-detail-expand > div { min-height: 0; overflow: clip; }
 
 @media (prefers-reduced-motion: no-preference) {
   .on-light {
@@ -34,13 +33,7 @@
   }
 
   .workspace-detail-expand {
-    display: grid;
-    animation: workspace-detail-expand 260ms var(--ease-out);
-  }
-
-  .workspace-detail-expand > div {
-    min-height: 0;
-    overflow: clip;
+    transition: grid-template-rows 260ms var(--ease-out), opacity 200ms ease-out;
   }
 
   .dock-launcher[aria-pressed="true"]::after {
@@ -265,7 +258,7 @@
 @media (min-width: 1024px) {
   .workspace-sidebar { width: 16rem; }
   .workspace-sidebar .sidebar-new { justify-content: flex-start; padding-inline: 0.75rem; overflow: hidden; }
-  .workspace-sidebar nav button:not(.sidebar-inline-btn), .workspace-sidebar nav a, .workspace-sidebar nav [aria-disabled] { height: 2.75rem; padding-inline: 1.25rem; overflow: hidden; }
+  .workspace-sidebar nav button:not(.project-row-menu), .workspace-sidebar nav a, .workspace-sidebar nav [aria-disabled] { height: 2.75rem; padding-inline: 1.25rem; overflow: hidden; }
   .workspace-sidebar.sidebar-compact { width: 4.5rem; }
   .sidebar-compact .sidebar-new, .sidebar-compact nav a, .sidebar-compact nav [aria-disabled], .sidebar-compact button { justify-content: center; padding-inline: 0; }
   .sidebar-compact .sidebar-label { display: none; }

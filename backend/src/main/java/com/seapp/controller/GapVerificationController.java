@@ -50,6 +50,12 @@ public class GapVerificationController {
         return ApiResponse.success(response);
     }
 
+    @PostMapping(value = "/api/projects/{projectId}/gaps/{gapId}/verification/stream", produces = "text/event-stream")
+    public void verifyStream(@AuthenticationPrincipal CustomUserDetails user, @PathVariable UUID projectId,
+            @PathVariable UUID gapId, jakarta.servlet.http.HttpServletResponse response) {
+        WorkflowStream.run(response, progress -> gapVerificationService.verify(user.getId(), projectId, gapId, progress));
+    }
+
     @GetMapping("/api/projects/{projectId}/gaps/{gapId}/verification")
     public ResponseEntity<ApiResponse<GapVerificationReportResponse>> report(
             @AuthenticationPrincipal CustomUserDetails user,

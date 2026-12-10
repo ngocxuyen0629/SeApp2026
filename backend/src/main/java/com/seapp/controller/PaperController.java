@@ -130,6 +130,14 @@ public class PaperController {
         return ApiResponse.success(analysisService.analyze(user.getId(), projectId, paperId, readPdfTables));
     }
 
+    @PostMapping(value = "/projects/{projectId}/papers/{paperId}/analyze/stream", produces = "text/event-stream")
+    public void analyzeStream(@AuthenticationPrincipal CustomUserDetails user, @PathVariable UUID projectId,
+            @PathVariable UUID paperId, @RequestParam(defaultValue = "false") boolean readPdfTables,
+            jakarta.servlet.http.HttpServletResponse response) {
+        WorkflowStream.run(response, progress -> analysisService.analyze(user.getId(), projectId, paperId,
+                readPdfTables, progress));
+    }
+
     @GetMapping("/projects/{projectId}/matrix")
     public ResponseEntity<ApiResponse<ResearchMatrixDto>> matrix(@AuthenticationPrincipal CustomUserDetails user,
             @PathVariable UUID projectId, @RequestParam(required = false) List<UUID> paperIds) {

@@ -69,6 +69,11 @@ public class PaperAnalysisService {
      * The AI call happens outside any DB transaction because it can be slow.
      */
     public PaperAnalysisDto analyze(UUID userId, UUID projectId, UUID paperId, boolean readPdfTables) {
+        return analyze(userId, projectId, paperId, readPdfTables, null);
+    }
+
+    public PaperAnalysisDto analyze(UUID userId, UUID projectId, UUID paperId, boolean readPdfTables,
+            java.util.function.Consumer<String> progress) {
         AnalysisInput input = tx.execute(status -> {
             projectAccess.requireOwned(userId, projectId);
             Paper paper = requirePaperInProject(projectId, paperId);
@@ -91,7 +96,7 @@ public class PaperAnalysisService {
 
         AiPaperAnalysis.Response response;
         try {
-            response = aiClient.analyzePaper(input.request());
+            response = progress == null ? aiClient.analyzePaper(input.request()) : aiClient.analyzePaper(input.request(), progress);
         } catch (RestClientException ex) {
             if (ex instanceof RestClientResponseException responseError
                     && responseError.getStatusCode().value() == HttpStatus.CONTENT_TOO_LARGE.value()) {
@@ -104,6 +109,7 @@ public class PaperAnalysisService {
             throw new AiServiceException("AI service trả về kết quả rỗng", null);
         }
 
+        if (progress != null) progress.accept("saving_analysis");
         return tx.execute(status -> save(userId, projectId, paperId, input, response));
     }
 

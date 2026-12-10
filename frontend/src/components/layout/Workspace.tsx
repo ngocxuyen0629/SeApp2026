@@ -72,13 +72,6 @@ export function Workspace() {
     search.current?.focus()
     requestAnimationFrame(() => search.current?.focus())
   }, [])
-  // Ctrl/Cmd+K jumps to the search box
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); openSearch() } }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [openSearch])
-
   const openId = pathname.match(/^\/projects\/([^/]+)/)?.[1]
   const syncProjectTitle = useCallback((id: string, title: string) => {
     setProjects((prev) => {
@@ -157,10 +150,9 @@ export function Workspace() {
               <Search aria-hidden size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-white/70" />
               <input ref={search} type="search" aria-label="Search projects" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search projects"
                 onKeyDown={(e) => { if (e.key === 'Enter' && pathname !== '/projects') navigate('/projects') }}
-                className="h-10 w-full rounded-xl border border-white/25 bg-white/10 pl-9 pr-14 text-sm text-white outline-none transition-colors placeholder:text-white/65 focus:border-white focus:bg-white/20" />
-              <kbd aria-hidden className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 rounded border border-white/30 px-1.5 py-px font-mono text-[0.65rem] text-white/70">Ctrl K</kbd>
+                className="h-10 w-full rounded-xl border border-white/25 bg-white/10 pl-9 pr-3 text-sm text-white outline-none transition-colors placeholder:text-white/65 focus:border-white focus:bg-white/20" />
             </label>
-            <button type="button" title="Search projects (Ctrl K)" onClick={openSearch}
+            <button type="button" title="Search projects" onClick={openSearch}
               className="sidebar-search-icon hidden h-10 w-full items-center justify-center rounded-xl text-white/90 transition-colors hover:bg-white/15 hover:text-white">
               <Search aria-hidden size={17} /><span className="sr-only">Open project search</span>
             </button>

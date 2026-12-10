@@ -5,12 +5,21 @@ vi.mock('../src/api/http', () => ({ apiRequest: vi.fn(), apiBlob: vi.fn(), apiEv
 } }))
 vi.mock('../src/api/demo', () => ({ demoEnabled: () => false, demo: {} }))
 import { ApiError, apiBlob, apiEventStream, apiRequest } from '../src/api/http'
-import { askAgent, discoverBenchmarkSuggestions, getPaperGraph, getPaperPdfFile, getProject, getSearchBenchmarkEvidence, getSearchStage, listPaperPdfs, searchAfterClarification, searchOpenAlexPapers, uploadPaperPdf } from '../src/api/client'
+import { askAgent, discoverBenchmarkSuggestions, getPaperGraph, getPaperPdfFile, getProject, getSearchBenchmarkEvidence, getSearchStage, listPaperPdfs, listProjectHistory, searchAfterClarification, searchOpenAlexPapers, uploadPaperPdf } from '../src/api/client'
 import type { ProjectBundle } from '../src/types'
 
 beforeEach(() => {
   vi.mocked(apiRequest).mockReset()
   vi.mocked(apiEventStream).mockReset()
+})
+
+it('loads every history page and propagates failures', async () => {
+  const event = (id: string) => ({ id, timestamp: '2026-11-01T10:00:00Z', actor: 'USER', stage: null, title: id, detail: null })
+  vi.mocked(apiRequest).mockResolvedValueOnce({ content: [event('a')], last: false }).mockResolvedValueOnce({ content: [event('b')], last: true })
+  expect((await listProjectHistory('p')).map((e) => e.id)).toEqual(['a', 'b'])
+  expect(apiRequest).toHaveBeenNthCalledWith(2, 'GET', '/projects/p/history?page=1&size=20')
+  vi.mocked(apiRequest).mockRejectedValueOnce(new Error('offline'))
+  await expect(listProjectHistory('p')).rejects.toThrow('offline')
 })
 
 it('builds only direct citation links when the API has no similarity data', async () => {
@@ -144,10 +153,41 @@ it('uses the confirmed-profile search and links results when Papers was opened t
 
 it('analyses selected papers without writing a workspace report', async () => {
   const selected = { ...bundle, papers: [{ id: 'selected', selection: 'selected' }] } as ProjectBundle
-  vi.mocked(apiRequest).mockResolvedValueOnce(undefined)
-  expect(await askAgent(selected, 'Compare methods', undefined, vi.fn())).toMatchObject({ tab: 'matrix', reload: true })
-  expect(apiRequest.mock.calls.map(([, path]) => path)).toEqual(['/projects/p/papers/selected/analyze', '/projects/p/matrix/key-findings'])
-  expect(apiEventStream).not.toHaveBeenCalled()
+  const update = vi.fn()
+  vi.mocked(apiEventStream).mockImplementationOnce(async (_path, _body, emit) => {
+    emit({ type: 'progress', phase: 'resolve_source' })
+    expect(update).toHaveBeenLastCalledWith({ type: 'status', text: 'Paper 1/1 · Locating the full text or abstract…' })
+    emit({ type: 'result', data: {} })
+  })
+  expect(await askAgent(selected, 'Compare methods', undefined, update)).toMatchObject({ tab: 'matrix', reload: true })
+  expect(apiEventStream).toHaveBeenCalledWith('/projects/p/papers/selected/analyze/stream', {}, expect.any(Function), 330000)
+  expect(apiRequest.mock.calls.map(([, path]) => path)).toEqual(['/projects/p/matrix/key-findings'])
+})
+
+it('shows discovery milestones without retrying an interrupted mutation', async () => {
+  const update = vi.fn()
+  vi.mocked(apiEventStream).mockImplementationOnce(async (_path, _body, emit) => {
+    emit({ type: 'progress', phase: 'compare_candidates' })
+  })
+  const result = await askAgent({ ...bundle, analyses: [{ paperId: 'p1' }] } as ProjectBundle,
+    'Show research gaps', undefined, update)
+  expect(update).toHaveBeenLastCalledWith({ type: 'status', text: 'Checking candidates against all compared papers…' })
+  expect(result.message.text).toContain('Reload the project')
+  expect(apiEventStream).toHaveBeenCalledTimes(1)
+  expect(apiRequest).not.toHaveBeenCalled()
+})
+
+it('shows evidence search progress before receiving the saved verification report', async () => {
+  const update = vi.fn()
+  vi.mocked(apiRequest).mockResolvedValueOnce([{ id: 'g1' }])
+  vi.mocked(apiEventStream).mockImplementationOnce(async (_path, _body, emit) => {
+    emit({ type: 'progress', phase: 'searching' })
+    expect(update).toHaveBeenLastCalledWith({ type: 'status', text: 'Searching for relevant papers…' })
+    emit({ type: 'result', data: { gapId: 'g1', gapTitle: 'Gap', status: 'NEEDS_REVIEW',
+      knownLimitations: [], papers: [], directions: [] } })
+  })
+  expect((await askAgent(bundle, 'Verify this gap', 'g1', update)).message.text).toContain('No papers were found')
+  expect(apiEventStream).toHaveBeenCalledWith('/projects/p/gaps/g1/verification/stream', {}, expect.any(Function), 330000)
 })
 
 it('does not count an earlier selected M6 direction as a new proposal', async () => {

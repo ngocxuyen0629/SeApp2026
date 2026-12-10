@@ -4,11 +4,14 @@ from fastapi.responses import FileResponse
 from processed_pdf import open_pdf
 from processed_pdf.archive import archived_pdf_path
 
-from ..analysis.key_findings import KeyFindingsRequest, KeyFindingsResponse, write_key_findings
+from ..analysis.key_findings import (
+    MISSING_CITATION, KeyFindingsRequest, KeyFindingsResponse, MissingComparisonCitation, write_key_findings,
+)
 from ..analysis.schemas import AnalyzeRequest, AnalyzeResponse
 from ..analysis.workflow import analyze_paper
 from ..core.paper_identity import title_key
 from .papers import _require_service_key
+from .workflow_stream import workflow_stream
 
 router = APIRouter(prefix="/api/v1/papers", tags=["papers"])
 
@@ -18,10 +21,17 @@ async def analyze(req: AnalyzeRequest) -> AnalyzeResponse:
     return await analyze_paper(req)
 
 
+@router.post("/analyze/stream")
+async def analyze_stream(req: AnalyzeRequest):
+    return workflow_stream(lambda progress: analyze_paper(req, progress))
+
+
 @router.post("/key-findings", response_model=KeyFindingsResponse)
 async def key_findings(req: KeyFindingsRequest) -> KeyFindingsResponse:
     try:
         return await write_key_findings(req)
+    except MissingComparisonCitation as exc:
+        raise HTTPException(502, f"{MISSING_CITATION}: {exc}") from exc
     except Exception as exc:
         raise HTTPException(502, "Could not write cited key findings.") from exc
 

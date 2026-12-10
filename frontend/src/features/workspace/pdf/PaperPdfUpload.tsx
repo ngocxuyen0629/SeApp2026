@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState, type ChangeEvent } from 'react'
 import { FileUp } from 'lucide-react'
 import { describeError, getPaperPdfFile, listPaperPdfs, uploadPaperPdf, type StoredPaperPdf } from '@/api/client'
-import { SUMMARY } from '../shared'
 
 export function PaperPdfUpload({ projectId, onUploaded }: {
   projectId: string; onUploaded: () => Promise<unknown>
@@ -58,18 +57,18 @@ export function PaperPdfUpload({ projectId, onUploaded }: {
     <input ref={fileInput} hidden type="file" name="file" aria-label="PDF file" accept=".pdf,application/pdf"
       onChange={(event) => void upload(event)} />
     <button type="button" aria-disabled={!!pendingFile} onClick={() => { if (!pendingFile) fileInput.current?.click() }}
-      className="inline-flex min-h-9 items-center gap-1.5 rounded-md text-sm font-medium text-ink-soft hover:text-brand aria-disabled:opacity-50">
+      className="inline-flex min-h-9 items-center gap-1.5 rounded-md text-sm font-medium text-white hover:underline focus-visible:outline-2 focus-visible:outline-white aria-disabled:opacity-50">
       <FileUp size={15} aria-hidden />Upload PDF
     </button>
-    {(pendingFile || savedTitle) && <p role="status" className="basis-full break-words text-xs text-ink-soft">
+    {(pendingFile || savedTitle) && <p role="status" className="basis-full break-words text-xs text-white">
       {pendingFile ? `Saving ${pendingFile}…` : `Saved “${savedTitle}” and added it to comparison.`}
     </p>}
-    {error && <p role="alert" className="basis-full text-sm text-bad">{error}</p>}
+    {error && <p role="alert" className="basis-full rounded-lg bg-bad-bg p-2 text-sm text-bad">{error}</p>}
     {uploads.length > 0 && <details className="basis-full">
-      <summary className={SUMMARY}>Saved PDFs · {uploads.length}</summary>
+      <summary className="cursor-pointer rounded-md text-sm font-medium text-white hover:underline focus-visible:outline-2 focus-visible:outline-white">Saved PDFs · {uploads.length}</summary>
       <ul aria-label="Saved PDFs" className="mt-2 space-y-1">
       {uploads.map((upload) => <li key={upload.uploadId}>
-        <button type="button" onClick={() => void download(upload)} className="text-sm text-brand underline">
+        <button type="button" onClick={() => void download(upload)} className="text-sm text-white underline">
           Download {upload.title}
         </button>
       </li>)}

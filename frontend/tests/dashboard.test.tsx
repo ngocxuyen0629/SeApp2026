@@ -60,14 +60,15 @@ describe('progress helpers', () => {
 describe('StageStepper', () => {
   const items = stepperItems(project('a', 'A', 2))
 
-  it('shows six numbered steps with their state in words', () => {
+  it('shows six steps and keeps the status text for screen readers', () => {
     render(<StageStepper items={items} currentId="understand" />)
     const steps = screen.getAllByRole('listitem')
     expect(steps).toHaveLength(6)
-    expect(steps[0]).toHaveTextContent(/Clarify.*Done/)
-    expect(steps[2]).toHaveTextContent(/Compare papers.*In progress/)
+    expect(within(steps[0]).getByText(/^Clarify.*, done/)).toHaveClass('sr-only')
+    expect(within(steps[2]).getByText('Compare papers, in progress, current step')).toHaveClass('sr-only')
     expect(steps[2]).toHaveAttribute('aria-current', 'step')
-    expect(steps[5]).toHaveTextContent(/Choose direction.*Not started/)
+    expect(within(steps[5]).getByText('Choose direction, not started')).toHaveClass('sr-only')
+    expect(within(steps[0]).queryByText(/^done$/i)).not.toBeInTheDocument()
   })
 
   it('becomes a set of buttons when a handler is given, naming each step and its state', async () => {
@@ -104,18 +105,17 @@ describe('HomePage', () => {
     renderHome(projects)
     const stat = (label: string) => screen.getByText(label).closest('div')!.parentElement!
     expect(stat('Projects')).toHaveTextContent('3')
-    expect(stat('Projects')).toHaveTextContent('2 in progress')
     expect(stat('Papers found')).toHaveTextContent('50')
     expect(stat('Proposed gaps')).toHaveTextContent('10')
     // (1 + 2 + 6 steps done) of 18
-    expect(stat('Average progress')).toHaveTextContent('50%')
+    expect(screen.getByRole('img', { name: '50 percent' })).toBeInTheDocument()
   })
 
   it('offers the most recently updated project first, with a way in', () => {
     renderHome(projects)
     const featured = screen.getByRole('region', { name: 'Continue where you left off' })
     expect(within(featured).getByText('AI tutoring')).toBeInTheDocument()
-    expect(within(featured).getByText(/Step 3 of 6 · Compare papers/)).toBeInTheDocument()
+    expect(within(featured).getByText('Compare papers').closest('li')).toHaveAttribute('aria-current', 'step')
     expect(within(featured).getByRole('link', { name: /Open project/ })).toHaveAttribute('href', '/projects/p2')
   })
 
@@ -130,13 +130,16 @@ describe('HomePage', () => {
     expect(list()).toEqual(['/projects/p2', '/projects/p1'])
   })
 
-  it('shows progress on each card and labels a finished project as finished', () => {
+  it('shows progress and the original idea without a step badge', () => {
     renderHome(projects)
     const catalog = within(screen.getByRole('region', { name: 'Your projects' }))
     const finished = catalog.getByRole('link', { name: /Pair programming/ })
-    expect(finished).toHaveTextContent('Finished')
     expect(finished).toHaveTextContent('6/6 steps')
-    expect(catalog.getByRole('link', { name: /Sleep and memory/ })).toHaveTextContent('1/6 steps')
+    expect(finished).not.toHaveTextContent('Finished')
+    const active = catalog.getByRole('link', { name: /Sleep and memory/ })
+    expect(active).toHaveTextContent('1/6 steps')
+    expect(active).not.toHaveTextContent('Find papers')
+    expect(within(active).getByText('Sleep and memory idea')).toHaveClass('text-ink-faint')
   })
 
   it('starts a project from the idea and goes to it', async () => {
@@ -161,8 +164,11 @@ describe('HomePage', () => {
 
   it('puts an example into the box', async () => {
     renderHome(projects)
-    await userEvent.click(screen.getByRole('button', { name: 'Effects of sleep on memory in teenagers' }))
-    expect(screen.getByLabelText('Your research idea')).toHaveValue('Effects of sleep on memory in teenagers')
+    const examples = screen.getByRole('region', { name: 'New project' }).querySelectorAll('ul button')
+    expect(examples).toHaveLength(3)
+    const text = examples[0].textContent
+    await userEvent.click(examples[0])
+    expect(screen.getByLabelText('Your research idea')).toHaveValue(text)
   })
 
   it('focuses the idea box on arrival', () => {
@@ -171,7 +177,7 @@ describe('HomePage', () => {
   })
 })
 
-describe('HomePage: search, sort, layout and what is waiting', () => {
+describe('HomePage: search, sort and layout', () => {
   const projects = [
     project('p1', 'Sleep and memory', 1, { updatedAt: '2026-11-03T10:00:00Z', domain: 'Psychology' }),
     project('p2', 'AI tutoring', 2, { updatedAt: '2026-11-04T10:00:00Z' }),
@@ -180,8 +186,8 @@ describe('HomePage: search, sort, layout and what is waiting', () => {
   ]
   const links = () => within(screen.getByRole('region', { name: 'Your projects' })).getAllByRole('link').map((a) => a.getAttribute('href'))
 
-  it('narrows the list to what was typed in the search box, by title or field', () => {
-    renderHome(projects, vi.fn(), 'psych')
+  it.each(['psych', 'memory idea'])('filters projects by "%s" even when the field or idea is not shown', (query) => {
+    renderHome(projects, vi.fn(), query)
     expect(links()).toEqual(['/projects/p1'])
     expect(screen.getByText('1 match')).toBeInTheDocument()
   })
@@ -209,27 +215,14 @@ describe('HomePage: search, sort, layout and what is waiting', () => {
     expect(screen.queryByText('New research idea')).toBeNull()
   })
 
-  it('lists what is waiting in unfinished projects with the next thing to do, and hides it while searching', () => {
-    const { unmount } = render(<span />)
-    unmount()
-    renderHome(projects)
-    const waiting = screen.getByRole('region', { name: 'What is waiting for you' })
-    expect(within(waiting).getAllByRole('link')).toHaveLength(3) // p3 is finished, so the three others
-    expect(within(waiting).getByText('Compare the included papers to see what each one reports.')).toBeInTheDocument()
-  })
-
-  it('does not show the waiting section while a search is active', () => {
-    renderHome(projects, vi.fn(), 'sleep')
-    expect(screen.queryByRole('region', { name: 'What is waiting for you' })).toBeNull()
-  })
-
-  it('notes how many papers and gaps a project has under the matching steps', () => {
+  it('shows the original idea, metadata and matching journey counts in the featured project', () => {
     renderHome([project('p1', 'Rich', 3, { paperCount: 24, gapCount: 1 })])
     const featured = screen.getByRole('region', { name: 'Continue where you left off' })
-    // once in the project's facts and once under the step it belongs to
+    expect(within(featured).getByText('Rich idea')).toBeInTheDocument()
+    expect(within(featured).getByText(/Updated/)).toBeInTheDocument()
     expect(within(featured).getAllByText('24 papers')).toHaveLength(2)
     expect(within(featured).getAllByText('1 gap')).toHaveLength(2)
-    expect(within(featured).getByText('Overall progress: 50%')).toBeInTheDocument()
+    expect(within(featured).queryByText('50%')).not.toBeInTheDocument()
     expect(within(featured).getByRole('link', { name: /Activity/ })).toHaveAttribute('href', '/projects/p1?tab=activity')
   })
 })

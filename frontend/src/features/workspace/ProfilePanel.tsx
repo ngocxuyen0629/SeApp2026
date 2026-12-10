@@ -9,6 +9,7 @@ import { FIELD_STATUS, PROVENANCE } from '@/lib/labels'
 import { useProject } from '@/store/project'
 import type { ProfileField } from '@/types'
 import { SECTION } from './shared'
+import { BrandPattern } from './BrandPattern'
 
 const CARD = 'rounded-xl border border-line bg-surface'
 const LIST_FIELDS = new Set(['constraints'])
@@ -107,7 +108,7 @@ export function ProfilePanel({ onAsk, onAutomaticSearch, onGoTo, confirmationToo
             )}
           </div>
           {isEditing ? (
-            <div className="mt-2">
+            <div className="workspace-reveal mt-2">
               <label htmlFor={`f-${f.key}`} className="sr-only">{f.label}</label>
               <textarea id={`f-${f.key}`} rows={2} value={draft} onChange={(e) => setDraft(e.target.value)} autoFocus
                 aria-describedby={f.hint || LIST_FIELDS.has(f.key) ? `hint-${f.key}` : undefined}
@@ -156,25 +157,27 @@ export function ProfilePanel({ onAsk, onAutomaticSearch, onGoTo, confirmationToo
         confirmationToolbar,
       )}
       <div className={CARD}>
-        <section aria-label="Profile status" className="space-y-1 rounded-t-xl bg-canvas px-4 py-3">
-          <h2 className="font-sans text-lg font-semibold tracking-normal text-ink">{compact ? 'Research profile' : 'Research brief'}</h2>
+        <section aria-label="Profile status" className="relative overflow-hidden rounded-t-xl bg-brand px-4 py-3 text-white">
+          <BrandPattern fade />
+          <div className="relative space-y-1">
+          <h2 className="font-sans text-lg font-semibold tracking-normal text-white">{compact ? 'Research profile' : 'Research brief'}</h2>
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 empty:hidden">
             {!compact && meta && <span className="tabular rounded-md bg-sunken px-2 py-0.5 font-mono text-[0.7rem] text-ink-soft">v{meta.version}</span>}
-            {(confirmed || meta?.status === 'NEEDS_REVIEW') && <span className="inline-flex items-center gap-1 text-xs font-medium text-ink-soft">
+            {(confirmed || meta?.status === 'NEEDS_REVIEW') && <span className="inline-flex items-center gap-1 text-xs font-medium text-white">
               {confirmed && <CheckCircle2 aria-hidden size={14} />}
               {confirmed ? 'Confirmed' : 'Review needed'}
             </span>}
             {(confirmed || meta?.canConfirm) && visibleBlocking.length === 0 && (
-              <span className="tabular text-xs text-ink-soft">{requirementCount}</span>
+              <span className="tabular text-xs text-white">{requirementCount}</span>
             )}
           </div>
           {meta && <>
             {!confirmed && visibleBlocking.length > 0 && (
               <details className="mt-1">
-                <summary className="tabular w-fit cursor-pointer rounded py-1.5 text-xs font-medium text-brand hover:underline focus-visible:outline-2 focus-visible:outline-brand">
+                <summary className="tabular w-fit cursor-pointer rounded py-1.5 text-xs font-medium text-white hover:underline focus-visible:outline-2 focus-visible:outline-white">
                   {requirementCount}{visibleBlocking.length > unmetRequirements && ' · Review needed'}
                 </summary>
-                <ul className="list-disc space-y-0.5 pl-5 text-sm text-ink-soft">
+                <ul className="list-disc space-y-0.5 pl-5 text-sm text-white">
                   {visibleBlocking.map((code) => {
                     const issue = meta.issues?.find(({ id }) => code === `CONFLICT:${id}` || code === `SCOPE:${id}`)
                     if (!issue) return <li key={code}>{describeBlocking(code)}</li>
@@ -188,13 +191,13 @@ export function ProfilePanel({ onAsk, onAutomaticSearch, onGoTo, confirmationToo
                           <label className="block">
                             How did you resolve this?
                             <textarea required value={resolution} onChange={(event) => setResolution(event.target.value)}
-                              className="mt-1 block w-full rounded-lg border border-line bg-canvas px-2 py-1" />
+                              className="mt-1 block w-full rounded-lg border border-line bg-canvas px-2 py-1 text-ink" />
                           </label>
-                          <button disabled={busy !== null || !resolution.trim()} className="mr-3 text-brand disabled:opacity-50">Save resolution</button>
+                          <button disabled={busy !== null || !resolution.trim()} className="mr-3 text-white underline disabled:opacity-50">Save resolution</button>
                           <button type="button" onClick={() => setResolving(null)}>Cancel</button>
                         </form>
                       ) : issue.fingerprint && (
-                        <button type="button" className="ml-2 text-brand" onClick={() => { setResolution(''); setResolving(issue.id) }}>Resolve</button>
+                        <button type="button" className="ml-2 text-white underline" onClick={() => { setResolution(''); setResolving(issue.id) }}>Resolve</button>
                       )}
                     </li>
                   })}
@@ -204,25 +207,26 @@ export function ProfilePanel({ onAsk, onAutomaticSearch, onGoTo, confirmationToo
             {!confirmed && (
               <div className="mt-3">
                 <button type="button" disabled={!meta.canConfirm || waiting} onClick={confirm}
-                  className="btn-aurora inline-flex h-10 items-center gap-1.5 rounded-full px-5 text-sm font-semibold text-night disabled:opacity-40">
+                  className="inline-flex h-10 items-center gap-1.5 rounded-full bg-surface px-5 text-sm font-semibold text-brand hover:bg-brand-soft focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white disabled:bg-white/70 disabled:text-ink-soft">
                   {busy === 'confirm' && <Loader2 aria-hidden size={14} className="animate-spin" />}
                   {searchOnConfirm ? 'Confirm & find papers' : 'Confirm profile'}
                 </button>
-                {confirmHint && <p className="mt-1.5 text-xs text-ink-soft">{confirmHint}</p>}
+                {confirmHint && <p className="mt-1.5 text-xs text-white">{confirmHint}</p>}
               </div>
             )}
             {confirmed && papersStarted && onGoTo &&
               <button type="button" onClick={() => onGoTo('papers')}
-                className="mt-1 inline-flex min-h-10 items-center gap-1.5 rounded text-sm font-medium text-brand hover:underline focus-visible:outline-2 focus-visible:outline-brand">
+                className="mt-2 inline-flex min-h-10 items-center gap-1.5 rounded-lg bg-surface px-3 text-sm font-semibold text-brand hover:bg-brand-soft focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white">
                 Go to Papers <ArrowRight aria-hidden size={15} />
               </button>}
             {confirmed && !papersStarted && onAsk && (
               <button type="button" onClick={() => onAsk('Find papers')} disabled={thinking}
-                className="btn-aurora mt-3 inline-flex h-10 items-center gap-2 rounded-full px-5 text-sm font-semibold disabled:opacity-40">
+                className="mt-3 inline-flex h-10 items-center gap-2 rounded-full bg-surface px-5 text-sm font-semibold text-brand hover:bg-brand-soft focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white disabled:bg-white/70 disabled:text-ink-soft">
                 Find papers <ArrowRight aria-hidden size={15} />
               </button>
             )}
           </>}
+          </div>
         </section>
 
         {error && <p role="alert" className="border-t border-line bg-bad-bg px-4 py-2 text-sm text-bad">{error}</p>}

@@ -23,6 +23,7 @@ public class GapVerificationException extends AiServiceException {
             case "M6_TIMEOUT" -> "Gap verification deadline exceeded; retry is available";
             case "M6_CONFIGURATION" -> "Gap verification service configuration unavailable";
             case "M6_INVALID_OUTPUT" -> "Gap verification returned invalid structured output; retry is available";
+            case "M6_CITATION_REQUIRED" -> "The verification report had no valid source citation after repair.";
             case "M6_PERSISTENCE_ERROR" -> "Gap verification could not save the report; retry is available";
             default -> "Gap verification provider unavailable; retry is available";
         };

@@ -11,6 +11,7 @@ from fastapi.security import APIKeyHeader
 
 from ..directions.service import verify_gap
 from ..directions.schemas import VerifyGapRequest, VerifyGapResponse
+from .workflow_stream import workflow_stream
 
 service_key_header = APIKeyHeader(name="X-Service-Key", auto_error=False)
 
@@ -34,6 +35,25 @@ async def verification_progress(
 
 def _error(status_code: int, code: str, message: str):
     return JSONResponse(status_code=status_code, content={"error": code, "message": message})
+
+
+@router.post("/gaps/verify/stream")
+async def verification_stream(
+    req: VerifyGapRequest,
+    x_service_key: Annotated[str | None, Security(service_key_header)] = None,
+):
+    expected = os.getenv("SEAPP_SERVICE_KEY", "")
+    if expected and x_service_key != expected:
+        return _error(status.HTTP_401_UNAUTHORIZED, "UNAUTHORIZED", "Invalid service key.")
+
+    async def run(progress):
+        try:
+            return await verify_gap(req, progress=progress)
+        except HTTPException as exc:
+            exc.stream_error = {"error": getattr(exc, "code", "M6_PROVIDER_UNAVAILABLE"), "message": exc.detail}
+            raise
+
+    return workflow_stream(run)
 
 
 @router.post(
