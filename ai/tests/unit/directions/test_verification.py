@@ -12,6 +12,8 @@ from processed_pdf import PdfText
 from processed_pdf.ar5iv import HtmlDocument, HtmlSection
 
 GAP_TITLE = "No LLM used for literature review"
+PROJECT_EXCERPT = "authors say manual review dominates"
+PROJECT_FINDING = "The project excerpt says that manual review dominates."
 
 
 class FakeMessage:
@@ -22,14 +24,20 @@ class FakeMessage:
 class SeqModel:
     """Fake LangChain model: pops canned tool-call args from a shared iterator."""
 
-    def __init__(self, responses_iter):
+    def __init__(self, responses_iter, *, cite_project_excerpt=True):
         self.responses = responses_iter
+        self.cite_project_excerpt = cite_project_excerpt
 
     def bind_tools(self, tools, tool_choice):
         return self
 
     async def ainvoke(self, messages):
-        return FakeMessage(next(self.responses))
+        response = next(self.responses)
+        if (self.cite_project_excerpt and "verdict" in response and "citation_anchors" not in response
+                and any(f"E1 Smith 2020: {PROJECT_EXCERPT}" in message.content for message in messages)):
+            response = {**response, "known_limitations": [*(response.get("known_limitations") or []), PROJECT_FINDING],
+                        "citation_anchors": [{"text": PROJECT_FINDING, "evidence_ids": ["E1"]}]}
+        return FakeMessage(response)
 
 
 class FakeOpenAlex:
@@ -54,11 +62,18 @@ def gap_req():
     return VerifyGapRequest(
         gap=GapInput(title=GAP_TITLE, description="studies lack automation"),
         gap_evidence=[
-            GapEvidenceInput(text="authors say manual review dominates", paper_title="Smith 2020", evidence_id="saved-excerpt"),
+            GapEvidenceInput(text=PROJECT_EXCERPT, paper_title="Smith 2020", evidence_id="saved-excerpt"),
             GapEvidenceInput(text="unverified project note"),
         ],
         profile_summary="LLM assistants for literature screening",
     )
+
+
+def test_verification_reports_real_classification_phase():
+    phases = []
+    engine = svc.VerificationEngine(None, None, phases.append)
+    asyncio.run(engine.classify({"req": gap_req(), "matches": []}))
+    assert phases == ["classifying"]
 
 
 def paper(**kw):
@@ -69,6 +84,31 @@ def paper(**kw):
     )
     base.update(kw)
     return PaperMetadata(**base)
+
+
+@pytest.mark.parametrize("repair_succeeds", [True, False])
+def test_verification_graph_retries_missing_citation_once(repair_succeeds, caplog):
+    report = {"verdict": "NEEDS_REVIEW", "reasoning_summary": "More evidence is needed."}
+    repaired = {**report, "known_limitations": [PROJECT_FINDING], "citation_anchors": [
+        {"text": PROJECT_FINDING, "evidence_ids": ["E1"] if repair_succeeds else ["E99"]},
+    ]}
+    responses = iter([
+        {"queries": [{"query": "screening"}]},
+        {"stance": "CONTEXTUAL", "claim": "", "quote": None, "confidence": 0},
+        report, repaired, {"directions": []},
+    ])
+    phases = []
+    run = svc.verify_gap(gap_req(), model_factory=lambda **_: SeqModel(responses, cite_project_excerpt=False),
+                         searcher=FakeOpenAlex([paper()]), progress=phases.append)
+    if repair_succeeds:
+        result = asyncio.run(run)
+        assert [anchor.text for anchor in result.citation_anchors] == [PROJECT_FINDING]
+    else:
+        with pytest.raises(svc.VerificationError) as exc:
+            asyncio.run(run)
+        assert exc.value.code == "M6_CITATION_REQUIRED"
+    assert phases.count("guard_verification_citations") == 2
+    assert "code=M6_CITATION_REQUIRED attempt=1" in caplog.text
 
 
 def run(responses, results):
@@ -432,7 +472,8 @@ def test_scope_mismatch_reopens_search_with_the_missing_condition(monkeypatch):
          "conditions": [{"condition": "no worked examples", "status": "MISMATCH", "evidence": "eight worked examples"}]},
         {"queries": [{"query": "zero-shot arithmetic"}]},
         {"stance": "CONTRADICTING", "claim": "studied", "quote": "We evaluate arithmetic reasoning.", "confidence": 0.9},
-        proposed.copy(),
+        {**proposed, "reasoning_summary": "The second study evaluates arithmetic reasoning.",
+         "citation_anchors": [{"text": "The second study evaluates arithmetic reasoning.", "evidence_ids": ["P2"]}]},
         scope_match("The prompt contains no worked examples.", "P2"),
         {"directions": []},
     ])

@@ -66,6 +66,57 @@ export async function getPaperGraph(projectId: string, paper: Omit<CitationPaper
 export interface AgentReply { message: ChatMessage; tab?: ResultsTab; reload?: boolean }
 export type AgentUpdate = { type: 'status'; text: string; scope?: 'clarification' } | { type: 'text'; delta: string } | { type: 'reset' }
 type UpdateAgent = (update: AgentUpdate) => void
+
+const WORKFLOW_PHASE: Record<string, string> = {
+  resolve_source: 'Locating the full text or abstract…',
+  extract_full_text: 'Extracting findings from the full text…',
+  extract_abstract: 'Extracting findings from the abstract…',
+  validate_evidence: 'Checking quotes against the source…',
+  saving_analysis: 'Saving the paper analysis…',
+  generate_candidates: 'Finding potential gaps in the compared papers…',
+  compare_candidates: 'Checking candidates against all compared papers…',
+  build_verification_brief: 'Preparing evidence and questions for each gap…',
+  validate_output: 'Checking the gap results…',
+  guard_citations: 'Checking that each proposed gap has a source citation…',
+  repair_output: 'Correcting the gap result format…',
+  saving_gaps: 'Saving the research gaps…',
+  planning: 'Preparing searches for evidence…',
+  searching: 'Searching for relevant papers…',
+  classifying: 'Checking how the papers relate to this gap…',
+  assessing: 'Assessing the evidence and scope of the gap…',
+  guard_verification_citations: 'Checking the report’s source citations…',
+  finding_pdf: 'Looking for an open-access PDF…',
+  downloading_pdf: 'Downloading the PDF…',
+  reading_html: 'Checking evidence in the HTML full text…',
+  reading_pdf: 'Checking evidence in the PDF…',
+  validating: 'Checking evidence against the source…',
+  directions: 'Preparing research directions…',
+  saving_verification: 'Saving the verification report…',
+}
+
+async function runWorkflow<T>(path: string, onPhase: (text: string) => void): Promise<T> {
+  let result: T | undefined
+  try {
+    await apiEventStream(`${path}/stream`, {}, (value) => {
+      const event = value as { type?: string; phase?: string; data?: T; status?: number; message?: string } | null
+      if (event?.type === 'progress' && event.phase && Object.hasOwn(WORKFLOW_PHASE, event.phase)) {
+        onPhase(WORKFLOW_PHASE[event.phase])
+      } else if (event?.type === 'result') {
+        result = event.data
+      } else if (event?.type === 'error') {
+        throw new ApiError(event.message ?? 'The workflow failed.', event.status ?? 502)
+      }
+    }, 330000)
+  } catch (error) {
+    if (error instanceof ApiError && error.status !== 200) throw error
+    if (result !== undefined) return result
+    throw new ApiError('The live connection ended. Reload the project to check whether the workflow finished before retrying.', 408)
+  }
+  if (result === undefined) {
+    throw new ApiError('The live connection ended. Reload the project to check whether the workflow finished before retrying.', 408)
+  }
+  return result
+}
 // ---- backend shapes -------------------------------------------------------------------------
 
 interface StageDto { stage: string; status: string; completionNote: string | null }
@@ -450,8 +501,9 @@ async function linkCandidates(bundle: ProjectBundle, ids: string[]): Promise<{ a
   return { added, failed: linked.filter((r) => r.status === 'rejected').length }
 }
 
-export function analyzePaper(projectId: string, paperId: string): Promise<AnalysisDto> {
-  return apiRequest('POST', `/projects/${projectId}/papers/${paperId}/analyze`)
+export function analyzePaper(projectId: string, paperId: string, onPhase?: (text: string) => void): Promise<AnalysisDto> {
+  const path = `/projects/${projectId}/papers/${paperId}/analyze`
+  return onPhase ? runWorkflow(path, onPhase) : apiRequest('POST', path)
 }
 
 /** Extracts included papers that have not been analyzed yet, one at a time. */
@@ -465,7 +517,8 @@ async function analysePapers(bundle: ProjectBundle, update?: UpdateAgent): Promi
     const progress = index > 0 ? ` · ${done} done` : ''
     update?.({ type: 'status', text: `Analysing paper ${index + 1}/${todo.length}${progress}…` })
     try {
-      await analyzePaper(bundle.project.id, p.id)
+      await analyzePaper(bundle.project.id, p.id, update && ((text) =>
+        update({ type: 'status', text: `Paper ${index + 1}/${todo.length} · ${text}` })))
       done++
     } catch (e) {
       failed.push(e instanceof ApiError ? e.message : 'unknown error')
@@ -599,6 +652,7 @@ async function executeAgent(bundle: ProjectBundle, text: string, requestedGapId?
         `${summary}${extra}`,
         'gaps', undefined, true)
     } catch (e) {
+      if (e instanceof ApiError && e.status === 408) return reply(e.message, 'gaps', undefined, true)
       const why = e instanceof ApiError && e.message ? ` (${e.message})` : ' because of the AI service or the literature source'
       return reply(`Gap verification did not succeed${why}. Please try again in a few minutes.`)
     }
@@ -609,7 +663,10 @@ async function executeAgent(bundle: ProjectBundle, text: string, requestedGapId?
     }
     try {
       update?.({ type: 'status', text: 'Cross-checking the analysed papers for gaps…' })
-      const gaps = await apiRequest<unknown[]>('POST', `/projects/${bundle.project.id}/gaps/generate`, {})
+      const path = `/projects/${bundle.project.id}/gaps/generate`
+      const gaps = update
+        ? await runWorkflow<unknown[]>(path, (text) => update({ type: 'status', text }))
+        : await apiRequest<unknown[]>('POST', path, {})
       return reply(
         gaps.length > 0
           ? `Found ${gaps.length} potential research ${gaps.length === 1 ? 'gap' : 'gaps'}. These are proposals, not confirmed findings: check the supporting quotes for each gap.`
@@ -975,12 +1032,11 @@ export async function listGaps(projectId: string): Promise<Gap[]> {
 /** Runs M6 for one gap. The server stores the report before this call returns. */
 export async function verifyGap(projectId: string, gapId: string, update?: UpdateAgent): Promise<{ gap: Gap; directions: Direction[]; paperCount: number; snapshotId?: string }> {
   update?.({ type: 'status', text: 'Finding sources and checking evidence for the gap…' })
-  const report = await apiRequest<VerificationReportDto>('POST', `/projects/${projectId}/gaps/${gapId}/verification`)
+  const path = `/projects/${projectId}/gaps/${gapId}/verification`
+  const report = update
+    ? await runWorkflow<VerificationReportDto>(path, (text) => update({ type: 'status', text }))
+    : await apiRequest<VerificationReportDto>('POST', path)
   return { ...mapReport(report), snapshotId: report.snapshotId }
-}
-
-export async function getVerificationProgress(projectId: string, gapId: string) {
-  return apiRequest<{ phase: string }>('GET', `/projects/${projectId}/gaps/${gapId}/verification/progress`, undefined, 5000)
 }
 
 /** Persists a direction choice through the M6 endpoint; callers handle failures. */

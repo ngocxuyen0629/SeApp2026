@@ -1,14 +1,32 @@
 """Internal M5 endpoint: accepts snapshots, returns candidates or a safe trace-bearing failure."""
 import asyncio
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, HTTPException, Request
 from ..gaps.runtime import configuration_issues, ProviderFailure
 from fastapi.responses import JSONResponse
+from .workflow_stream import workflow_stream
 
 from ..gaps.schemas import GenerateGapsRequest, GenerateGapsResponse
 from ..gaps.workflow import GRAPH_VERSION, GapWorkflowFailure, run_gap_workflow
 
 router = APIRouter(prefix="/api/v1/gaps", tags=["gaps"])
+
+
+@router.post("/generate/stream")
+async def generate_gaps_stream(request: GenerateGapsRequest, http_request: Request):
+    async def run(progress):
+        try:
+            if configuration_issues():
+                raise GapWorkflowFailure(request.run_id, "GAP_ENGINE_NOT_READY", [])
+            async with http_request.app.state.m5_limiter.admit():
+                return await run_gap_workflow(request, progress=progress)
+        except (ProviderFailure, GapWorkflowFailure) as exc:
+            failure = exc if isinstance(exc, GapWorkflowFailure) else GapWorkflowFailure(request.run_id, exc.error_code, [])
+            error = HTTPException(failure.status_code, failure.message)
+            error.stream_error = failure.body()
+            raise error from exc
+
+    return workflow_stream(run)
 
 
 def preserve_validation_contract(app):

@@ -58,7 +58,7 @@ export function MatrixPanel({ onAsk, onNext, compact = false }: {
       await uploadPaperPdf(projectId, file, undefined, paper.id)
       saved = true
       setPdfStatus({ projectId, text: `Analyzing “${paper.title}” from the attached PDF…` })
-      const analysis = await analyzePaper(projectId, paper.id)
+      const analysis = await analyzePaper(projectId, paper.id, (text) => setPdfStatus({ projectId, text }))
       await refresh()
       setPdfStatus({ projectId, text: analysis.analysisScope === 'FULL_TEXT'
         ? `Updated “${paper.title}” using the full text.`

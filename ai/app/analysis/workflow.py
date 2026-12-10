@@ -3,7 +3,7 @@
 import asyncio
 import base64
 import logging
-from typing import TypedDict
+from typing import Callable, TypedDict
 
 from fastapi import HTTPException
 from langgraph.graph import END, START, StateGraph
@@ -42,9 +42,16 @@ class _AnalysisState(TypedDict, total=False):
     scope: str
     raw: dict
     response: AnalyzeResponse
+    progress: Callable[[str], None] | None
+
+
+def _report(state: _AnalysisState, phase: str):
+    if progress := state.get("progress"):
+        progress(phase)
 
 
 async def _resolve_source(state: _AnalysisState) -> dict:
+    _report(state, "resolve_source")
     req = state["request"]
     full = (req.full_text or "").strip()
     pdf = None
@@ -84,6 +91,7 @@ def _source_route(state: _AnalysisState) -> str:
 
 
 async def _analyze_full_text(state: _AnalysisState) -> dict:
+    _report(state, "extract_full_text")
     html = state.get("html")
     try:
         raw = await asyncio.wait_for(
@@ -91,6 +99,7 @@ async def _analyze_full_text(state: _AnalysisState) -> dict:
             settings.fulltext_analysis_timeout_seconds,
         )
         if html:
+            _report(state, "validate_evidence")
             response = extraction.validate_evidence(raw, html.text, html=html)
             if any(field.evidence for field in response.fields.values()):
                 response.scope = "FULL_TEXT"
@@ -109,6 +118,7 @@ async def _analyze_full_text(state: _AnalysisState) -> dict:
 
 
 async def _extract_abstract(state: _AnalysisState) -> dict:
+    _report(state, "extract_abstract")
     raw = await extraction.extract_source(state["header"], state["abstract"], source_label="Abstract")
     return {"raw": raw, "scope": "ABSTRACT"}
 
@@ -129,12 +139,17 @@ def _validate_evidence(state: _AnalysisState) -> dict:
     return {"response": response}
 
 
+async def _validate_node(state: _AnalysisState) -> dict:
+    _report(state, "validate_evidence")
+    return _validate_evidence(state)
+
+
 def _build_analysis_graph():
     graph = StateGraph(_AnalysisState)
     graph.add_node("resolve_source", _resolve_source)
     graph.add_node("extract_full_text", _analyze_full_text)
     graph.add_node("extract_abstract", _extract_abstract)
-    graph.add_node("validate_evidence", _validate_evidence)
+    graph.add_node("validate_evidence", _validate_node)
     graph.add_node("metadata", _metadata)
     graph.add_edge(START, "resolve_source")
     graph.add_conditional_edges("resolve_source", _source_route, ["extract_full_text", "extract_abstract", "metadata"])
@@ -152,7 +167,7 @@ def _build_analysis_graph():
 _analysis_graph = _build_analysis_graph()
 
 
-async def analyze_paper(req: AnalyzeRequest) -> AnalyzeResponse:
+async def analyze_paper(req: AnalyzeRequest, progress: Callable[[str], None] | None = None) -> AnalyzeResponse:
     with tracing_context(enabled=False):
-        result = await _analysis_graph.ainvoke({"request": req})
+        result = await _analysis_graph.ainvoke({"request": req, "progress": progress})
     return result["response"]

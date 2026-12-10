@@ -1,11 +1,12 @@
 """Bounded, in-memory M5 graph; the caller owns persistence and authorization."""
 import asyncio
 import json
+import logging
 import time
 from uuid import uuid4
 from contextlib import suppress
 from datetime import datetime, timezone
-from typing import Any, TypedDict
+from typing import Any, Callable, TypedDict
 
 from langgraph.graph import END, START, StateGraph
 from pydantic import ValidationError
@@ -17,6 +18,7 @@ from .validation import GapValidationError, assemble_draft, input_warnings, vali
 
 GRAPH_VERSION = "m5-langgraph-v2"
 TRACE_MAX_BYTES = 256000
+log = logging.getLogger(__name__)
 
 
 class GapWorkflowState(TypedDict, total=False):
@@ -31,6 +33,7 @@ class GapWorkflowState(TypedDict, total=False):
     deadline: float
     trace: list[WorkflowTraceEntry]
     runtime: dict[str, Any]
+    progress: Callable[[str], None] | None
 
 
 class GapWorkflowFailure(Exception):
@@ -41,7 +44,8 @@ class GapWorkflowFailure(Exception):
         self.status_code = 504 if error_code == "GAP_AI_TIMEOUT" else (503 if error_code in {
             "GAP_ENGINE_NOT_READY", "GAP_ENGINE_BUSY", "GAP_PROVIDER_UNAVAILABLE"} else 502)
         self.message = {"GAP_AI_TIMEOUT": "Gap generation exceeded its time limit.",
-                        "GAP_AI_INVALID_OUTPUT": "The AI output did not satisfy the gap contract.",
+                         "GAP_AI_INVALID_OUTPUT": "The AI output did not satisfy the gap contract.",
+                         "GAP_CITATION_REQUIRED": "A proposed gap had no valid citation to the supplied evidence after repair.",
                         "GAP_ENGINE_NOT_READY": "M5 configuration is incomplete or invalid.",
                         "GAP_ENGINE_BUSY": "M5 has reached its concurrent run limit.",
                         "GAP_PROVIDER_UNAVAILABLE": "The AI provider is temporarily unavailable.",
@@ -60,6 +64,8 @@ def _error_code(exc):
         return "GAP_AI_TIMEOUT"
     if isinstance(exc, gap_nodes.NodeFailure):
         return exc.error_code
+    if isinstance(exc, GapValidationError) and exc.code == "GAP_CITATION_REQUIRED":
+        return exc.code
     if isinstance(exc, (GapValidationError, ValidationError)):
         return "GAP_AI_INVALID_OUTPUT"
     return "AI_SERVICE_ERROR"
@@ -122,13 +128,15 @@ def _record(state, node, started, clock_start, status, output=None, code=None):
 
 def _tracked(node, func):
     async def invoke(state):
+        if state.get("progress"):
+            state["progress"](node)
         started = datetime.now(timezone.utc)
         clock_start = time.monotonic()
         try:
             output = await func(state)
-            failed = bool(output.get("validationErrors"))
-            _record(state, node, started, clock_start, "FAILED" if failed else "COMPLETED", output,
-                    "GAP_AI_INVALID_OUTPUT" if failed else None)
+            errors = output.get("validationErrors")
+            _record(state, node, started, clock_start, "FAILED" if errors else "COMPLETED", output,
+                    errors[0]["code"] if errors else None)
             return output
         except (Exception, asyncio.CancelledError) as exc:
             _record(state, node, started, clock_start, "FAILED", code=_error_code(exc))
@@ -158,6 +166,18 @@ async def _validate_node(state):
     return validate_output(state)
 
 
+async def _guard_citations(state: GapWorkflowState) -> dict:
+    missing = [index for index, gap in enumerate(state["result"].gaps) if not gap.verification_brief.citation_anchors]
+    if not missing:
+        return {}
+    code = "GAP_CITATION_REQUIRED"
+    log.warning("M5 run=%s code=%s attempt=%s missing_gap_indexes=%s",
+                state["request"].run_id, code, state["repairCount"] + 1, missing)
+    if state["repairCount"]:
+        raise GapValidationError(code)
+    return {"validationErrors": [{"code": code, "gapIndexes": missing}]}
+
+
 async def _empty_result(state):
     now = datetime.now(timezone.utc)
     _record(state, "build_verification_brief", now, time.monotonic(), "SKIPPED", {"reason": "No candidates survived comparison."})
@@ -171,20 +191,21 @@ def _build_graph():
     graph = StateGraph(GapWorkflowState)
     for name, func in [("generate_candidates", gap_nodes.generate_candidates), ("compare_candidates", gap_nodes.compare_candidates),
                        ("build_verification_brief", gap_nodes.build_verification_brief), ("repair_output", gap_nodes.repair_output),
-                       ("validate_output", _validate_node)]:
+                       ("validate_output", _validate_node), ("guard_citations", _guard_citations)]:
         graph.add_node(name, _tracked(name, func))
     graph.add_node("empty_result", _empty_result)
     graph.add_edge(START, "generate_candidates")
     graph.add_edge("generate_candidates", "compare_candidates")
     graph.add_conditional_edges("compare_candidates", lambda s: "build_verification_brief" if s["comparison"].candidates else "empty_result")
     graph.add_edge("build_verification_brief", "validate_output")
-    graph.add_conditional_edges("validate_output", lambda s: "repair_output" if s["validationErrors"] else END)
+    graph.add_conditional_edges("validate_output", lambda s: "repair_output" if s["validationErrors"] else "guard_citations")
+    graph.add_conditional_edges("guard_citations", lambda s: "repair_output" if s["validationErrors"] else END)
     graph.add_edge("repair_output", "validate_output")
     graph.add_edge("empty_result", END)
     return graph.compile()
 
 
-async def run_gap_workflow(request: GenerateGapsRequest) -> GenerateGapsResponse:
+async def run_gap_workflow(request: GenerateGapsRequest, progress: Callable[[str], None] | None = None) -> GenerateGapsResponse:
     trace = []
     runtime = {"llmCallCount": 0, "model": settings.m5_llm_model or settings.llm_model,
                "promptVersion": settings.m5_prompt_version, "graphVersion": GRAPH_VERSION,
@@ -192,7 +213,7 @@ async def run_gap_workflow(request: GenerateGapsRequest) -> GenerateGapsResponse
     initial: GapWorkflowState = {"request": request.model_copy(deep=True), "candidates": [], "draftAnnotations": {},
                                  "validationErrors": [], "repairCount": 0, "llmCallCount": 0,
                                  "deadline": time.monotonic() + settings.m5_graph_timeout_seconds,
-                                 "trace": trace, "runtime": runtime}
+                                 "trace": trace, "runtime": runtime, "progress": progress}
     try:
         async with asyncio.timeout(settings.m5_graph_timeout_seconds):
             final = await _build_graph().ainvoke(initial, config={"recursion_limit": 12})

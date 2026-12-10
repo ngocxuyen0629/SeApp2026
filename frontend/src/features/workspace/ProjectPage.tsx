@@ -134,7 +134,7 @@ function Frame() {
       setNotice({ tab: landed, message: reply.message })
     } catch (e) { setError({ tab, text: describeError(e) }) }
   }
-  const stepProgress = thinking && liveReply && liveReply.scope !== 'clarification' && !clarifying ? liveReply : undefined
+  const stepProgress = thinking && liveReply && liveReply.scope !== 'clarification' ? liveReply : undefined
   /** Progress, failure and plain replies of a step, shown at the top of that step's own tab. */
   const stepMessages = (tab: ResultsTab) => <>
     {error?.tab === tab && <p role="alert" className="mb-3 rounded-lg bg-bad-bg px-3 py-2 text-sm text-bad">{error.text}</p>}
@@ -214,7 +214,7 @@ function StepProgress({ status, steps }: { status: string; steps: string[] }) {
     </div>
     {steps.length > 1 && <details className="group mt-1 text-xs text-ink-soft">
       <summary className="inline-flex cursor-pointer items-center gap-1 rounded py-1">
-        <ChevronDown aria-hidden="true" size={12} className="group-open:rotate-180" />Steps completed so far
+        <ChevronDown aria-hidden="true" size={12} className="group-open:rotate-180" />Previous steps
       </summary>
       <ol className="mt-1 space-y-1">
         {steps.slice(0, -1).map((step, index) => <li key={index} className="flex items-center gap-2"><Check aria-hidden="true" className="size-3 shrink-0" />{step}</li>)}

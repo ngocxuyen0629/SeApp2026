@@ -9,6 +9,7 @@ from ..analysis.schemas import AnalyzeRequest, AnalyzeResponse
 from ..analysis.workflow import analyze_paper
 from ..core.paper_identity import title_key
 from .papers import _require_service_key
+from .workflow_stream import workflow_stream
 
 router = APIRouter(prefix="/api/v1/papers", tags=["papers"])
 
@@ -16,6 +17,11 @@ router = APIRouter(prefix="/api/v1/papers", tags=["papers"])
 @router.post("/analyze", response_model=AnalyzeResponse)
 async def analyze(req: AnalyzeRequest) -> AnalyzeResponse:
     return await analyze_paper(req)
+
+
+@router.post("/analyze/stream")
+async def analyze_stream(req: AnalyzeRequest):
+    return workflow_stream(lambda progress: analyze_paper(req, progress))
 
 
 @router.post("/key-findings", response_model=KeyFindingsResponse)

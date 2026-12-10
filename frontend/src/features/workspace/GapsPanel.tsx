@@ -1,7 +1,7 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import clsx from 'clsx'
 import { ArrowRight, CheckCheck, ChevronRight, CircleHelp, Lightbulb, Quote } from 'lucide-react'
-import { describeError, getVerificationProgress, type ResultsTab } from '@/api/client'
+import { describeError, type ResultsTab } from '@/api/client'
 import { Badge } from '@/components/ui'
 import { GapStatusBadge } from '@/components/badges'
 import { useProject } from '@/store/project'
@@ -199,40 +199,10 @@ export function GapsPanel({ wide, onAsk, onNavigate, compact = false }: {
   )
 }
 
-const VERIFICATION_PROGRESS: Record<string, string> = {
-  finding_pdf: 'Looking for an open-access PDF…',
-  downloading_pdf: 'Downloading the PDF…',
-  reading_html: 'Checking evidence in the HTML full text…',
-  slow_pdf: 'Still downloading the PDF. The source is responding slowly…',
-  reading_pdf: 'PDF downloaded. Checking the evidence…',
-}
-
 function GapDetail({ id, gap: g, onAsk }: { id?: string; gap: Gap; onAsk: AskAboutGap }) {
-  const { bundle, thinking } = useProject()
-  const projectId = bundle?.project?.id
+  const { thinking } = useProject()
   const [verifying, setVerifying] = useState(false)
-  const [phase, setPhase] = useState('')
   const [verificationError, setVerificationError] = useState<string | null>(null)
-  useEffect(() => {
-    if (!verifying || !projectId) return
-    let active = true
-    let timer: ReturnType<typeof setTimeout>
-    const poll = async () => {
-      try {
-        const result = await getVerificationProgress(projectId, g.id)
-        if (active) setPhase(result?.phase ?? '')
-      } catch {
-        if (active) setPhase('')
-      } finally {
-        if (active) timer = setTimeout(poll, 2000)
-      }
-    }
-    timer = setTimeout(poll, 1500)
-    return () => {
-      active = false
-      clearTimeout(timer)
-    }
-  }, [verifying, projectId, g.id])
   const origin = g.claimOrigin ?? g.links[0]?.claimKind
   const brief = g.verificationBrief
   const hasResearchDetails = brief?.scope || brief?.assumptions?.length || brief?.refutationCriteria?.length
@@ -245,7 +215,6 @@ function GapDetail({ id, gap: g, onAsk }: { id?: string; gap: Gap; onAsk: AskAbo
   ]
   const verify = async () => {
     setVerifying(true)
-    setPhase('')
     setVerificationError(null)
     try { await onAsk(`Verify “${g.title}”`, g.id) }
     catch (e) { setVerificationError(describeError(e)) }
@@ -265,7 +234,6 @@ function GapDetail({ id, gap: g, onAsk }: { id?: string; gap: Gap; onAsk: AskAbo
               g.verification ? 'border border-line text-brand hover:bg-brand-soft' : 'btn-aurora')}>
             {verifying ? 'Validating…' : g.verification ? 'Revalidate this gap' : 'Validate this gap'}
           </button>
-          {verifying && <p role="status" className="mt-2 text-sm text-ink-soft">{VERIFICATION_PROGRESS[phase] ?? 'Searching for sources and checking the evidence…'}</p>}
           {verificationError && <p role="alert" className="mt-2 text-sm text-bad">{verificationError}</p>}
         </div>
       </header>

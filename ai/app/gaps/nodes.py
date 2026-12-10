@@ -39,7 +39,8 @@ Keep knownLimitations brief and distinct; separate author-stated limitations fro
 
 CITATION_INSTRUCTIONS = (
     " For each factual sentence in reasoningSummary or retained knownLimitations directly supported by a supplied "
-    "linked excerpt, add a citationAnchors item. Copy the complete sentence verbatim into text, including Markdown, "
+    "linked excerpt, add a citationAnchors item. Each retained gap must have at least one valid citation anchor: "
+    "state one concrete observation from a linked excerpt in reasoningSummary. Copy the complete sentence verbatim into text, including Markdown, "
     "and put the supporting excerpt IDs in evidenceIds. Use IDs only in structured fields. Cite author-stated "
     "limitations and relevant methods or findings. Leave hypotheses, open questions and comparison coverage uncited."
 )
@@ -48,7 +49,7 @@ NODE_INSTRUCTIONS = {
     "generate_candidates": "Generate at most min(2*maxGaps,20) candidates from the entire snapshot. Each needs a concrete scoped claim, evidence-backed premises, assumptions and relevance to the idea. Python assigns candidate IDs; do not assign them.",
     "compare_candidates": "Compare every initial candidate against ALL supplied papers, even when there are zero initial candidates. Return one KEEP/DROP/NARROW/MERGE decision per candidate with reasons and supporting/counter evidence IDs. DROP resolved claims; NARROW partially answered scope. Retain at most maxGaps candidates. Retained KEEP/NARROW names one sourceCandidateId, MERGE names at least two real IDs and all source decisions are MERGE; SYNTHESIZED names no prior IDs. Omit candidate for KEEP; Python reuses the original draft. Include candidate for NARROW, MERGE and SYNTHESIZED. Include retained counterEvidenceIds and comparisonSummary, especially for synthesized candidates with no source decision. Do not retain DROP candidates. Python assigns new retained IDs. Empty retainedCandidates requires noGapReason.",
     "build_verification_brief": "Return annotations ONLY; never return claim, scope, premises, assumptions or provenance: Python preserves those. Build gaps ONLY for the retained candidates, with their exact candidateId, claim, claimOrigin and scope. Never restore DROP candidates or broaden narrowed claims. Every premise must link evidence, at least one SUPPORTING premise link. Preserve relevant counterevidence with CONTRADICTING links. Include a CLAIM question (targetId null) and an observable refutation criterion for every question; every assumption needs its own targeted question. Distinguish refuting a factual premise, an assumption, and the claim. Use local unique IDs, and zero-based questionIndex for draft directions. ComparedPaperIds must cover all input papers. Missing scope dimensions remain null. Premise/source coverage determines provenance, not citation counts.",
-    "repair_output": "Repair ONLY structural omissions and invalid local references listed in validationErrors. Preserve retained exact claims, scope, source references, and comparison decisions; do not create new candidates, sources, quotes or substantive claims. This is the only repair attempt.",
+    "repair_output": "Repair only the issues listed in validationErrors. For GAP_CITATION_REQUIRED, write a factual observation from an existing linked excerpt in reasoningSummary and add an anchor with that exact sentence and excerpt ID. Preserve retained claims, scope, source references, and comparison decisions; do not invent sources, quotes or claims. This is the only repair attempt.",
 }
 for node in ("build_verification_brief", "repair_output"):
     NODE_INSTRUCTIONS[node] += CITATION_INSTRUCTIONS

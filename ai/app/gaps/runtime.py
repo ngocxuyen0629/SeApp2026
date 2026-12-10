@@ -133,7 +133,7 @@ class M5BodyLimit:
         self.app = app
 
     async def __call__(self, scope, receive, send):
-        if scope["type"] != "http" or scope.get("method") != "POST" or scope.get("path") != "/api/v1/gaps/generate":
+        if scope["type"] != "http" or scope.get("method") != "POST" or scope.get("path") not in {"/api/v1/gaps/generate", "/api/v1/gaps/generate/stream"}:
             return await self.app(scope, receive, send)
         from fastapi.responses import JSONResponse
         from .workflow import GRAPH_VERSION

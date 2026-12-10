@@ -514,7 +514,7 @@ describe('Workspace panels', () => {
     await userEvent.upload(screen.getByLabelText('PDF to attach'), file)
     expect(await screen.findByText(/using the full text/)).toBeVisible()
     expect(client.uploadPaperPdf).toHaveBeenCalledWith(b.project.id, file, undefined, paper.id)
-    expect(client.analyzePaper).toHaveBeenCalledExactlyOnceWith(b.project.id, paper.id)
+    expect(client.analyzePaper).toHaveBeenCalledExactlyOnceWith(b.project.id, paper.id, expect.any(Function))
     expect(store.refresh).toHaveBeenCalled()
   })
 

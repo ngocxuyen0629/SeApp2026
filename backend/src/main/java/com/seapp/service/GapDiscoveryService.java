@@ -11,6 +11,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
+import java.util.function.Consumer;
 import java.util.stream.Collectors;
 
 import org.springframework.http.HttpStatus;
@@ -103,12 +104,16 @@ public class GapDiscoveryService {
 
     /** Generates gaps for the project and returns the ones just created (possibly none). */
     public List<GapDto> generate(UUID userId, UUID projectId, Integer maxGaps) {
+        return generate(userId, projectId, maxGaps, null);
+    }
+
+    public List<GapDto> generate(UUID userId, UUID projectId, Integer maxGaps, Consumer<String> progress) {
         int limit = maxGaps == null ? DEFAULT_MAX_GAPS : maxGaps;
         Prepared prepared = tx.execute(status -> prepare(userId, projectId, limit));
 
         AiGapGeneration.Response response;
         try {
-            response = aiClient.generateGaps(prepared.request());
+            response = progress == null ? aiClient.generateGaps(prepared.request()) : aiClient.generateGaps(prepared.request(), progress);
         } catch (RestClientResponseException ex) {
             throw failRun(prepared.runId(), toFailure(ex));
         } catch (RestClientException ex) {
@@ -119,6 +124,7 @@ public class GapDiscoveryService {
             tx.executeWithoutResult(s -> markFailed(prepared.runId(), "GAP_AI_EMPTY", "Empty response", List.of()));
             throw new AiServiceException("The AI service returned an empty result.", null);
         }
+        if (progress != null) progress.accept("saving_gaps");
         return tx.execute(status -> save(projectId, prepared, response));
     }
 
@@ -385,6 +391,9 @@ public class GapDiscoveryService {
             case "GAP_INPUT_TOO_LARGE" -> HttpStatus.PAYLOAD_TOO_LARGE;
             default -> HttpStatus.BAD_GATEWAY;
         };
+        if ("GAP_CITATION_REQUIRED".equals(failure.errorCode())) {
+            return new ApiException(ErrorCode.INTERNAL_ERROR, failure.message(), status);
+        }
         return new ApiException(ErrorCode.INTERNAL_ERROR,
                 "Could not generate research gaps (" + failure.errorCode() + ")", status);
     }

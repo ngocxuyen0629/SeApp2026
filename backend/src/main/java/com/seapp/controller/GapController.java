@@ -42,6 +42,14 @@ public class GapController {
         return ApiResponse.success(gaps.generate(user.getId(), projectId, request == null ? null : request.maxGaps()));
     }
 
+    @PostMapping(value = "/gaps/generate/stream", produces = "text/event-stream")
+    public void generateStream(@AuthenticationPrincipal CustomUserDetails user, @PathVariable UUID projectId,
+            @Valid @RequestBody(required = false) GenerateGapsRequest request,
+            jakarta.servlet.http.HttpServletResponse response) {
+        WorkflowStream.run(response, progress -> gaps.generate(user.getId(), projectId,
+                request == null ? null : request.maxGaps(), progress));
+    }
+
     @GetMapping("/gaps")
     public ResponseEntity<ApiResponse<List<GapDto>>> list(@AuthenticationPrincipal CustomUserDetails user,
             @PathVariable UUID projectId) {

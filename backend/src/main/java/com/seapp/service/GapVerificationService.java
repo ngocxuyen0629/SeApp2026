@@ -105,6 +105,11 @@ public class GapVerificationService {
 
     // Explicit short transactions: no database connection/row lock spans the external AI call.
     public GapVerificationReportResponse verify(UUID userId, UUID projectId, UUID gapId) {
+        return verify(userId, projectId, gapId, null);
+    }
+
+    public GapVerificationReportResponse verify(UUID userId, UUID projectId, UUID gapId,
+            java.util.function.Consumer<String> progress) {
         Prepared prepared = transactions.execute(tx -> {
             ResearchProject project = access.requireOwned(userId, projectId);
             entityManager.lock(project, LockModeType.PESSIMISTIC_WRITE);
@@ -129,8 +134,10 @@ public class GapVerificationService {
                             .map(GapVerificationService::directionInput).toList(), discoveryQuestions(gap)));
         });
         try {
-            var ai = aiClient.verifyGap(prepared.request(), prepared.runId());
+            var ai = progress == null ? aiClient.verifyGap(prepared.request(), prepared.runId())
+                    : aiClient.verifyGap(prepared.request(), prepared.runId(), progress);
             if (ai == null) throw new GapVerificationException("M6_INVALID_OUTPUT", null);
+            if (progress != null) progress.accept("saving_verification");
             return transactions.execute(tx -> {
                 var project = access.requireOwned(userId, projectId);
                 entityManager.lock(project, LockModeType.PESSIMISTIC_WRITE);

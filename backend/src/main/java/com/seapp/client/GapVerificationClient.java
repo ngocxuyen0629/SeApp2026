@@ -3,6 +3,7 @@ package com.seapp.client;
 import java.net.http.HttpClient;
 import java.time.Duration;
 import java.util.UUID;
+import java.util.function.Consumer;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.MediaType;
 import org.springframework.http.client.JdkClientHttpRequestFactory;
@@ -49,7 +50,15 @@ public class GapVerificationClient {
     }
 
     public AiGapVerification.Response verifyGap(AiGapVerification.Request request, UUID runId) {
+        return verifyGap(request, runId, null);
+    }
+
+    public AiGapVerification.Response verifyGap(AiGapVerification.Request request, UUID runId, Consumer<String> progress) {
         try {
+            if (progress != null) {
+                return AiWorkflowStream.post(client, "/api/v1/verification/gaps/verify/stream",
+                        request, AiGapVerification.Response.class, progress);
+            }
             var call = client.post().uri("/api/v1/verification/gaps/verify");
             if (runId != null) call.header("X-Verification-Run", runId.toString());
             var response = call.contentType(MediaType.APPLICATION_JSON).body(request).retrieve().body(AiGapVerification.Response.class);
@@ -61,7 +70,8 @@ public class GapVerificationClient {
                         ? "M6_CONFIGURATION" : "M6_PROVIDER_UNAVAILABLE";
             try {
                 String upstream = new ObjectMapper().readTree(ex.getResponseBodyAsString()).path("error").asText();
-                if (java.util.Set.of("M6_TIMEOUT", "M6_CONFIGURATION", "M6_INVALID_OUTPUT", "M6_PROVIDER_UNAVAILABLE").contains(upstream)) code = upstream;
+                if (java.util.Set.of("M6_TIMEOUT", "M6_CONFIGURATION", "M6_INVALID_OUTPUT", "M6_PROVIDER_UNAVAILABLE",
+                        "M6_CITATION_REQUIRED").contains(upstream)) code = upstream;
             } catch (java.io.IOException ignored) { /* safe status-based fallback */ }
             throw new GapVerificationException(code, ex);
         } catch (ResourceAccessException ex) {

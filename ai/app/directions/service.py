@@ -242,7 +242,7 @@ def _named_doi(req: VerifyGapRequest) -> str | None:
 
 
 async def _synthesize(model_factory, req: VerifyGapRequest, papers: list[FoundPaper],
-                      texts: list[str | None] | None = None) -> dict:
+                      texts: list[str | None] | None = None, *, citation_repair: bool = False) -> dict:
     items = "\n".join(
         f"- P{i} [{p.stance}] {p.title} ({p.year or '?'}): {p.claim} "
         f"({p.location or ('PDF p. ' + str(p.pdf_page) if p.pdf_page else 'Abstract')} quote: {p.quote or 'no verbatim quote'})"
@@ -271,6 +271,10 @@ async def _synthesize(model_factory, req: VerifyGapRequest, papers: list[FoundPa
         for i, item in enumerate(req.gap_evidence, 1)
     )
     prompt = synthesis_prompt(f"{req.gap.title}\n{req.gap.description}", items, project_evidence, req.discovery_questions)
+    if citation_repair:
+        prompt += ("\nValidation error M6_CITATION_REQUIRED: the previous report had no valid citation. "
+                   "In known_limitations add one sourced factual sentence about the scope or findings of a relevant "
+                   "supplied excerpt and anchor that exact sentence. Do not support a stronger verdict or invent evidence.")
     raw = await _tool_call(model_factory, "synthesize_verification", schema, prompt)
     raw.setdefault("known_limitations", [])
     return raw
@@ -509,6 +513,7 @@ class GraphState(TypedDict, total=False):
     full_text_evidence: dict
     direction_list: list
     limitations: list[str]
+    citation_repair: bool
 
 
 class VerificationEngine:
@@ -520,6 +525,8 @@ class VerificationEngine:
         self.progress = progress
 
     async def plan(self, state: GraphState) -> dict:
+        if self.progress:
+            self.progress("planning")
         if not state.get("rounds") and (doi := _named_doi(state["req"])):
             query = QueryItem(query=f"doi:{doi}", purpose="Look up the exact DOI in OpenAlex")
             return {"queries": [query], "round_queries": [query], "rounds": 1}
@@ -535,6 +542,8 @@ class VerificationEngine:
                 "rounds": state.get("rounds", 0) + 1}
 
     async def search(self, state: GraphState) -> dict:
+        if self.progress:
+            self.progress("searching")
         req, matches, seen = state["req"], state.get("matches", []), state.get("match_keys", set())
         doi = _named_doi(req)
         history = state.get("queries", [])
@@ -604,6 +613,8 @@ class VerificationEngine:
         return {"matches": matches + new, "match_keys": seen, "queries": history, "limitations": limitations}
 
     async def classify(self, state: GraphState) -> dict:
+        if self.progress:
+            self.progress("classifying")
         req = state["req"]
         cmap = state.get("classified", {})
         todo = [m for m in state.get("matches", []) if m[0] not in cmap]
@@ -630,6 +641,8 @@ class VerificationEngine:
         return END if req.has_direction_drafts or req.existing_directions else "directions"
 
     async def synthesize(self, state: GraphState) -> dict:
+        if self.progress:
+            self.progress("assessing")
         result = await self._assess(state)
         if state.get("full_text_attempted") or not result["insufficient"]:
             return result
@@ -685,7 +698,9 @@ class VerificationEngine:
                         for key, _, metadata in state["matches"] if key in state["classified"]]
         papers = [p for p, _ in scope_papers]
         excerpts = [p.quote for p in papers]
-        raw = await _synthesize(self.model_factory, req, papers, [text for _, text in scope_papers])
+        texts = [text for _, text in scope_papers]
+        raw = (await _synthesize(self.model_factory, req, papers, texts, citation_repair=True)
+               if state.get("citation_repair") else await _synthesize(self.model_factory, req, papers, texts))
         verdict = raw.get("verdict") if raw.get("verdict") in VERDICTS else "NEEDS_REVIEW"
         insufficient = bool(raw.get("insufficient_evidence")) or not any(
             p.stance in ("SUPPORTING", "CONTRADICTING") for p in papers)
@@ -728,14 +743,32 @@ class VerificationEngine:
                 "needs_more_search": needs_more_search, "reasoning": reasoning, "scope_check": scope}
 
     def route_after_synthesize(self, state: GraphState):
+        if state.get("citation_repair"):
+            return "guard_citations"
         # Another keyword search cannot add an independent source about an exact publication's contents.
         if _named_doi(state["req"]):
-            return "directions"
+            return "guard_citations"
         if state.get("needs_more_search") and state.get("rounds", 0) < MAX_SEARCH_ROUNDS:
             return "plan"  # fresh queries for a second, differently-targeted round
-        return "directions"
+        return "guard_citations"
+
+    async def guard_citations(self, state: GraphState) -> dict:
+        if self.progress:
+            self.progress("guard_verification_citations")
+        has_excerpts = any(item.evidence_id and item.text.strip() for item in state["req"].gap_evidence) or any(
+            (paper.quote or "").strip() for paper in self.ordered_papers(state))
+        missing = has_excerpts and not state["synthesis"].get("citation_anchors")
+        if missing:
+            logger.warning("M6 stage=guard_citations code=M6_CITATION_REQUIRED attempt=%s",
+                           2 if state.get("citation_repair") else 1)
+            if state.get("citation_repair"):
+                raise VerificationError(502, "M6_CITATION_REQUIRED",
+                                        "The verification report had no valid source citation after repair.")
+        return {"citation_repair": missing}
 
     async def directions(self, state: GraphState) -> dict:
+        if self.progress:
+            self.progress("directions")
         no_matches = not state.get("matches")
         try:
             dirs = await _directions(
@@ -756,12 +789,14 @@ class VerificationEngine:
         graph.add_node("search", self.search)
         graph.add_node("classify", self.classify)
         graph.add_node("synthesize", self.synthesize)
+        graph.add_node("guard_citations", self.guard_citations)
         graph.add_node("directions", self.directions)
         graph.add_edge(START, "plan")
         graph.add_edge("plan", "search")
         graph.add_edge("search", "classify")
         graph.add_conditional_edges("classify", self.route_after_classify)
         graph.add_conditional_edges("synthesize", self.route_after_synthesize)
+        graph.add_conditional_edges("guard_citations", lambda state: "synthesize" if state["citation_repair"] else "directions")
         graph.add_edge("directions", END)
         return graph.compile()
 
