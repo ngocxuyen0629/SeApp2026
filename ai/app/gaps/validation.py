@@ -12,10 +12,11 @@ from .schemas import (BriefAnnotationsOutput, Candidate, ComparisonOutput, Draft
 
 
 class GapValidationError(ValueError):
-    def __init__(self, code: str, *, fatal: bool = False):
+    def __init__(self, code: str, *, fatal: bool = False, details: list[dict] | None = None):
         super().__init__(code)
         self.code = code
         self.fatal = fatal
+        self.details = details
 
 
 def source_index(request: GenerateGapsRequest):
@@ -160,6 +161,7 @@ def validate_draft(raw: dict, request: GenerateGapsRequest, candidates: list[Can
     gaps = []
     seen = set()
     included = set()
+    link_errors = []
     for gap in output.gaps:
         candidate = kept.get(gap.candidate_id)
         if candidate is None:
@@ -201,12 +203,26 @@ def validate_draft(raw: dict, request: GenerateGapsRequest, candidates: list[Can
             raise GapValidationError("BRIEF_DROPPED_COMPARISON_COUNTEREVIDENCE", fatal=True)
         links = {(link.evidence_id, link.relation): link for link in gap.evidence_links}
         linked_ids = {key[0] for key in links}
-        if not premise_ids <= linked_ids or linked_ids - premise_ids - counters:
-            raise GapValidationError("EVIDENCE_LINK_PREMISE_COVERAGE_MISMATCH")
+        missing = premise_ids - linked_ids
+        unexpected = linked_ids - premise_ids - counters
+        missing_counters = {e for e in counters if (e, "CONTRADICTING") not in links}
+        if missing or unexpected:
+            link_errors.append({
+                "code": "EVIDENCE_LINK_PREMISE_COVERAGE_MISMATCH",
+                "candidateId": gap.candidate_id,
+                "missingEvidenceIds": sorted(map(str, missing)),
+                "unexpectedEvidenceIds": sorted(map(str, unexpected)),
+            })
+        if missing_counters:
+            link_errors.append({
+                "code": "COUNTEREVIDENCE_REQUIRES_CONTRADICTING_LINK",
+                "candidateId": gap.candidate_id,
+                "missingContradictingEvidenceIds": sorted(map(str, missing_counters)),
+            })
+        if missing or unexpected or missing_counters:
+            continue
         if not any((e, "SUPPORTING") in links for e in premise_ids):
             raise GapValidationError("SUPPORTING_PREMISE_LINK_REQUIRED")
-        if any((e, "CONTRADICTING") not in links for e in counters):
-            raise GapValidationError("COUNTEREVIDENCE_REQUIRES_CONTRADICTING_LINK")
         if any(link.relation == "CONTRADICTING" and link.evidence_id not in counters for link in gap.evidence_links):
             raise GapValidationError("CONTRADICTING_LINK_REQUIRES_COUNTEREVIDENCE")
         if any(d.question_index is not None and d.question_index >= len(gap.questions) for d in gap.potential_directions):
@@ -237,6 +253,8 @@ def validate_draft(raw: dict, request: GenerateGapsRequest, candidates: list[Can
         if identity not in seen:
             gaps.append(Gap.model_validate(gap.model_dump(exclude={"candidate_id"})))
             seen.add(identity)
+    if link_errors:
+        raise GapValidationError(link_errors[0]["code"], details=link_errors)
     if included != set(kept):
         raise GapValidationError("BRIEF_MUST_COVER_RETAINED_CANDIDATES")
     if len(gaps) > request.max_gaps:

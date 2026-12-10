@@ -137,7 +137,6 @@
 @media (max-width: 767px) {
   /* The tab row scrolls sideways on narrow screens; fade its right edge so a clipped tab reads as "more to the right". */
   .dock-steps { scrollbar-width: thin; padding-right: 1.5rem; -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 2rem), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 2rem), transparent); }
-  .journey-bar { justify-content: flex-start; }
   /* Smaller tab row: Overview, Clarify and the other tabs take less height and width so more of them stay in view. */
   .workspace-toolbar { margin-bottom: 0.5rem; padding: 0.2rem; }
   .dock-launcher { min-height: 2rem; gap: 0.25rem; padding: 0.2rem 0.5rem; border-radius: 0.5rem; font-size: 0.75rem; }

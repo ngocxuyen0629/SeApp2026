@@ -16,7 +16,7 @@ from ..core.config import settings
 from .schemas import (BriefAnnotationsOutput, Candidate, ComparisonResult, GenerateGapsRequest, GenerateGapsResponse, WorkflowTraceEntry)
 from .validation import GapValidationError, assemble_draft, input_warnings, validate_draft
 
-GRAPH_VERSION = "m5-langgraph-v2"
+GRAPH_VERSION = "m5-langgraph-v3"
 TRACE_MAX_BYTES = 256000
 log = logging.getLogger(__name__)
 
@@ -45,8 +45,6 @@ class GapWorkflowFailure(Exception):
             "GAP_ENGINE_NOT_READY", "GAP_ENGINE_BUSY", "GAP_PROVIDER_UNAVAILABLE"} else 502)
         self.message = {"GAP_AI_TIMEOUT": "Gap generation exceeded its time limit.",
                          "GAP_AI_INVALID_OUTPUT": "The AI output did not satisfy the gap contract.",
-                         "GAP_CITATION_REQUIRED": "A proposed gap had no valid citation to the supplied evidence after repair.",
-                         "DIRECTION_CITATION_REQUIRED": "A proposed draft direction had no valid source citation after repair.",
                         "GAP_ENGINE_NOT_READY": "M5 configuration is incomplete or invalid.",
                         "GAP_ENGINE_BUSY": "M5 has reached its concurrent run limit.",
                         "GAP_PROVIDER_UNAVAILABLE": "The AI provider is temporarily unavailable.",
@@ -65,8 +63,6 @@ def _error_code(exc):
         return "GAP_AI_TIMEOUT"
     if isinstance(exc, gap_nodes.NodeFailure):
         return exc.error_code
-    if isinstance(exc, GapValidationError) and exc.code in {"GAP_CITATION_REQUIRED", "DIRECTION_CITATION_REQUIRED"}:
-        return exc.code
     if isinstance(exc, (GapValidationError, ValidationError)):
         return "GAP_AI_INVALID_OUTPUT"
     return "AI_SERVICE_ERROR"
@@ -88,7 +84,8 @@ def _compact(value, key=""):
                 if k in {"candidateId", "candidate_id", "action", "sourceCandidateIds", "source_candidate_ids", "reason",
                          "evidenceId", "evidenceIds", "supportingEvidenceIds", "counterEvidenceIds", "secondaryEvidenceIds",
                          "sourcePaperIds", "comparedPaperIds", "candidates", "retainedCandidates", "decisions", "premises",
-                         "comparison", "draftAnnotations", "result", "verificationBrief", "provenance", "evidenceLinks", "gaps", "noGapReason", "validationErrors", "code"}}
+                         "comparison", "draftAnnotations", "result", "verificationBrief", "provenance", "evidenceLinks", "gaps", "noGapReason", "validationErrors", "code",
+                         "missingEvidenceIds", "unexpectedEvidenceIds", "missingContradictingEvidenceIds"}}
     if isinstance(value, list):
         return [_compact(v, key) for v in value]
     if isinstance(value, str):
@@ -133,14 +130,32 @@ def _tracked(node, func):
             state["progress"](node)
         started = datetime.now(timezone.utc)
         clock_start = time.monotonic()
+        attempt = 1 + sum(step.node == node for step in state["trace"])
         try:
             output = await func(state)
             errors = output.get("validationErrors")
+            if errors and node == "validate_output":
+                log.warning("M5 run=%s stage=%s attempt=%s codes=%s",
+                            state["request"].run_id, node, attempt,
+                            [error["code"] for error in errors])
             _record(state, node, started, clock_start, "FAILED" if errors else "COMPLETED", output,
                     errors[0]["code"] if errors else None)
             return output
         except (Exception, asyncio.CancelledError) as exc:
-            _record(state, node, started, clock_start, "FAILED", code=_error_code(exc))
+            code = _error_code(exc)
+            details = None
+            if isinstance(exc, GapValidationError):
+                code = exc.code
+                details = exc.details
+            elif isinstance(exc, ValidationError):
+                code = "MODEL_OUTPUT_SCHEMA_INVALID"
+                details = [{"code": error["type"], "path": list(error["loc"])} for error in exc.errors()]
+            elif isinstance(exc, gap_nodes.NodeFailure) and exc.diagnostic_code:
+                code = exc.diagnostic_code
+            log.warning("M5 run=%s stage=%s attempt=%s code=%s",
+                        state["request"].run_id, node, attempt, code)
+            _record(state, node, started, clock_start, "FAILED",
+                    output={"validationErrors": details} if details else None, code=code)
             raise
     return invoke
 
@@ -156,7 +171,7 @@ def validate_output(state: GapWorkflowState) -> dict:
     except GapValidationError as exc:
         if exc.fatal or state["repairCount"] >= 1:
             raise
-        return {"validationErrors": [{"code": exc.code}]}
+        return {"validationErrors": exc.details or [{"code": exc.code}]}
     except ValidationError as exc:
         if state["repairCount"] >= 1:
             raise
@@ -165,28 +180,6 @@ def validate_output(state: GapWorkflowState) -> dict:
 
 async def _validate_node(state):
     return validate_output(state)
-
-
-async def _guard_citations(state: GapWorkflowState) -> dict:
-    gaps = state["result"].gaps
-    missing = [index for index, gap in enumerate(gaps) if not gap.verification_brief.citation_anchors]
-    missing_directions = [
-        {"gapIndex": index, "directionIndex": direction_index}
-        for index, gap in enumerate(gaps) for direction_index, direction in enumerate(gap.potential_directions)
-        if not direction.citation_anchors
-    ]
-    errors = []
-    if missing:
-        errors.append({"code": "GAP_CITATION_REQUIRED", "gapIndexes": missing})
-    if missing_directions:
-        errors.append({"code": "DIRECTION_CITATION_REQUIRED", "directions": missing_directions})
-    if not errors:
-        return {}
-    log.warning("M5 run=%s stage=guard_citations attempt=%s errors=%s",
-                state["request"].run_id, state["repairCount"] + 1, errors)
-    if state["repairCount"]:
-        raise GapValidationError(errors[0]["code"])
-    return {"validationErrors": errors}
 
 
 async def _empty_result(state):
@@ -202,15 +195,14 @@ def _build_graph():
     graph = StateGraph(GapWorkflowState)
     for name, func in [("generate_candidates", gap_nodes.generate_candidates), ("compare_candidates", gap_nodes.compare_candidates),
                        ("build_verification_brief", gap_nodes.build_verification_brief), ("repair_output", gap_nodes.repair_output),
-                       ("validate_output", _validate_node), ("guard_citations", _guard_citations)]:
+                       ("validate_output", _validate_node)]:
         graph.add_node(name, _tracked(name, func))
     graph.add_node("empty_result", _empty_result)
     graph.add_edge(START, "generate_candidates")
     graph.add_edge("generate_candidates", "compare_candidates")
     graph.add_conditional_edges("compare_candidates", lambda s: "build_verification_brief" if s["comparison"].candidates else "empty_result")
     graph.add_edge("build_verification_brief", "validate_output")
-    graph.add_conditional_edges("validate_output", lambda s: "repair_output" if s["validationErrors"] else "guard_citations")
-    graph.add_conditional_edges("guard_citations", lambda s: "repair_output" if s["validationErrors"] else END)
+    graph.add_conditional_edges("validate_output", lambda s: "repair_output" if s["validationErrors"] else END)
     graph.add_edge("repair_output", "validate_output")
     graph.add_edge("empty_result", END)
     return graph.compile()

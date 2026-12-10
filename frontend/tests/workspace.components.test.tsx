@@ -23,7 +23,6 @@ vi.mock('../src/store/project', () => ({
 }))
 
 import { ActivityPanel } from '../src/features/workspace/ActivityPanel'
-import { JourneyBar } from '../src/features/workspace/JourneyBar'
 import { ProfilePanel } from '../src/features/workspace/ProfilePanel'
 import { MatrixPanel } from '../src/features/workspace/MatrixPanel'
 import { PapersPanel } from '../src/features/workspace/PapersPanel'
@@ -32,7 +31,6 @@ import { DirectionsPanel } from '../src/features/workspace/DirectionsPanel'
 import { ChatPanel } from '../src/features/workspace/ChatPanel'
 import { ChatResults } from '../src/features/workspace/ChatResults'
 import { ProjectHeader } from '../src/features/workspace/ProjectHeader'
-import { OutlineModal } from '../src/features/workspace/OutlineModal'
 
 const step = (id: Journey['steps'][number]['id'], status: Journey['steps'][number]['status'], over: Partial<Journey['steps'][number]> = {}) =>
   ({ id, status, unlocked: status !== 'not_started', canComplete: false, blockedReason: null, ...over })
@@ -46,28 +44,6 @@ function bundle(over: Partial<ProjectBundle> = {}): ProjectBundle {
   }
 }
 
-it('hides outline options by default and protects edited drafts when changing them', async () => {
-  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
-  try {
-    render(<OutlineModal bundle={bundle()} onClose={() => undefined} />)
-    expect(screen.getByRole('dialog', { name: 'Write an outline' }).parentElement?.parentElement).toBe(document.body)
-    expect(screen.getByText('Options').parentElement).not.toHaveAttribute('open')
-    await userEvent.click(screen.getByText('Options'))
-    expect(screen.queryByRole('tablist', { name: 'Document type' })).toBeNull()
-    expect(screen.getByLabelText('Citations')).toHaveValue('ieee')
-    expect(screen.getByLabelText('Depth')).toHaveValue('deep')
-    await userEvent.click(screen.getByRole('button', { name: 'Edit Markdown' }))
-    const editor = screen.getByLabelText('Outline in Markdown')
-    await userEvent.clear(editor)
-    await userEvent.type(editor, 'My draft')
-    await userEvent.selectOptions(screen.getByLabelText('Citations'), 'bibtex')
-    expect(confirm).toHaveBeenCalled()
-    expect(editor).toHaveValue('My draft')
-    expect(screen.getByLabelText('Citations')).toHaveValue('ieee')
-  } finally {
-    confirm.mockRestore()
-  }
-})
 const set = (b: ProjectBundle) => { store.bundle = b }
 
 beforeEach(() => {
@@ -81,80 +57,6 @@ beforeEach(() => {
   client.listPaperPdfs.mockResolvedValue([])
   client.getSearchBenchmarkEvidence.mockResolvedValue([])
   client.getAgentSteps.mockResolvedValue([])
-})
-
-describe('JourneyBar', () => {
-  const journey = (steps: Journey['steps'], hint = 'Pick papers'): Journey => ({ current: 'literature', percent: 17, hint, steps })
-
-  it('shows nothing until the server says the current step can be completed', () => {
-    // the server's own text is Vietnamese with raw stage names; it must not reach the screen
-    set(bundle({ journey: journey([step('literature', 'in_progress', { blockedReason: 'Chặng LITERATURE_DISCOVERY yêu cầu có ít nhất 1 bài báo' })], 'Hãy tìm bài báo') }))
-    const { container } = render(<JourneyBar />)
-    expect(container).toBeEmptyDOMElement()
-    expect(screen.queryByText(/LITERATURE_DISCOVERY|Hãy/)).toBeNull()
-  })
-
-  it.each([
-    ['literature', 'understand', 'matrix'],
-    ['understand', 'gaps', 'gaps'],
-    ['gaps', 'validate', 'gaps'],
-    ['validate', 'direction', 'directions'],
-    ['direction', 'direction', 'overview'],
-  ] as const)('opens the server’s next view after completing %s', async (current, next, tab) => {
-    const onNavigate = vi.fn()
-    set(bundle({ journey: { ...journey([step(current, 'in_progress', { canComplete: true })]), current } }))
-    client.advanceStage.mockResolvedValueOnce({
-      ...journey([step(current, 'completed'), ...(current !== next ? [step(next, 'in_progress')] : [])]),
-      current: next,
-    })
-    render(<JourneyBar onNavigate={onNavigate} />)
-    await userEvent.click(screen.getByRole('button', { name: /Mark .+ done/ }))
-    expect(client.advanceStage).toHaveBeenCalledWith('p1', current)
-    expect(store.refresh).toHaveBeenCalled()
-    expect(onNavigate).toHaveBeenCalledWith(tab)
-  })
-
-  it('shows the server refusal and does not refresh', async () => {
-    const onNavigate = vi.fn()
-    client.advanceStage.mockRejectedValueOnce(new Error('Stage needs a selected paper'))
-    set(bundle({ journey: journey([step('literature', 'in_progress', { canComplete: true })]) }))
-    render(<JourneyBar onNavigate={onNavigate} />)
-    await userEvent.click(screen.getByRole('button', { name: /done/ }))
-    expect(await screen.findByRole('alert')).toHaveTextContent('Stage needs a selected paper')
-    expect(store.refresh).not.toHaveBeenCalled()
-    expect(onNavigate).not.toHaveBeenCalled()
-  })
-
-  it('renders nothing without journey data', () => {
-    set(bundle())
-    const { container } = render(<JourneyBar />)
-    expect(container).toBeEmptyDOMElement()
-  })
-
-  it('does not offer Mark Clarify idea done for a draft even if the journey permits it', () => {
-    const blocked = { ...journey([step('clarify', 'in_progress')]), current: 'clarify' as const }
-    set(bundle({ journey: blocked }))
-    const { rerender } = render(<JourneyBar />)
-    expect(screen.queryByRole('button', { name: 'Mark “Clarify idea” done' })).toBeNull()
-    const permitted = { ...blocked, steps: [step('clarify', 'in_progress', { canComplete: true })] }
-    // The server permits completion but the research profile is still empty: no finish action yet.
-    set(bundle({ journey: permitted }))
-    rerender(<JourneyBar />)
-    expect(screen.queryByRole('button', { name: 'Mark “Clarify idea” done' })).toBeNull()
-    const draft = { version: 1, status: 'IN_PROGRESS', searchReady: false, canReview: false, canConfirm: false, blocking: ['MISSING:domain'], lastReviewedVersion: null }
-    set(bundle({ journey: permitted, profileMeta: draft }))
-    rerender(<JourneyBar />)
-    expect(screen.queryByRole('button', { name: 'Mark “Clarify idea” done' })).toBeNull()
-    set(bundle({ journey: permitted, profileMeta: { ...draft, status: 'CLARIFIED' } }))
-    rerender(<JourneyBar />)
-    expect(screen.getByRole('button', { name: 'Mark “Clarify idea” done' })).toBeVisible()
-  })
-
-  it('offers no finish action once the journey is complete', () => {
-    set(bundle({ journey: journey([step('clarify', 'completed'), step('literature', 'completed', { canComplete: true })]) }))
-    render(<JourneyBar />)
-    expect(screen.queryByRole('button', { name: /done/ })).toBeNull()
-  })
 })
 
 describe('ProfilePanel', () => {
@@ -196,9 +98,7 @@ describe('ProfilePanel', () => {
 
   it('counts each requirement once and reveals blockers only when opened', async () => {
     set(bundle({ profile: fields, profileMeta: meta({ blocking: ['MISSING:domain', 'UNCONFIRMED:domain', 'UNCONFIRMED:target|context'] }) }))
-    const { container: toolbar } = render(<div />)
-    render(<ProfilePanel confirmationToolbar={toolbar} />)
-    expect(within(toolbar).queryByRole('button', { name: 'Mark as done' })).toBeNull()
+    render(<ProfilePanel />)
     const requirements = screen.getByText('2/4 requirements met')
     expect(screen.getByText('Add Field')).not.toBeVisible()
     await userEvent.click(requirements)
@@ -269,17 +169,14 @@ describe('ProfilePanel', () => {
     expect(client.confirmProfile).toHaveBeenCalledWith('p1', 3)
   })
 
-  it.each(['Mark as done', 'Confirm profile'])('opens Papers from %s when the journey already advanced', async (action) => {
+  it('opens Papers after confirming when the journey already advanced', async () => {
     const onGoTo = vi.fn()
-    const { container: toolbar } = render(<div />)
     set(bundle({
       journey: { current: 'literature', steps: [], hint: '', percent: 17 },
       profileMeta: meta({ canConfirm: true }),
     }))
-    render(<ProfilePanel onGoTo={onGoTo} confirmationToolbar={toolbar} />)
-    expect(within(toolbar).getByRole('button', { name: 'Mark as done' })).toBeEnabled()
-    expect(within(screen.getByRole('region', { name: 'Profile status' })).getByRole('button', { name: 'Confirm profile' })).toBeEnabled()
-    await userEvent.click(screen.getByRole('button', { name: action }))
+    render(<ProfilePanel onGoTo={onGoTo} />)
+    await userEvent.click(screen.getByRole('button', { name: 'Confirm profile' }))
     expect(client.confirmProfile).toHaveBeenCalledExactlyOnceWith('p1', 3)
     expect(onGoTo).toHaveBeenCalledWith('papers')
   })
@@ -708,6 +605,7 @@ describe('GapsPanel and DirectionsPanel', () => {
     expect(screen.getAllByText('From gap: No long-term data')).toHaveLength(2)
     await userEvent.click(screen.getByRole('button', { name: 'Choose this' }))
     expect(store.setDirection).toHaveBeenCalledWith('d2', 'selected')
+    expect(screen.queryByRole('button', { name: /outline/i })).toBeNull()
   })
 
   it('opens each direction directly under its row and keeps secondary details collapsed', async () => {

@@ -1,7 +1,6 @@
 import { useState } from 'react'
-import { createPortal } from 'react-dom'
 import clsx from 'clsx'
-import { ArrowRight, Check, CheckCircle2, Loader2, Pencil } from 'lucide-react'
+import { ArrowRight, CheckCircle2, Loader2, Pencil } from 'lucide-react'
 import { confirmProfile, describeError, regenerateKeywordsRequest, resolveProfileIssue, setProfileField, type ResultsTab } from '@/api/client'
 import { ApiError } from '@/api/http'
 import { describeBlocking } from '@/api/mappers'
@@ -21,11 +20,10 @@ const FIELD_REQUIREMENTS = ['topic', 'domain', 'research_problem', 'target|conte
  * The problem profile: what is known about the idea, who said it, and how sure the system is. Nothing here is
  * "confirmed" unless the user did it; confirming records intent, it does not check the science.
  */
-export function ProfilePanel({ onAsk, onAutomaticSearch, onGoTo, confirmationToolbar, compact = false }: {
+export function ProfilePanel({ onAsk, onAutomaticSearch, onGoTo, compact = false }: {
   onAsk?: (text: string) => void; onAutomaticSearch?: () => void
   /** Opens another tab without running anything; used for "Go to Papers" once papers exist. */
   onGoTo?: (tab: ResultsTab) => void
-  confirmationToolbar?: HTMLElement | null
   compact?: boolean
 }) {
   const { bundle, refresh, thinking, confirmProfileAndSearch } = useProject()
@@ -148,14 +146,6 @@ export function ProfilePanel({ onAsk, onAutomaticSearch, onGoTo, confirmationToo
 
   return (
     <div className="min-w-0">
-      {confirmationToolbar && !confirmed && meta?.canConfirm && (!waiting || busy === 'confirm') && createPortal(
-        <button type="button" onClick={confirm} disabled={waiting}
-          className="btn-aurora inline-flex min-h-10 items-center gap-1.5 whitespace-nowrap rounded-full px-3.5 text-xs font-semibold text-white disabled:opacity-50">
-          {busy === 'confirm' ? <Loader2 aria-hidden size={13} className="animate-spin" /> : <Check aria-hidden size={13} strokeWidth={3} />}
-          Mark as done
-        </button>,
-        confirmationToolbar,
-      )}
       <div className={CARD}>
         <section aria-label="Profile status" className="relative overflow-hidden rounded-t-xl bg-brand px-4 py-3 text-white">
           <BrandPattern fade />

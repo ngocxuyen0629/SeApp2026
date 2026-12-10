@@ -821,6 +821,23 @@ describe('project page in the frame', () => {
     expect(client.askAgent).toHaveBeenCalledExactlyOnceWith(expect.anything(), 'Show research gaps', undefined, expect.any(Function), undefined)
   })
 
+  it('ticks the finished steps when a button moves on to the next phase, not when a tab is only viewed', async () => {
+    const step = (id: StageState['id'], status: StageState['status']) => ({ id, status, unlocked: true, canComplete: status === 'in_progress', blockedReason: null })
+    const journeyAt = (done: number) => ({
+      current: (['literature', 'understand', 'gaps'] as const)[done - 1], percent: 0, hint: '',
+      steps: [step('clarify', 'completed'), step('literature', done > 1 ? 'completed' : 'in_progress'), step('understand', done > 2 ? 'completed' : done > 1 ? 'in_progress' : 'not_started')],
+    })
+    client.getProject.mockResolvedValue({ ...bundleOf(P1), journey: journeyAt(1) })
+    client.advanceStage.mockResolvedValueOnce(journeyAt(2)).mockResolvedValueOnce(journeyAt(3))
+    app('/projects/p1?tab=matrix')
+    const toGaps = await screen.findByRole('button', { name: 'Go to Gaps' })
+    await userEvent.click(screen.getByRole('button', { name: /^Open Papers/ }))
+    await userEvent.click(screen.getByRole('button', { name: /^Open Compare/ }))
+    expect(client.advanceStage).not.toHaveBeenCalled()
+    await userEvent.click(toGaps)
+    await waitFor(() => expect(client.advanceStage.mock.calls).toEqual([['p1', 'literature'], ['p1', 'understand']]))
+  })
+
   it('keeps failures visible without retrying the request or opening a result', async () => {
     client.searchOpenAlexPapers.mockRejectedValueOnce(new Error('Service unavailable'))
     app('/projects/p1?tab=papers')

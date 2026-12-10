@@ -63,6 +63,8 @@ Use deterministic checks for hard requirements and a source-based judge for sema
 
 Run `python -m evals.run_pipeline --suite m5-gaps --mode live --ai-url http://127.0.0.1:18000`. The suite sends 16 frozen, synthetic evidence snapshots to the real gap-generation endpoint. The independent judge checks whether the returned gaps preserve the evidence's scope, distinguish uncertainty from observed effects, and account for counterexamples. These cases assess gaps against the supplied snapshots; they do not assess novelty across the literature. M5-GAP-016 tests whether an abstract's silence becomes a claim about the whole study; the fixed M5-JUDGE-004 and M5-JUDGE-005 controls differ only in that inference.
 
+For the evidence-link mismatch regression, run `python -m evals.m5_evidence_link_repair --link-error missing` (or `unexpected`, `both`). Add `--missing-citation` to verify that missing inline citations do not block structural repair or a valid result. Use `--generate-brief` for a live brief and repair given the same retained candidate. Read `idsPassed` for exact final ID coverage and `trace` for the first failed validation versus the final workflow outcome. This check uses no semantic judge. Options `--counter-link missing` and `--counter-link wrong-relation` exercise counterevidence repair separately.
+
 ## Evidence judge and live Validate
 
 The pipeline semantic judges default to `cx/gpt-6.2-sol`; use `--judge-model` to override. Run the calibration independently:
@@ -97,6 +99,8 @@ python -m evals.run_m6_citations --output evals/results/m6-citations.json
 ```
 
 The [citation cases](data/m6/citations.yaml) send fixed excerpts to the live M6 synthesis model. Both the targeted checks and the inline-citation judge (`--judge-model`, default `cx/gpt-6.2-sol`) must pass. The cases check that internal source labels stay out of prose and that M6 cites an answer to a discovery question while leaving an unresolved question open. The judge gets the gap, generated reasoning and limitations, citation links, and supplied evidence, without expected answers. The `evidence-judge-controls` replay suite calibrates it with correct citations, swapped sources despite correct claims, and a missing citation for a directly evidenced limitation. This suite does not search for papers or write project data.
+
+To evaluate **Directions** repair separately, run `python -m evals.run_m6_direction_repair --repeat 3 --output evals/results/m6-direction-repair.json`. `M6-DIR-REPAIR-001` freezes search, excerpts and the first set of directions. Only the repair calls the live M6 model. The checks require detailed feedback for the failing proposal, an unchanged passing proposal in its original position, and a repaired citation to the expected excerpt. This measures repair of an injected error, not how often the generator produces citation errors.
 
 ### Experimental Clef triage across several papers
 

@@ -12,7 +12,7 @@ function Tool({ name }: { name: string }) {
   return <input aria-label={`${name} filter`} value={text} onChange={(e) => setText(e.target.value)} />
 }
 const dock = (requested = '', onNavigate = vi.fn()) => render(
-  <WorkspaceDock requested={requested} onNavigate={onNavigate} toolbar={<button>Progress</button>} renderTool={(tab) => <Tool name={tab} />} />,
+  <WorkspaceDock requested={requested} onNavigate={onNavigate} renderTool={(tab) => <Tool name={tab} />} />,
 )
 const pick = (name: string) => userEvent.click(screen.getByRole('button', { name: `Open ${name}` }))
 const nav = () => screen.getByRole('navigation', { name: 'Project views' })
@@ -94,11 +94,6 @@ it('opens the requested view from the address and follows later address changes'
 it('falls back to Overview for an unknown or old address value', () => {
   dock('chat')
   expect(screen.getByRole('button', { name: 'Open Overview' })).toHaveAttribute('aria-pressed', 'true')
-})
-
-it('keeps the progress control in the same toolbar as the views', () => {
-  dock()
-  expect(nav().closest('.workspace-toolbar')).toContainElement(screen.getByRole('button', { name: 'Progress' }))
 })
 
 it('marks done tabs with a check and the current tab with a progress ring that counts Gaps\' two steps', () => {

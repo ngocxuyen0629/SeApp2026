@@ -59,14 +59,14 @@ export interface WorkspaceDockHandle { open: (tab: ResultsTab, focusContent?: bo
  * The research steps' views in one row and exactly one view on screen. Every view that has been opened stays mounted but
  * hidden, so Clarify keeps its chat draft, pending turn and scroll position while another view is showing.
  */
-export function WorkspaceDock({ ref, requested, onNavigate, onActiveTool, renderTool, toolbar, journey }: {
+export function WorkspaceDock({ ref, requested, onNavigate, onActiveTool, renderTool, journey }: {
   ref?: Ref<WorkspaceDockHandle>
   /** The server's journey; when given, each step tab shows whether it is done or the current step. */
   journey?: Journey | null
   requested: string
   onNavigate: (tab: ResultsTab) => void
   onActiveTool?: (tab: ResultsTab) => void
-  renderTool: (tab: ResultsTab) => ReactNode; toolbar?: ReactNode
+  renderTool: (tab: ResultsTab) => ReactNode
 }) {
   const asView = (value: string): ResultsTab => DOCK_TABS.find((t) => t === value) ?? DEFAULT_VIEW
   const [view, setView] = useState<ResultsTab>(() => asView(requested))
@@ -122,9 +122,6 @@ export function WorkspaceDock({ ref, requested, onNavigate, onActiveTool, render
           </Fragment>
         })}
       </nav>
-      <div className="ml-auto flex min-w-0 max-w-full flex-wrap items-center justify-end gap-1">
-        {toolbar}
-      </div>
     </div>
     <div className="workspace-dock">
       {visited.map((tab) => <div key={tab} id={`dock-panel-${tab}`} hidden={view !== tab} tabIndex={-1}
