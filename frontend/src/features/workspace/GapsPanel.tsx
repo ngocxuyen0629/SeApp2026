@@ -6,12 +6,13 @@ import { Badge } from '@/components/ui'
 import { GapStatusBadge } from '@/components/badges'
 import { useProject } from '@/store/project'
 import type { Gap } from '@/types'
-import { AskButton, BusyNotice, Chips, H3, Stat, StatRow, Toolbar, stagger } from './shared'
+import { AnimatedCollapse, AskButton, BusyNotice, Chips, H3, Stat, StatRow, Toolbar, stagger } from './shared'
 import { M6Report } from './M6Report'
 import { GAP_EVIDENCE_RELATION, useGapSources } from './useGapSources'
 import { AgentText } from './AgentText'
 import { AiAssessment } from './AiAssessment'
 import { EvidenceCitation } from './EvidenceCitation'
+import { BrandBackdrop } from './BrandPattern'
 
 /** Plain words for the AI's refutation-criteria effects and scope keys; unknown codes fall back to sentence case. */
 const EFFECT: Record<string, string> = { REFUTE: 'Would refute the gap', NARROW: 'Would narrow the gap', WEAKEN: 'Would weaken the gap' }
@@ -64,6 +65,9 @@ export function GapsPanel({ wide, onAsk, onNavigate, compact = false }: {
   const gaps = all.filter((g) => (which === 'all' || of(g) === which) && (type === 'all' || g.type === type))
     .sort((a, b) => (newestFirst ? b.updatedAt.localeCompare(a.updatedAt) : a.title.localeCompare(b.title)))
   const [pickedId, setPickedId] = useState<string | null>(compact ? null : all[0]?.id ?? null)
+  const pickGap = (id: string, on: boolean) => {
+    setPickedId(on ? null : id)
+  }
   // null means the user collapsed the open gap (only possible in the stacked layout, where the detail sits under it)
   const explicitlyPicked = gaps.find((g) => g.id === pickedId)
   const picked = explicitlyPicked ?? (wide ? gaps[0] : undefined)
@@ -89,6 +93,7 @@ export function GapsPanel({ wide, onAsk, onNavigate, compact = false }: {
     </select>
   </>
   const directionCount = bundle!.directions.length
+  const joinedHeader = gaps.length > 0 && gaps.length === all.length && !thinking && !bundle!.loadErrors?.gaps && !bundle!.loadErrors?.verification
   // Directions are not generated on request: gap discovery drafts some, and validating a gap proposes more.
   // The AI command text ('Verify “…”') is unchanged; only the visible wording says "validate".
   const next = !onNavigate || bundle!.loadErrors?.gaps ? null
@@ -100,8 +105,9 @@ export function GapsPanel({ wide, onAsk, onNavigate, compact = false }: {
 
   return (
     <div>
-      {compact && <header className="mb-4 flex flex-wrap items-center justify-between gap-2">
-        <h2 className="font-sans text-lg font-semibold tracking-normal text-ink">Gaps{all.length > 0 && <span className="ml-2 text-sm font-normal text-ink-soft">{all.length}</span>}</h2>
+      {compact && <header className={clsx('relative isolate flex flex-wrap items-center justify-between gap-2 bg-brand px-4 py-3', joinedHeader ? 'rounded-t-xl' : 'mb-4 rounded-xl')}>
+        <BrandBackdrop variant="gaps" />
+        <h2 className="font-sans text-lg font-semibold tracking-normal text-white">Gaps{all.length > 0 && <span className="ml-2 text-sm font-normal text-white">{all.length}</span>}</h2>
         {all.length > 0 && <button type="button" disabled={thinking} onClick={() => void onAsk('Show research gaps')}
           className="min-h-10 rounded-lg border border-line bg-surface px-3 text-sm font-medium text-brand hover:bg-brand-soft focus-visible:outline-2 focus-visible:outline-brand disabled:opacity-50">Look for gaps again</button>}
       </header>}
@@ -129,9 +135,9 @@ export function GapsPanel({ wide, onAsk, onNavigate, compact = false }: {
       </div>}
 
       {compact && all.length > 0 && (
-          <section aria-label="Gap list" className="min-w-0 rounded-xl border border-line bg-surface">
-            <details className="border-b border-line px-3">
-              <summary className="min-h-10 cursor-pointer rounded-md py-2.5 text-xs font-medium text-ink-soft focus-visible:outline-2 focus-visible:outline-brand">
+          <section aria-label="Gap list" className={clsx('min-w-0 border border-line bg-surface', joinedHeader ? 'rounded-b-xl' : 'rounded-xl')}>
+            <details className="border-b border-line bg-brand-soft px-3">
+              <summary className="min-h-10 cursor-pointer rounded-md py-2.5 text-xs font-medium text-brand focus-visible:outline-2 focus-visible:outline-brand">
                 Filters{(which !== 'all' || type !== 'all' || !newestFirst) && ' · active'}
               </summary>
               <div className="flex flex-wrap items-start gap-2 pb-3">{filters}</div>
@@ -142,7 +148,7 @@ export function GapsPanel({ wide, onAsk, onNavigate, compact = false }: {
                 const detailId = `gap-details-${g.id}`
                 return <li key={g.id}>
                   <button type="button" aria-expanded={on} aria-controls={on ? detailId : undefined}
-                    aria-label={g.title} onClick={() => setPickedId(on ? null : g.id)}
+                    aria-label={g.title} onClick={() => pickGap(g.id, on)}
                      className={clsx('flex min-h-11 w-full items-start gap-2 px-3 py-3 text-left motion-safe:transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-brand',
                       on ? 'bg-brand-soft text-brand' : 'text-ink hover:bg-sunken')}>
                      <ChevronRight aria-hidden size={15} className={clsx('mt-0.5 shrink-0 motion-safe:transition-transform', on && 'rotate-90')} />
@@ -153,7 +159,7 @@ export function GapsPanel({ wide, onAsk, onNavigate, compact = false }: {
                       </span>
                     </span>
                   </button>
-                   {on && <div className="workspace-detail-expand"><div><GapDetail id={detailId} gap={g} onAsk={onAsk} /></div></div>}
+                  <AnimatedCollapse open={on}><GapDetail id={detailId} gap={g} onAsk={onAsk} /></AnimatedCollapse>
                 </li>
               })}
             </ul>
@@ -167,7 +173,7 @@ export function GapsPanel({ wide, onAsk, onNavigate, compact = false }: {
             const quoteCount = g.verification ? g.verification.papers.filter((p) => p.quote).length : g.links.length
             return (
               <li key={g.id} style={stagger(i)} className="card-in">
-                <button type="button" aria-current={on} aria-expanded={!wide ? on : undefined} onClick={() => setPickedId(on && !wide ? null : g.id)}
+                <button type="button" aria-current={on} aria-expanded={!wide ? on : undefined} onClick={() => pickGap(g.id, on && !wide)}
                   className={clsx('group relative flex w-full items-start gap-3 overflow-hidden rounded-xl border bg-surface p-4 text-left transition-[border-color,box-shadow] duration-200',
                     on ? 'border-brand shadow-pop' : 'border-line hover:border-brand/40')}>
                   <span aria-hidden className={clsx('absolute inset-y-0 left-0 w-1 transition-colors', on ? 'bg-brand' : 'bg-transparent group-hover:bg-brand/40')} />
@@ -181,7 +187,7 @@ export function GapsPanel({ wide, onAsk, onNavigate, compact = false }: {
                   </span>
                   <ChevronRight aria-hidden size={16} className={clsx('mt-1 shrink-0 text-ink-faint transition-transform', on && (wide ? 'text-brand' : 'rotate-90 text-brand'))} />
                 </button>
-                 {!wide && on && <div className="workspace-detail-expand mt-2"><div><GapDetail gap={g} onAsk={onAsk} /></div></div>}
+                {!wide && <AnimatedCollapse open={on}><div className="pt-2"><GapDetail gap={g} onAsk={onAsk} /></div></AnimatedCollapse>}
               </li>
             )
           })}

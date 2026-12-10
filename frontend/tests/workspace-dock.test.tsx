@@ -50,7 +50,7 @@ it('has a single set of view buttons: no second tab strip, close buttons or hide
   expect(within(nav()).getAllByRole('button')).toHaveLength(6)
   expect(within(nav()).queryByRole('button', { name: 'Open Evidence' })).toBeNull()
   expect(within(nav()).queryByRole('button', { name: 'Open Activity' })).toBeNull()
-  expect(screen.getByRole('button', { name: 'Open Activity' })).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: 'Open Activity' })).toBeNull()
 })
 
 it('keeps each view mounted, with its state, while switching views', async () => {

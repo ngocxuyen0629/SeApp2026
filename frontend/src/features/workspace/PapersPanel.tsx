@@ -16,6 +16,7 @@ import { BenchmarkEvidencePanel } from './BenchmarkEvidencePanel'
 import { PaperPdfUpload } from './pdf/PaperPdfUpload'
 import { CitationGraphButton, PaperCitationGraph, type CitationRoot } from './PaperCitationGraph'
 import { CARD, Chips, H3, Toolbar, stagger } from './shared'
+import { BrandBackdrop } from './BrandPattern'
 
 function PastSearches({ rows, activeId, initialId, busy, onChoose }: {
   rows: PastSearch[]; activeId?: string; initialId?: string; busy: boolean; onChoose: (row: PastSearch) => void
@@ -452,8 +453,9 @@ export function PapersPanel({ onAsk, onCompare = () => onAsk('Compare methods') 
             </div>
           </aside>
            <div className="min-w-0">
-             <section aria-label="Literature discovery" className="mb-4 rounded-xl border border-line bg-surface p-3 sm:p-4">
-               <h2 className="mb-2 font-sans text-base font-semibold tracking-normal text-ink">Search papers</h2>
+             <section aria-label="Literature discovery" className="relative isolate mb-4 rounded-xl bg-brand p-3 text-white sm:p-4">
+               <BrandBackdrop variant="papers" />
+               <h2 className="mb-2 font-sans text-base font-semibold tracking-normal text-white">Search papers</h2>
                <form onSubmit={(event) => void submitPaperSearch(event)} className="flex min-w-0 items-center gap-2">
            <input ref={paperSearchInput} type="search" aria-label="Search papers" value={paperQuery}
              onChange={(event) => {
@@ -462,9 +464,9 @@ export function PapersPanel({ onAsk, onCompare = () => onAsk('Compare methods') 
                if (searchBenchmark && !value.toLowerCase().includes(searchBenchmark.toLowerCase())) setSearchBenchmark(undefined)
                setPaperSearchError('')
                 }} placeholder="Title, keywords or benchmark" maxLength={2000} readOnly={searchBusy}
-              className="h-11 min-w-0 flex-1 rounded-lg border border-line-strong bg-canvas px-3 text-sm text-ink outline-none focus:border-brand focus:ring-1 focus:ring-brand" />
+              className="h-11 min-w-0 flex-1 rounded-lg border border-line bg-surface px-3 text-sm text-ink outline-none focus:border-brand focus:ring-1 focus:ring-brand" />
              <button type="submit" aria-label="Search OpenAlex" disabled={searchBusy || !paperQuery.trim()}
-              className="btn-aurora inline-flex h-11 shrink-0 items-center gap-1.5 rounded-lg px-3 text-sm font-semibold disabled:opacity-50 sm:px-4">
+              className="inline-flex h-11 shrink-0 items-center gap-1.5 rounded-lg bg-surface px-3 text-sm font-semibold text-brand hover:bg-brand-soft focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white disabled:opacity-50 sm:px-4">
                {searchBusy ? <Loader2 aria-hidden size={15} className="animate-spin" /> : <Search aria-hidden size={15} />}
               Search
             </button>
@@ -472,18 +474,18 @@ export function PapersPanel({ onAsk, onCompare = () => onAsk('Compare methods') 
                <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1">
                  {b.profileMeta?.status === 'CLARIFIED' &&
                    <button type="button" aria-controls={findId} aria-expanded={findOpen} onClick={() => setFindOpen(!findOpen)}
-                     className="inline-flex min-h-9 items-center gap-1.5 rounded-md text-sm font-medium text-brand hover:underline">
+                     className="inline-flex min-h-9 items-center gap-1.5 rounded-md text-sm font-medium text-white hover:underline focus-visible:outline-2 focus-visible:outline-white">
                      <Sparkles aria-hidden size={15} />Benchmark suggestions
                    </button>}
                   <PaperPdfUpload key={projectId} projectId={projectId} onUploaded={refresh} />
                </div>
-               <div id={findId} hidden={!findOpen}>
+                 <div id={findId} hidden={!findOpen} className="mt-2 rounded-lg bg-surface p-3 text-ink">
                  {b.profileMeta?.status === 'CLARIFIED' &&
                    <BenchmarkSuggestionsPanel key={`${projectId}:${b.profileMeta.version}`} projectId={projectId}
                      paperSearchBusy={paperSearchBusy} onChooseQuery={chooseBenchmarkQuery} />}
                </div>
-               {paperSearchBusy && <p role="status" className="mt-2 text-sm text-ink-soft">Searching OpenAlex…</p>}
-               {paperSearchError && <p role="alert" className="mt-2 text-sm text-bad">{paperSearchError}</p>}
+               {paperSearchBusy && <p role="status" className="mt-2 text-sm text-white">Searching OpenAlex…</p>}
+               {paperSearchError && <p role="alert" className="mt-2 rounded-lg bg-bad-bg p-2 text-sm text-bad">{paperSearchError}</p>}
              </section>
         <Toolbar>
          <Chips<Which> label="Show papers" value={which} onChange={setWhich} options={[
@@ -501,7 +503,7 @@ export function PapersPanel({ onAsk, onCompare = () => onAsk('Compare methods') 
          {searches.length > 0 && <section aria-label="Papers and search history" className="mb-3">
            <div className="relative mb-3 flex flex-wrap items-center justify-between gap-2">
              <div className="flex flex-wrap items-baseline gap-x-2">
-               <h2 ref={resultsHeading} tabIndex={-1} className="font-sans text-lg font-semibold tracking-normal text-ink">Search results</h2>
+                <h2 ref={resultsHeading} tabIndex={-1} className="font-sans text-base font-semibold tracking-normal text-ink">Search results</h2>
                {activeRun?.status === 'COMPLETED' && <span className="text-xs tabular text-ink-soft">{activeRun.resultCount} found</span>}
              </div>
              <PastSearches rows={searches} activeId={activeRun?.id} initialId={initialRun?.id}
@@ -598,7 +600,7 @@ function PaperCard({ p, i, onSelect, searchCandidate, openCitationGraph }: {
       <span aria-hidden className={clsx('absolute inset-y-4 left-0 w-1.5 rounded-r-full transition-colors', included ? 'bg-brand' : 'bg-transparent')} />
       <div className="flex flex-wrap items-start justify-between gap-3 sm:flex-nowrap">
         <div className="min-w-0 flex-1 basis-full sm:basis-0">
-          <h3 className={clsx(H3, 'mb-1 break-words text-base text-ink')}>{p.title}</h3>
+          <h3 className={clsx(H3, 'mb-1 break-words text-sm text-ink')}>{p.title}</h3>
           <p className="mb-1 text-xs text-ink-soft">{authorsShort(p.authors)}</p>
           <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-ink-faint">
             {p.year > 0 && <span className="tabular">{p.year}</span>}
@@ -609,7 +611,7 @@ function PaperCard({ p, i, onSelect, searchCandidate, openCitationGraph }: {
           </p>
           {p.tags.length > 0 && (
             <ul className="mt-2.5 flex flex-wrap gap-1.5">
-              {p.tags.slice(0, 5).map((t) => <li key={t} className="rounded-full bg-sunken px-2.5 py-0.5 font-mono text-[0.68rem] text-ink-soft">#{t}</li>)}
+              {p.tags.slice(0, 5).map((t) => <li key={t} className="rounded-full bg-sunken px-2.5 py-0.5 font-mono text-xs text-ink-soft">#{t}</li>)}
             </ul>
           )}
         </div>

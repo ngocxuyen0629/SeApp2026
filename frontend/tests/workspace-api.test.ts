@@ -5,12 +5,21 @@ vi.mock('../src/api/http', () => ({ apiRequest: vi.fn(), apiBlob: vi.fn(), apiEv
 } }))
 vi.mock('../src/api/demo', () => ({ demoEnabled: () => false, demo: {} }))
 import { ApiError, apiBlob, apiEventStream, apiRequest } from '../src/api/http'
-import { askAgent, discoverBenchmarkSuggestions, getPaperGraph, getPaperPdfFile, getProject, getSearchBenchmarkEvidence, getSearchStage, listPaperPdfs, searchAfterClarification, searchOpenAlexPapers, uploadPaperPdf } from '../src/api/client'
+import { askAgent, discoverBenchmarkSuggestions, getPaperGraph, getPaperPdfFile, getProject, getSearchBenchmarkEvidence, getSearchStage, listPaperPdfs, listProjectHistory, searchAfterClarification, searchOpenAlexPapers, uploadPaperPdf } from '../src/api/client'
 import type { ProjectBundle } from '../src/types'
 
 beforeEach(() => {
   vi.mocked(apiRequest).mockReset()
   vi.mocked(apiEventStream).mockReset()
+})
+
+it('loads every history page and propagates failures', async () => {
+  const event = (id: string) => ({ id, timestamp: '2026-11-01T10:00:00Z', actor: 'USER', stage: null, title: id, detail: null })
+  vi.mocked(apiRequest).mockResolvedValueOnce({ content: [event('a')], last: false }).mockResolvedValueOnce({ content: [event('b')], last: true })
+  expect((await listProjectHistory('p')).map((e) => e.id)).toEqual(['a', 'b'])
+  expect(apiRequest).toHaveBeenNthCalledWith(2, 'GET', '/projects/p/history?page=1&size=20')
+  vi.mocked(apiRequest).mockRejectedValueOnce(new Error('offline'))
+  await expect(listProjectHistory('p')).rejects.toThrow('offline')
 })
 
 it('builds only direct citation links when the API has no similarity data', async () => {

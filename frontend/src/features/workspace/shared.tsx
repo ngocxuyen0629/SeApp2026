@@ -11,6 +11,20 @@ export const SUMMARY = 'cursor-pointer text-xs font-medium text-brand transition
 /** Small caps label used for the sections inside a detail view. */
 export const SECTION = 'font-mono text-[0.68rem] font-medium uppercase tracking-[0.08em] text-ink-faint'
 
+export function AnimatedCollapse({ open, children }: { open: boolean; children: ReactNode }) {
+  const [retained, setRetained] = useState(open)
+  useEffect(() => {
+    if (open) { setRetained(true); return }
+    if (!retained) return
+    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) { setRetained(false); return }
+    const timer = window.setTimeout(() => setRetained(false), 260)
+    return () => window.clearTimeout(timer)
+  }, [open, retained])
+  return <div className="workspace-detail-expand" data-expanded={open} aria-hidden={!open} inert={!open}>
+    <div>{(open || retained) && children}</div>
+  </div>
+}
+
 const TONE = {
   neutral: { chip: 'bg-sunken text-ink-soft', num: 'text-ink', face: 'bg-sunken/70', line: '#8a93b8', pill: 'bg-sunken text-ink-soft' },
   brand: { chip: 'bg-brand-soft text-brand', num: 'text-ink', face: 'bg-brand-soft/70', line: '#4263d8', pill: 'bg-brand-soft text-brand' },
@@ -34,16 +48,16 @@ export function Stat({ label, value, hint, tone = 'neutral', icon: Icon, bar }: 
   return (
     <div className="group relative min-w-0 overflow-hidden rounded-2xl bg-surface p-4 shadow-[var(--shadow-card)] transition-[transform,box-shadow] duration-300 hover:-translate-y-0.5 hover:shadow-pop">
       <div className="flex items-start justify-between gap-2">
-        <p className="min-w-0 truncate text-[0.72rem] font-semibold uppercase tracking-[0.07em] text-ink-faint">{label}</p>
+        <p className="min-w-0 break-words text-[0.72rem] font-semibold uppercase leading-tight tracking-[0.07em] text-ink-faint">{label}</p>
         {Icon && <span aria-hidden className={clsx('flex size-8 shrink-0 items-center justify-center rounded-xl', t.chip)}><Icon size={16} /></span>}
       </div>
       <div className="mt-3 flex items-center gap-3">
-        <span aria-hidden className={clsx('flex h-14 w-16 shrink-0 items-center justify-center rounded-xl', t.face)}>
-          <svg viewBox="0 0 60 44" className="h-10 w-12" fill="none">
+        <span aria-hidden className={clsx('flex h-14 w-16 min-w-0 items-center justify-center rounded-xl', t.face)}>
+          <svg viewBox="0 0 60 44" className="h-10 w-full max-w-12" fill="none">
             <path d={waveFor(label)} stroke={t.line} strokeWidth="2.5" strokeLinecap="round" />
           </svg>
         </span>
-        <p className={clsx('tabular min-w-0 font-display text-[2.25rem] leading-none', t.num)}>{value}</p>
+        <p className={clsx('tabular shrink-0 font-display text-[2.25rem] leading-none', t.num)}>{value}</p>
       </div>
       {bar !== undefined && <ProgressBar percent={bar} color={t.line} className="mt-3" />}
 
@@ -127,10 +141,10 @@ export function Chips<T extends string>({ label, value, onChange, options }: {
 }
 
 /** Asks the assistant to do (or redo) the work of a tab. Disabled while it is already busy. */
-export function AskButton({ children, onClick, busy, disabled = false, describedBy }: { children: ReactNode; onClick: () => void; busy: boolean; disabled?: boolean; describedBy?: string }) {
+export function AskButton({ children, onClick, busy, disabled = false, describedBy, inverse = false }: { children: ReactNode; onClick: () => void; busy: boolean; disabled?: boolean; describedBy?: string; inverse?: boolean }) {
   return (
     <button type="button" onClick={onClick} disabled={busy || disabled} aria-describedby={describedBy}
-      className="btn-aurora inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full px-4 text-sm font-semibold disabled:opacity-50">
+      className={clsx('inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full px-4 text-sm font-semibold disabled:opacity-50', inverse ? 'bg-surface text-brand hover:bg-brand-soft focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white' : 'btn-aurora')}>
       {busy ? <Loader2 aria-hidden size={14} className="animate-spin" /> : <Sparkles aria-hidden size={14} />}
       {children}
     </button>

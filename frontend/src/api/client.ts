@@ -285,6 +285,21 @@ export async function getProject(id: string): Promise<ProjectBundle | null> {
   }
 }
 
+/** Load all history pages for the expanded activity list. */
+export async function listProjectHistory(id: string) {
+  if (demoEnabled()) return (await demo.getProject(id))?.history ?? []
+  const events: HistoryEventDto[] = []
+  let page = 0
+  let last = false
+  while (!last) {
+    const result = await apiRequest<{ content: HistoryEventDto[]; last: boolean }>('GET', `/projects/${id}/history?page=${page}&size=20`)
+    events.push(...result.content)
+    last = result.last || result.content.length === 0
+    page++
+  }
+  return events.map(toHistory)
+}
+
 /** Starts a project from a one-line idea and opens its clarifying conversation with that idea as the first turn. */
 export async function createProject(
   input: string | { title: string; originalIdea: string; domain?: string },

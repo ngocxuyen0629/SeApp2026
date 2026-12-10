@@ -32,6 +32,7 @@ import { DirectionsPanel } from '../src/features/workspace/DirectionsPanel'
 import { ChatPanel } from '../src/features/workspace/ChatPanel'
 import { ChatResults } from '../src/features/workspace/ChatResults'
 import { ProjectHeader } from '../src/features/workspace/ProjectHeader'
+import { OutlineModal } from '../src/features/workspace/OutlineModal'
 
 const step = (id: Journey['steps'][number]['id'], status: Journey['steps'][number]['status'], over: Partial<Journey['steps'][number]> = {}) =>
   ({ id, status, unlocked: status !== 'not_started', canComplete: false, blockedReason: null, ...over })
@@ -44,6 +45,29 @@ function bundle(over: Partial<ProjectBundle> = {}): ProjectBundle {
     ...over,
   }
 }
+
+it('hides outline options by default and protects edited drafts when changing them', async () => {
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+  try {
+    render(<OutlineModal bundle={bundle()} onClose={() => undefined} />)
+    expect(screen.getByRole('dialog', { name: 'Write an outline' }).parentElement?.parentElement).toBe(document.body)
+    expect(screen.getByText('Options').parentElement).not.toHaveAttribute('open')
+    await userEvent.click(screen.getByText('Options'))
+    expect(screen.queryByRole('tablist', { name: 'Document type' })).toBeNull()
+    expect(screen.getByLabelText('Citations')).toHaveValue('ieee')
+    expect(screen.getByLabelText('Depth')).toHaveValue('deep')
+    await userEvent.click(screen.getByRole('button', { name: 'Edit Markdown' }))
+    const editor = screen.getByLabelText('Outline in Markdown')
+    await userEvent.clear(editor)
+    await userEvent.type(editor, 'My draft')
+    await userEvent.selectOptions(screen.getByLabelText('Citations'), 'bibtex')
+    expect(confirm).toHaveBeenCalled()
+    expect(editor).toHaveValue('My draft')
+    expect(screen.getByLabelText('Citations')).toHaveValue('ieee')
+  } finally {
+    confirm.mockRestore()
+  }
+})
 const set = (b: ProjectBundle) => { store.bundle = b }
 
 beforeEach(() => {
@@ -584,7 +608,7 @@ describe('ChatPanel', () => {
     expect(onSend).toHaveBeenCalledWith('University students')
   })
 
-  it('has no ⋯ menu (rename and delete are in the sidebar) and offers an outline once there is a paper to cite', () => {
+  it('keeps the project heading without a toolbar outline action', () => {
     set(bundle())
     const { unmount } = render(<MemoryRouter><div id="project-actions" /><ProjectHeader /></MemoryRouter>)
     expect(screen.getByRole('heading', { name: 'Tutoring' })).toBeInTheDocument()
@@ -595,7 +619,7 @@ describe('ChatPanel', () => {
     const paper: Paper = { id: 'a', title: 'Paper A', authors: [], year: 2024, venue: '', doi: null, url: '', citations: 0, abstract: '', level: 'full_text', selection: 'selected', readStatus: 'unread', tags: [] }
     set(bundle({ papers: [paper] }))
     render(<MemoryRouter><div id="project-actions" /><ProjectHeader /></MemoryRouter>)
-    expect(screen.getByRole('button', { name: 'Write an outline' })).toBeVisible()
+    expect(screen.queryByRole('button', { name: 'Write an outline' })).toBeNull()
   })
 
   it('does not repeat the original idea under the project title', () => {
@@ -711,7 +735,9 @@ describe('GapsPanel and DirectionsPanel', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Choose this' }))
     expect(store.setDirection).toHaveBeenCalledWith('d1', 'selected')
     await userEvent.click(second)
-    expect(detail).not.toBeInTheDocument()
+    expect(detail.closest('.workspace-detail-expand')).toHaveAttribute('aria-hidden', 'true')
+    expect(screen.queryByRole('region', { name: 'Details: Six-month study' })).toBeNull()
+    await waitFor(() => expect(detail).not.toBeInTheDocument())
     await userEvent.click(second)
     expect(screen.queryByRole('region', { name: 'Details: Replicate abroad' })).not.toBeInTheDocument()
   })

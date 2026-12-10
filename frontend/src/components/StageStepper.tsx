@@ -5,9 +5,6 @@ import { STAGE_STATUS } from '@/lib/labels'
 
 export interface StepperItem { id: StageId; label: string; status: StageStatus; locked?: boolean; /** A short fact about the step, e.g. "24 papers". */ note?: string }
 
-/** The status word shown under a step: the same words as the stage status badges. */
-const WORD = (s: StageStatus) => STAGE_STATUS[s].label
-
 /**
  * The research journey as numbered steps joined by a line. `tone="dark"` (default) sits on the night backdrop of the
  * project page; `tone="light"` sits on the white cards of the dashboard.
@@ -44,15 +41,11 @@ export function StageStepper({ items, currentId, onSelect, label = 'Research jou
           <span aria-hidden className={clsx('block text-center', compact ? 'mt-1.5' : 'mt-2')}>
             <span className={clsx('block text-[0.8rem] font-medium leading-tight',
               light ? (done || active ? 'text-ink' : 'text-ink-soft') : (done || active ? 'text-white' : 'text-white/60'))}>{s.label}</span>
-            <span className={clsx('mt-0.5 block font-mono text-[0.62rem] uppercase tracking-[0.06em]',
-              light ? (done ? 'text-ok' : active ? 'text-brand' : 'text-ink-faint') : (done ? 'text-emerald-300' : active ? 'text-peach' : 'text-white/35'))}>
-              {WORD(s.status)}
-            </span>
             {s.note && <span className={clsx('mt-0.5 block text-[0.68rem]', light ? 'text-ink-faint' : 'text-white/45')}>{s.note}</span>}
           </span>
         )
         // Read once per step: "Find papers, done" or "Find papers, in progress, current step, 3 papers".
-        const spoken = [s.label, WORD(s.status).toLowerCase(), active && 'current step', s.note].filter(Boolean).join(', ')
+        const spoken = [s.label, STAGE_STATUS[s.status].label.toLowerCase(), active && 'current step', s.note].filter(Boolean).join(', ')
         return (
           <li key={s.id} aria-current={active ? 'step' : undefined} className="relative flex min-w-[4.75rem] flex-1 flex-col items-center">
             {i > 0 && <span aria-hidden className={clsx('absolute right-1/2 h-px w-full transition-colors duration-500', compact ? 'top-3.5' : 'top-4',

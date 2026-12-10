@@ -6,17 +6,6 @@ import { useProject } from '@/store/project'
 import type { StageId } from '@/types'
 import { STAGE_TAB } from './dockLayout'
 
-/** What to do next at each step. The server decides whether a step is done; this only says how to get there. */
-export const STEP_HINT: Record<StageId, string> = {
-  idea: 'Describe your idea to begin.',
-  clarify: 'Answer a few questions, then confirm your research profile.',
-  literature: 'Find papers and include at least one you want to use.',
-  understand: 'Compare the included papers to see what each one reports.',
-  gaps: 'Look for research gaps in the compared papers.',
-  validate: 'Check the evidence behind each gap and decide whether it holds up.',
-  direction: 'Choose the research direction you want to pursue.',
-}
-
 /**
  * The toolbar's step action. Where the project stands lives in Overview and in the progress line under the tabs; this
  * only offers to finish the current step. A step is finished by what has actually been done (the server checks), not

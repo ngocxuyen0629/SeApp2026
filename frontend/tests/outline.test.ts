@@ -19,13 +19,14 @@ describe('outline', () => {
   it('says what is missing instead of inventing text', () => {
     const o = buildOutline(bundle([]), 'paper')
     expect(o.sections[0].subs[1].filled).toBe(false)
+    expect(o.sections[3].subs[0].filled).toBe(false)
     expect(readiness(bundle([])).score).toBe(0)
   })
   it('cites only selected papers when some are selected, in the chosen style', () => {
     const b = bundle([paper('a', 'selected'), { ...paper('b'), title: 'Other thing entirely' }])
-    const md = toMarkdown(buildOutline(b, 'thesis'), b, 'ieee', true)
+    const md = toMarkdown(buildOutline(b, 'paper'), b, 'ieee', true)
     expect(md).toContain('[1] Anna Rostova')
     expect(md).not.toContain('Other thing')
-    expect(toMarkdown(buildOutline(b, 'grant'), b, 'bibtex', false)).toContain('\cite{rostova2024latency}')
+    expect(toMarkdown(buildOutline(b, 'paper'), b, 'bibtex', false)).toContain('\cite{rostova2024latency}')
   })
 })

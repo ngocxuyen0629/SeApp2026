@@ -1,21 +1,21 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import clsx from 'clsx'
-import { BookOpen, ChevronsUpDown, Check, ChevronDown, Copy, Download, FileText, GraduationCap, Landmark, Pencil, Quote, X } from 'lucide-react'
+import { BookOpen, ChevronsUpDown, Check, ChevronDown, Copy, Download, Pencil, Quote, X } from 'lucide-react'
 import type { ProjectBundle } from '@/types'
 import {
-  OUTLINE_KINDS, buildOutline, chosenDirection, citablePapers, citeKey, readiness, toMarkdown,
-  type CiteStyle, type OutlineKind,
+  buildOutline, citablePapers, citeKey, toMarkdown,
+  type CiteStyle,
 } from '@/lib/outline'
 
-const KIND_ICON = { paper: FileText, thesis: GraduationCap, grant: Landmark } as const
 const card = 'rounded-xl border border-line bg-surface'
 
 /**
  * Turns what the project already holds (chosen direction, verified gaps, included papers) into an editable outline
- * for a paper, a thesis proposal or a grant application. Nothing is invented: empty parts say what is missing.
+ * for a research paper. Empty parts say what is missing.
  */
 export function OutlineModal({ bundle, onClose }: { bundle: ProjectBundle; onClose: () => void }) {
-  const [kind, setKind] = useState<OutlineKind>('paper')
+  const kind = 'paper'
   const [style, setStyle] = useState<CiteStyle>('ieee')
   const [deep, setDeep] = useState(true)
   const [closed, setClosed] = useState<Set<string>>(new Set())
@@ -28,8 +28,6 @@ export function OutlineModal({ bundle, onClose }: { bundle: ProjectBundle; onClo
   const generated = useMemo(() => toMarkdown(outline, bundle, style, deep), [outline, bundle, style, deep])
   const markdown = draft ?? generated
   const papers = useMemo(() => citablePapers(bundle), [bundle])
-  const ready = useMemo(() => readiness(bundle), [bundle])
-  const direction = chosenDirection(bundle)
   const verified = bundle.evidence.filter((e) => e.verification === 'verified').length
 
   // Changing the template or options starts from a fresh outline
@@ -43,6 +41,7 @@ export function OutlineModal({ bundle, onClose }: { bundle: ProjectBundle; onClo
   }, [onClose])
 
   const allClosed = closed.size === outline.sections.length
+  const canChangeOptions = () => draft === null || window.confirm('Changing options will replace your edited outline. Continue?')
   const toggle = (id: string) => setClosed((c) => { const n = new Set(c); if (n.has(id)) n.delete(id); else n.add(id); return n })
   const copy = async () => {
     try { await navigator.clipboard.writeText(markdown); setCopied(true); setTimeout(() => setCopied(false), 1800) } catch { /* clipboard blocked: the text stays in the editor */ }
@@ -55,56 +54,37 @@ export function OutlineModal({ bundle, onClose }: { bundle: ProjectBundle; onClo
     a.click()
     URL.revokeObjectURL(url)
   }
-  const tone = ready.score >= 70 ? 'text-ok' : ready.score >= 40 ? 'text-warn' : 'text-bad'
-
-  return (
+  return createPortal(
     <div className="fixed inset-0 z-[60] flex items-center justify-center bg-ink/50 p-3 sm:p-6" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose() }}>
       <div ref={dialog} role="dialog" aria-modal="true" aria-labelledby="outline-title" tabIndex={-1}
         className="on-light flex max-h-full w-full max-w-6xl flex-col overflow-hidden rounded-2xl border border-line bg-surface text-ink shadow-pop outline-none">
-        <header className="flex shrink-0 flex-wrap items-center gap-3 border-b border-line px-5 py-4">
-          <span aria-hidden className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-brand text-white"><BookOpen size={20} /></span>
+        <header className="flex shrink-0 flex-wrap items-center gap-3 bg-brand px-5 py-4 text-white">
+          <span aria-hidden className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-white/15 text-white"><BookOpen size={20} /></span>
           <div className="min-w-0 flex-1 basis-64">
-            <h2 id="outline-title" className="font-display text-2xl leading-tight text-ink">Write an outline</h2>
-            <p className="text-sm text-ink-soft">Built from your chosen direction, gaps and included papers. Edit it, then copy or download.</p>
+            <h2 id="outline-title" className="font-sans text-lg font-semibold leading-tight text-white">Write an outline</h2>
           </div>
-          <span className={clsx('inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium',
-            ready.score >= 70 ? 'border-ok/30 bg-ok-bg text-ok' : 'border-warn/30 bg-warn-bg text-warn')}>
-            <span aria-hidden className="size-1.5 rounded-full bg-current" />
-            {ready.score >= 70 ? `Ready to write · ${ready.score}%` : `Needs more evidence · ${ready.score}%`}
-          </span>
-          <button type="button" onClick={onClose} aria-label="Close" className="inline-flex size-10 items-center justify-center rounded-full text-ink-soft transition-colors hover:bg-sunken hover:text-ink">
+          <button type="button" onClick={onClose} aria-label="Close" className="inline-flex size-10 items-center justify-center rounded-full text-white transition-colors hover:bg-white/15 focus-visible:outline-2 focus-visible:outline-white">
             <X aria-hidden size={18} />
           </button>
         </header>
 
-        <div className="shrink-0 space-y-3 border-b border-line bg-canvas px-5 py-3">
-          <div role="tablist" aria-label="Document type" className="flex flex-wrap gap-1 rounded-lg border border-line bg-surface p-1">
-            {OUTLINE_KINDS.map((k) => {
-              const Icon = KIND_ICON[k.id]
-              return (
-                <button key={k.id} type="button" role="tab" aria-selected={kind === k.id} title={k.hint} onClick={() => setKind(k.id)}
-                  className={clsx('inline-flex h-9 min-w-0 flex-1 basis-48 items-center justify-center gap-2 rounded-md px-3 text-sm font-medium transition-colors',
-                    kind === k.id ? 'bg-brand text-white' : 'text-ink-soft hover:bg-sunken hover:text-ink')}>
-                  <Icon aria-hidden size={15} /> <span className="truncate">{k.label}</span>
-                </button>
-              )
-            })}
-          </div>
-          <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-sm">
+        <details className="shrink-0 border-b border-line bg-canvas px-5 py-3">
+          <summary className="w-fit cursor-pointer rounded text-sm font-semibold text-brand focus-visible:outline-2 focus-visible:outline-brand">Options</summary>
+          <div className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-2 text-sm">
             <label className="flex items-center gap-2 text-ink-soft">Citations
-              <select value={style} onChange={(e) => setStyle(e.target.value as CiteStyle)} className="h-9 rounded-lg border border-line bg-surface px-2.5 font-mono text-xs text-ink outline-none focus:border-brand">
+              <select value={style} onChange={(e) => { if (canChangeOptions()) setStyle(e.target.value as CiteStyle) }} className="h-9 rounded-lg border border-line bg-surface px-2.5 font-mono text-xs text-ink outline-none focus:border-brand">
                 <option value="ieee">IEEE [1]</option>
                 <option value="bibtex">BibTeX \cite{'{key}'}</option>
               </select>
             </label>
             <label className="flex items-center gap-2 text-ink-soft">Depth
-              <select value={deep ? 'deep' : 'flat'} onChange={(e) => setDeep(e.target.value === 'deep')} className="h-9 rounded-lg border border-line bg-surface px-2.5 text-xs text-ink outline-none focus:border-brand">
+              <select value={deep ? 'deep' : 'flat'} onChange={(e) => { if (canChangeOptions()) setDeep(e.target.value === 'deep') }} className="h-9 rounded-lg border border-line bg-surface px-2.5 text-xs text-ink outline-none focus:border-brand">
                 <option value="deep">Sections and subsections</option>
                 <option value="flat">Sections only</option>
               </select>
             </label>
           </div>
-        </div>
+        </details>
 
         <div className="grid min-h-0 flex-1 gap-5 overflow-y-auto p-5 lg:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]">
           <section aria-label="Outline" className="min-w-0 space-y-3">
@@ -137,7 +117,6 @@ export function OutlineModal({ bundle, onClose }: { bundle: ProjectBundle; onClo
                   <p className="flex items-center gap-2.5">
                     <span aria-hidden className="flex size-6 shrink-0 items-center justify-center rounded-md bg-brand font-mono text-xs font-medium text-white">0</span>
                     <span className="flex-1 font-sans text-[0.8rem] font-semibold uppercase tracking-[0.04em] text-brand">Title and abstract</span>
-                    {verified > 0 && <span className="rounded-md bg-ok-bg px-2 py-0.5 font-mono text-[0.7rem] text-ok">{verified} quotes verified</span>}
                   </p>
                   <div className="mt-3 rounded-lg border border-line bg-canvas px-3 py-2.5">
                     <p className="font-mono text-[0.65rem] uppercase tracking-[0.08em] text-ink-faint">Proposed title</p>
@@ -186,7 +165,6 @@ export function OutlineModal({ bundle, onClose }: { bundle: ProjectBundle; onClo
           </section>
 
           <aside aria-label="Evidence" className="min-w-0 space-y-4">
-            <h3 className="font-sans text-base font-semibold tracking-normal text-ink">Evidence &amp; sources</h3>
             <section className={clsx(card, 'p-4')}>
               <div className="flex items-center justify-between gap-2">
                 <h3 className="flex items-center gap-2 font-sans text-base font-semibold tracking-normal text-ink"><Quote aria-hidden size={16} className="text-brand" /> Linked papers</h3>
@@ -202,35 +180,18 @@ export function OutlineModal({ bundle, onClose }: { bundle: ProjectBundle; onClo
                       <span className="shrink-0 text-ink-soft">{style === 'ieee' ? `[${i + 1}]` : `\\cite{${citeKey(p)}}`}</span>
                     </p>
                     <p className="mt-1 line-clamp-2 text-sm text-ink">{p.authors[0] ? `${p.authors[0]}${p.authors.length > 1 ? ' et al.' : ''}. ` : ''}{p.title}</p>
-                    <p className="mt-1 text-xs text-ink-faint">{p.citations} citations</p>
                   </li>
                 ))}
               </ul>
               {papers.length > 6 && <p className="mt-2 text-center text-xs text-ink-faint">and {papers.length - 6} more in the references</p>}
             </section>
 
-            <section className={clsx(card, 'p-4')}>
-              <div className="flex items-center justify-between gap-2">
-                <h3 className="font-sans text-base font-semibold tracking-normal text-ink">Readiness</h3>
-                <p className={clsx('tabular font-display text-3xl leading-none', tone)}>{ready.score}<span className="text-sm text-ink-faint">/100</span></p>
-              </div>
-              <p className="mt-1 text-xs text-ink-soft">Counted from what the project records, not estimated by the AI. {direction ? '' : 'No research direction yet.'}</p>
-              <ul className="mt-3 space-y-3">
-                {ready.items.map((it) => (
-                  <li key={it.label}>
-                    <p className="flex items-center justify-between text-sm text-ink"><span>{it.label}</span><span className="tabular font-medium">{it.percent}%</span></p>
-                    <span aria-hidden className="mt-1 block h-1.5 overflow-hidden rounded-full bg-sunken"><span className={clsx('block h-full rounded-full', it.percent >= 70 ? 'bg-ok' : 'bg-brand')} style={{ width: `${it.percent}%` }} /></span>
-                    <p className="mt-0.5 text-xs text-ink-faint">{it.detail}</p>
-                  </li>
-                ))}
-              </ul>
-              {verified === 0 && bundle.evidence.length > 0 && <p className="mt-3 rounded-lg bg-warn-bg px-3 py-2 text-xs text-warn">No evidence quote is verified yet. Check them in the Compare tab (pick a value) or on Evidence &amp; history before you rely on this outline.</p>}
-            </section>
+            {verified === 0 && bundle.evidence.length > 0 && <p className="rounded-lg bg-warn-bg p-3 text-xs text-warn">No quotes verified yet. Check sources in Compare before using this outline.</p>}
           </aside>
         </div>
 
         <footer className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-line bg-canvas px-5 py-3">
-          <p className="mr-auto min-w-0 text-xs text-ink-faint">{draft !== null ? 'You edited the Markdown.' : 'Generated from the current project data.'} Project: <span className="font-medium text-ink-soft">{bundle.project.title}</span></p>
+          {draft !== null && <p className="mr-auto text-xs text-ink-faint">Markdown edited</p>}
           <button type="button" onClick={onClose} className="h-10 rounded-lg border border-line-strong bg-surface px-4 text-sm font-medium text-ink transition-colors hover:bg-sunken">Close</button>
           <button type="button" onClick={copy} className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-line-strong bg-surface px-4 text-sm font-medium text-ink transition-colors hover:bg-sunken">
             {copied ? <Check aria-hidden size={15} /> : <Copy aria-hidden size={15} />} {copied ? 'Copied' : 'Copy Markdown'}
@@ -240,6 +201,6 @@ export function OutlineModal({ bundle, onClose }: { bundle: ProjectBundle; onClo
           </button>
         </footer>
       </div>
-    </div>
+    </div>, document.body
   )
 }
