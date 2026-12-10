@@ -1,10 +1,11 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from 'react'
 import {
-  askAgent, cancelClarification as cancelClarificationApi, confirmProfile, describeError, getProject, patchPaper, persistDirection,
+  advanceStage, askAgent, cancelClarification as cancelClarificationApi, confirmProfile, describeError, getProject, patchPaper, persistDirection,
   retryClarification as retryClarificationApi, selectDirection,
   searchAfterClarification, type AgentUpdate, type ResultsTab,
 } from '@/api/client'
-import type { ChatMessage, Direction, Paper, ProjectBundle } from '@/types'
+import { JOURNEY } from '@/lib/progress'
+import type { ChatMessage, Direction, Paper, ProjectBundle, StageId } from '@/types'
 
 /** Window event (detail: project id) sent after a project is renamed outside its own page. */
 export const PROJECT_RENAMED_EVENT = 'seapp:project-renamed'
@@ -82,6 +83,8 @@ interface ProjectApi {
   liveReply?: LiveReply
   updatePaper: (id: string, patch: Partial<Pick<Paper, 'selection' | 'readStatus'>>) => void
   setDirection: (id: string, selection: Direction['selection']) => Promise<void>
+  /** Marks every unfinished step up to `through` done, stopping at the first one the server does not allow. */
+  completeSteps: (through: StageId) => Promise<void>
   /** Re-reads the project from the server, keeping the conversation on screen. Call after any change made outside the store. */
   refresh: () => Promise<void>
   /** Records the user's verdict on a gap and refreshes the project (stage progress changes with it). */
@@ -203,13 +206,33 @@ export function ProjectProvider({ projectId, children }: { projectId: string; ch
     })
   }, [projectId, refresh])
 
+  const finishSteps = useCallback(async (through: StageId, from: ProjectBundle | null | undefined) => {
+    let journey = from?.journey
+    let advanced = false
+    try {
+      for (const id of JOURNEY.slice(0, JOURNEY.indexOf(through) + 1)) {
+        const step = journey?.steps.find((s) => s.id === id)
+        if (step?.status === 'completed') continue
+        // Clarify also needs a confirmed profile, which the server's own check does not require.
+        if (!step?.canComplete || (id === 'clarify' && from?.profileMeta?.status !== 'CLARIFIED')) break
+        journey = await advanceStage(projectId, id)
+        advanced = true
+      }
+    } finally {
+      if (advanced) await refresh()
+    }
+  }, [projectId, refresh])
+  const completeSteps = useCallback<ProjectApi['completeSteps']>((through) => finishSteps(through, bundleRef.current), [finishSteps])
+
   const setDirection = useCallback<ProjectApi['setDirection']>(async (id, selection) => {
     const direction = bundleRef.current?.directions.find((d) => d.id === id)
     if (direction?.source === 'verification') await persistDirection(projectId, id, selection === 'selected')
     else await selectDirection(projectId, id, selection)
     dispatch({ type: 'direction', id, selection })
-    await refresh()
-  }, [projectId, refresh])
+    const latest = await refreshBundle()
+    // Choosing a direction ends the journey. The choice is already saved, so a failed tick is not a failed choice.
+    if (selection === 'selected') await finishSteps('direction', latest).catch(() => undefined)
+  }, [projectId, refreshBundle, finishSteps])
 
   const reloadClarification = useCallback(async () => {
     dispatch({ type: 'loaded', bundle: await getProject(projectId) })
@@ -276,8 +299,8 @@ export function ProjectProvider({ projectId, children }: { projectId: string; ch
   }, [projectId, refreshBundle, runAutomaticSearch])
 
   const api = useMemo<ProjectApi>(
-    () => ({ status, loadError, reload, bundle: state.bundle, thinking: state.thinking, liveReply: state.liveReply, refresh, updatePaper, setDirection, retryClarification, cancelClarification, sendMessage, confirmProfileAndSearch, profilePaperSearch, automaticSearchError: automaticSearchNotice, retryAutomaticSearch }),
-    [status, loadError, reload, state.bundle, state.thinking, state.liveReply, refresh, updatePaper, setDirection, retryClarification, cancelClarification, sendMessage, confirmProfileAndSearch, profilePaperSearch, automaticSearchNotice, retryAutomaticSearch],
+    () => ({ status, loadError, reload, bundle: state.bundle, thinking: state.thinking, liveReply: state.liveReply, refresh, updatePaper, setDirection, completeSteps, retryClarification, cancelClarification, sendMessage, confirmProfileAndSearch, profilePaperSearch, automaticSearchError: automaticSearchNotice, retryAutomaticSearch }),
+    [status, loadError, reload, state.bundle, state.thinking, state.liveReply, refresh, updatePaper, setDirection, completeSteps, retryClarification, cancelClarification, sendMessage, confirmProfileAndSearch, profilePaperSearch, automaticSearchNotice, retryAutomaticSearch],
   )
   return <Ctx.Provider value={api}>{children}</Ctx.Provider>
 }

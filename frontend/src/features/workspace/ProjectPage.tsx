@@ -2,10 +2,9 @@ import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate, useOutletContext, useParams, useSearchParams } from 'react-router-dom'
 import { Check, ChevronDown, FolderOpen, X } from 'lucide-react'
 import { ProjectProvider, useProject } from '@/store/project'
-import type { ChatMessage } from '@/types'
+import type { ChatMessage, StageId } from '@/types'
 import { describeError, type ResultsTab } from '@/api/client'
 import type { WorkspaceContext } from '@/components/layout/Workspace'
-import { JourneyBar } from './JourneyBar'
 import { ProjectHeader } from './ProjectHeader'
 import { ProjectLoadError } from './shared'
 import { ProfilePanel } from './ProfilePanel'
@@ -34,6 +33,9 @@ const COMMAND_TAB: Record<string, ResultsTab> = {
   'Suggest directions': 'directions',
 }
 
+/** Moving on to one of these tabs finishes the steps before it, up to the one named. */
+const STEP_BEFORE: Partial<Record<ResultsTab, StageId>> = { matrix: 'literature', gaps: 'understand', directions: 'validate' }
+
 const ChatPanel = lazy(() => import('./ChatPanel').then((module) => ({ default: module.ChatPanel })))
 
 export function ProjectPage() {
@@ -42,7 +44,7 @@ export function ProjectPage() {
 }
 
 function Frame() {
-  const { status, loadError, reload, bundle, sendMessage, thinking, liveReply, automaticSearchError, retryAutomaticSearch } = useProject()
+  const { status, loadError, reload, bundle, sendMessage, thinking, liveReply, automaticSearchError, retryAutomaticSearch, completeSteps } = useProject()
   const location = useLocation()
   const replace = useNavigate()
   const started = useRef(false)
@@ -59,7 +61,6 @@ function Frame() {
   const [notice, setNotice] = useState<{ tab: ResultsTab; message: ChatMessage }>()
   const [stepTab, setStepTab] = useState<ResultsTab>('papers')
   const [activeTool, setActiveTool] = useState<ResultsTab>(DEFAULT_VIEW)
-  const [projectActions, setProjectActions] = useState<HTMLDivElement | null>(null)
   // The tab on screen, updated as soon as a tab is opened (before the dock reports it back).
   const activeToolRef = useRef(activeTool)
   const dock = useRef<WorkspaceDockHandle>(null)
@@ -111,6 +112,17 @@ function Frame() {
       return next
     })
   }
+  const finishStepsBefore = async (tab: ResultsTab) => {
+    const through = STEP_BEFORE[tab]
+    if (!through) return
+    try { await completeSteps(through) }
+    catch (e) { setError({ tab, text: describeError(e) }) }
+  }
+  /** A button that leads on to another step, as opposed to just looking at its tab. */
+  const moveOn = (tab: ResultsTab) => {
+    navigate(tab)
+    void finishStepsBefore(tab)
+  }
   /**
    * Sends a clarification answer, or runs a workflow step. A step opens `target` first so its progress shows where its
    * results will land; its reply appears as a notice on that tab. The
@@ -122,7 +134,10 @@ function Frame() {
     setError(undefined)
     setNotice(undefined)
     setStepTab(tab)
-    if (target) navigate(target)
+    if (target) {
+      navigate(target)
+      await finishStepsBefore(target)
+    }
     try {
       const reply = await sendMessage(text, verificationGapId, undefined, () => {
         setStepTab('papers')
@@ -177,7 +192,7 @@ function Frame() {
   return (
     <div className="flex h-full min-h-0 flex-col pt-3">
       <ProjectHeader />
-      <WorkspaceDock ref={dock} requested={asked || defaultTab} journey={bundle.journey} onNavigate={navigate} onActiveTool={onActiveTool} toolbar={<><JourneyBar onNavigate={navigate} /><div id="project-actions" ref={setProjectActions} className="relative flex shrink-0 flex-wrap gap-1" /></>} renderTool={(tab) => (
+      <WorkspaceDock ref={dock} requested={asked || defaultTab} journey={bundle.journey} onNavigate={navigate} onActiveTool={onActiveTool} renderTool={(tab) => (
         tab === 'profile' ? <div className="understand-split">
           <section aria-label="Chat" className="understand-chat">
             {(error?.tab === 'profile' || (notice?.tab === 'profile' && !thinking) || (!!stepProgress && stepTab === 'profile'))
@@ -187,7 +202,7 @@ function Frame() {
             </Suspense>
           </section>
           <aside id="research-profile" aria-label="Research profile" className="understand-profile">
-            <ProfilePanel compact confirmationToolbar={activeTool === 'profile' ? projectActions : null}
+            <ProfilePanel compact
               onAsk={(text) => {
                 if (text !== 'Find papers') return send(text, undefined, COMMAND_TAB[text])
                 setStepTab('papers')
@@ -199,7 +214,7 @@ function Frame() {
         </div>
           : tab === 'overview' ? <section aria-label="Overview tools"><OverviewPanel onNavigate={(t) => navigate(t)} /></section>
           : tab === 'papers' ? <section aria-label="Papers">{stepMessages('papers')}<PapersPanel onAsk={send} onCompare={() => void send('Compare methods', undefined, 'matrix')} /></section>
-            : <section aria-label={`${tab === 'matrix' ? 'Compare' : tab === 'gaps' ? 'Gaps' : tab === 'directions' ? 'Directions' : 'Activity'} tools`}>{stepMessages(tab)}<ChatResults tab={tab} onAsk={send} onNavigate={navigate} /></section>
+            : <section aria-label={`${tab === 'matrix' ? 'Compare' : tab === 'gaps' ? 'Gaps' : tab === 'directions' ? 'Directions' : 'Activity'} tools`}>{stepMessages(tab)}<ChatResults tab={tab} onAsk={send} onNavigate={moveOn} /></section>
       )} />
     </div>
   )
