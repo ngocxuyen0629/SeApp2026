@@ -451,7 +451,7 @@ NO_SEARCH_REASON = "No papers were found for the verification queries, so the ga
 
 async def _directions(
     model_factory, req: VerifyGapRequest, verdict: str, reasoning: str, *, draft: bool = False,
-    papers: list[FoundPaper] | None = None,
+    papers: list[FoundPaper] | None = None, missing_citations: list[int] | None = None,
 ) -> list[DirectionItem]:
     sources = {
         f"E{i}": f"{item.paper_title or 'Project source'}: {item.text}"
@@ -469,12 +469,14 @@ async def _directions(
         }, ["text", "evidence_ids"])}},
         "required": ["title", "research_question"]}
     schema = _schema({"directions": {"type": "array", "items": direction}}, ["directions"])
-    raw = await _tool_call(
-        model_factory, "propose_research_directions", schema,
-        directions_prompt(f"{req.gap.title}\n{req.gap.description}", verdict, reasoning,
-                          existing="\n".join(d.model_dump_json() for d in req.existing_directions), draft=draft,
-                          excerpts="\n".join(f"- {ref} {excerpt}" for ref, excerpt in sources.items())),
-    )
+    prompt = directions_prompt(f"{req.gap.title}\n{req.gap.description}", verdict, reasoning,
+                               existing="\n".join(d.model_dump_json() for d in req.existing_directions), draft=draft,
+                               excerpts="\n".join(f"- {ref} {excerpt}" for ref, excerpt in sources.items()))
+    if missing_citations:
+        prompt += (f"\nValidation error DIRECTION_CITATION_REQUIRED: directions at zero-based indexes "
+                   f"{missing_citations} lacked a valid anchor. Return the directions with sourced factual motivations "
+                   "and anchors; omit proposals that cannot be supported.")
+    raw = await _tool_call(model_factory, "propose_research_directions", schema, prompt)
     out = []
     for d in raw.get("directions", [])[:3]:
         novelty = _gap_score(d.get("novelty"))
@@ -514,6 +516,7 @@ class GraphState(TypedDict, total=False):
     direction_list: list
     limitations: list[str]
     citation_repair: bool
+    missing_direction_citations: list[int]
 
 
 class VerificationEngine:
@@ -774,10 +777,32 @@ class VerificationEngine:
             dirs = await _directions(
                 self.model_factory, state["req"], state.get("verdict", "NEEDS_REVIEW"),
                 NO_SEARCH_REASON if no_matches else state.get("reasoning", ""),
-                draft=no_matches or state.get("insufficient", False), papers=self.ordered_papers(state))
+                draft=no_matches or state.get("insufficient", False), papers=self.ordered_papers(state),
+                missing_citations=state.get("missing_direction_citations"))
         except VerificationError:
-            return {"limitations": state.get("limitations", []) + ["AI direction proposals could not be generated."]}
+            return {"direction_list": [], "limitations": state.get("limitations", []) + ["AI direction proposals could not be generated."]}
         return {"direction_list": dirs}
+
+    async def guard_direction_citations(self, state: GraphState) -> dict:
+        directions = state.get("direction_list", [])
+        if not directions:
+            return {"missing_direction_citations": []}
+        if self.progress:
+            self.progress("guard_direction_citations")
+        if not (any(item.evidence_id and item.text.strip() for item in state["req"].gap_evidence)
+                or any((paper.quote or "").strip() for paper in self.ordered_papers(state))):
+            return {"missing_direction_citations": []}
+        missing = [index for index, direction in enumerate(directions) if not direction.citation_anchors]
+        if not missing:
+            return {"missing_direction_citations": []}
+        attempt = 2 if state.get("missing_direction_citations") else 1
+        logger.warning("M6 stage=guard_direction_citations code=DIRECTION_CITATION_REQUIRED attempt=%s indexes=%s",
+                       attempt, missing)
+        if attempt == 1:
+            return {"missing_direction_citations": missing}
+        return {"missing_direction_citations": [], "direction_list": [d for d in directions if d.citation_anchors],
+                "limitations": [*state.get("limitations", []),
+                                "Some directions were omitted because no source citation could be validated after repair."]}
 
     def ordered_papers(self, state: GraphState) -> list[FoundPaper]:
         cmap = state.get("classified", {})
@@ -791,13 +816,16 @@ class VerificationEngine:
         graph.add_node("synthesize", self.synthesize)
         graph.add_node("guard_citations", self.guard_citations)
         graph.add_node("directions", self.directions)
+        graph.add_node("guard_direction_citations", self.guard_direction_citations)
         graph.add_edge(START, "plan")
         graph.add_edge("plan", "search")
         graph.add_edge("search", "classify")
         graph.add_conditional_edges("classify", self.route_after_classify)
         graph.add_conditional_edges("synthesize", self.route_after_synthesize)
         graph.add_conditional_edges("guard_citations", lambda state: "synthesize" if state["citation_repair"] else "directions")
-        graph.add_edge("directions", END)
+        graph.add_edge("directions", "guard_direction_citations")
+        graph.add_conditional_edges("guard_direction_citations",
+                                    lambda s: "directions" if s["missing_direction_citations"] else END)
         return graph.compile()
 
 

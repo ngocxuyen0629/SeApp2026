@@ -485,7 +485,7 @@ public class GapVerificationService {
 
     private boolean isReusableDraft(ResearchDirection direction) {
         return direction.getSelectionStatus() != DirectionStatus.REJECTED
-                && (direction.getScoreMethod() == null || DirectionReportDto.isUnverifiedDraft(direction));
+                && (!DirectionReportDto.isVerificationProposal(direction) || DirectionReportDto.isUnverifiedDraft(direction));
     }
 
     private static String gapTypeOf(ResearchGap gap) {

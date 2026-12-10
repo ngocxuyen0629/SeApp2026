@@ -56,13 +56,13 @@ def test_gap_stream_reports_progress_and_final_result(monkeypatch):
 def test_citation_guard_allows_one_repair_then_rejects_missing_citations(caplog):
     brief = SimpleNamespace(citation_anchors=[])
     state = {"request": SimpleNamespace(run_id=uuid4()), "repairCount": 0,
-             "result": SimpleNamespace(gaps=[SimpleNamespace(verification_brief=brief)])}
+             "result": SimpleNamespace(gaps=[SimpleNamespace(verification_brief=brief, potential_directions=[])])}
     assert asyncio.run(_guard_citations(state)) == {
         "validationErrors": [{"code": "GAP_CITATION_REQUIRED", "gapIndexes": [0]}]}
     state["repairCount"] = 1
     with pytest.raises(GapValidationError, match="GAP_CITATION_REQUIRED"):
         asyncio.run(_guard_citations(state))
-    assert "code=GAP_CITATION_REQUIRED" in caplog.text
+    assert "GAP_CITATION_REQUIRED" in caplog.text
     brief.citation_anchors.append("already validated")
     assert asyncio.run(_guard_citations(state)) == {}
 
@@ -84,7 +84,7 @@ def test_gap_graph_sends_citation_failure_to_repair_and_rechecks(monkeypatch):
 
     def validate(_state):
         return {"validationErrors": [], "result": GenerateGapsResponse.model_construct(
-            gaps=[Gap.model_construct(verification_brief=brief)], workflow_trace=[])}
+            gaps=[Gap.model_construct(verification_brief=brief, potential_directions=[])], workflow_trace=[])}
 
     monkeypatch.setattr(gap_workflow.gap_nodes, "generate_candidates", passthrough)
     monkeypatch.setattr(gap_workflow.gap_nodes, "compare_candidates", compare)
@@ -97,3 +97,12 @@ def test_gap_graph_sends_citation_failure_to_repair_and_rechecks(monkeypatch):
     assert phases[-4:] == ["guard_citations", "repair_output", "validate_output", "guard_citations"]
     assert repair_errors == [{"code": "GAP_CITATION_REQUIRED", "gapIndexes": [0]}]
     assert result.workflow_trace[-4].error_code == "GAP_CITATION_REQUIRED"
+
+
+def test_gap_guard_requires_citations_on_each_draft_direction():
+    brief = SimpleNamespace(citation_anchors=["validated"])
+    drafts = [SimpleNamespace(citation_anchors=["validated"]), SimpleNamespace(citation_anchors=[])]
+    state = {"request": SimpleNamespace(run_id=uuid4()), "repairCount": 0,
+             "result": SimpleNamespace(gaps=[SimpleNamespace(verification_brief=brief, potential_directions=drafts)])}
+    assert asyncio.run(_guard_citations(state)) == {
+        "validationErrors": [{"code": "DIRECTION_CITATION_REQUIRED", "directions": [{"gapIndex": 0, "directionIndex": 1}]}]}

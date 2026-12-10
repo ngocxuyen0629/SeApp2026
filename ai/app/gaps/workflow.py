@@ -46,6 +46,7 @@ class GapWorkflowFailure(Exception):
         self.message = {"GAP_AI_TIMEOUT": "Gap generation exceeded its time limit.",
                          "GAP_AI_INVALID_OUTPUT": "The AI output did not satisfy the gap contract.",
                          "GAP_CITATION_REQUIRED": "A proposed gap had no valid citation to the supplied evidence after repair.",
+                         "DIRECTION_CITATION_REQUIRED": "A proposed draft direction had no valid source citation after repair.",
                         "GAP_ENGINE_NOT_READY": "M5 configuration is incomplete or invalid.",
                         "GAP_ENGINE_BUSY": "M5 has reached its concurrent run limit.",
                         "GAP_PROVIDER_UNAVAILABLE": "The AI provider is temporarily unavailable.",
@@ -64,7 +65,7 @@ def _error_code(exc):
         return "GAP_AI_TIMEOUT"
     if isinstance(exc, gap_nodes.NodeFailure):
         return exc.error_code
-    if isinstance(exc, GapValidationError) and exc.code == "GAP_CITATION_REQUIRED":
+    if isinstance(exc, GapValidationError) and exc.code in {"GAP_CITATION_REQUIRED", "DIRECTION_CITATION_REQUIRED"}:
         return exc.code
     if isinstance(exc, (GapValidationError, ValidationError)):
         return "GAP_AI_INVALID_OUTPUT"
@@ -167,15 +168,25 @@ async def _validate_node(state):
 
 
 async def _guard_citations(state: GapWorkflowState) -> dict:
-    missing = [index for index, gap in enumerate(state["result"].gaps) if not gap.verification_brief.citation_anchors]
-    if not missing:
+    gaps = state["result"].gaps
+    missing = [index for index, gap in enumerate(gaps) if not gap.verification_brief.citation_anchors]
+    missing_directions = [
+        {"gapIndex": index, "directionIndex": direction_index}
+        for index, gap in enumerate(gaps) for direction_index, direction in enumerate(gap.potential_directions)
+        if not direction.citation_anchors
+    ]
+    errors = []
+    if missing:
+        errors.append({"code": "GAP_CITATION_REQUIRED", "gapIndexes": missing})
+    if missing_directions:
+        errors.append({"code": "DIRECTION_CITATION_REQUIRED", "directions": missing_directions})
+    if not errors:
         return {}
-    code = "GAP_CITATION_REQUIRED"
-    log.warning("M5 run=%s code=%s attempt=%s missing_gap_indexes=%s",
-                state["request"].run_id, code, state["repairCount"] + 1, missing)
+    log.warning("M5 run=%s stage=guard_citations attempt=%s errors=%s",
+                state["request"].run_id, state["repairCount"] + 1, errors)
     if state["repairCount"]:
-        raise GapValidationError(code)
-    return {"validationErrors": [{"code": code, "gapIndexes": missing}]}
+        raise GapValidationError(errors[0]["code"])
+    return {"validationErrors": errors}
 
 
 async def _empty_result(state):

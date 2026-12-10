@@ -217,6 +217,7 @@ class PotentialDirection(Contract):
     rationale: Text
     proposed_method: str | None = None
     question_index: int | None = Field(default=None, ge=0)
+    citation_anchors: list[CitationAnchor] = Field(default_factory=list)
 
 
 class Gap(Contract):

@@ -91,6 +91,7 @@ const WORKFLOW_PHASE: Record<string, string> = {
   reading_pdf: 'Checking evidence in the PDF…',
   validating: 'Checking evidence against the source…',
   directions: 'Preparing research directions…',
+  guard_direction_citations: 'Checking that each direction cites a source…',
   saving_verification: 'Saving the verification report…',
 }
 

@@ -7,7 +7,7 @@ Run the suites from the AI service directory with its Python environment and con
 | M2 Clarify | 24 | `m2-clarification` |
 | M3 Papers | 16 | `m3-search`, `m3-benchmark-paper-search`, `m3-profile-search` |
 | M4 Analyze and Compare | 40 | `m4-analysis` (11), `m4-fulltext` (8), `m4-summary-quality` (21) |
-| M5 Gap generation | 15 | `m5-gaps` |
+| M5 Gap generation | 16 | `m5-gaps` |
 | M6 Validate | 15 | `m6-validate` |
 
 Counts exclude protocol-only cases, frozen judge controls, and repeat runs. Use `--list --mode live` to list the cases. M3-014 is a stateful sandbox-backend case; provide an explicit `--backend-url` for it. The six profile-search cases use the AI profile-search endpoint and require an exact gold work in the first five results, with rank and recall reported separately.
@@ -61,7 +61,7 @@ Use deterministic checks for hard requirements and a source-based judge for sema
 
 ## M5 gap generation
 
-Run `python -m evals.run_pipeline --suite m5-gaps --mode live --ai-url http://127.0.0.1:18000`. The suite sends 15 frozen, synthetic evidence snapshots to the real gap-generation endpoint. The independent judge checks whether the returned gaps preserve the evidence's scope, distinguish uncertainty from observed effects, and account for counterexamples. These cases assess gaps against the supplied snapshots; they do not assess novelty across the literature.
+Run `python -m evals.run_pipeline --suite m5-gaps --mode live --ai-url http://127.0.0.1:18000`. The suite sends 16 frozen, synthetic evidence snapshots to the real gap-generation endpoint. The independent judge checks whether the returned gaps preserve the evidence's scope, distinguish uncertainty from observed effects, and account for counterexamples. These cases assess gaps against the supplied snapshots; they do not assess novelty across the literature. M5-GAP-016 tests whether an abstract's silence becomes a claim about the whole study; the fixed M5-JUDGE-004 and M5-JUDGE-005 controls differ only in that inference.
 
 ## Evidence judge and live Validate
 

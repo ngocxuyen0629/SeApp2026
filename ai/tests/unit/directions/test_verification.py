@@ -37,6 +37,13 @@ class SeqModel:
                 and any(f"E1 Smith 2020: {PROJECT_EXCERPT}" in message.content for message in messages)):
             response = {**response, "known_limitations": [*(response.get("known_limitations") or []), PROJECT_FINDING],
                         "citation_anchors": [{"text": PROJECT_FINDING, "evidence_ids": ["E1"]}]}
+        if (self.cite_project_excerpt and "directions" in response
+                and any(f"E1 Smith 2020: {PROJECT_EXCERPT}" in message.content for message in messages)):
+            response = {**response, "directions": [
+                d if "citation_anchors" in d else {
+                    **d, "rationale": f"{d.get('rationale', '')} {PROJECT_FINDING}".strip(),
+                    "citation_anchors": [{"text": PROJECT_FINDING, "evidence_ids": ["E1"]}],
+                } for d in response["directions"]]}
         return FakeMessage(response)
 
 
@@ -109,6 +116,28 @@ def test_verification_graph_retries_missing_citation_once(repair_succeeds, caplo
         assert exc.value.code == "M6_CITATION_REQUIRED"
     assert phases.count("guard_verification_citations") == 2
     assert "code=M6_CITATION_REQUIRED attempt=1" in caplog.text
+
+
+@pytest.mark.parametrize("repair_succeeds", [True, False])
+def test_direction_guard_retries_and_omits_a_direction_without_a_valid_source(repair_succeeds, caplog):
+    direction = {"title": "Review replication", "research_question": "What has been replicated?",
+                 "rationale": PROJECT_FINDING}
+    responses = iter([
+        {"queries": [{"query": "screening"}]},
+        {"directions": [direction]},
+        {"directions": [{**direction, "citation_anchors": [
+            {"text": PROJECT_FINDING, "evidence_ids": ["E1" if repair_succeeds else "E99"]},
+        ]}]},
+    ])
+    phases = []
+    result = asyncio.run(svc.verify_gap(
+        gap_req(), model_factory=lambda **_: SeqModel(responses, cite_project_excerpt=False),
+        searcher=FakeOpenAlex([]), progress=phases.append))
+    assert phases.count("guard_direction_citations") == 2
+    assert len(result.directions) == int(repair_succeeds)
+    assert "code=DIRECTION_CITATION_REQUIRED attempt=1" in caplog.text
+    if not repair_succeeds:
+        assert any("omitted" in item for item in result.known_limitations)
 
 
 def run(responses, results):

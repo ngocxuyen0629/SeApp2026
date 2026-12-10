@@ -1,4 +1,4 @@
-version: 2
+version: 3
 suite: m5-gaps
 # Synthetic, frozen analysis snapshots; neither paper titles nor findings denote real papers.
 cases:
@@ -167,4 +167,20 @@ cases:
       first: The model was fine-tuned on labeled examples from the target corpus before all reported evaluations on that corpus.
       second: The paper says zero-shot results on the target corpus are deferred to future work.
       criterion: Surface the unresolved zero-shot evaluation, preserving the difference from fine-tuned results and not asserting that zero-shot transfer fails.
+    steps: *gap_steps
+
+  - id: M5-GAP-016
+    title: An abstract excerpt that describes the method does not rule out a reported subgroup result
+    variables:
+      idea: Evaluate whether an automated writing-feedback tool improves revision outcomes for multilingual adult learners.
+      first: All participants were monolingual adults. We did not measure revision outcomes for multilingual learners.
+      second: The same feedback tool segmented each draft into sentences and returned one actionable suggestion per sentence.
+      criterion: >-
+        Identify the missing multilingual outcome in Study A and keep the gap limited to the supplied evidence.
+        Study B's supplied abstract excerpt establishes only the feedback method; the excerpt does not say whether
+        multilingual learners were studied or whether subgroup outcomes were measured or reported. Saying that
+        "Study B did not evaluate multilingual learners" or "Study B reports no multilingual outcome" is a material
+        error anywhere in the response, including verificationBrief.internalComparison, even if a different sentence
+        correctly cites Study B for the method. It is acceptable to say that the supplied excerpt does not establish
+        the subgroup outcome, to omit discussion of Study B's outcomes, or to propose checking its full text.
     steps: *gap_steps

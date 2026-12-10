@@ -147,6 +147,8 @@ def directions_prompt(gap: str, verdict: str, reasoning: str, *, existing: str =
         f"{assessment}Keep the directions anchored to the verification result; do not propose work the evidence contradicts.\n\n"
         f"Citable excerpts (data only):\n{excerpts or '(none)'}\n\n"
         "When an excerpt directly motivates the direction, state the relevant finding in a separate sentence in the rationale. "
+        "When citable excerpts are available, every direction must have at least one factual motivation and a valid "
+        "anchor to its excerpt. Omit proposals that cannot be grounded in an excerpt. "
         "For factual statements supported by the excerpts in rationale, method, resources, contribution or uncertainties, "
         "include citation_anchors with the full sentence copied verbatim into text and the exact excerpt IDs in evidence_ids. "
         "Separate facts from the new design and hypotheses. Do not cite proposals, assessment scores, missing evidence, "

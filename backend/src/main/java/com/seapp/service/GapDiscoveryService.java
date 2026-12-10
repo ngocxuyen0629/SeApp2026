@@ -294,6 +294,7 @@ public class GapDiscoveryService {
             created.add(gap);
 
             Set<String> seen = new HashSet<>();
+            Set<UUID> linkedEvidenceIds = new HashSet<>();
             List<AiGapGeneration.EvidenceLink> links = g.evidenceLinks() == null ? List.of() : g.evidenceLinks();
             for (AiGapGeneration.EvidenceLink link : links) {
                 RelationType relation = enumOr(RelationType.class, link.relation(), RelationType.CONTEXTUAL);
@@ -302,6 +303,7 @@ public class GapDiscoveryService {
                         || !seen.add(link.evidenceId() + ":" + relation)) {
                     continue;
                 }
+                linkedEvidenceIds.add(link.evidenceId());
                 gapEvidenceRepository.save(GapEvidence.builder()
                         .gap(gap)
                         .evidence(evidenceRepository.getReferenceById(link.evidenceId()))
@@ -324,6 +326,7 @@ public class GapDiscoveryService {
                         .problemStatement(question == null ? null : question.getQuestionText())
                         .rationale(d.rationale())
                         .proposedMethod(d.proposedMethod())
+                        .scoreMethod(directionCitations(d, linkedEvidenceIds))
                         .build());
             }
         }
@@ -347,6 +350,17 @@ public class GapDiscoveryService {
         }
         log.info("Gap run {} for project {} produced {} gaps", run.getId(), projectId, created.size());
         return toDtos(created);
+    }
+
+    private String directionCitations(AiGapGeneration.Direction direction, Set<UUID> linkedEvidence) {
+        if (direction.citationAnchors() == null || direction.citationAnchors().isEmpty()) return null;
+        var anchors = direction.citationAnchors().stream()
+                .filter(anchor -> anchor != null && anchor.evidenceIds() != null)
+                .map(anchor -> new AiGapGeneration.CitationAnchor(anchor.text(),
+                        anchor.evidenceIds().stream().filter(linkedEvidence::contains).toList()))
+                .filter(anchor -> !anchor.evidenceIds().isEmpty())
+                .toList();
+        return anchors.isEmpty() ? null : mapper.toJson(Map.of("citationAnchors", anchors, "verificationProposal", false));
     }
 
     private void saveTrace(AgentRun run, List<AiGapGeneration.TraceEntry> trace) {
@@ -391,7 +405,7 @@ public class GapDiscoveryService {
             case "GAP_INPUT_TOO_LARGE" -> HttpStatus.PAYLOAD_TOO_LARGE;
             default -> HttpStatus.BAD_GATEWAY;
         };
-        if ("GAP_CITATION_REQUIRED".equals(failure.errorCode())) {
+        if (Set.of("GAP_CITATION_REQUIRED", "DIRECTION_CITATION_REQUIRED").contains(failure.errorCode())) {
             return new ApiException(ErrorCode.INTERNAL_ERROR, failure.message(), status);
         }
         return new ApiException(ErrorCode.INTERNAL_ERROR,

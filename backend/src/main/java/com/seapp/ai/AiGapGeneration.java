@@ -56,7 +56,14 @@ public final class AiGapGeneration {
     }
 
     @JsonIgnoreProperties(ignoreUnknown = true)
-    public record Direction(String title, String rationale, String proposedMethod, Integer questionIndex) {
+    public record Direction(String title, String rationale, String proposedMethod, Integer questionIndex,
+            List<CitationAnchor> citationAnchors) {
+        public Direction(String title, String rationale, String proposedMethod, Integer questionIndex) {
+            this(title, rationale, proposedMethod, questionIndex, List.of());
+        }
+    }
+
+    public record CitationAnchor(String text, List<UUID> evidenceIds) {
     }
 
     @JsonIgnoreProperties(ignoreUnknown = true)

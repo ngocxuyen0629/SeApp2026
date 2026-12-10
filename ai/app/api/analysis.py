@@ -4,7 +4,9 @@ from fastapi.responses import FileResponse
 from processed_pdf import open_pdf
 from processed_pdf.archive import archived_pdf_path
 
-from ..analysis.key_findings import KeyFindingsRequest, KeyFindingsResponse, write_key_findings
+from ..analysis.key_findings import (
+    MISSING_CITATION, KeyFindingsRequest, KeyFindingsResponse, MissingComparisonCitation, write_key_findings,
+)
 from ..analysis.schemas import AnalyzeRequest, AnalyzeResponse
 from ..analysis.workflow import analyze_paper
 from ..core.paper_identity import title_key
@@ -28,6 +30,8 @@ async def analyze_stream(req: AnalyzeRequest):
 async def key_findings(req: KeyFindingsRequest) -> KeyFindingsResponse:
     try:
         return await write_key_findings(req)
+    except MissingComparisonCitation as exc:
+        raise HTTPException(502, f"{MISSING_CITATION}: {exc}") from exc
     except Exception as exc:
         raise HTTPException(502, "Could not write cited key findings.") from exc
 

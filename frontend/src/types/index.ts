@@ -263,7 +263,7 @@ export interface Clarification {
 }
 
 export interface ProjectBundle {
-  comparison?: { keyFindings: string; evidenceReferences: EvidenceReference[] }
+  comparison?: { keyFindings: string; evidenceReferences: EvidenceReference[]; coverageNote?: string }
   automaticSearchRequested?: boolean
   automaticSearchCompleted?: boolean
   loadErrors?: { matrix?: boolean; gaps?: boolean; gapsReason?: string; verification?: boolean }

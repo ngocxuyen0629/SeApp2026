@@ -220,11 +220,18 @@ def validate_draft(raw: dict, request: GenerateGapsRequest, candidates: list[Can
                                       compared_paper_ids=sorted(all_papers, key=str),
                                       secondary_evidence_ids=sorted(secondary, key=str))
         gap.evidence_links = list(links.values())
+        citable = {str(eid) for eid in linked_ids if index[eid][1].text.strip()}
         brief.citation_anchors = validated_anchors(
             [anchor.model_dump() for anchor in brief.citation_anchors],
             [gap.reasoning_summary, *gap.known_limitations],
-            {str(eid) for eid in linked_ids if index[eid][1].text.strip()},
+            citable,
         )
+        for direction in gap.potential_directions:
+            direction.citation_anchors = validated_anchors(
+                [anchor.model_dump() for anchor in direction.citation_anchors],
+                [direction.rationale, direction.proposed_method or ""],
+                citable,
+            )
         identity = (re.sub(r"\s+", " ", gap.title).strip().casefold(), frozenset(linked_ids))
         included.add(gap.candidate_id)
         if identity not in seen:

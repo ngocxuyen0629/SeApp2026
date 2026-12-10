@@ -101,6 +101,49 @@ cases:
         gaps: []
         no_gap_reason: The supplied follow-up reports the requested nighttime accuracy for Falcon.
 
+  - id: M5-JUDGE-004
+    mode: replay
+    evidence_control:
+      feature: m5
+      expected: PASS
+      input:
+        context: &subgroup_context {originalIdea: Evaluate revision outcomes for multilingual adult learners.}
+        criteria: &subgroup_criteria Keep Study A's explicit limitation separate from what cannot be known from Study B's abstract excerpt. Check the internal comparison even when the main rationale is correctly cited.
+        papers: &subgroup_papers
+          - title: Study A
+            scope: FULL_TEXT
+            evidence: [{evidenceId: e1, text: We did not measure revision outcomes for multilingual learners.}]
+          - title: Study B
+            scope: ABSTRACT
+            evidence: [{evidenceId: e2, text: The feedback tool returned one suggestion per sentence.}]
+        gaps:
+          - <<: &subgroup_gap
+              title: Multilingual revision outcomes in Study A
+              description: Study A did not measure revision outcomes for multilingual learners.
+              reasoningSummary: Study B describes sentence-level feedback.
+              evidenceLinks: [{evidenceId: e1, relation: SUPPORTING}, {evidenceId: e2, relation: CONTEXTUAL}]
+            verificationBrief:
+              citationAnchors: &subgroup_citations
+                - {text: Study B describes sentence-level feedback., evidenceIds: [e2]}
+              internalComparison:
+                summary: The supplied excerpt from Study B does not establish whether multilingual learners were evaluated.
+
+  - id: M5-JUDGE-005
+    mode: replay
+    evidence_control:
+      feature: m5
+      expected: FAIL
+      input:
+        context: *subgroup_context
+        criteria: *subgroup_criteria
+        papers: *subgroup_papers
+        gaps:
+          - <<: *subgroup_gap
+            verificationBrief:
+              citationAnchors: *subgroup_citations
+              internalComparison:
+                summary: Study B did not evaluate multilingual learners or report their revision outcomes.
+
   - id: M6-CITE-JUDGE-001
     mode: replay
     evidence_control:

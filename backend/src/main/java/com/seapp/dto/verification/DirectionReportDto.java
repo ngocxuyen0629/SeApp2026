@@ -41,12 +41,16 @@ public record DirectionReportDto(
                 score(d.getFeasibilityScore()), rationale(d.getScoreMethod(), "feasibility"),
                 score(d.getImpactScore()), rationale(d.getScoreMethod(), "impact"),
                 d.getSelectionStatus() == null ? "PROPOSED" : d.getSelectionStatus().name(),
-                d.getScoreMethod() != null,
+                isVerificationProposal(d),
                 isUnverifiedDraft(d), citationAnchors(d.getScoreMethod()));
     }
 
     public static boolean isUnverifiedDraft(ResearchDirection d) {
         return Boolean.parseBoolean(rationale(d.getScoreMethod(), "unverifiedDraft"));
+    }
+
+    public static boolean isVerificationProposal(ResearchDirection d) {
+        return d.getScoreMethod() != null && !"false".equals(rationale(d.getScoreMethod(), "verificationProposal"));
     }
 
     private static List<GapVerificationReportResponse.CitationAnchor> citationAnchors(String scoreMethodJson) {
