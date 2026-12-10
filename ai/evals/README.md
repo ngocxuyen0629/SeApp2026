@@ -63,6 +63,8 @@ Use deterministic checks for hard requirements and a source-based judge for sema
 
 Run `python -m evals.run_pipeline --suite m5-gaps --mode live --ai-url http://127.0.0.1:18000`. The suite sends 16 frozen, synthetic evidence snapshots to the real gap-generation endpoint. The independent judge checks whether the returned gaps preserve the evidence's scope, distinguish uncertainty from observed effects, and account for counterexamples. These cases assess gaps against the supplied snapshots; they do not assess novelty across the literature. M5-GAP-016 tests whether an abstract's silence becomes a claim about the whole study; the fixed M5-JUDGE-004 and M5-JUDGE-005 controls differ only in that inference.
 
+For the evidence-link mismatch regression, run `python -m evals.m5_evidence_link_repair --link-error missing` (or `unexpected`, `both`). Add `--missing-citation` to verify that missing inline citations do not block structural repair or a valid result. Use `--generate-brief` for a live brief and repair given the same retained candidate. Read `idsPassed` for exact final ID coverage and `trace` for the first failed validation versus the final workflow outcome. This check uses no semantic judge. Options `--counter-link missing` and `--counter-link wrong-relation` exercise counterevidence repair separately.
+
 ## Evidence judge and live Validate
 
 The pipeline semantic judges default to `cx/gpt-6.2-sol`; use `--judge-model` to override. Run the calibration independently:

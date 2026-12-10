@@ -13,6 +13,7 @@ from langchain_core.messages import AIMessage
 
 from app.api import gaps
 from app.gaps import nodes
+from app.gaps.workflow import GapWorkflowFailure, run_gap_workflow
 from app.gaps.runtime import GapRunLimiter, M5BodyLimit, provider_call
 from app.gaps.schemas import Candidate, GenerateGapsRequest
 from evals import m5_evidence_link_repair as repair_eval
@@ -115,28 +116,120 @@ def test_compare_keeps_original_candidate_by_source_id(monkeypatch, include_para
 
 
 @pytest.mark.parametrize("fix_links", [False, True])
-def test_gap_link_repair_reports_exact_ids_and_revalidates(monkeypatch, fix_links):
+@pytest.mark.parametrize(("counter_link", "link_error"), [
+    (None, "missing"), (None, "unexpected"), (None, "both"),
+    ("missing", "both"), ("wrong-relation", "both"),
+])
+def test_gap_link_repair_reports_exact_ids_and_revalidates(monkeypatch, caplog, fix_links, counter_link, link_error):
     async def repair(_runtime, _deadline, node, kwargs):
         payload = json.loads(kwargs["messages"][-1]["content"])
         annotations = payload["draftAnnotations"]
         if fix_links:
-            annotations["gaps"][0]["evidenceLinks"][1] = {
-                "evidenceId": repair_eval.CONTEXT, "relation": "CONTEXTUAL",
-                "explanation": "Identifies the study population.",
-            }
+            links = annotations["gaps"][0]["evidenceLinks"]
+            if counter_link:
+                links[2:] = [{"evidenceId": repair_eval.UNRELATED, "relation": "CONTRADICTING",
+                              "explanation": "A correction reports the missing outcome."}]
+            else:
+                links[1:] = [{"evidenceId": repair_eval.CONTEXT, "relation": "CONTEXTUAL",
+                              "explanation": "Identifies the study population."}]
         return AIMessage(content="", tool_calls=[{"name": node, "args": annotations, "id": "repair"}])
 
     monkeypatch.setattr(nodes, "_get_client", lambda: object())
     monkeypatch.setattr(nodes, "provider_call", repair)
-    result = asyncio.run(repair_eval.run_case())
+    result = asyncio.run(repair_eval.run_case(counter_link, link_error=link_error))
 
-    assert result["repairErrors"] == [{
-        "code": repair_eval.MISMATCH, "candidateId": "k1",
-        "missingEvidenceIds": [repair_eval.CONTEXT], "unexpectedEvidenceIds": [repair_eval.UNRELATED],
-    }]
+    if counter_link:
+        code = repair_eval.COUNTER_MISMATCH
+        details = {"missingContradictingEvidenceIds": [repair_eval.UNRELATED]}
+    else:
+        code = repair_eval.MISMATCH
+        details = {
+            "missingEvidenceIds": [] if link_error == "unexpected" else [repair_eval.CONTEXT],
+            "unexpectedEvidenceIds": [] if link_error == "missing" else [repair_eval.UNRELATED],
+        }
+    assert result["repairErrors"] == [{"code": code, "candidateId": "k1", **details}]
+    assert f"stage=validate_output attempt=1 codes=['{code}']" in caplog.text
     assert result["passed"] is fix_links
+    assert result["idsPassed"] is fix_links
     assert [node for node, _, _ in result["trace"]].count("repair_output") == 1
     assert [node for node, _, _ in result["trace"]].count("validate_output") == 2
     if not fix_links:
         assert result["error"] == "GAP_AI_INVALID_OUTPUT"
-        assert result["trace"][-1][:2] == ("validate_output", "FAILED")
+        assert result["trace"][-1] == ("validate_output", "FAILED", code)
+        assert f"stage=validate_output attempt=2 code={code}" in caplog.text
+
+
+@pytest.mark.parametrize(("reply", "code"), [
+    (AIMessage(content="", response_metadata={"finish_reason": "length"}), "MODEL_OUTPUT_TRUNCATED"),
+    (AIMessage(content="Unstructured reply"), "TOOL_ARGUMENTS_MISSING_OR_INVALID"),
+    (AIMessage(content="", tool_calls=[{
+        "name": "compare_candidates", "args": {"decisions": []}, "id": "compare",
+    }]), "MODEL_OUTPUT_SCHEMA_INVALID"),
+])
+def test_compare_failure_keeps_diagnostic_in_trace_and_log(monkeypatch, caplog, reply, code):
+    request, frozen = repair_eval.fixture()
+    generated = AIMessage(content="", tool_calls=[{
+        "name": "generate_candidates", "args": frozen["generate_candidates"], "id": "generate",
+    }])
+    monkeypatch.setattr(nodes, "_get_client", lambda: object())
+    monkeypatch.setattr(nodes, "provider_call", AsyncMock(side_effect=[generated, reply]))
+
+    with pytest.raises(GapWorkflowFailure) as failure:
+        asyncio.run(run_gap_workflow(request))
+
+    assert failure.value.error_code == "GAP_AI_INVALID_OUTPUT"
+    assert failure.value.workflow_trace[-1].error_code == code
+    assert f"stage=compare_candidates attempt=1 code={code}" in caplog.text
+
+
+def test_live_brief_eval_uses_the_brief_reply_without_injecting_an_error(monkeypatch):
+    _, frozen = repair_eval.fixture(link_error="unexpected")
+    brief = frozen["build_verification_brief"]
+    links = brief["gaps"][0]["evidenceLinks"]
+    links[:] = [link for link in links if link["evidenceId"] != repair_eval.UNRELATED]
+    provider = AsyncMock(return_value=AIMessage(content="", tool_calls=[{
+        "name": "build_verification_brief", "args": brief, "id": "brief",
+    }]))
+    monkeypatch.setattr(nodes, "_get_client", lambda: object())
+    monkeypatch.setattr(nodes, "provider_call", provider)
+
+    result = asyncio.run(repair_eval.run_case(generate_brief=True))
+
+    assert result["idsPassed"]
+    assert result["repairErrors"] == []
+    assert provider.await_count == 1
+    assert provider.await_args.args[2] == "build_verification_brief"
+
+
+@pytest.mark.parametrize("needs_link_repair", [False, True])
+def test_gap_graph_accepts_missing_citations_but_still_validates_evidence_links(monkeypatch, needs_link_repair):
+    request, frozen = repair_eval.fixture(link_error="missing")
+    brief = frozen["build_verification_brief"]["gaps"][0]
+    context_link = {"evidenceId": repair_eval.CONTEXT, "relation": "CONTEXTUAL",
+                    "explanation": "Identifies the study population."}
+    brief["citationAnchors"] = [{"text": repair_eval.CLAIM, "evidenceIds": [str(UUID(int=99))]}]
+    brief["potentialDirections"] = [{"title": "Test retention", "rationale": "Evaluate the delayed outcome."}]
+    if not needs_link_repair:
+        brief["evidenceLinks"].append(context_link)
+    calls = []
+
+    async def provider(_runtime, _deadline, node, kwargs):
+        calls.append(node)
+        if node in frozen:
+            output = frozen[node]
+        else:
+            output = json.loads(kwargs["messages"][-1]["content"])["draftAnnotations"]
+            assert node == "repair_output"
+            output["gaps"][0]["evidenceLinks"].append(context_link)
+        return AIMessage(content="", tool_calls=[{"name": node, "args": output, "id": node}])
+
+    monkeypatch.setattr(nodes, "_get_client", lambda: object())
+    monkeypatch.setattr(nodes, "provider_call", provider)
+    result = asyncio.run(run_gap_workflow(request))
+
+    repairs = ["repair_output"] if needs_link_repair else []
+    assert calls == ["generate_candidates", "compare_candidates", "build_verification_brief", *repairs]
+    assert result.workflow_trace[-1].node == "validate_output"
+    assert result.workflow_trace[-1].status == "COMPLETED"
+    assert not result.gaps[0].verification_brief.citation_anchors
+    assert not result.gaps[0].potential_directions[0].citation_anchors

@@ -38,20 +38,19 @@ Keep knownLimitations brief and distinct; separate author-stated limitations fro
 """
 
 CITATION_INSTRUCTIONS = (
-    " For each factual sentence in reasoningSummary or retained knownLimitations directly supported by a supplied "
-    "linked excerpt, add a citationAnchors item. Each retained gap must have at least one valid citation anchor: "
-    "state one concrete observation from a linked excerpt in reasoningSummary. Copy the complete sentence verbatim into text, including Markdown, "
+    " Prefer adding a citationAnchors item when a supplied linked excerpt directly supports a factual sentence"
+    " in reasoningSummary or retained knownLimitations. Copy the complete sentence verbatim into text, including Markdown, "
     "and put the supporting excerpt IDs in evidenceIds. Use IDs only in structured fields. Cite author-stated "
     "limitations and relevant methods or findings. Leave hypotheses, open questions and comparison coverage uncited."
-    " For each potential direction, include a factual observation in its rationale explaining why the excerpt motivates"
-    " the direction. Add at least one citationAnchors item to that direction using the exact sentence and linked excerpt ID."
+    " When suitable linked evidence motivates a potential direction, cite the observation in its rationale using"
+    " the exact sentence and linked excerpt ID. Leave citationAnchors empty when no source supports the text."
 )
 
 NODE_INSTRUCTIONS = {
     "generate_candidates": "Generate at most min(2*maxGaps,20) candidates from the entire snapshot. Each needs a concrete scoped claim, evidence-backed premises, assumptions and relevance to the idea. Python assigns candidate IDs; do not assign them.",
     "compare_candidates": "Compare every initial candidate against ALL supplied papers, even when there are zero initial candidates. Return one KEEP/DROP/NARROW/MERGE decision per candidate with reasons and supporting/counter evidence IDs. DROP resolved claims; NARROW partially answered scope. Retain at most maxGaps candidates. Retained KEEP/NARROW names one sourceCandidateId, MERGE names at least two real IDs and all source decisions are MERGE; SYNTHESIZED names no prior IDs. Omit candidate for KEEP; Python reuses the original draft. Include candidate for NARROW, MERGE and SYNTHESIZED. Include retained counterEvidenceIds and comparisonSummary, especially for synthesized candidates with no source decision. Do not retain DROP candidates. Python assigns new retained IDs. Empty retainedCandidates requires noGapReason.",
     "build_verification_brief": "Return annotations ONLY; never return claim, scope, premises, assumptions or provenance: Python preserves those. Build gaps ONLY for the retained candidates, with their exact candidateId, claim, claimOrigin and scope. Never restore DROP candidates or broaden narrowed claims. Every premise must link evidence, at least one SUPPORTING premise link. Preserve relevant counterevidence with CONTRADICTING links. Include a CLAIM question (targetId null) and an observable refutation criterion for every question; every assumption needs its own targeted question. Distinguish refuting a factual premise, an assumption, and the claim. Use local unique IDs, and zero-based questionIndex for draft directions. ComparedPaperIds must cover all input papers. Missing scope dimensions remain null. Premise/source coverage determines provenance, not citation counts.",
-    "repair_output": "Repair only the issues listed in validationErrors. For GAP_CITATION_REQUIRED, add a sourced factual observation in reasoningSummary. For DIRECTION_CITATION_REQUIRED, add a sourced factual observation to each listed direction's rationale. Anchor the exact sentence using an existing linked excerpt ID. Preserve retained claims, scope, source references, and comparison decisions; do not invent sources, quotes or claims. This is the only repair attempt.",
+    "repair_output": "Repair only the structure or evidence links listed in validationErrors. Preserve retained claims, scope, source references, comparison decisions and unrelated citations. Do not invent sources, quotes or claims. This is the only structural repair attempt.",
 }
 NODE_INSTRUCTIONS["repair_output"] += (
     " For EVIDENCE_LINK_PREMISE_COVERAGE_MISMATCH, fix evidenceLinks for the specified candidateId:"
@@ -59,14 +58,18 @@ NODE_INSTRUCTIONS["repair_output"] += (
     " An excerpt that only describes the study population or setup is CONTEXTUAL if it does not"
     " support the substantive gap rationale, even when it verifies a background premise."
     " Do not change the retained premises or their source IDs."
+    " For COUNTEREVIDENCE_REQUIRES_CONTRADICTING_LINK, add a CONTRADICTING link for each"
+    " missingContradictingEvidenceId on the specified candidateId. If the ID already has a"
+    " different link, replace it unless that link also serves a retained premise."
+    " Explain what the supplied excerpt challenges without broadening the claim."
 )
-for node in ("build_verification_brief", "repair_output"):
-    NODE_INSTRUCTIONS[node] += CITATION_INSTRUCTIONS
+NODE_INSTRUCTIONS["build_verification_brief"] += CITATION_INSTRUCTIONS
 
 
 class NodeFailure(Exception):
-    def __init__(self, error_code: str):
+    def __init__(self, error_code: str, *, diagnostic_code: str | None = None):
         self.error_code = error_code
+        self.diagnostic_code = diagnostic_code
         super().__init__(error_code)
 
 
@@ -82,7 +85,7 @@ async def _call_tool(node: str, schema, state: "GapWorkflowState", previous: dic
     if remaining <= 0:
         raise NodeFailure("GAP_AI_TIMEOUT")
     if runtime["llmCallCount"] >= 4:
-        raise NodeFailure("GAP_AI_INVALID_OUTPUT")
+        raise NodeFailure("GAP_AI_INVALID_OUTPUT", diagnostic_code="LLM_CALL_LIMIT_REACHED")
     runtime["llmCallCount"] += 1
     if "client" not in runtime:
         runtime["client"] = _get_client()
@@ -105,10 +108,10 @@ async def _call_tool(node: str, schema, state: "GapWorkflowState", previous: dic
     except ProviderFailure as exc:
         raise NodeFailure(exc.error_code) from exc
     if message.response_metadata.get("finish_reason") == "length":
-        raise NodeFailure("GAP_AI_INVALID_OUTPUT")
+        raise NodeFailure("GAP_AI_INVALID_OUTPUT", diagnostic_code="MODEL_OUTPUT_TRUNCATED")
     raw = tool_arguments(message, node)
     if raw is None:
-        raise NodeFailure("GAP_AI_INVALID_OUTPUT")
+        raise NodeFailure("GAP_AI_INVALID_OUTPUT", diagnostic_code="TOOL_ARGUMENTS_MISSING_OR_INVALID")
     validate_source_references(raw, state["request"])
     return raw
 
@@ -157,10 +160,7 @@ async def build_verification_brief(state: "GapWorkflowState") -> dict:
 
 
 async def repair_output(state: "GapWorkflowState") -> dict:
-    if state["repairCount"] >= 1:
-        raise NodeFailure("GAP_AI_INVALID_OUTPUT")
     previous = {"draftAnnotations": state["draftAnnotations"], "validationErrors": state["validationErrors"],
                 "retainedCandidates": [c.model_dump(mode="json", by_alias=True) for c in state["comparison"].candidates]}
     raw = await _call_tool("repair_output", BriefAnnotationsOutput, state, previous)
-    return {"draftAnnotations": raw, "repairCount": state["repairCount"] + 1,
-            "llmCallCount": state["runtime"]["llmCallCount"]}
+    return {"draftAnnotations": raw, "repairCount": 1, "llmCallCount": state["runtime"]["llmCallCount"]}
