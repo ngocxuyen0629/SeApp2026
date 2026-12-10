@@ -7,7 +7,7 @@ import re
 import tiktoken
 from fastapi import HTTPException
 from langchain_core.messages import HumanMessage, SystemMessage
-from openai import APIConnectionError, APITimeoutError
+from openai import APIConnectionError, APITimeoutError, APIStatusError
 
 from ..core.config import settings
 from ..core.llm.factory import create_chat_model
@@ -123,10 +123,10 @@ async def _call_tool(system: str, prompt: str) -> dict:
         messages = [SystemMessage(content=system), HumanMessage(content=prompt)]
         try:
             message = await model.ainvoke(messages)
-        except APIConnectionError as error:
-            if isinstance(error, APITimeoutError):
+        except (APIConnectionError, APIStatusError) as error:
+            if isinstance(error, APITimeoutError) or (isinstance(error, APIStatusError) and error.status_code != 503):
                 raise
-            log.warning("M4 model call lost its gateway connection, retrying once")
+            log.warning("M4 model call encountered a transient gateway error, retrying once")
             await asyncio.sleep(0.5)
             message = await model.ainvoke(messages)
     except ValueError as error:
