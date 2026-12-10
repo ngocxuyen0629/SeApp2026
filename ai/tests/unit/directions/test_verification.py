@@ -118,26 +118,57 @@ def test_verification_graph_retries_missing_citation_once(repair_succeeds, caplo
     assert "code=M6_CITATION_REQUIRED attempt=1" in caplog.text
 
 
-@pytest.mark.parametrize("repair_succeeds", [True, False])
-def test_direction_guard_retries_and_omits_a_direction_without_a_valid_source(repair_succeeds, caplog):
-    direction = {"title": "Review replication", "research_question": "What has been replicated?",
-                 "rationale": PROJECT_FINDING}
+@pytest.mark.parametrize("repair_result", ["valid", "invalid", "omitted", "malformed"])
+def test_direction_guard_repairs_only_failed_proposals(repair_result, caplog):
+    anchor = {"text": PROJECT_FINDING, "evidence_ids": ["E1"]}
+    direction = {
+        "title": "Review replication", "research_question": "What has been replicated?", "rationale": PROJECT_FINDING,
+        "citation_anchors": [
+            {**anchor, "evidence_ids": ["E99"]},
+            {**anchor, "text": "A sentence absent from the proposal."},
+            {"text": PROJECT_FINDING},
+        ],
+    }
+    valid = {**direction, "title": "Compare pilot designs", "method": "Collect pilot protocols.",
+             "citation_anchors": [anchor]}
+    repaired = {**direction, "repair_index": 0, "citation_anchors": [anchor]}
+    if repair_result == "invalid":
+        repaired["citation_anchors"] = [{**anchor, "evidence_ids": ["E99"]}]
+    if repair_result == "malformed":
+        repaired["repair_index"] = 1  # the already-valid direction is not a repair target
     responses = iter([
         {"queries": [{"query": "screening"}]},
-        {"directions": [direction]},
-        {"directions": [{**direction, "citation_anchors": [
-            {"text": PROJECT_FINDING, "evidence_ids": ["E1" if repair_succeeds else "E99"]},
-        ]}]},
+        {"directions": [direction, valid]},
+        {"directions": [] if repair_result == "omitted" else [repaired]},
     ])
+    calls = []
+
+    class CapturingModel(SeqModel):
+        async def ainvoke(self, messages):
+            calls.append([message.content for message in messages])
+            return await super().ainvoke(messages)
+
     phases = []
     result = asyncio.run(svc.verify_gap(
-        gap_req(), model_factory=lambda **_: SeqModel(responses, cite_project_excerpt=False),
+        gap_req(), model_factory=lambda **_: CapturingModel(responses, cite_project_excerpt=False),
         searcher=FakeOpenAlex([]), progress=phases.append))
     assert phases.count("guard_direction_citations") == 2
-    assert len(result.directions) == int(repair_succeeds)
-    assert "code=DIRECTION_CITATION_REQUIRED attempt=1" in caplog.text
-    if not repair_succeeds:
-        assert any("omitted" in item for item in result.known_limitations)
+    _, generation, repair = calls
+    assert repair[0] == generation[0]
+    assert direction["title"] in repair[1]
+    assert valid["title"] not in repair[1]
+    assert f"citation_anchors[0].evidence_ids ['E99'] contains no allowed excerpt ID for text {PROJECT_FINDING!r}" in repair[1]
+    assert "A sentence absent from the proposal.' occurs 0 times" in repair[1]
+    assert "citation_anchors[2] requires nonblank text and a list of evidence_ids" in repair[1]
+    assert f"E1 Smith 2020: {PROJECT_EXCERPT}" in repair[1]
+    assert result.directions[-1].title == valid["title"]
+    assert result.directions[-1].method == valid["method"]
+    assert result.directions[-1].citation_anchors[0].evidence_ids == ["E1"]
+    assert "code=DIRECTION_CITATION_REQUIRED attempt=1 indexes=[0]" in caplog.text
+    assert [d.title for d in result.directions] == (
+        [direction["title"], valid["title"]] if repair_result == "valid" else [valid["title"]]
+    )
+    assert any("omitted" in item for item in result.known_limitations) == (repair_result != "valid")
 
 
 def run(responses, results):
@@ -400,24 +431,24 @@ def test_no_search_results_with_existing_drafts_skips_direction_generation():
 def test_direction_prompt_compares_saved_directions_and_accepts_no_new_ones(monkeypatch):
     prompts = []
 
-    async def propose(model_factory, name, schema, prompt):
+    async def propose(model_factory, name, schema, prompt, **kwargs):
         prompts.append(prompt)
         return {"directions": []}
 
     monkeypatch.setattr(svc, "_tool_call", propose)
     req = gap_req()
-    assert asyncio.run(svc._directions(None, req, "NEEDS_REVIEW", "")) == []
+    assert not asyncio.run(svc._directions(None, req, "NEEDS_REVIEW", ""))
     prior = ExistingDirection(title="Classroom pilot", research_question="What do pupils misunderstand?",
                               method="Collect pupil explanations.")
     req = req.model_copy(update={"existing_directions": [prior]})
-    assert asyncio.run(svc._directions(None, req, "NEEDS_REVIEW", "")) == []
+    assert not asyncio.run(svc._directions(None, req, "NEEDS_REVIEW", ""))
     assert "Propose one to three" in prompts[0]
     assert prior.model_dump_json() in prompts[1]
     assert "Return an empty directions list" in prompts[1]
 
 
 def test_direction_citations_require_saved_excerpts_and_matching_text(monkeypatch):
-    async def propose(model_factory, name, schema, prompt):
+    async def propose(model_factory, name, schema, prompt, **kwargs):
         assert "P1" in prompt and "Teachers were interviewed." in prompt
         return {"directions": [{
             "title": "Assess pupils directly", "research_question": "How do pupils explain the concept?",
@@ -432,7 +463,8 @@ def test_direction_citations_require_saved_excerpts_and_matching_text(monkeypatc
     monkeypatch.setattr(svc, "_tool_call", propose)
     sources = [svc.FoundPaper(provider="openalex", title="Classroom study", quote="Teachers were interviewed."),
                svc.FoundPaper(provider="openalex", title="No saved excerpt")]
-    proposal, = asyncio.run(svc._directions(None, gap_req(), "NEEDS_REVIEW", "", papers=sources))
+    (proposal, errors), = asyncio.run(svc._directions(None, gap_req(), "NEEDS_REVIEW", "", papers=sources)).values()
+    assert not errors
     assert [(anchor.text, anchor.evidence_ids) for anchor in proposal.citation_anchors] == [
         ("The study interviewed teachers.", ["P1"]),
     ]
