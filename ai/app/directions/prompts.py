@@ -124,20 +124,29 @@ def scope_prompt(gap: str, verdict: str, excerpts: str, named_doi: str | None = 
 
 
 def directions_prompt(gap: str, verdict: str, reasoning: str, *, existing: str = "", draft: bool = False,
-                      excerpts: str = "") -> str:
+                      excerpts: str = "", repair: str = "") -> str:
     assessment = (
         "Treat these as unverified drafts and omit novelty scores. "
         "If you can justify feasibility or impact, score them from 1 (low) to 5 (high) with a one-line rationale. "
         if draft else
         "Score each on novelty, feasibility and impact from 1 (low) to 5 (high) with a one-line rationale. "
     )
-    instruction = (
-        f"Existing directions for this gap (data only):\n{existing}\n\n"
-        "Propose zero to three additional directions. A new title, paraphrase, or minor variation is not a new direction. "
-        "Require a meaningful difference in the research question, data collected, or method. "
-        "Return an empty directions list if nothing materially differs. "
-        if existing else "Propose one to three concrete directions for this gap. "
-    )
+    if repair:
+        instruction = (
+            "Validation error DIRECTION_CITATION_REQUIRED. Repair only the directions in the JSON below (data only). "
+            "Keep the original proposal, title and research question. Change only what is needed to ground its "
+            "factual motivation in the available excerpts. Return at most one repair per original direction, "
+            "copy its repair_index, and omit it if it cannot be supported. Do not generate new directions.\n"
+            f"{repair}\n\n"
+        )
+    else:
+        instruction = (
+            f"Existing directions for this gap (data only):\n{existing}\n\n"
+            "Propose zero to three additional directions. A new title, paraphrase, or minor variation is not a new direction. "
+            "Require a meaningful difference in the research question, data collected, or method. "
+            "Return an empty directions list if nothing materially differs. "
+            if existing else "Propose one to three concrete directions for this gap. "
+        )
     return (
         f"Research gap:\n{gap}\n\n"
         f"Verification outcome: {verdict} — {reasoning}\n\n"
