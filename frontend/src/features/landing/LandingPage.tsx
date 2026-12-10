@@ -19,7 +19,6 @@ import { SplitText } from '@/components/motion/SplitText'
 import { Tilt } from '@/components/motion/Tilt'
 import { prefersReducedMotion } from '@/components/motion/env'
 import { Reveal } from './Reveal'
-import { DirectionPreview, GapPreview, MatrixPreview } from './previews'
 
 const SECTIONS = [
   { id: 'top', label: 'Intro' },
@@ -51,15 +50,15 @@ export function LandingPage() {
         <FeatureRow id="matrix" glow="251 162 208" step="Step 3 · Compare papers" title="Every paper, *side* by side"
           body="The AI reads each included paper into the same fields, from research problem to future work. The comparison matrix lines them up so patterns and holes show at a glance — and any value opens the quote it came from."
           points={['Click a value to see its source quote and location, then mark whether it matches', 'Fields a paper doesn’t report show “Not reported” instead of a guess', 'Filter the matrix and choose which fields to show']}
-          preview={<MatrixPreview />} />
+          preview={<WorkspaceScreenshot screen="compare" height={542} alt="Compare workspace with source-backed findings and limitations for two sample papers." />} />
         <FeatureRow id="gaps" flip tone="surface" glow="146 185 227" step="Steps 4–5 · Find and validate gaps" title="Gaps that face a *counter-search*"
           body="A research gap is a claim, so it has to earn its place. Each candidate shows the quotes it rests on and says whether an author stated it or the AI inferred it. Ask for a check and the app searches for counter-evidence."
           points={['Author-stated limitations and AI inferences are labelled differently', 'A check lists every source it found, with its stance and quote', 'You decide whether a gap holds up; rejected gaps stay visible']}
-          preview={<GapPreview />} />
+          preview={<WorkspaceScreenshot screen="gaps" height={714} alt="Gaps workspace with review statuses and the details of an expanded research gap." />} />
         <FeatureRow id="directions" glow="255 196 164" step="Step 6 · Choose a direction" title="Directions you can *defend*"
           body="Gaps turn into research directions, each with a research question, a method and an honest list of what is still uncertain."
           points={['Review the research question and proposed method', 'Open the AI assessment for optional context', 'Choose the direction to pursue — and change your mind later']}
-          preview={<DirectionPreview />} />
+          preview={<WorkspaceScreenshot screen="directions" height={516} alt="Directions workspace showing the research question and proposed method for a sample direction." />} />
       </div>
 
       <More />
@@ -250,6 +249,13 @@ function JourneyStrip() {
 
 /* ───────────── Feature rows: words rise, copy and screen slide in from opposite sides ───────────── */
 
+function WorkspaceScreenshot({ screen, height, alt }: {
+  screen: 'compare' | 'gaps' | 'directions'; height: number; alt: string
+}) {
+  return <img src={`/landing/${screen}.png`} width={748} height={height} alt={alt} loading="lazy" decoding="async"
+    className="block h-auto w-full rounded-xl border border-line bg-surface shadow-pop" />
+}
+
 function FeatureRow({ id, step, title, body, points, preview, glow, flip, tone = 'canvas' }: {
   id: string; step: string; title: string; body: string; points: string[]; preview: ReactNode
   glow: string; flip?: boolean; tone?: 'canvas' | 'surface'
@@ -286,8 +292,8 @@ function FeatureRow({ id, step, title, body, points, preview, glow, flip, tone =
 
 const MORE: { icon: LucideIcon; title: string; text: string; spot: string }[] = [
   { icon: FileUp, title: 'Your own papers', spot: 'rgb(249 169 143 / 0.4)', text: 'When the search misses a paper you need, add it by hand, or upload the PDF of an ML paper with benchmark results.' },
-  { icon: Download, title: 'BibTeX and evidence export', spot: 'rgb(245 139 216 / 0.3)', text: 'Download your included papers as BibTeX, or the project’s quotes as an evidence pack for a reviewer.' },
-  { icon: History, title: 'Evidence and history', spot: 'rgb(198 136 235 / 0.28)', text: 'One page collects every quote with its location, plus a record of what you and the AI did.' },
+  { icon: Download, title: 'Export BibTeX', spot: 'rgb(245 139 216 / 0.3)', text: 'Download your included papers as BibTeX.' },
+  { icon: History, title: 'Recent activity', spot: 'rgb(198 136 235 / 0.28)', text: 'See what you and the AI did in your project’s Overview.' },
   { icon: SearchCheck, title: 'Visible search scope', spot: 'rgb(91 120 232 / 0.22)', text: 'Every search keeps its query, source, date and result count, so you know what was — and wasn’t — covered.' },
 ]
 
