@@ -53,6 +53,13 @@ NODE_INSTRUCTIONS = {
     "build_verification_brief": "Return annotations ONLY; never return claim, scope, premises, assumptions or provenance: Python preserves those. Build gaps ONLY for the retained candidates, with their exact candidateId, claim, claimOrigin and scope. Never restore DROP candidates or broaden narrowed claims. Every premise must link evidence, at least one SUPPORTING premise link. Preserve relevant counterevidence with CONTRADICTING links. Include a CLAIM question (targetId null) and an observable refutation criterion for every question; every assumption needs its own targeted question. Distinguish refuting a factual premise, an assumption, and the claim. Use local unique IDs, and zero-based questionIndex for draft directions. ComparedPaperIds must cover all input papers. Missing scope dimensions remain null. Premise/source coverage determines provenance, not citation counts.",
     "repair_output": "Repair only the issues listed in validationErrors. For GAP_CITATION_REQUIRED, add a sourced factual observation in reasoningSummary. For DIRECTION_CITATION_REQUIRED, add a sourced factual observation to each listed direction's rationale. Anchor the exact sentence using an existing linked excerpt ID. Preserve retained claims, scope, source references, and comparison decisions; do not invent sources, quotes or claims. This is the only repair attempt.",
 }
+NODE_INSTRUCTIONS["repair_output"] += (
+    " For EVIDENCE_LINK_PREMISE_COVERAGE_MISMATCH, fix evidenceLinks for the specified candidateId:"
+    " remove unexpectedEvidenceIds and add missingEvidenceIds. Preserve valid links."
+    " An excerpt that only describes the study population or setup is CONTEXTUAL if it does not"
+    " support the substantive gap rationale, even when it verifies a background premise."
+    " Do not change the retained premises or their source IDs."
+)
 for node in ("build_verification_brief", "repair_output"):
     NODE_INSTRUCTIONS[node] += CITATION_INSTRUCTIONS
 

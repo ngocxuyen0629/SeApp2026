@@ -1,5 +1,6 @@
 """M5 uses the same LangChain tool-calling gateway as the other AI modules."""
 import asyncio
+import json
 import time
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
@@ -14,6 +15,7 @@ from app.api import gaps
 from app.gaps import nodes
 from app.gaps.runtime import GapRunLimiter, M5BodyLimit, provider_call
 from app.gaps.schemas import Candidate, GenerateGapsRequest
+from evals import m5_evidence_link_repair as repair_eval
 
 
 def test_generate_caps_papers_and_retains_the_http_body_limit(monkeypatch):
@@ -110,3 +112,31 @@ def test_compare_keeps_original_candidate_by_source_id(monkeypatch, include_para
 
     assert result.candidates[0].claim == original.claim
     assert result.candidates[0].premises == original.premises
+
+
+@pytest.mark.parametrize("fix_links", [False, True])
+def test_gap_link_repair_reports_exact_ids_and_revalidates(monkeypatch, fix_links):
+    async def repair(_runtime, _deadline, node, kwargs):
+        payload = json.loads(kwargs["messages"][-1]["content"])
+        annotations = payload["draftAnnotations"]
+        if fix_links:
+            annotations["gaps"][0]["evidenceLinks"][1] = {
+                "evidenceId": repair_eval.CONTEXT, "relation": "CONTEXTUAL",
+                "explanation": "Identifies the study population.",
+            }
+        return AIMessage(content="", tool_calls=[{"name": node, "args": annotations, "id": "repair"}])
+
+    monkeypatch.setattr(nodes, "_get_client", lambda: object())
+    monkeypatch.setattr(nodes, "provider_call", repair)
+    result = asyncio.run(repair_eval.run_case())
+
+    assert result["repairErrors"] == [{
+        "code": repair_eval.MISMATCH, "candidateId": "k1",
+        "missingEvidenceIds": [repair_eval.CONTEXT], "unexpectedEvidenceIds": [repair_eval.UNRELATED],
+    }]
+    assert result["passed"] is fix_links
+    assert [node for node, _, _ in result["trace"]].count("repair_output") == 1
+    assert [node for node, _, _ in result["trace"]].count("validate_output") == 2
+    if not fix_links:
+        assert result["error"] == "GAP_AI_INVALID_OUTPUT"
+        assert result["trace"][-1][:2] == ("validate_output", "FAILED")

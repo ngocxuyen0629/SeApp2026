@@ -88,7 +88,8 @@ def _compact(value, key=""):
                 if k in {"candidateId", "candidate_id", "action", "sourceCandidateIds", "source_candidate_ids", "reason",
                          "evidenceId", "evidenceIds", "supportingEvidenceIds", "counterEvidenceIds", "secondaryEvidenceIds",
                          "sourcePaperIds", "comparedPaperIds", "candidates", "retainedCandidates", "decisions", "premises",
-                         "comparison", "draftAnnotations", "result", "verificationBrief", "provenance", "evidenceLinks", "gaps", "noGapReason", "validationErrors", "code"}}
+                         "comparison", "draftAnnotations", "result", "verificationBrief", "provenance", "evidenceLinks", "gaps", "noGapReason", "validationErrors", "code",
+                         "missingEvidenceIds", "unexpectedEvidenceIds"}}
     if isinstance(value, list):
         return [_compact(v, key) for v in value]
     if isinstance(value, str):
@@ -156,7 +157,7 @@ def validate_output(state: GapWorkflowState) -> dict:
     except GapValidationError as exc:
         if exc.fatal or state["repairCount"] >= 1:
             raise
-        return {"validationErrors": [{"code": exc.code}]}
+        return {"validationErrors": exc.details or [{"code": exc.code}]}
     except ValidationError as exc:
         if state["repairCount"] >= 1:
             raise
