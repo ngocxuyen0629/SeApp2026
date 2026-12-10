@@ -57,14 +57,15 @@ class OfflineLlmClient:
         return Analysis(acts=["CORRECT"] if patches else ["ANSWER"], patches=patches)
 
     async def compose(self, context, target):
-        count = json.loads(context.payload).get("suggestion_count")
-        if count:
+        payload = json.loads(context.payload)
+        if payload.get("allow_reply"):
             return Composition(
+                question="FAKE/OFFLINE: câu trả lời tham khảo từ hồ sơ hiện có.",
                 options=[
                     "FAKE: hướng làm rõ vấn đề thực tế từ hồ sơ.",
                     "FAKE: hướng xác định cách đo mục tiêu trong hồ sơ.",
                     "FAKE: hướng so sánh cách hỗ trợ trong bối cảnh đã nêu.",
-                ][:count]
+                ],
             )
         return Composition(
             explanation="FAKE/OFFLINE — dữ liệu diễn tập, chưa gọi LLM.",

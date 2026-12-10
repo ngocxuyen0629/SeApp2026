@@ -7,7 +7,6 @@ from importlib.resources import files
 from itertools import chain
 from typing import Literal
 
-from .intents import requested_suggestion_count
 from .models import LlmContext, Profile, QuestionTarget, Session
 from .profile_guidance import clarification_reason, open_questions
 from .rules import evaluate_readiness, source_ids, unresolved_required_fields
@@ -79,6 +78,7 @@ def explored_perspectives(messages, *, limit: int = 9, max_item_chars: int = 160
 def build_context(
     session: Session, *, phase: Literal["analyze", "refine", "compose"], candidate: Profile | None = None,
     target: QuestionTarget | None = None, history=(), focus=None, web_history=(),
+    generate_keywords: bool | None = None, allow_reply: bool = False,
 ) -> LlmContext:
     profile = candidate or session.current_profile
     current = session.recent_messages[-1:]
@@ -109,17 +109,12 @@ def build_context(
     }
     if phase == "compose":
         mandatory["generate_keywords"] = (
-            not keywords_current(profile)
-            and evaluate_readiness(profile).can_confirm
+            (not keywords_current(profile) and evaluate_readiness(profile).can_confirm)
+            if generate_keywords is None
+            else generate_keywords
         )
-        analysis = session.pending_turn.analysis if session.pending_turn else None
-        count = requested_suggestion_count(
-            current[-1].text if current else "", analysis.acts if analysis else ()
-        )
-        if count:
-            mandatory.update(
-                response_mode="SUGGESTIONS", suggestion_count=count, generate_keywords=False
-            )
+        if target is None and allow_reply:
+            mandatory["allow_reply"] = True
         if angles := explored_perspectives(chain(history, session.recent_messages[:-1])):
             mandatory["explored_perspectives"] = angles
     elif phase == "refine":
