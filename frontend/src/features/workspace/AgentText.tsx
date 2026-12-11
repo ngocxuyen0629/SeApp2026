@@ -9,11 +9,30 @@ import 'katex/dist/katex.min.css'
 import type { EvidenceReference } from '@/types'
 import { EvidenceCitation } from './EvidenceCitation'
 
+function splitOnce(value: string, separator: string): [string, string] | null {
+  const index = value.indexOf(separator)
+  return index < 0 ? null : [value.slice(0, index), value.slice(index + separator.length)]
+}
+
+function isOptionRendered(text: string, option: string): boolean {
+  if (text.includes(option)) return true
+  const parts = option
+    .split(/\s*(?:\n|•)\s*/)
+    .map((part) => part.replace(/^(?:•|-)\s*/, '').trim())
+    .filter(Boolean)
+  if (!parts.length) return true
+  const [intro, ...details] = parts
+  const split = splitOnce(intro, ' — ') ?? splitOnce(intro, ': ')
+  const segments = [...(split ?? [intro]), ...details].map((segment) => segment.trim()).filter(Boolean)
+  return segments.length > 1 && segments.every((segment) => text.includes(segment))
+}
+
 /** Model output is untrusted: render Markdown, never raw HTML or remote images. */
 export const AgentText = memo(function AgentText({ text, options, evidenceReferences }: {
   text: string; options?: string[]; evidenceReferences?: EvidenceReference[]
 }) {
-  const extraOptions = [...new Set(options)].filter((option) => option && !text.includes(option))
+  const extraOptions = [...new Set(options?.map((option) => option.trim()).filter(Boolean))]
+    .filter((option) => !isOptionRendered(text, option))
   const components = useMemo<Components>(() => {
     const references = new Map(evidenceReferences?.map((reference) => [reference.label, reference]))
     return {

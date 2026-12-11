@@ -16,9 +16,8 @@ from pydantic import ValidationError
 from .context import build_context
 from .intents import (
     AFFIRMATIONS, EXPLAIN_DECISION, is_regenerate_keywords, normalized_answer, session_decision_answer,
-    requested_suggestion_count, wants_question_help,
 )
-from .llm import LlmOutputError, PermanentLlmError, call_with_retry, validate_composition
+from .llm import LlmOutputError, PermanentLlmError, call_with_retry
 from .models import Analysis, Attempt, Composition, FieldValue, Patch, QuestionTarget, Reply, Session, WebLookupRequest, WebRefinement, WebSearchCall
 from .profile_guidance import EXPLORATION_FIELDS
 from .question_policy import choose_question, normalize_question_history
@@ -29,12 +28,11 @@ from .rendering import (
     question_text,
     render_issue,
     render_review,
-    render_research_suggestions,
     render_suggestions,
 )
 from .rules import (
-    REQUIRED_FIELDS, apply_analysis, confirm_profile, evaluate_readiness, issue_fingerprint,
-    resolve_chat_issue,
+    REQUIRED_FIELDS, apply_analysis, canonical_payload, confirm_profile, evaluate_readiness,
+    issue_fingerprint, resolve_chat_issue,
 )
 from .search import keywords_current
 from .web_search import EXTERNAL_LINK, TavilyWebSearch, public_query
@@ -82,13 +80,15 @@ class TurnEngine:
         if self.on_event:
             self.on_event({"type": "status", "text": text})
 
-    def context(self, *, phase, candidate=None, target=None, focus=None, web_history=()):
+    def context(self, *, phase, candidate=None, target=None, focus=None, web_history=(),
+                generate_keywords=None, allow_reply=False):
         started = time.perf_counter()
         try:
             recent = self.session.recent_messages
             history = self.store.history_before(recent[0].sequence) if recent else ()
             return build_context(self.session, phase=phase, candidate=candidate, target=target,
-                                 history=history, focus=focus, web_history=web_history)
+                                 history=history, focus=focus, web_history=web_history,
+                                 generate_keywords=generate_keywords, allow_reply=allow_reply)
         finally:
             self.timings["context_s"] += time.perf_counter() - started
 
@@ -265,8 +265,6 @@ class TurnEngine:
         regenerate = is_regenerate_keywords(message.text)
         if regenerate:
             analysis = Analysis(acts=["ASK_EXPLANATION"])
-        elif question and wants_question_help(message.text):
-            analysis = Analysis(acts=["ASK_SUGGESTIONS"])
         # An exact affirmation of the pending proposal does not need model interpretation.
         if question and normalized in AFFIRMATIONS and not message.text.rstrip().endswith("?"):
             previous = getattr(self.session.current_profile.profile_data.fields, question.field)
@@ -405,7 +403,7 @@ class TurnEngine:
         if previous:
             status, sources = previous
         elif (clarification_focus(analysis)
-                and not requested_suggestion_count(self.session.recent_messages[-1].text, analysis.acts)
+                and "ASK_SUGGESTIONS" not in analysis.acts
                 and not any(issue.status == "OPEN" for issue in (
                     candidate.profile_data.conflicts + candidate.profile_data.scope_issues
                 ))):
@@ -464,97 +462,15 @@ class TurnEngine:
         pending = self.session.pending_turn
         candidate = pending.candidate
         analysis = pending.analysis
-        suggestion_count = requested_suggestion_count(
-            self.session.recent_messages[-1].text, analysis.acts
-        )
-        if suggestion_count:
-            async def synthesize():
-                started = time.perf_counter()
-                try:
-                    raw = await self.llm.compose(context, None)
-                finally:
-                    self.timings["model_s"] += time.perf_counter() - started
-                if isinstance(raw, Composition):
-                    raw = raw.model_dump()
-                return validate_composition(raw, None, suggestion_count=suggestion_count)
-
-            try:
-                context = self.context(phase="compose", candidate=candidate)
-                composition, outcome = await self._call("COMPOSE", synthesize)
-            except (ValueError, TimeoutError, ConnectionError, OSError):
-                focus = self.session.pending_question or choose_question(self.session, candidate)
-                text = self.session.recent_messages[-1].text.casefold()
-                labels = {
-                    "domain": ("domain", "lĩnh vực"),
-                    "topic": ("topic", "chủ đề"),
-                    "research_problem": ("research_problem", "vấn đề"),
-                    "outcome_measure": ("tiêu chí", "đo", "đánh giá"),
-                    "expected_outcome": ("kết quả", "hiệu quả"),
-                    "research_objective": ("mục tiêu",),
-                    "comparison": ("so sánh", "đối chiếu"),
-                    "context": ("bối cảnh",),
-                    "target": ("đối tượng",),
-                }
-                if not (
-                    focus
-                    and focus.field in labels
-                    and any(
-                        word in text
-                        for word in (*labels[focus.field], "chưa biết", "chưa rõ", "không biết")
-                    )
-                ):
-                    raise
-                reply = (
-                    ("Could not generate suggestions with the model. You can use these options instead.\n" if english
-                     else "Chưa tạo được gợi ý bằng model; dùng gợi ý local để làm rõ tiếp.\n")
-                    + question_text(focus, candidate, option_limit=suggestion_count, language=language)
-                )
-                if self.settings.offline:
-                    reply = "FAKE/OFFLINE\n" + reply
-                return {
-                    "session": self.session,
-                    "prepared": {
-                        "candidate": candidate,
-                        "reply": reply,
-                        "target": focus,
-                        "outcome": None,
-                        "reply_data": local_reply(focus, candidate, language=language),
-                        "preserve_decision": True,
-                    },
-                }
-            heading = (
-                f"{suggestion_count} possible directions based on your current profile:"
-                if english else f"{suggestion_count} hướng gợi ý từ hồ sơ hiện có (chưa xác nhận):"
-            )
-            next_step = (
-                "You can choose a direction, combine them, or ask for changes."
-                if english else "Bạn có thể chọn một hướng, kết hợp hoặc yêu cầu điều chỉnh."
-            )
-            reply = f"{heading}\n\n{render_research_suggestions(composition.options)}\n\n{next_step}"
-            if self.settings.offline:
-                reply = "FAKE/OFFLINE\n" + reply
-            return {
-                "session": self.session,
-                "prepared": {
-                    "candidate": candidate,
-                    "reply": reply,
-                    "target": self.session.pending_question,
-                    "outcome": outcome,
-                    "reply_data": Reply(
-                        kind="SUGGESTIONS",
-                        options=composition.options,
-                        explanation=composition.explanation,
-                    ),
-                    "preserve_decision": True,
-                },
-            }
+        ready = evaluate_readiness(candidate).can_confirm
         regenerate = (
             is_regenerate_keywords(self.session.recent_messages[-1].text)
-            and evaluate_readiness(candidate).can_confirm
+            and ready
         )
         focus = None if regenerate or _previous_turn_was_focus(self.session) else clarification_focus(analysis)
-        explanation_only = analysis.acts == ["ASK_EXPLANATION"] and not regenerate and not focus
-        if explanation_only and analysis.explanations and candidate.id == self.session.current_profile.id:
+        local_turn = not any(attempt.logical_call == "ANALYZE" for attempt in pending.attempts)
+        unchanged_profile = canonical_payload(candidate) == canonical_payload(self.session.current_profile)
+        if local_turn and not regenerate and analysis.explanations and unchanged_profile:
             target = self.session.pending_question
             explanation = "\n".join(analysis.explanations).strip()
             reply_data = local_reply(target, candidate, language=language) if target else Reply(kind="NOTICE")
@@ -569,7 +485,11 @@ class TurnEngine:
                     "reply_data": reply_data, "preserve_decision": True,
                 },
             }
-        target = choose_question(self.session, candidate)
+        target = (
+            self.session.pending_question
+            if unchanged_profile and self.session.pending_question and not regenerate and not ready
+            else choose_question(self.session, candidate)
+        )
         data = candidate.profile_data
         issue = next((i for i in data.conflicts + data.scope_issues if i.status == "OPEN"), None)
         if issue:
@@ -602,28 +522,39 @@ class TurnEngine:
                 field=focus.field, reason="MISSING" if focus.field == "constraints" else "REFINE",
                 context_revision=str(self.session.recent_messages[-1].id),
             )
-        ready = evaluate_readiness(candidate).can_confirm
-        if explanation_only and ready:
+        if local_turn and not regenerate and ready:
             target = None
-        explanation = "\n".join(analysis.explanations)
-        reply_data = local_reply(target, candidate, language=language)
+        just_confirmed = candidate.status == "CONFIRMED" and self.session.current_profile.status != "CONFIRMED"
+        confirm_only = ready and target is None and (
+            local_turn or not unchanged_profile or regenerate or just_confirmed
+            or (self.session.pending_decision is None and candidate.status != "CONFIRMED")
+        )
+        allow_question = target is not None or (not confirm_only and not local_turn)
+        explanation = "\n".join(analysis.explanations) if local_turn else ""
+        reply_data = local_reply(target, candidate, language=language) if target else Reply(kind="NOTICE")
         outcome = None
-        needs_keywords = not focus and not keywords_current(candidate) and ready
-        if focus:
-            question, unused_sources = render_web_citations(focus.question, cited_sources, lookup_term)
-            reply_data.question = question
-            reply_data.options = []
-            explanation = ""
-        elif not explanation_only and (
-            (
-                target
+        needs_keywords = not focus and not keywords_current(candidate) and ready and (confirm_only or regenerate)
+        should_compose = (not just_confirmed) and (
+            not local_turn
+            or regenerate
+            or (
+                target is not None
                 and (
                     self.settings.compose_questions
                     or target.field in (*REQUIRED_FIELDS, *EXPLORATION_FIELDS)
                 )
             )
             or needs_keywords
-        ):
+        )
+        if focus:
+            question, unused_sources = render_web_citations(focus.question, cited_sources, lookup_term)
+            reply_data.question = question
+            reply_data.options = []
+            explanation = ""
+        elif just_confirmed:
+            reply_data = Reply(kind="NOTICE", options=["Find papers" if english else "Tìm bài báo"])
+            question = render_review(candidate, language=language)
+        elif should_compose:
             async def operation():
                 started = time.perf_counter()
                 try:
@@ -632,7 +563,7 @@ class TurnEngine:
                     self.timings["model_s"] += time.perf_counter() - started
                 started = time.perf_counter()
                 composition = Composition.model_validate(raw)
-                if target is None and (composition.question or composition.options):
+                if not allow_question and (composition.question or composition.options):
                     raise ValueError("Compose cannot ask without a target")
                 if needs_keywords and target is None and not composition.search_keywords.limited().core_terms:
                     raise LlmOutputError("MISSING_KEYWORDS", "LLM returned no core keywords")
@@ -640,7 +571,10 @@ class TurnEngine:
                 return composition
 
             try:
-                context = self.context(phase="compose", candidate=candidate, target=target)
+                context = self.context(
+                    phase="compose", candidate=candidate, target=target,
+                    generate_keywords=needs_keywords, allow_reply=(allow_question and target is None),
+                )
                 composition, outcome = await self._call("COMPOSE", operation)
                 explanation = composition.explanation or explanation
                 if needs_keywords and composition.search_keywords.limited().core_terms:
@@ -649,53 +583,48 @@ class TurnEngine:
                     candidate.profile_data.keyword_state = "CURRENT"
                     candidate.profile_data.keyword_version = candidate.version
                 question = (
-                    composition.question or question_text(target, candidate, language=language)
-                    if target
+                    composition.question
+                    or (question_text(target, candidate, language=language) if target else "")
+                    if allow_question
                     else ""
                 )
-                if (
-                    target
-                    and target.field in (*REQUIRED_FIELDS, *EXPLORATION_FIELDS)
-                    and len(composition.options) < 2
-                ):
-                    question = question_text(target, candidate, language=language)
-                elif target and composition.options:
-                    question += "\n\n" + render_suggestions(composition.options, language=language)
-                if target and not (
-                    target.field in (*REQUIRED_FIELDS, *EXPLORATION_FIELDS) and len(composition.options) < 2
-                ):
-                    reply_data.question = composition.question or question_text(target, candidate, language=language)
+                if allow_question and composition.options:
+                    prefix = f"{question}\n\n" if question else ""
+                    question = prefix + render_suggestions(composition.options, language=language)
+                if allow_question:
+                    reply_data.question = composition.question or (
+                        question_text(target, candidate, language=language) if target else None
+                    )
                     reply_data.options = composition.options
             except (ValueError, TimeoutError, ConnectionError, OSError):
                 if target is None:
-                    explanation += (
-                        "\nCould not generate search keywords." if english
-                        else "\nChưa tạo được từ khóa tìm kiếm."
-                    )
-                    question = ""
+                    if needs_keywords:
+                        explanation += (
+                            "\nCould not generate search keywords." if english
+                            else "\nChưa tạo được từ khóa tìm kiếm."
+                        )
+                        question = ""
+                    else:
+                        question = (
+                            "Could not generate a reply right now. Please try again or describe what you want to adjust."
+                            if english
+                            else "Hiện chưa tạo được câu trả lời. Bạn hãy thử lại hoặc nêu phần muốn điều chỉnh."
+                        )
                 else:
                     explanation += (
                         "\nYou can use the suggestions below to continue." if english
                         else "\nBạn có thể dùng các gợi ý dưới đây để tiếp tục."
                     )
                     question = question_text(target, candidate, language=language)
-        elif explanation_only and target is None:
-            just_confirmed = candidate.status == "CONFIRMED" and self.session.current_profile.status != "CONFIRMED"
-            if just_confirmed:
-                reply_data = Reply(kind="NOTICE", options=["Find papers" if english else "Tìm bài báo"])
-            else:
-                reply_data = Reply(kind="NOTICE")
-                explanation = explanation.strip() or (
-                    "What else would you like me to explain?" if english else "Bạn muốn mình giải thích thêm điều gì?"
-                )
-            question = ""
         else:
             question = (
                 question_text(target, candidate, language=language) if target
                 else render_review(candidate, language=language)
             )
         decision = None
-        if ready and target is None:
+        if just_confirmed:
+            pass
+        elif confirm_only:
             if candidate.status != "CONFIRMED":
                 question = ""
                 decision = "CONFIRM"
@@ -703,6 +632,8 @@ class TurnEngine:
                 question = render_review(candidate, language=language)
         elif target:
             reply_data.kind = "REVIEW"
+        elif allow_question and not question.strip():
+            question = explanation.strip() or render_review(candidate, language=language)
         reply, shortened = limit_main_reply(question, language=language)
         if unused_sources:
             links = ", ".join(f"[{index}](<{source.url}>)" for index, source in enumerate(unused_sources, 1))
@@ -721,6 +652,7 @@ class TurnEngine:
                 "outcome": outcome,
                 "reply_data": reply_data,
                 "decision": decision,
+                "preserve_decision": unchanged_profile and not confirm_only,
             },
         }
 
