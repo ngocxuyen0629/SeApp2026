@@ -29,7 +29,7 @@ class LlmOutputError(ValueError):
         self.code = code
 
 
-def generation_schema(model, *, suggestion_count=None, allow_question=True):
+def generation_schema(model, *, allow_question=True):
     """Keep array bounds local so the gateway tool schema stays broadly compatible."""
 
     def simplify(value):
@@ -47,21 +47,7 @@ def generation_schema(model, *, suggestion_count=None, allow_question=True):
     if model is Composition:
         # One shallow bound prevents adding the UI's fourth "unknown" choice.
         schema["properties"]["options"]["maxItems"] = 3
-        if suggestion_count is not None:
-            schema["properties"]["options"].update(
-                minItems=suggestion_count, maxItems=suggestion_count
-            )
-            schema["properties"]["question"] = {"type": "null"}
-            schema["properties"]["search_keywords"] = {
-                "type": "object",
-                "additionalProperties": False,
-                "required": ["core_terms", "synonyms", "optional_terms"],
-                "properties": {
-                    name: {"type": "array", "items": {"type": "string"}, "maxItems": 0}
-                    for name in ("core_terms", "synonyms", "optional_terms")
-                },
-            }
-        elif not allow_question:
+        if not allow_question:
             schema["properties"]["question"] = {"type": "null"}
             schema["properties"]["options"]["maxItems"] = 0
     schema["required"] = list(model.model_fields)
@@ -135,21 +121,13 @@ def validate_analysis(raw: object, context: LlmContext) -> Analysis:
 
 
 def validate_composition(
-    raw: object, target: QuestionTarget | None, *, suggestion_count: int | None = None
+    raw: object, target: QuestionTarget | None, *, allow_question: bool | None = None
 ) -> Composition:
     if not isinstance(raw, dict) or not set(Composition.model_fields).issubset(raw):
         raise LlmOutputError("SCHEMA", "Composition must contain every schema field")
     value = Composition.model_validate(raw)
-    if suggestion_count is not None:
-        if target is not None or value.question or len(value.options) != suggestion_count:
-            raise ValueError("Suggestions require exactly the requested options and no question")
-        if any(not option.strip() for option in value.options) or len(set(value.options)) != len(
-            value.options
-        ):
-            raise ValueError("Suggestions must be nonempty and distinct")
-        if any(value.search_keywords.model_dump().values()):
-            raise ValueError("Suggestion mode cannot generate search keywords")
-    elif target is None and (value.question or value.options):
+    permitted = target is not None if allow_question is None else allow_question
+    if not permitted and (value.question or value.options):
         raise ValueError("No question/options allowed without an engine target")
     return value
 
@@ -215,13 +193,10 @@ class GatewayLlmClient:
         if len(context.payload) + len(suffix) + len(context.system_prompt) > MAX_CONTEXT_CHARS:
             raise PermanentLlmError("Mandatory context exceeds 24000 characters")
         prompt_data = json.loads(context.payload)
+        allow_question = target is not None or bool(prompt_data.get("allow_reply"))
         if context.phase == "compose":
             output_tokens = self.settings.compose_output_tokens
-            schema = generation_schema(
-                Composition,
-                suggestion_count=prompt_data.get("suggestion_count"),
-                allow_question=target is not None,
-            )
+            schema = generation_schema(Composition, allow_question=allow_question)
             tool = self._structured_tool("compose_clarification", "Return the next clarification reply.", schema)
         elif context.phase == "refine":
             output_tokens = self.settings.compose_output_tokens
@@ -250,7 +225,7 @@ class GatewayLlmClient:
             tool_choice = "required" if can_search else {"type": "function", "function": {"name": tool["function"]["name"]}}
             options = {"parallel_tool_calls": False} if can_search else {}
             runnable = self.model.bind(max_tokens=output_tokens).bind_tools(tools, tool_choice=tool_choice, **options)
-            streaming = self.on_event and not can_search and (context.phase == "analyze" or target is not None)
+            streaming = self.on_event and not can_search and (context.phase == "analyze" or allow_question)
             with tracing_context(enabled=False):
                 async with asyncio.timeout(self.settings.timeout_seconds):
                     messages = [SystemMessage(context.system_prompt), HumanMessage(payload)]
@@ -353,9 +328,7 @@ class GatewayLlmClient:
             return validate_analysis(data, context)
         if context.phase == "refine":
             return WebRefinement.model_validate(data)
-        return validate_composition(
-            data, target, suggestion_count=prompt_data.get("suggestion_count")
-        )
+        return validate_composition(data, target, allow_question=allow_question)
 
     async def analyze(self, context):
         return await self._invoke(context)

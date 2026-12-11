@@ -1,4 +1,4 @@
-"""Recognize explicit synthesis requests even when extraction misses the intent."""
+"""Recognize explicit session decisions, affirmations, and exact utility commands."""
 
 import re
 
@@ -53,42 +53,3 @@ def session_decision_answer(session, text: str) -> tuple[str, int | None] | None
     ):
         return None
     return answer
-
-
-def requested_suggestion_count(text: str, acts=()) -> int | None:
-    text = " ".join(text.casefold().split())
-    if re.search(
-        r"(?:không cần|đừng|không muốn)\s+(?:đưa ra\s+|gợi ý\s+|mở\s+)?(?:thêm\s+)?(?:gợi ý|đề xuất|góc nhìn)"
-        r"|\b(?:no more|don't|do not)\s+(?:need\s+|want\s+|suggest\s+|give\s+|show\s+)?(?:me\s+)?(?:more\s+|other\s+|different\s+)?(?:suggestions|options|perspectives|angles)\b",
-        text,
-    ):
-        return None
-    if re.search(
-        r"(?:tôi|mình|em)\s+chọn\s+(?:gợi ý|hướng|đề xuất)"
-        r"|(?:gợi ý|hướng|đề xuất)\s+\d+\s+(?:phù hợp|hay|tốt)",
-        text,
-    ) and not re.search(r"đưa ra|(?:gợi ý|đề xuất)\s+(?:thêm|tiếp|giúp)", text):
-        return None
-    request = re.search(
-        r"(?:đưa ra|cho|giúp|hãy|cần|muốn|xin|đổi|mở(?:\s+thêm)?)\s+(?:tôi\s+|mình\s+)?"
-        r"(?:(?:\d+|một|hai|ba)\s+)?(?:gợi ý|đề xuất|hướng|góc nhìn)"
-        r"|(?:gợi ý|đề xuất|góc nhìn)\s+(?:(?:\d+|một|hai|ba)\s+|giúp|cho|thêm|tiếp|khác)"
-        r"|\b(?:suggest|show|give|offer|explore|try)\s+(?:me\s+)?(?:(?:\d+|one|two|three)\s+)?(?:more\s+|other\s+|different\s+|fresh\s+)?(?:suggestions|options|perspectives|angles)\b",
-        text,
-    )
-    if not request and "ASK_SUGGESTIONS" not in acts:
-        return None
-    count = re.search(
-        r"(?:gợi ý|đề xuất|góc nhìn)\s+(\d+|một|hai|ba)\b"
-        r"|\b(\d+|một|hai|ba|one|two|three)\s+(?:other\s+|different\s+|more\s+|fresh\s+)?(?:gợi ý|đề xuất|hướng|phương án|lựa chọn|cách đo|góc nhìn|suggestions|options|perspectives|angles)\b",
-        text,
-    )
-    if not count:
-        return 3
-    token = next(group for group in count.groups() if group)
-    words = {"một": 1, "hai": 2, "ba": 3, "one": 1, "two": 2, "three": 3}
-    return max(1, min(3, words.get(token, int(token) if token.isdigit() else 3)))
-
-
-def wants_question_help(text: str) -> bool:
-    return text.strip().casefold().rstrip(".!?") in {"chưa biết", "chưa rõ", "không biết"}
