@@ -55,6 +55,46 @@ def test_clef_requires_matching_scope_and_copies_verbatim_evidence(monkeypatch, 
     assert (result["empty"].stance, result["empty"].quote) == ("CONTEXTUAL", None)
 
 
+def test_clef_sends_all_batches_before_any_response(monkeypatch):
+    monkeypatch.setattr(clef_classification.settings, "cloudflare_account_id", "test-account")
+    monkeypatch.setattr(clef_classification.settings, "cloudflare_api_token", SecretStr("test-token"))
+    papers = {
+        f"paper-{i}": paper(f"paper-{i}", f"Study {i} evaluated CIFAR-100 with four-bit weights.")
+        for i in range(17)
+    }
+    batch_sizes = []
+
+    async def run():
+        all_requests_started = asyncio.Event()
+
+        async def handle(call):
+            payload = json.loads(call.content)
+            paper_ids = json.loads(payload["state"])["papers"]
+            batch_sizes.append(len(paper_ids))
+            if len(batch_sizes) == 3:
+                all_requests_started.set()
+            # A sequential sender cannot pass this barrier.
+            await asyncio.wait_for(all_requests_started.wait(), timeout=2)
+            answers = {}
+            for key in paper_ids:
+                answers[f"{key}_quote"] = {"choice": "S1"}
+                answers[f"{key}_setup"] = {"choice": "SETUP_CONFIRMED"}
+                answers[f"{key}_scope"] = {"choice": "DISAGREES_WITH_GAP"}
+            return httpx.Response(200, json={"result": {"answers": answers}})
+
+        real_client = httpx.AsyncClient
+        monkeypatch.setattr(clef_classification.httpx, "AsyncClient",
+                            lambda: real_client(transport=httpx.MockTransport(handle)))
+        return await clef_classification.classify_papers_with_clef(request(), list(papers.items()))
+
+    result = asyncio.run(run())
+    assert sorted(batch_sizes) == [1, 8, 8]
+    assert result is not None
+    assert {key: found.quote for key, found in result.items()} == {
+        key: item.abstract_text for key, item in papers.items()
+    }
+
+
 @pytest.mark.parametrize("clef_succeeds", [True, False])
 def test_clef_replaces_only_new_paper_calls_or_falls_back(monkeypatch, clef_succeeds):
     monkeypatch.setattr(service.settings, "m6_clef_classification_enabled", True)
