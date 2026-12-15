@@ -28,6 +28,7 @@ from ..core.paper_identity import arxiv_id, is_arxiv, normalize_doi, source_iden
 from ..papers.openalex_client import OpenAlexClient
 from ..papers.schemas import PaperMetadata
 from .clef import remove_duplicate_directions
+from .clef_classification import classify_papers_with_clef
 from .prompts import (
     GAP_VERIFY_SYSTEM,
     classification_prompt,
@@ -644,6 +645,10 @@ class VerificationEngine:
         req = state["req"]
         cmap = state.get("classified", {})
         todo = [m for m in state.get("matches", []) if m[0] not in cmap]
+        if todo and settings.m6_clef_classification_enabled:
+            classified = await classify_papers_with_clef(req, [(key, paper) for key, _, paper in todo])
+            if classified is not None:
+                return {"classified": {**cmap, **classified}, "limitations": state.get("limitations", [])}
         # classification calls are independent; fire them concurrently
         results = await asyncio.gather(
             *[_classify(self.model_factory, req, paper) for _, _, paper in todo],

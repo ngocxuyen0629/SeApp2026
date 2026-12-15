@@ -1,0 +1,81 @@
+import asyncio
+import json
+
+import httpx
+import pytest
+from pydantic import SecretStr
+
+from app.directions import clef_classification, service
+from app.directions.schemas import FoundPaper, GapInput, VerifyGapRequest
+from app.papers.schemas import PaperMetadata
+
+
+def paper(key, abstract=None):
+    return PaperMetadata(source_provider="eval", external_id=key, title=key, abstract_text=abstract)
+
+
+def request():
+    return VerifyGapRequest(gap=GapInput(
+        title="No classifier on CIFAR-100 uses four-bit weights.", description=""
+    ))
+
+
+@pytest.mark.parametrize("invalid", [False, True])
+def test_clef_requires_matching_scope_and_copies_verbatim_evidence(monkeypatch, invalid):
+    monkeypatch.setattr(clef_classification.settings, "cloudflare_account_id", "test-account")
+    monkeypatch.setattr(clef_classification.settings, "cloudflare_api_token", SecretStr("test-token"))
+    exact = "On CIFAR-100, we evaluated a classifier using four-bit weights."
+    mismatch = "On CIFAR-100, we evaluated a classifier using four-bit activations."
+
+    def handle(call):
+        payload = json.loads(call.content)
+        assert call.url.path.endswith("/clef-flash")
+        assert set(payload["questions"]) == {"P1_stance", "P1_scope", "P2_stance", "P2_scope"}
+        return httpx.Response(200, json={"result": {"answers": {
+            "P1_stance": {"choice": "CONTRADICTING_S1"},
+            "P1_scope": {"choice": "MATCHED_RESULT"},
+            "P2_stance": {"choice": "fabricated" if invalid else "CONTRADICTING_S1"},
+            "P2_scope": {"choice": "NO_MATCHING_RESULT"},
+        }}})
+
+    real_client = httpx.AsyncClient
+    monkeypatch.setattr(clef_classification.httpx, "AsyncClient",
+                        lambda: real_client(transport=httpx.MockTransport(handle)))
+    result = asyncio.run(clef_classification.classify_papers_with_clef(request(), [
+        ("matched", paper("matched", exact)), ("different", paper("different", mismatch)),
+        ("empty", paper("empty")),
+    ]))
+    if invalid:
+        assert result is None
+        return
+    assert (result["matched"].stance, result["matched"].quote) == ("CONTRADICTING", exact)
+    assert (result["different"].stance, result["different"].quote) == ("CONTEXTUAL", mismatch)
+    assert (result["empty"].stance, result["empty"].quote) == ("CONTEXTUAL", None)
+
+
+@pytest.mark.parametrize("clef_succeeds", [True, False])
+def test_clef_replaces_only_new_paper_calls_or_falls_back(monkeypatch, clef_succeeds):
+    monkeypatch.setattr(service.settings, "m6_clef_classification_enabled", True)
+    outcomes = []
+    previous = FoundPaper(provider="eval", title="saved")
+    current = FoundPaper(provider="eval", title="new")
+    candidate = paper("new")
+
+    async def clef(req, papers):
+        outcomes.append("clef")
+        assert papers == [("new", candidate)]
+        return {"new": current} if clef_succeeds else None
+
+    async def terra(factory, req, submitted):
+        outcomes.append("terra")
+        assert submitted == candidate
+        return current
+
+    monkeypatch.setattr(service, "classify_papers_with_clef", clef)
+    monkeypatch.setattr(service, "_classify", terra)
+    result = asyncio.run(service.VerificationEngine(None, None).classify({
+        "req": request(), "matches": [("saved", None, paper("saved")), ("new", None, candidate)],
+        "classified": {"saved": previous},
+    }))
+    assert result["classified"] == {"saved": previous, "new": current}
+    assert outcomes == (["clef"] if clef_succeeds else ["clef", "terra"])
