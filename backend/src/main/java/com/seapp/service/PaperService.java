@@ -13,6 +13,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import jakarta.persistence.EntityManager;
@@ -37,6 +38,8 @@ import com.seapp.entity.Paper;
 import com.seapp.entity.PaperAnalysis;
 import com.seapp.entity.ProjectPaper;
 import com.seapp.entity.ResearchProject;
+import com.seapp.exception.ApiException;
+import com.seapp.exception.ErrorCode;
 import com.seapp.exception.ResourceNotFoundException;
 import com.seapp.repository.EvidenceRepository;
 import com.seapp.repository.PaperAnalysisRepository;
@@ -50,6 +53,8 @@ import lombok.RequiredArgsConstructor;
 @RequiredArgsConstructor
 @Transactional
 public class PaperService {
+
+    public static final int MAX_COMPARISON_PAPERS = 10;
 
     private final ProjectAccessService projectAccess;
     private final PaperRepository paperRepository;
@@ -107,10 +112,19 @@ public class PaperService {
     /** Updates the reading state / note of a paper inside the project. */
     public PaperDetailDto updateProjectPaper(UUID userId, UUID projectId, UUID paperId,
             UpdateProjectPaperRequest req) {
-        projectAccess.requireOwned(userId, projectId);
+        ResearchProject project = projectAccess.requireOwned(userId, projectId);
+        // Serialize changes to the selection before reading the paper or counting available slots.
+        entityManager.lock(project, LockModeType.PESSIMISTIC_WRITE);
         ProjectPaper link = projectPaperRepository.findByProjectIdAndPaperId(projectId, paperId)
                 .orElseThrow(() -> new ResourceNotFoundException("Bài báo không thuộc dự án: " + paperId));
 
+        if (req.relevanceStatus() == RelevanceStatus.SELECTED && link.getRelevanceStatus() != RelevanceStatus.SELECTED
+                && projectPaperRepository.countByProjectIdAndRelevanceStatus(projectId, RelevanceStatus.SELECTED)
+                        >= MAX_COMPARISON_PAPERS) {
+            throw new ApiException(ErrorCode.CONFLICT,
+                    "You can compare up to " + MAX_COMPARISON_PAPERS + " papers. Remove one before adding another.",
+                    HttpStatus.CONFLICT);
+        }
         if (req.relevanceStatus() != null) {
             link.setRelevanceStatus(req.relevanceStatus());
         }

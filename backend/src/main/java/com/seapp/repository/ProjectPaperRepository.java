@@ -23,6 +23,8 @@ public interface ProjectPaperRepository extends JpaRepository<ProjectPaper, UUID
 
     int countByProjectId(UUID projectId);
 
+    int countByProjectIdAndRelevanceStatus(UUID projectId, RelevanceStatus relevanceStatus);
+
     boolean existsByProjectIdAndRelevanceStatus(UUID projectId, RelevanceStatus relevanceStatus);
 
     List<ProjectPaper> findByProjectIdAndRelevanceStatus(UUID projectId, RelevanceStatus relevanceStatus);

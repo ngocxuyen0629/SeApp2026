@@ -32,6 +32,7 @@ interface State {
   bundle: ProjectBundle | null
   thinking: boolean
   liveReply?: LiveReply
+  paperAnalysisStatus?: Record<string, string>
 }
 
 function reducer(state: State, a: Action): State {
@@ -40,11 +41,25 @@ function reducer(state: State, a: Action): State {
   if (a.type === 'loaded') return { status: a.bundle ? 'ready' : 'missing', bundle: a.bundle, thinking: false }
   if (a.type === 'thinking') return { ...state, thinking: a.value, liveReply: undefined }
   if (a.type === 'agent-update') {
+    const { update } = a
+    if (update.type === 'paper-analysis-status' || update.type === 'paper-analysis-saved') {
+      const bundle = state.bundle
+      if (!bundle || bundle.project.id !== update.projectId) return state
+      if (update.type === 'paper-analysis-status') {
+        return { ...state, paperAnalysisStatus: { ...state.paperAnalysisStatus, [update.paperId]: update.text } }
+      }
+      const { analysis, evidence } = update
+      return { ...state, bundle: {
+        ...bundle,
+        analyses: [...bundle.analyses.filter((item) => item.paperId !== analysis.paperId), analysis],
+        evidence: [...bundle.evidence.filter((item) => item.paperId !== analysis.paperId), ...evidence],
+      } }
+    }
     const previous = state.liveReply ?? { status: '', steps: [], text: '' }
-    if (a.update.type === 'status' && previous.status === a.update.text && previous.scope === a.update.scope) return state
-    const liveReply = a.update.type === 'status'
-      ? { ...previous, scope: a.update.scope, status: a.update.text, steps: [...previous.steps.slice(-7), a.update.text] }
-      : { ...previous, text: a.update.type === 'reset' ? '' : previous.text + a.update.delta }
+    if (update.type === 'status' && previous.status === update.text && previous.scope === update.scope) return state
+    const liveReply = update.type === 'status'
+      ? { ...previous, scope: update.scope, status: update.text, steps: [...previous.steps.slice(-7), update.text] }
+      : { ...previous, text: update.type === 'reset' ? '' : previous.text + update.delta }
     return { ...state, liveReply }
   }
   const b = state.bundle
@@ -81,6 +96,7 @@ interface ProjectApi {
   bundle: ProjectBundle | null
   thinking: boolean
   liveReply?: LiveReply
+  paperAnalysisStatus?: State['paperAnalysisStatus']
   updatePaper: (id: string, patch: Partial<Pick<Paper, 'selection' | 'readStatus'>>) => void
   setDirection: (id: string, selection: Direction['selection']) => Promise<void>
   /** Marks every unfinished step up to `through` done, stopping at the first one the server does not allow. */
@@ -203,6 +219,7 @@ export function ProjectProvider({ projectId, children }: { projectId: string; ch
     // Optimistic: roll back if the server rejects the change. Selecting a paper can complete a journey stage.
     patchPaper(projectId, id, patch).then(refresh, () => {
       if (before) dispatch({ type: 'paper', id, patch: { selection: before.selection, readStatus: before.readStatus } })
+      if (patch.selection === 'selected') void refresh()
     })
   }, [projectId, refresh])
 
@@ -299,8 +316,8 @@ export function ProjectProvider({ projectId, children }: { projectId: string; ch
   }, [projectId, refreshBundle, runAutomaticSearch])
 
   const api = useMemo<ProjectApi>(
-    () => ({ status, loadError, reload, bundle: state.bundle, thinking: state.thinking, liveReply: state.liveReply, refresh, updatePaper, setDirection, completeSteps, retryClarification, cancelClarification, sendMessage, confirmProfileAndSearch, profilePaperSearch, automaticSearchError: automaticSearchNotice, retryAutomaticSearch }),
-    [status, loadError, reload, state.bundle, state.thinking, state.liveReply, refresh, updatePaper, setDirection, completeSteps, retryClarification, cancelClarification, sendMessage, confirmProfileAndSearch, profilePaperSearch, automaticSearchNotice, retryAutomaticSearch],
+    () => ({ status, loadError, reload, bundle: state.bundle, thinking: state.thinking, liveReply: state.liveReply, paperAnalysisStatus: state.paperAnalysisStatus, refresh, updatePaper, setDirection, completeSteps, retryClarification, cancelClarification, sendMessage, confirmProfileAndSearch, profilePaperSearch, automaticSearchError: automaticSearchNotice, retryAutomaticSearch }),
+    [status, loadError, reload, state.bundle, state.thinking, state.liveReply, state.paperAnalysisStatus, refresh, updatePaper, setDirection, completeSteps, retryClarification, cancelClarification, sendMessage, confirmProfileAndSearch, profilePaperSearch, automaticSearchNotice, retryAutomaticSearch],
   )
   return <Ctx.Provider value={api}>{children}</Ctx.Provider>
 }

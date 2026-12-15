@@ -7,6 +7,7 @@ import type {
   StageId, StageState, StageStatus,
 } from '@/types'
 import { isClarifying } from '@/lib/progress'
+import { MAX_COMPARISON_PAPERS } from '@/lib/comparison'
 import { ApiError, apiBlob, apiEventStream, apiRequest } from './http'
 import { demo, demoEnabled } from './demo'
 import {
@@ -64,7 +65,12 @@ export async function getPaperGraph(projectId: string, paper: Omit<CitationPaper
 }
 
 export interface AgentReply { message: ChatMessage; tab?: ResultsTab; reload?: boolean }
-export type AgentUpdate = { type: 'status'; text: string; scope?: 'clarification' } | { type: 'text'; delta: string } | { type: 'reset' }
+export type AgentUpdate =
+  | { type: 'status'; text: string; scope?: 'clarification' }
+  | { type: 'text'; delta: string }
+  | { type: 'reset' }
+  | { type: 'paper-analysis-status'; projectId: string; paperId: string; text: string }
+  | { type: 'paper-analysis-saved'; projectId: string; analysis: PaperAnalysis; evidence: Evidence[] }
 type UpdateAgent = (update: AgentUpdate) => void
 
 const WORKFLOW_PHASE: Record<string, string> = {
@@ -507,23 +513,53 @@ export function analyzePaper(projectId: string, paperId: string, onPhase?: (text
   return onPhase ? runWorkflow(path, onPhase) : apiRequest('POST', path)
 }
 
-/** Extracts included papers that have not been analyzed yet, one at a time. */
+/** Reads each saved analysis over one stream while the backend runs the batch in parallel. */
 async function analysePapers(bundle: ProjectBundle, update?: UpdateAgent): Promise<{ done: number; failed: string[]; skipped: boolean }> {
   const analysed = new Set(bundle.analyses.map((a) => a.paperId))
   const todo = bundle.papers.filter((p) => p.selection === 'selected' && !analysed.has(p.id))
   if (todo.length === 0) return { done: 0, failed: [], skipped: true }
+  const projectId = bundle.project.id
   let done = 0
   const failed: string[] = []
-  for (const [index, p] of todo.entries()) {
-    const progress = index > 0 ? ` · ${done} done` : ''
-    update?.({ type: 'status', text: `Analysing paper ${index + 1}/${todo.length}${progress}…` })
+  update?.({ type: 'status', text: 'Analysing included papers…' })
+  const report = (paperId: string, text: string) => update?.({ type: 'paper-analysis-status', projectId, paperId, text })
+  const fail = (paperId: string, message: string) => {
+    failed.push(message)
+    report(paperId, message)
+  }
+  for (let offset = 0; offset < todo.length; offset += MAX_COMPARISON_PAPERS) {
+    const paperIds = todo.slice(offset, offset + MAX_COMPARISON_PAPERS).map((paper) => paper.id)
+    const pending = new Set(paperIds)
+    for (const id of paperIds) report(id, 'Analysing paper…')
+    let interrupted = 'The live connection ended. Reload the project to check whether the analysis finished before retrying.'
     try {
-      await analyzePaper(bundle.project.id, p.id, update && ((text) =>
-        update({ type: 'status', text: `Paper ${index + 1}/${todo.length} · ${text}` })))
-      done++
-    } catch (e) {
-      failed.push(e instanceof ApiError ? e.message : 'unknown error')
+      await apiEventStream(`/projects/${projectId}/paper-analyses/stream`, { paperIds }, (value) => {
+        const event = value as { type?: string; paperId?: string; phase?: string; data?: AnalysisDto; status?: number; message?: string } | null
+        if (!event) return
+        const { paperId } = event
+        if (event.type === 'error' && !paperId) {
+          throw new ApiError(event.message ?? 'The analysis batch failed.', event.status ?? 502)
+        }
+        if (!paperId || !pending.has(paperId)) return
+        if (event.type === 'progress' && event.phase && Object.hasOwn(WORKFLOW_PHASE, event.phase)) {
+          report(paperId, WORKFLOW_PHASE[event.phase])
+        } else if (event.type === 'result' && event.data) {
+          if (update) {
+            const evidence: Evidence[] = []
+            const analysis = toAnalysis(paperId, event.data, evidence)
+            update({ type: 'paper-analysis-saved', projectId, analysis, evidence })
+          }
+          pending.delete(paperId)
+          done++
+        } else if (event.type === 'error') {
+          pending.delete(paperId)
+          fail(paperId, describeError(new ApiError(event.message ?? 'The analysis failed.', event.status ?? 502)))
+        }
+      }, 330000)
+    } catch (error) {
+      if (error instanceof ApiError && error.status !== 200) interrupted = describeError(error)
     }
+    for (const paperId of pending) fail(paperId, interrupted)
   }
   return { done, failed, skipped: false }
 }

@@ -1,7 +1,9 @@
 package com.seapp.controller;
 
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.Executors;
 
 import org.springframework.http.CacheControl;
 import org.springframework.http.ContentDisposition;
@@ -39,6 +41,9 @@ import com.seapp.service.PaperService;
 import com.seapp.pdf.ProjectPaperPdfStorage;
 
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotEmpty;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Size;
 import lombok.RequiredArgsConstructor;
 
 @RestController
@@ -52,6 +57,9 @@ public class PaperController {
     private final ProjectPaperPdfStorage pdfStorage;
     private final PaperCitationService citations;
     private final MatrixFindingsService matrixFindings;
+
+    public record AnalyzeBatchRequest(
+            @NotEmpty @Size(max = PaperService.MAX_COMPARISON_PAPERS) List<@NotNull UUID> paperIds) {}
 
     @PostMapping(path = PROJECT_PDFS, consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public ResponseEntity<ApiResponse<PaperPdfDto>> uploadPdf(@AuthenticationPrincipal CustomUserDetails user,
@@ -136,6 +144,19 @@ public class PaperController {
             jakarta.servlet.http.HttpServletResponse response) {
         WorkflowStream.run(response, progress -> analysisService.analyze(user.getId(), projectId, paperId,
                 readPdfTables, progress));
+    }
+
+    @PostMapping(value = "/projects/{projectId}/paper-analyses/stream", produces = "text/event-stream")
+    public void analyzeBatchStream(@AuthenticationPrincipal CustomUserDetails user, @PathVariable UUID projectId,
+            @Valid @RequestBody AnalyzeBatchRequest request, jakarta.servlet.http.HttpServletResponse response) {
+        WorkflowStream.runEvents(response, stream -> {
+            try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+                request.paperIds().stream().distinct().forEach(paperId -> executor.submit(() ->
+                        stream.paper(paperId, progress -> analysisService.analyze(user.getId(), projectId, paperId,
+                                false, progress))));
+            }
+            return Map.of();
+        });
     }
 
     @GetMapping("/projects/{projectId}/matrix")

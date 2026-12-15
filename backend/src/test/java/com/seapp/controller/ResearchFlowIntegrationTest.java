@@ -131,6 +131,26 @@ class ResearchFlowIntegrationTest {
     }
 
     @Test
+    void limitsComparisonToTenSelectedPapers() throws Exception {
+        String first = addPaper("Selected paper 1");
+        select(first);
+        for (int i = 2; i <= 10; i++) {
+            select(addPaper("Selected paper " + i));
+        }
+        select(first); // Repeating a selection does not claim another slot.
+        String extra = addPaper("Unselected extra paper");
+        mvc.perform(patch("/api/projects/{p}/papers/{id}", projectId, extra)
+                .header("Authorization", "Bearer " + token).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"relevanceStatus\":\"SELECTED\"}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.message").value("You can compare up to 10 papers. Remove one before adding another."));
+        mvc.perform(patch("/api/projects/{p}/papers/{id}", projectId, first)
+                .header("Authorization", "Bearer " + token).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"relevanceStatus\":\"UNREVIEWED\"}")).andExpect(status().isOk());
+        select(extra);
+    }
+
+    @Test
     void oversizedPaperAnalysisReturnsAnInputError() throws Exception {
         String paperId = addPaper("Oversized document");
         when(ai.analyzePaper(any())).thenThrow(new HttpClientErrorException(HttpStatus.CONTENT_TOO_LARGE));

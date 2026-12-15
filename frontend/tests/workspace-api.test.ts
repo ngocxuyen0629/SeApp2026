@@ -155,13 +155,53 @@ it('analyses selected papers without writing a workspace report', async () => {
   const selected = { ...bundle, papers: [{ id: 'selected', selection: 'selected' }] } as ProjectBundle
   const update = vi.fn()
   vi.mocked(apiEventStream).mockImplementationOnce(async (_path, _body, emit) => {
-    emit({ type: 'progress', phase: 'resolve_source' })
-    expect(update).toHaveBeenLastCalledWith({ type: 'status', text: 'Paper 1/1 · Locating the full text or abstract…' })
-    emit({ type: 'result', data: {} })
+    emit({ type: 'progress', paperId: 'selected', phase: 'resolve_source' })
+    expect(update).toHaveBeenLastCalledWith({
+      type: 'paper-analysis-status', projectId: 'p', paperId: 'selected', text: 'Locating the full text or abstract…',
+    })
+    emit({ type: 'result', paperId: 'selected', data: { fields: {} } })
   })
   expect(await askAgent(selected, 'Compare methods', undefined, update)).toMatchObject({ tab: 'matrix', reload: true })
-  expect(apiEventStream).toHaveBeenCalledWith('/projects/p/papers/selected/analyze/stream', {}, expect.any(Function), 330000)
+  expect(apiEventStream).toHaveBeenCalledWith('/projects/p/paper-analyses/stream',
+    { paperIds: ['selected'] }, expect.any(Function), 330000)
   expect(apiRequest.mock.calls.map(([, path]) => path)).toEqual(['/projects/p/matrix/key-findings'])
+})
+
+it('streams up to ten analyses, preserves early results and handles legacy selections above ten', async () => {
+  const ids = Array.from({ length: 11 }, (_, index) => `paper-${index + 1}`)
+  const selected = { ...bundle, papers: ids.map((id) => ({ id, selection: 'selected' })) } as ProjectBundle
+  const update = vi.fn()
+  function saved(paperId: string) {
+    return { type: 'result', paperId, data: {
+      createdAt: 'saved', analysisScope: 'ABSTRACT',
+      fields: { main_findings: { value: 'Saved finding', reported: true, evidence: [{ id: paperId, text: 'Source quote' }] } },
+    } }
+  }
+  let finishFirstBatch!: () => void
+  vi.mocked(apiEventStream).mockImplementationOnce(async (_path, _body, emit) => {
+    emit(saved('paper-2'))
+    await new Promise<void>((resolve) => { finishFirstBatch = resolve })
+    emit({ type: 'error', paperId: 'paper-1', status: 502, message: 'Analysis failed' })
+    for (const id of ids.slice(2, 10)) emit(saved(id))
+  }).mockImplementationOnce(async (_path, _body, emit) => {
+    emit(saved('paper-11'))
+  })
+  const run = askAgent(selected, 'Compare methods', undefined, update)
+  expect(apiEventStream).toHaveBeenCalledExactlyOnceWith('/projects/p/paper-analyses/stream',
+    { paperIds: ids.slice(0, 10) }, expect.any(Function), 330000)
+  expect(update).toHaveBeenCalledWith(expect.objectContaining({
+    type: 'paper-analysis-saved', analysis: expect.objectContaining({ paperId: 'paper-2' }),
+    evidence: [expect.objectContaining({ id: 'paper-2', quote: 'Source quote' })],
+  }))
+  expect(apiRequest).not.toHaveBeenCalled()
+  finishFirstBatch()
+  expect((await run).message.text).toContain('Analysed 10 papers')
+  expect(update).toHaveBeenCalledWith(expect.objectContaining({
+    type: 'paper-analysis-status', paperId: 'paper-1', text: expect.stringContaining('Analysis failed'),
+  }))
+  expect(apiEventStream).toHaveBeenNthCalledWith(2, '/projects/p/paper-analyses/stream',
+    { paperIds: ['paper-11'] }, expect.any(Function), 330000)
+  expect(apiRequest).toHaveBeenCalledExactlyOnceWith('POST', '/projects/p/matrix/key-findings')
 })
 
 it('shows discovery milestones without retrying an interrupted mutation', async () => {
