@@ -26,7 +26,7 @@ def source_state(quote=QUOTE, stance="CONTRADICTING"):
 
 @pytest.mark.parametrize("verified", [True, False])
 def test_early_counterexample_requires_grounded_scope(monkeypatch, verified):
-    async def scope(factory, req, papers, verdict, *, early_stop=False):
+    async def scope(factory, req, papers, verdict, *, early_stop=False, study_abstracts=None):
         assert verdict == "CONTRADICTED" and early_stop
         assert papers[0][0].stance == "CONTRADICTING"
         return {"accepted": verified, "source_id": "P1", "conditions": [
@@ -71,9 +71,13 @@ def test_contextual_paper_gets_targeted_read_and_can_remain_in_review(monkeypatc
             return paper.model_copy(update={"stance": "CONTRADICTING", "quote": QUOTE}), QUOTE
         return None
 
+    async def confirm(current, candidates):
+        return None
+
     monkeypatch.setattr(engine, "_assess", assess)
     monkeypatch.setattr(svc, "_resolve_html", html)
     monkeypatch.setattr(svc, "_check_pdf", pdf)
+    monkeypatch.setattr(engine, "_confirm_counterexample", confirm)
     assert engine.route_after_classify(state) == "synthesize"
     result = asyncio.run(engine.synthesize(state))
     assert calls == ["W1"]
@@ -96,7 +100,7 @@ def test_confirmed_counterexample_bypasses_direction_nodes(monkeypatch):
     async def classify(initial):
         return {}
 
-    async def scope(factory, req, papers, verdict, *, early_stop=False):
+    async def scope(factory, req, papers, verdict, *, early_stop=False, study_abstracts=None):
         return {"accepted": True, "source_id": "P1", "conditions": [
             {"condition": "p95 under load on CPU", "status": "MATCH", "evidence": QUOTE},
         ]}
@@ -156,3 +160,59 @@ def test_bibliographic_title_can_only_ground_identity(monkeypatch, condition, ac
     assert scope["accepted"] == accepted
     if accepted:
         assert svc._scope_excerpt(QUOTE, QUOTE, scope["conditions"]) == QUOTE
+
+
+@pytest.mark.parametrize("abstract,accepted", [
+    ("This paper presents FastIR: a method for document retrieval.", True),
+    ("Prior work FastIR reports results for document retrieval.", False),
+])
+def test_verified_full_text_resolves_only_papers_own_short_name(monkeypatch, abstract, accepted):
+    req = VerifyGapRequest(gap=GapInput(title="The FastIR paper does not report p95 on CPU.", description=""))
+    paper = source_state()["classified"]["W1"].model_copy(update={"pdf_page": 3})
+
+    async def tool(factory, name, schema, prompt):
+        assert ("[Bibliographic identity: Retrieval performance]" in prompt) is accepted
+        return {"source_id": "P1", "searchable": False, "conditions": [
+            {"condition": "Identity of the named study", "status": "UNKNOWN", "evidence": paper.title,
+             "evidence_kind": "SOURCE_IDENTITY"},
+            {"condition": "p95 on CPU", "status": "MATCH", "evidence": QUOTE, "evidence_kind": "PASSAGE"},
+        ]}
+
+    monkeypatch.setattr(svc, "_tool_call", tool)
+    scope = asyncio.run(svc._check_scope(None, req, [(paper, QUOTE)], "CONTRADICTED", early_stop=True,
+                                         study_abstracts={"P1": abstract}))
+    assert scope["accepted"] == accepted
+
+
+@pytest.mark.parametrize("confirmed", [True, False])
+def test_named_abstract_is_rechecked_before_downloading_full_text(monkeypatch, confirmed):
+    engine = svc.VerificationEngine(None, None)
+    state = source_state(MISSING, "CONTEXTUAL")
+    state["req"] = VerifyGapRequest(gap=GapInput(
+        title="The retrieval abstract (DOI 10.1234/exact) reports p95 on CPU.", description=""
+    ))
+    metadata = state["matches"][0][2].model_copy(update={"doi": "10.1234/exact"})
+    state["matches"] = [("W1", None, metadata)]
+    initial = {"verdict": "NEEDS_REVIEW", "insufficient": True,
+               "synthesis": {"pdf_candidate_id": "P1"}}
+
+    async def assess(current):
+        if current["classified"]["W1"].stance == "SUPPORTING":
+            return {"verdict": "EVIDENCE_SUPPORTED", "insufficient": False}
+        return initial
+
+    async def classify(factory, req, paper, *, recheck_named_abstract):
+        assert recheck_named_abstract and paper is metadata
+        return state["classified"]["W1"].model_copy(update={
+            "stance": "SUPPORTING" if confirmed else "CONTEXTUAL", "quote": metadata.abstract_text,
+        })
+
+    async def unexpected(*args):
+        pytest.fail("A claim about an abstract must use evidence from that abstract")
+
+    monkeypatch.setattr(engine, "_assess", assess)
+    monkeypatch.setattr(svc, "_classify", classify)
+    monkeypatch.setattr(svc, "_resolve_html", unexpected)
+    result = asyncio.run(engine.synthesize(state))
+    assert result["named_abstract_rechecked"]
+    assert result["verdict"] == ("EVIDENCE_SUPPORTED" if confirmed else "NEEDS_REVIEW")

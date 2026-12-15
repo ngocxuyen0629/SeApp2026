@@ -183,8 +183,8 @@ def scope_match(quote, source_id="P1"):
             "conditions": [{"condition": "study matches the gap", "status": "MATCH", "evidence": quote}]}
 
 
-@pytest.mark.parametrize("case", ["matched", "insufficient", "unavailable"])
-def test_m6_only_loads_pdf_when_html_is_unavailable(monkeypatch, case):
+@pytest.mark.parametrize("case", ["matched", "insufficient", "unavailable", "html_timeout", "both_insufficient"])
+def test_m6_checks_ar5iv_first_then_falls_back_to_pdf(monkeypatch, case):
     source = paper(doi="10.48550/arxiv.2105.15203")
     req = gap_req()
     quote = "We automate literature screening with an LLM."
@@ -194,11 +194,15 @@ def test_m6_only_loads_pdf_when_html_is_unavailable(monkeypatch, case):
 
     async def html(*args):
         calls.append("html")
+        if case == "html_timeout":
+            raise TimeoutError
         if case != "unavailable":
             return HtmlDocument([HtmlSection("HTML · 4.1 Methods", section_url, quote)], pdf_url)
 
     async def pdf(*args, **kwargs):
         calls.append("pdf")
+        if case == "both_insufficient":
+            return None
         return PdfText(f"{source.title}\n{quote}", [source.title, quote])
 
     decisive = {"verdict": "CONTRADICTED", "reasoning_summary": quote}
@@ -207,13 +211,13 @@ def test_m6_only_loads_pdf_when_html_is_unavailable(monkeypatch, case):
         {"stance": "CONTEXTUAL", "claim": "", "quote": None, "confidence": 0},
         {"verdict": "NEEDS_REVIEW", "reasoning_summary": "details needed", "pdf_candidate_id": "P1"},
     ]
-    if case == "unavailable":
-        responses += [{"page": 2, "stance": "CONTRADICTING", "quote": quote}, decisive.copy(), scope_match(quote)]
-    else:
+    if case not in ("unavailable", "html_timeout"):
         responses += [
             {"section": 1, "stance": "CONTRADICTING", "quote": quote}, decisive.copy(),
             scope_match(quote if case == "matched" else "Unverified additional condition."),
         ]
+    if case in ("unavailable", "html_timeout", "insufficient"):
+        responses += [{"page": 2, "stance": "CONTRADICTING", "quote": quote}, decisive.copy(), scope_match(quote)]
     responses.append({"directions": []})
     monkeypatch.setattr(svc, "fetch_ar5iv", html)
     monkeypatch.setattr(svc, "fetch_full_text", pdf)
@@ -224,10 +228,11 @@ def test_m6_only_loads_pdf_when_html_is_unavailable(monkeypatch, case):
         assert result.verdict == "CONTRADICTED" and cited.quote == quote
         assert calls == ["html"] and cited.pdf_page is None
         assert (cited.location, cited.section_url, cited.url) == ("HTML · 4.1 Methods", section_url, pdf_url)
-    elif case == "insufficient":
-        assert calls == ["html"]
+    elif case == "both_insufficient":
+        assert calls == ["html", "pdf"]
         assert result.verdict == "NEEDS_REVIEW" and cited.pdf_page is None
         assert any("ar5iv HTML did not provide enough" in x for x in result.known_limitations)
+        assert any("PDF check did not provide enough" in x for x in result.known_limitations)
     else:
         assert result.verdict == "CONTRADICTED" and cited.quote == quote
         assert calls == ["html", "pdf"] and cited.pdf_page == 2 and cited.section_url is None

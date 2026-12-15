@@ -209,10 +209,20 @@ async def _generate_queries(model_factory, req: VerifyGapRequest, follow_up: str
     return items[: req.max_queries]
 
 
-async def _classify(model_factory, req: VerifyGapRequest, paper: PaperMetadata) -> FoundPaper:
+async def _classify(model_factory, req: VerifyGapRequest, paper: PaperMetadata, *,
+                    recheck_named_abstract: bool = False) -> FoundPaper:
     abstract = (paper.abstract_text or "").strip()
     meta = f"Title: {paper.title}\nYear: {paper.publication_year} Venue: {paper.venue}"
     prompt = classification_prompt(f"{req.gap.title}\n{req.gap.description}", f"{meta}\n\nAbstract:\n{abstract or '(none)'}")
+    if recheck_named_abstract:
+        prompt += (
+            "\nIndependently verify the claim about this exact publication against the full abstract. "
+            "A directly reported fact establishes a reporting claim about this publication without evidence "
+            "from other papers. When values and labels are listed in parallel in one sentence, pair them "
+            "in order: the first value belongs to the first label, the second to the second label. "
+            "For a claim assigning a value to the wrong label, select CONTRADICTING and cite the full "
+            "verbatim sentence containing both sequences. Use CONTEXTUAL if any required detail is missing."
+        )
     schema = _schema(
         {"stance": {"type": "string", "enum": list(("SUPPORTING", "CONTRADICTING", "CONTEXTUAL"))},
          "claim": {"type": "string"},
@@ -327,7 +337,8 @@ def _name_sources(reasoning: str, raw: dict, req: VerifyGapRequest, scope_papers
 
 async def _check_scope(model_factory, req: VerifyGapRequest,
                        papers: list[tuple[FoundPaper, str | None]], verdict: str, *,
-                       early_stop: bool = False, allow_title_identity: bool = False) -> dict:
+                       early_stop: bool = False, allow_title_identity: bool = False,
+                       study_abstracts: dict[str, str] | None = None) -> dict:
     stance = "SUPPORTING" if verdict == "EVIDENCE_SUPPORTED" else "CONTRADICTING"
     named_doi = _named_doi(req)
     sources = {f"P{i}": abstract or paper.quote for i, (paper, abstract) in enumerate(papers, 1)
@@ -352,10 +363,23 @@ async def _check_scope(model_factory, req: VerifyGapRequest,
     labels = {f"P{i}": f"P{i} [arXiv identity verified: {paper.title}]" for i, (paper, _) in enumerate(papers, 1)
               if paper.section_url}
     gap_text = f"{req.gap.title}\n{req.gap.description}"
-    identity_titles = {f"P{i}": paper.title for i, (paper, _) in enumerate(papers, 1)
-                       if _norm(paper.title) and re.search(rf"(?<!\w){re.escape(_norm(paper.title))}(?!\w)",
-                                                          _norm(gap_text))}
+    identity_titles = {}
     if use_title_identity:
+        for i, (paper, _) in enumerate(papers, 1):
+            source_id = f"P{i}"
+            if not _norm(paper.title):
+                continue
+            abstract = (study_abstracts or {}).get(source_id, "")
+            # A paper's own abstract may explicitly identify the short name used in the gap.
+            aliases = re.findall(
+                r"\b(?i:this paper (?:presents|introduces)|we (?:present|introduce|call(?: it)?))\s+([A-Z][A-Za-z0-9-]{2,30})\b",
+                abstract,
+            ) if paper.pdf_page is not None or paper.section_url else []
+            named = re.search(rf"(?<!\w){re.escape(_norm(paper.title))}(?!\w)", _norm(gap_text))
+            named_alias = any(re.search(rf"\b{re.escape(alias)}\s+paper\b", gap_text, re.IGNORECASE)
+                              for alias in aliases)
+            if named or named_alias:
+                identity_titles[source_id] = paper.title
         labels.update({key: f"{key} [Bibliographic identity: {title}]" for key, title in identity_titles.items()})
     prompt = scope_prompt(gap_text, verdict,
                           "\n".join(f"- {labels.get(source_id, source_id)}: {text}" for source_id, text in sources.items()),
@@ -381,9 +405,9 @@ async def _check_scope(model_factory, req: VerifyGapRequest,
     for item in conditions:
         evidence = _norm(item["evidence"] or "")
         if item.get("evidence_kind") == "SOURCE_IDENTITY":
-            if (not use_title_identity or not evidence or _norm(item["condition"]) != "identity of the named study"
-                    or evidence != _norm(identity_titles.get(check["source_id"], ""))):
-                item["status"] = "UNKNOWN"
+            matched = (use_title_identity and evidence and _norm(item["condition"]) == "identity of the named study"
+                       and evidence == _norm(identity_titles.get(check["source_id"], "")))
+            item["status"] = "MATCH" if matched else "UNKNOWN"
             continue
         if item["status"] == "MATCH" and (not evidence or evidence not in source_text):
             item["status"] = "UNKNOWN"
@@ -588,6 +612,7 @@ class GraphState(TypedDict, total=False):
     needs_more_search: bool
     scope_check: dict | None
     full_text_attempted: bool
+    named_abstract_rechecked: bool
     full_text_evidence: dict
     direction_candidates: DirectionCandidates
     direction_list: list
@@ -736,23 +761,29 @@ class VerificationEngine:
         update = {"checked_counterexamples": [*state.get("checked_counterexamples", []), *sorted(candidates)]}
         if self.progress:
             self.progress("validating")
-        sources = [(key, state["classified"][key], metadata.abstract_text or "")
-                   for key, _, metadata in state["matches"] if key in state["classified"]]
+        checked = await self._confirm_counterexample(state, candidates)
+        return {**update, **(checked or {})}
+
+    async def _confirm_counterexample(self, state: GraphState, candidates: set[str]) -> dict | None:
+        sources = self._source_contexts(state)
         checked = [(paper if key in candidates else paper.model_copy(update={"stance": "CONTEXTUAL"}), text)
-                   for key, paper, text in sources]
+                   for key, paper, text, _ in sources]
         try:
-            scope = await _check_scope(self.model_factory, state["req"], checked, "CONTRADICTED", early_stop=True)
+            scope = await _check_scope(
+                self.model_factory, state["req"], checked, "CONTRADICTED", early_stop=True,
+                study_abstracts=self._study_abstracts(sources),
+            )
         except VerificationError:
-            return update
+            return None
         if not scope["accepted"]:
-            return update
+            return None
         source_id = scope["source_id"]
-        key, paper, text = sources[int(source_id[1:]) - 1]
+        key, paper, text, _ = sources[int(source_id[1:]) - 1]
         if key not in candidates or not _norm(paper.quote) or _norm(paper.quote) not in _norm(text):
-            return update
+            return None
         excerpt = _scope_excerpt(text, paper.quote, scope["conditions"])
         reasoning = f'A paper reports a counterexample in the required scope: “{excerpt}”'
-        return {**update, "counterexample_confirmed": True, "verdict": "CONTRADICTED", "reasoning": reasoning,
+        return {"counterexample_confirmed": True, "verdict": "CONTRADICTED", "reasoning": reasoning,
                 "insufficient": False, "scope_check": scope, "needs_more_search": False,
                 "classified": {**state["classified"], key: paper.model_copy(update={"quote": excerpt})},
                 "synthesis": {"citation_anchors": [CitationAnchor(text=reasoning, evidence_ids=[source_id])],
@@ -765,6 +796,15 @@ class VerificationEngine:
         clef_review = bool(state.get("clef_keys")) and result["verdict"] == "NEEDS_REVIEW"
         if state.get("full_text_attempted") or (not result["insufficient"] and not clef_review):
             return result
+        named_doi = _named_doi(state["req"])
+        if clef_review and named_doi and not state.get("named_abstract_rechecked"):
+            result = await self._recheck_named_abstract(state, result, named_doi)
+            if result["verdict"] != "NEEDS_REVIEW" and not result["insufficient"]:
+                return result
+        if named_doi and re.search(
+            r"\babstract\b", f"{state['req'].gap.title}\n{state['req'].gap.description}", re.IGNORECASE
+        ):
+            return result
         scope = result.get("scope_check") or {}
         conditions = scope.get("conditions", [])
         if any(item["status"] == "MISMATCH" for item in conditions):
@@ -772,7 +812,6 @@ class VerificationEngine:
         candidate = scope.get("source_id") or result["synthesis"].get("pdf_candidate_id")
         classified_keys = [key for key, _, _ in state["matches"] if key in state["classified"]]
         keys = {f"P{i}": key for i, key in enumerate(classified_keys, 1)}
-        named_doi = _named_doi(state["req"])
         if candidate not in keys and clef_review:
             focus_terms = set(re.findall(r"\w{3,}", _norm(f'{state["req"].gap.title} {state["req"].gap.description}')))
             ranked = []
@@ -795,40 +834,90 @@ class VerificationEngine:
         if not (paper.doi or paper.url):
             return result
         focus = "; ".join(item["condition"] for item in conditions if item["status"] == "UNKNOWN")
-        html = await _resolve_html(state["req"], paper)
-        limitation = ("The ar5iv HTML did not provide enough verified evidence to resolve the gap."
-                      if html else "The targeted PDF check did not provide enough evidence to resolve the gap.")
+        return await self.review_full_text(state, result, candidate, key, paper, focus)
+
+    async def _recheck_named_abstract(self, state, result, named_doi):
+        result = {**result, "named_abstract_rechecked": True}
+        for key, _, metadata in state["matches"]:
+            if key not in state["clef_keys"] or normalize_doi(metadata.doi) != named_doi or not metadata.abstract_text:
+                continue
+            try:
+                paper = await _classify(self.model_factory, state["req"], metadata, recheck_named_abstract=True)
+                if paper.stance != "CONTEXTUAL" and paper.quote:
+                    classified = {**state["classified"], key: paper}
+                    checked = await self._assess({**state, "classified": classified})
+                    if checked["verdict"] != "NEEDS_REVIEW" and not checked["insufficient"]:
+                        return {**checked, "classified": classified, "named_abstract_rechecked": True}
+            except VerificationError:
+                pass
+            break
+        return result
+
+    async def review_full_text(self, state, result, candidate, key, paper, focus):
+        limitations = list(state.get("limitations", []))
         try:
-            async with asyncio.timeout(HTML_CHECK_SECONDS if html else PDF_CHECK_SECONDS):
-                if html:
-                    evidence = await _check_html(self.model_factory, state["req"], paper, focus, html,
-                                                 progress=self.progress)
-                else:
-                    evidence = await _check_pdf(self.model_factory, state["req"], paper, focus, progress=self.progress)
-                if evidence:
-                    if self.progress:
-                        self.progress("validating")
-                    checked_paper, passage = evidence
-                    updated = {**state, "classified": {**state["classified"], key: checked_paper},
-                               "full_text_evidence": {key: passage}}
-                    checked = await self._assess(updated)
-                    if not checked["insufficient"] and (checked["scope_check"] or {}).get("source_id") == candidate:
-                        return {**checked, "classified": updated["classified"],
-                                "full_text_evidence": updated["full_text_evidence"], "full_text_attempted": True}
+            async with asyncio.timeout(PDF_CHECK_SECONDS):
+                try:
+                    async with asyncio.timeout(HTML_CHECK_SECONDS):
+                        html = await _resolve_html(state["req"], paper)
+                        if html:
+                            evidence = await _check_html(self.model_factory, state["req"], paper, focus, html,
+                                                         progress=self.progress)
+                            checked = await self._assess_review_evidence(state, candidate, key, evidence)
+                            if checked is not None:
+                                return checked
+                            limitations.append("The ar5iv HTML did not provide enough verified evidence to resolve the gap.")
+                except (httpx.HTTPError, TimeoutError, VerificationError):
+                    limitations.append("The ar5iv HTML evidence check could not complete.")
+                evidence = await _check_pdf(self.model_factory, state["req"], paper, focus, progress=self.progress)
+                checked = await self._assess_review_evidence(state, candidate, key, evidence)
+                if checked is not None:
+                    return checked
+                limitations.append("The targeted PDF check did not provide enough evidence to resolve the gap.")
         except PdfFetchTimeout:
-            limitation = "PDF retrieval timed out before a readable copy was available. The result uses abstracts and other evidence already available."
-        except (TimeoutError, VerificationError):
-            pass  # The abstract-based verdict and search decision are still usable.
+            limitations.append("PDF retrieval timed out before a readable copy was available.")
+        except (httpx.HTTPError, TimeoutError, VerificationError):
+            limitations.append("The targeted PDF evidence check could not complete.")
         finally:
             if self.progress:
                 self.progress("validating")
-        return {**result, "full_text_attempted": True, "limitations": [*state.get("limitations", []), limitation]}
+        return {**result, "full_text_attempted": True, "limitations": limitations}
+
+    async def _assess_review_evidence(self, state, candidate, key, evidence):
+        if evidence is None:
+            return None
+        if self.progress:
+            self.progress("validating")
+        checked_paper, passage = evidence
+        updated = {**state, "classified": {**state["classified"], key: checked_paper},
+                   "full_text_evidence": {**state.get("full_text_evidence", {}), key: passage}}
+        if state.get("clef_keys") and checked_paper.stance == "CONTRADICTING":
+            confirmed = await self._confirm_counterexample(updated, {key})
+            if confirmed is not None:
+                return {**confirmed, "full_text_evidence": updated["full_text_evidence"], "full_text_attempted": True}
+        checked = await self._assess(updated)
+        if checked["insufficient"] or (checked["scope_check"] or {}).get("source_id") != candidate:
+            return None
+        return {**checked, "classified": updated["classified"], "full_text_evidence": updated["full_text_evidence"],
+                "full_text_attempted": True}
+
+    def _source_contexts(self, state: GraphState):
+        passages = state.get("full_text_evidence", {})
+        sources = []
+        for key, _, metadata in state["matches"]:
+            if key in state["classified"]:
+                abstract = (metadata.abstract_text or "") if metadata else ""
+                sources.append((key, state["classified"][key], passages.get(key) or abstract, abstract))
+        return sources
+
+    @staticmethod
+    def _study_abstracts(sources):
+        return {f"P{i}": abstract for i, (_, _, _, abstract) in enumerate(sources, 1)}
 
     async def _assess(self, state: GraphState) -> dict:
         req = state["req"]
-        scope_papers = [(state["classified"][key], state.get("full_text_evidence", {}).get(key)
-                         or (metadata.abstract_text if metadata else None))
-                        for key, _, metadata in state["matches"] if key in state["classified"]]
+        sources = self._source_contexts(state)
+        scope_papers = [(paper, text) for _, paper, text, _ in sources]
         papers = [p for p, _ in scope_papers]
         excerpts = [p.quote for p in papers]
         texts = [text for _, text in scope_papers]
@@ -847,7 +936,8 @@ class VerificationEngine:
         scope = None
         if not insufficient and verdict != "NEEDS_REVIEW":
             try:
-                options = {"allow_title_identity": True} if state.get("clef_keys") else {}
+                options = ({"allow_title_identity": True, "study_abstracts": self._study_abstracts(sources)}
+                           if state.get("clef_keys") else {})
                 scope = await _check_scope(self.model_factory, req, scope_papers, verdict, **options)
                 if scope["accepted"]:
                     checked_paper, abstract = scope_papers[int(scope["source_id"][1:]) - 1]
