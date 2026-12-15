@@ -274,8 +274,11 @@ public class GapVerificationService {
                 .filter(d -> d.getSelectionStatus() != DirectionStatus.REJECTED)
                 .map(GapVerificationService::directionInput).toList());
         boolean firstProposal = knownDirections.isEmpty();
+        boolean counterexampleConfirmed = "COUNTEREXAMPLE_CONFIRMED".equals(ai.stopReason());
         var proposals = new ArrayList<AiGapVerification.Direction>();
-        for (var proposal : ai.directions() == null ? List.<AiGapVerification.Direction>of() : ai.directions()) {
+        var proposedDirections = counterexampleConfirmed || ai.directions() == null
+                ? List.<AiGapVerification.Direction>of() : ai.directions();
+        for (var proposal : proposedDirections) {
             if (proposal == null || directionText(proposal.title()).isEmpty()
                     || directionText(proposal.researchQuestion()).isEmpty() || proposal.title().length() > 500) continue;
             var candidate = new AiGapVerification.ExistingDirection(proposal.title(), proposal.researchQuestion(), proposal.method());
@@ -284,7 +287,7 @@ public class GapVerificationService {
             proposals.add(proposal);
             if (proposals.size() == 3) break;
         }
-        boolean fallback = firstProposal && proposals.isEmpty();
+        boolean fallback = firstProposal && proposals.isEmpty() && !counterexampleConfirmed;
         if (fallback) {
             proposals.add(new AiGapVerification.Direction(
                     "Pilot study to assess the gap",
