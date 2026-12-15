@@ -28,9 +28,11 @@ EVIDENCE_RULES = (
     "A change to one component does not establish the same change to another. Match the noun that a value modifies. "
     "A measured outcome cannot be replaced by a proxy, a method description, a future plan, or a reference to a result elsewhere. "
     "Do not combine conditions from different papers or separate experiments. "
-    "For a prior-work absence claim, a concrete, scope-matched published result contradicts the claim. "
+    "For a prior-work absence claim, contradict only if the paper actually completed the proposed work "
+    "or reports a concrete counterexample within the exact scope. A proposal, intention, conceptual discussion, "
+    "partially completed study or similar direction under different conditions does not establish prior work. "
     "Silence or an out-of-scope result is context only. An explicit omission can support a claim about that named study, "
-    "but does not establish a literature-wide absence."
+    "but does not establish a literature-wide absence. If there is any material uncertainty, use the review option."
 )
 
 
@@ -114,7 +116,7 @@ async def _classify_batch(
             "criteria": {
                 "AGREES_WITH_GAP": "The matched result makes the claim in the gap true within its stated scope.",
                 "DISAGREES_WITH_GAP": "The matched result makes the claim in the gap false. A matching reported result refutes a claim that no such result exists.",
-                "NO_MATCHING_RESULT": "At least one required condition or the result is missing, unknown, negated or mismatched.",
+                "NO_MATCHING_RESULT": "Needs review: a condition or decisive result is missing, unknown, negated, proposed but not performed, or mismatched.",
             },
         }
 

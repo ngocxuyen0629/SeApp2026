@@ -72,7 +72,8 @@ def _norm(s: str) -> str:
 
 
 def _scope_excerpt(source: str, quote: str, conditions: list[dict]) -> str:
-    fragments = [quote, *(condition["evidence"] for condition in conditions)]
+    fragments = [quote, *(condition["evidence"] for condition in conditions
+                          if condition.get("evidence_kind") != "SOURCE_IDENTITY")]
     spans = []
     for fragment in fragments:
         pattern = r"\s+".join(re.escape(word) for word in fragment.split())
@@ -325,7 +326,8 @@ def _name_sources(reasoning: str, raw: dict, req: VerifyGapRequest, scope_papers
 
 
 async def _check_scope(model_factory, req: VerifyGapRequest,
-                       papers: list[tuple[FoundPaper, str | None]], verdict: str) -> dict:
+                       papers: list[tuple[FoundPaper, str | None]], verdict: str, *,
+                       early_stop: bool = False, allow_title_identity: bool = False) -> dict:
     stance = "SUPPORTING" if verdict == "EVIDENCE_SUPPORTED" else "CONTRADICTING"
     named_doi = _named_doi(req)
     sources = {f"P{i}": abstract or paper.quote for i, (paper, abstract) in enumerate(papers, 1)
@@ -333,11 +335,15 @@ async def _check_scope(model_factory, req: VerifyGapRequest,
                and (not named_doi or normalize_doi(paper.doi) == named_doi)}
     if named_doi and not sources:
         return {"source_id": None, "conditions": [], "searchable": True, "accepted": False}
-    condition = _schema({
+    condition_fields = {
         "condition": {"type": "string"},
         "status": {"type": "string", "enum": ["MATCH", "MISMATCH", "UNKNOWN"]},
         "evidence": {"type": ["string", "null"]},
-    }, ["condition", "status", "evidence"])
+    }
+    use_title_identity = early_stop or allow_title_identity
+    if use_title_identity:
+        condition_fields["evidence_kind"] = {"type": "string", "enum": ["PASSAGE", "SOURCE_IDENTITY"]}
+    condition = _schema(condition_fields, ["condition", "status", "evidence"])
     schema = _schema({
         "source_id": {"type": ["string", "null"]},
         "conditions": {"type": "array", "items": condition},
@@ -345,26 +351,64 @@ async def _check_scope(model_factory, req: VerifyGapRequest,
     }, ["source_id", "conditions", "searchable"])
     labels = {f"P{i}": f"P{i} [arXiv identity verified: {paper.title}]" for i, (paper, _) in enumerate(papers, 1)
               if paper.section_url}
-    prompt = scope_prompt(f"{req.gap.title}\n{req.gap.description}", verdict,
+    gap_text = f"{req.gap.title}\n{req.gap.description}"
+    identity_titles = {f"P{i}": paper.title for i, (paper, _) in enumerate(papers, 1)
+                       if _norm(paper.title) and re.search(rf"(?<!\w){re.escape(_norm(paper.title))}(?!\w)",
+                                                          _norm(gap_text))}
+    if use_title_identity:
+        labels.update({key: f"{key} [Bibliographic identity: {title}]" for key, title in identity_titles.items()})
+    prompt = scope_prompt(gap_text, verdict,
                           "\n".join(f"- {labels.get(source_id, source_id)}: {text}" for source_id, text in sources.items()),
                           named_doi)
+    if use_title_identity:
+        prompt += (
+            "\nIf the gap explicitly names a paper and a source has a matching Bibliographic identity label, "
+            "use evidence_kind SOURCE_IDENTITY with condition exactly 'Identity of the named study' and copy the title as evidence. "
+            "Do not use a title as evidence for method, scope, measurement, or result. "
+            "For every other condition use evidence_kind PASSAGE and quote the body of the supplied source."
+        )
+    if early_stop:
+        prompt += (
+            "\nThis check can end verification. Independently verify the claimed counterexample. Include a condition "
+            "for the actual result or completed work that makes the exact gap claim false. Require direct evidence "
+            "of that result and every applicable scope qualifier from the same experiment in one source. "
+            "A proposal, future work, tool description, neighboring experiment, partial result, or unknown detail "
+            "cannot close the gap. Return null or mark UNKNOWN if the text leaves reasonable doubt."
+        )
     check = await _tool_call(model_factory, "check_verification_scope", schema, prompt)
     source_text = _norm(sources.get(check["source_id"], ""))
     conditions = check["conditions"]
     for item in conditions:
         evidence = _norm(item["evidence"] or "")
+        if item.get("evidence_kind") == "SOURCE_IDENTITY":
+            if (not use_title_identity or not evidence or _norm(item["condition"]) != "identity of the named study"
+                    or evidence != _norm(identity_titles.get(check["source_id"], ""))):
+                item["status"] = "UNKNOWN"
+            continue
         if item["status"] == "MATCH" and (not evidence or evidence not in source_text):
             item["status"] = "UNKNOWN"
-    accepted = check["source_id"] in sources and bool(conditions) and all(
+    accepted = check["source_id"] in sources and any(c.get("evidence_kind") != "SOURCE_IDENTITY" for c in conditions) and all(
         c["condition"].strip() and c["status"] == "MATCH" for c in conditions
     )
     return {**check, "accepted": accepted}
 
 
-def _rank_excerpts(req, focus, passages):
+_EVIDENCE_HEADING = re.compile(
+    r"\b(methods?|methodology|experimental setup|implementation|evaluation|experiments?|"
+    r"results?|ablation|appendix|supplement|table)\b", re.I,
+)
+
+
+def _rank_excerpts(req, focus, passages, headings=None):
     terms = set(re.findall(r"\w{3,}", _norm(focus or f"{req.gap.title} {req.gap.description}")))
-    # shortcut: rank a few excerpts by lexical overlap; expand if evidence is regularly missed.
-    return sorted(passages, key=lambda i: -len(terms & set(re.findall(r"\w{3,}", _norm(passages[i])))))[:6]
+
+    def score(index):
+        text = passages[index]
+        overlap = len(terms & set(re.findall(r"\w{3,}", _norm(text))))
+        heading = headings[index] if headings else text[:500]
+        return overlap, bool(_EVIDENCE_HEADING.search(heading or ""))
+
+    return sorted(passages, key=score, reverse=True)[:6]
 
 
 async def _resolve_html(req: VerifyGapRequest, paper: FoundPaper) -> HtmlDocument | None:
@@ -377,7 +421,8 @@ async def _resolve_html(req: VerifyGapRequest, paper: FoundPaper) -> HtmlDocumen
 async def _check_html(model_factory, req: VerifyGapRequest, paper: FoundPaper, focus: str,
                       document: HtmlDocument, *, progress=None) -> tuple[FoundPaper, str] | None:
     passages = {i: section.text[:5000] for i, section in enumerate(document.sections, 1)}
-    ranked = _rank_excerpts(req, focus, passages)
+    headings = {i: section.location for i, section in enumerate(document.sections, 1)}
+    ranked = _rank_excerpts(req, focus, passages, headings)
     excerpts = "\n\n".join(f"Section {i} ({document.sections[i - 1].location}):\n{passages[i]}"
                           for i in sorted(ranked))
     schema = _schema({
@@ -390,6 +435,8 @@ async def _check_html(model_factory, req: VerifyGapRequest, paper: FoundPaper, f
     result = await _tool_call(model_factory, "read_gap_html_evidence", schema, (
         f"Gap:\n{req.gap.title}\n{req.gap.description}\n\nUnresolved conditions:\n{focus or '(see gap)'}\n\n"
         f"{excerpts}\n\nReturn a contiguous verbatim quote and the numbered section it came from. "
+        "Check whether the same study actually performed the requested work and reported the scoped result. "
+        "A proposal, mentioned related work or isolated method detail cannot establish a counterexample. "
         "Use CONTEXTUAL and a null quote if the passage does not establish the claim or its counterexample. "
         "Omission from these excerpts is not evidence that the paper omits a detail."
     ))
@@ -435,6 +482,8 @@ async def _check_pdf(model_factory, req: VerifyGapRequest, paper: FoundPaper,
     prompt = (
         f"Gap:\n{req.gap.title}\n{req.gap.description}\n\nUnresolved conditions:\n{focus or '(see gap)'}\n\n"
         f"{excerpts}\n\nFind evidence that addresses the unresolved conditions and this exact gap. "
+        "Look for the protocol in the methods and the corresponding completed outcome in results, tables or appendix. "
+        "Only a matching completed study, not a proposal or a related result, can establish a counterexample. "
         "Return a contiguous verbatim quote and the numbered page it came from. "
         "Use CONTEXTUAL and a null quote if the page does not establish the scoped claim or its counterexample."
     )
@@ -528,6 +577,9 @@ class GraphState(TypedDict, total=False):
     matches: list[tuple]            # (key, query, paper)
     match_keys: set
     classified: dict                # match key -> FoundPaper
+    clef_keys: list[str]
+    counterexample_confirmed: bool
+    checked_counterexamples: list[str]
     rounds: int
     synthesis: dict
     verdict: str
@@ -648,7 +700,8 @@ class VerificationEngine:
         if todo and settings.m6_clef_classification_enabled:
             classified = await classify_papers_with_clef(req, [(key, paper) for key, _, paper in todo])
             if classified is not None:
-                return {"classified": {**cmap, **classified}, "limitations": state.get("limitations", [])}
+                return {"classified": {**cmap, **classified}, "limitations": state.get("limitations", []),
+                        "clef_keys": [*state.get("clef_keys", []), *classified]}
         # classification calls are independent; fire them concurrently
         results = await asyncio.gather(
             *[_classify(self.model_factory, req, paper) for _, _, paper in todo],
@@ -666,16 +719,51 @@ class VerificationEngine:
         return {"classified": cmap, "limitations": limitations}
 
     def route_after_classify(self, state: GraphState):
+        if self.counterexample_keys(state):
+            return "verify_counterexample"
         if state.get("matches"):
             return "synthesize"
         req = state["req"]
         return END if req.has_direction_drafts or req.existing_directions else "directions"
 
+    def counterexample_keys(self, state: GraphState) -> set[str]:
+        unchecked = set(state.get("clef_keys", ())) - set(state.get("checked_counterexamples", ()))
+        return {key for key, paper in state.get("classified", {}).items()
+                if key in unchecked and paper.stance == "CONTRADICTING" and paper.quote}
+
+    async def verify_counterexample(self, state: GraphState) -> dict:
+        candidates = self.counterexample_keys(state)
+        update = {"checked_counterexamples": [*state.get("checked_counterexamples", []), *sorted(candidates)]}
+        if self.progress:
+            self.progress("validating")
+        sources = [(key, state["classified"][key], metadata.abstract_text or "")
+                   for key, _, metadata in state["matches"] if key in state["classified"]]
+        checked = [(paper if key in candidates else paper.model_copy(update={"stance": "CONTEXTUAL"}), text)
+                   for key, paper, text in sources]
+        try:
+            scope = await _check_scope(self.model_factory, state["req"], checked, "CONTRADICTED", early_stop=True)
+        except VerificationError:
+            return update
+        if not scope["accepted"]:
+            return update
+        source_id = scope["source_id"]
+        key, paper, text = sources[int(source_id[1:]) - 1]
+        if key not in candidates or not _norm(paper.quote) or _norm(paper.quote) not in _norm(text):
+            return update
+        excerpt = _scope_excerpt(text, paper.quote, scope["conditions"])
+        reasoning = f'A paper reports a counterexample in the required scope: “{excerpt}”'
+        return {**update, "counterexample_confirmed": True, "verdict": "CONTRADICTED", "reasoning": reasoning,
+                "insufficient": False, "scope_check": scope, "needs_more_search": False,
+                "classified": {**state["classified"], key: paper.model_copy(update={"quote": excerpt})},
+                "synthesis": {"citation_anchors": [CitationAnchor(text=reasoning, evidence_ids=[source_id])],
+                              "known_limitations": []}}
+
     async def synthesize(self, state: GraphState) -> dict:
         if self.progress:
             self.progress("assessing")
         result = await self._assess(state)
-        if state.get("full_text_attempted") or not result["insufficient"]:
+        clef_review = bool(state.get("clef_keys")) and result["verdict"] == "NEEDS_REVIEW"
+        if state.get("full_text_attempted") or (not result["insufficient"] and not clef_review):
             return result
         scope = result.get("scope_check") or {}
         conditions = scope.get("conditions", [])
@@ -684,11 +772,25 @@ class VerificationEngine:
         candidate = scope.get("source_id") or result["synthesis"].get("pdf_candidate_id")
         classified_keys = [key for key, _, _ in state["matches"] if key in state["classified"]]
         keys = {f"P{i}": key for i, key in enumerate(classified_keys, 1)}
+        named_doi = _named_doi(state["req"])
+        if candidate not in keys and clef_review:
+            focus_terms = set(re.findall(r"\w{3,}", _norm(f'{state["req"].gap.title} {state["req"].gap.description}')))
+            ranked = []
+            for source_id, key in keys.items():
+                paper = state["classified"][key]
+                if (paper.stance != "CONTEXTUAL" or not (paper.doi or paper.url)
+                        or (named_doi and normalize_doi(paper.doi) != named_doi)):
+                    continue
+                shared = focus_terms & set(re.findall(r"\w{3,}", _norm(f"{paper.title} {paper.quote or ''}")))
+                if shared or named_doi:
+                    ranked.append((source_id, len(shared)))
+            if ranked:
+                candidate = max(ranked, key=lambda item: item[1])[0]
         if candidate not in keys:
             return result
         key = keys[candidate]
         paper = state["classified"][key]
-        if (named_doi := _named_doi(state["req"])) and normalize_doi(paper.doi) != named_doi:
+        if named_doi and normalize_doi(paper.doi) != named_doi:
             return result
         if not (paper.doi or paper.url):
             return result
@@ -733,19 +835,25 @@ class VerificationEngine:
         raw = (await _synthesize(self.model_factory, req, papers, texts, citation_repair=True)
                if state.get("citation_repair") else await _synthesize(self.model_factory, req, papers, texts))
         verdict = raw.get("verdict") if raw.get("verdict") in VERDICTS else "NEEDS_REVIEW"
+        if state.get("clef_keys") and verdict == "UNSUPPORTED":
+            verdict = "NEEDS_REVIEW"
         insufficient = bool(raw.get("insufficient_evidence")) or not any(
             p.stance in ("SUPPORTING", "CONTRADICTING") for p in papers)
+        if state.get("clef_keys") and verdict == "NEEDS_REVIEW":
+            insufficient = True
         needs_more_search = bool(raw.get("insufficient_evidence"))
         reasoning = str(raw.get("reasoning_summary") or "")
         original_reasoning = reasoning
         scope = None
         if not insufficient and verdict != "NEEDS_REVIEW":
             try:
-                scope = await _check_scope(self.model_factory, req, scope_papers, verdict)
+                options = {"allow_title_identity": True} if state.get("clef_keys") else {}
+                scope = await _check_scope(self.model_factory, req, scope_papers, verdict, **options)
                 if scope["accepted"]:
                     checked_paper, abstract = scope_papers[int(scope["source_id"][1:]) - 1]
                     existing_quote = _norm(checked_paper.quote or "")
-                    if abstract and any(_norm(c["evidence"]) not in existing_quote for c in scope["conditions"]):
+                    if abstract and any(_norm(c["evidence"]) not in existing_quote for c in scope["conditions"]
+                                        if c.get("evidence_kind") != "SOURCE_IDENTITY"):
                         checked_paper.quote = _scope_excerpt(abstract, checked_paper.quote, scope["conditions"])
                 else:
                     insufficient = True
@@ -776,6 +884,8 @@ class VerificationEngine:
     def route_after_synthesize(self, state: GraphState):
         if state.get("citation_repair"):
             return "guard_citations"
+        if state.get("clef_keys") and state.get("verdict") == "CONTRADICTED":
+            return "guard_citations"
         # Another keyword search cannot add an independent source about an exact publication's contents.
         if _named_doi(state["req"]):
             return "guard_citations"
@@ -796,6 +906,11 @@ class VerificationEngine:
                 raise VerificationError(502, "M6_CITATION_REQUIRED",
                                         "The verification report had no valid source citation after repair.")
         return {"citation_repair": missing}
+
+    def route_after_citations(self, state: GraphState):
+        if state.get("citation_repair"):
+            return "synthesize"
+        return END if state.get("clef_keys") and state.get("verdict") == "CONTRADICTED" else "directions"
 
     async def propose_directions(self, state: GraphState, *, repair: DirectionCandidates | None = None) -> DirectionCandidates:
         if self.progress:
@@ -851,6 +966,7 @@ class VerificationEngine:
         graph.add_node("plan", self.plan)
         graph.add_node("search", self.search)
         graph.add_node("classify", self.classify)
+        graph.add_node("verify_counterexample", self.verify_counterexample)
         graph.add_node("synthesize", self.synthesize)
         graph.add_node("guard_citations", self.guard_citations)
         graph.add_node("directions", self.directions)
@@ -859,8 +975,10 @@ class VerificationEngine:
         graph.add_edge("plan", "search")
         graph.add_edge("search", "classify")
         graph.add_conditional_edges("classify", self.route_after_classify)
+        graph.add_conditional_edges("verify_counterexample",
+                                    lambda state: END if state.get("counterexample_confirmed") else "synthesize")
         graph.add_conditional_edges("synthesize", self.route_after_synthesize)
-        graph.add_conditional_edges("guard_citations", lambda state: "synthesize" if state["citation_repair"] else "directions")
+        graph.add_conditional_edges("guard_citations", self.route_after_citations)
         graph.add_edge("directions", "guard_direction_citations")
         graph.add_edge("guard_direction_citations", END)
         return graph.compile()
@@ -910,6 +1028,7 @@ async def verify_gap(
         impact=_gap_score(raw.get("impact")),
         directions=directions,
         iterations=state.get("rounds", 1),
-        stop_reason="COMPLETED",
+        stop_reason=("COUNTEREXAMPLE_CONFIRMED" if state.get("clef_keys") and state.get("verdict") == "CONTRADICTED"
+                     else "COMPLETED"),
         citation_anchors=raw.get("citation_anchors", []),
     )

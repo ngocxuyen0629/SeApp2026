@@ -330,6 +330,31 @@ class GapVerificationServiceTest {
     }
 
     @Test
+    void confirmedCounterexamplePersistsTheGapWithoutCreatingADirection() {
+        when(gapRepository.findById(gapId)).thenReturn(Optional.of(gap));
+        when(evidenceRepository.save(any())).thenAnswer(invocation -> {
+            Evidence evidence = invocation.getArgument(0);
+            evidence.setId(UUID.randomUUID());
+            return evidence;
+        });
+        var original = cannedResponse();
+        when(aiClient.verifyGap(any(), any())).thenReturn(new AiGapVerification.Response(
+                original.queries(), List.of(original.papers().getFirst()), "CONTRADICTED",
+                "The paper reports the claimed missing work.", List.of(), false, null, null, null, List.of(),
+                1, "COUNTEREXAMPLE_CONFIRMED",
+                List.of(new AiGapVerification.CitationAnchor("The paper reports the claimed missing work.", List.of("P1")))));
+
+        var report = service.verify(userId, projectId, gapId);
+
+        assertThat(report.status()).isEqualTo("CONTRADICTED");
+        assertThat(report.citationAnchors()).hasSize(1);
+        assertThat(report.directions()).isEmpty();
+        verify(gapRepository).save(gap);
+        verify(questionRepository, never()).save(any());
+        verify(directionRepository, never()).save(any());
+    }
+
+    @Test
     void noResultsPersistsUnverifiedDraftAndSuppressesNoveltyOnReload() {
         when(gapRepository.findById(gapId)).thenReturn(Optional.of(gap));
         savesDirections();
