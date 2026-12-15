@@ -37,7 +37,7 @@ def test_m4_downloads_pdf_only_when_usable_html_is_unavailable(monkeypatch, case
         calls.append("pdf")
         return PdfText(quote, [quote], archive_sha256="a" * 64)
 
-    async def extract(header, text, *, source_label):
+    async def extract(header, text, *, source_label, http_client=None):
         evidence = "A sentence absent from the source." if case == "no_quote" and source_label == "Full text" else quote
         return {"fields": {"methodology": {"value": "AdamW", "evidence": [{"text": evidence}]}}}
 

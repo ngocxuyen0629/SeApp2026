@@ -1,7 +1,7 @@
 # Single AI service: scholarly search, paper analysis and M2 clarification.
 fastapi==0.136.1
 uvicorn[standard]==0.34.0
-httpx==0.28.1
+httpx[http2]==0.28.1
 pydantic==2.14.1
 pydantic-settings>=2.7.0,<3
 python-dotenv==1.2.4

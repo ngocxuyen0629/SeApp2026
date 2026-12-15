@@ -17,13 +17,14 @@ router = APIRouter(prefix="/api/v1/papers", tags=["papers"])
 
 
 @router.post("/analyze", response_model=AnalyzeResponse)
-async def analyze(req: AnalyzeRequest) -> AnalyzeResponse:
-    return await analyze_paper(req)
+async def analyze(req: AnalyzeRequest, request: Request) -> AnalyzeResponse:
+    return await analyze_paper(req, http_client=getattr(request.app.state, "paper_analysis_http_client", None))
 
 
 @router.post("/analyze/stream")
-async def analyze_stream(req: AnalyzeRequest):
-    return workflow_stream(lambda progress: analyze_paper(req, progress))
+async def analyze_stream(req: AnalyzeRequest, request: Request):
+    http_client = getattr(request.app.state, "paper_analysis_http_client", None)
+    return workflow_stream(lambda progress: analyze_paper(req, progress, http_client=http_client))
 
 
 @router.post("/key-findings", response_model=KeyFindingsResponse)

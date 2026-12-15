@@ -13,6 +13,7 @@ class Settings(BaseSettings):
     llm_model: str = "gpt-6-luna"
     m3_llm_model: str = "cx/gpt-6.1-terra"
     m4_llm_model: str = "cx/gpt-6.2-sol"
+    m4_llm_http2: bool = True
     m4_key_findings_llm_model: str = "cx/gpt-6.1-terra"
     m4_key_findings_supplement_llm_model: str = "cx/gpt-6.2-sol"
     m4_arxiv_fallback: bool = False
