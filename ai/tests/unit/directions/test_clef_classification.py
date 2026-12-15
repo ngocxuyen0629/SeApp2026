@@ -30,12 +30,14 @@ def test_clef_requires_matching_scope_and_copies_verbatim_evidence(monkeypatch, 
     def handle(call):
         payload = json.loads(call.content)
         assert call.url.path.endswith("/clef-flash")
-        assert set(payload["questions"]) == {"P1_stance", "P1_scope", "P2_stance", "P2_scope"}
+        assert set(payload["questions"]) == {"P1_quote", "P1_scope", "P1_setup", "P2_quote", "P2_scope", "P2_setup"}
         return httpx.Response(200, json={"result": {"answers": {
-            "P1_stance": {"choice": "CONTRADICTING_S1"},
-            "P1_scope": {"choice": "MATCHED_RESULT"},
-            "P2_stance": {"choice": "fabricated" if invalid else "CONTRADICTING_S1"},
-            "P2_scope": {"choice": "NO_MATCHING_RESULT"},
+            "P1_quote": {"choice": "S1"},
+            "P1_scope": {"choice": "DISAGREES_WITH_GAP"},
+            "P1_setup": {"choice": "SETUP_CONFIRMED"},
+            "P2_quote": {"choice": "fabricated" if invalid else "S1"},
+            "P2_scope": {"choice": "DISAGREES_WITH_GAP"},
+            "P2_setup": {"choice": "SETUP_INCOMPLETE"},
         }}})
 
     real_client = httpx.AsyncClient
