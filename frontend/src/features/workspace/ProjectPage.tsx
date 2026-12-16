@@ -149,11 +149,13 @@ function Frame() {
       setNotice({ tab: landed, message: reply.message })
     } catch (e) { setError({ tab, text: describeError(e) }) }
   }
-  const stepProgress = thinking && liveReply && liveReply.scope !== 'clarification' ? liveReply : undefined
+  const stepProgress = liveReply && (liveReply.scope === 'workflow' || (thinking && liveReply.scope !== 'clarification'))
+    ? liveReply : undefined
   /** Progress, failure and plain replies of a step, shown at the top of that step's own tab. */
   const stepMessages = (tab: ResultsTab) => <>
     {error?.tab === tab && <p role="alert" className="mb-3 rounded-lg bg-bad-bg px-3 py-2 text-sm text-bad">{error.text}</p>}
-    {stepProgress && stepTab === tab && <StepProgress status={stepProgress.status} steps={stepProgress.steps} />}
+    {stepProgress && stepTab === tab && <StepProgress status={stepProgress.status} steps={stepProgress.steps}
+      expanded={stepProgress.scope === 'workflow'} running={thinking} />}
     {tab === 'papers' && automaticSearchError && !thinking && <div role="alert" className="mb-3 flex flex-wrap items-center gap-2 rounded-lg border border-line bg-surface px-3 py-2 text-sm">
       <p className="min-w-0 flex-1">{automaticSearchError}</p>
       <button type="button" onClick={() => void retryAutomaticSearch()}
@@ -221,7 +223,19 @@ function Frame() {
 }
 
 /** What a running workflow step is doing; its result lands in that step's own tab. */
-function StepProgress({ status, steps }: { status: string; steps: string[] }) {
+function StepProgress({ status, steps, expanded, running }: {
+  status: string; steps: string[]; expanded: boolean; running: boolean
+}) {
+  if (expanded) return <section aria-label="Workflow progress" className="mb-3 rounded-lg border border-brand/20 bg-brand-soft px-3 py-2 text-sm">
+    <p className="font-medium text-brand">Workflow steps</p>
+    <ol className="mt-1 list-decimal space-y-1 ps-5 text-ink-soft">
+      {steps.map((step, index) => (
+        <li key={index} aria-current={running && index === steps.length - 1 ? 'step' : undefined}
+          className={running && index === steps.length - 1 ? 'font-medium text-brand' : undefined}>{step}</li>
+      ))}
+    </ol>
+    <span role="status" className="sr-only">{running ? status : ''}</span>
+  </section>
   return <div className="mb-3 rounded-lg border border-brand/20 bg-brand-soft px-3 py-2 text-sm">
     <div role="status" className="flex items-center gap-2 font-medium text-brand">
       <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-brand motion-safe:animate-pulse" />

@@ -759,12 +759,12 @@ class VerificationEngine:
     async def verify_counterexample(self, state: GraphState) -> dict:
         candidates = self.counterexample_keys(state)
         update = {"checked_counterexamples": [*state.get("checked_counterexamples", []), *sorted(candidates)]}
-        if self.progress:
-            self.progress("validating")
         checked = await self._confirm_counterexample(state, candidates)
         return {**update, **(checked or {})}
 
     async def _confirm_counterexample(self, state: GraphState, candidates: set[str]) -> dict | None:
+        if self.progress:
+            self.progress("confirm_counterexample")
         sources = self._source_contexts(state)
         checked = [(paper if key in candidates else paper.model_copy(update={"stance": "CONTEXTUAL"}), text)
                    for key, paper, text, _ in sources]
@@ -790,8 +790,6 @@ class VerificationEngine:
                               "known_limitations": []}}
 
     async def synthesize(self, state: GraphState) -> dict:
-        if self.progress:
-            self.progress("assessing")
         result = await self._assess(state)
         clef_review = bool(state.get("clef_keys")) and result["verdict"] == "NEEDS_REVIEW"
         if state.get("full_text_attempted") or (not result["insufficient"] and not clef_review):
@@ -842,6 +840,8 @@ class VerificationEngine:
             if key not in state["clef_keys"] or normalize_doi(metadata.doi) != named_doi or not metadata.abstract_text:
                 continue
             try:
+                if self.progress:
+                    self.progress("recheck_named_abstract")
                 paper = await _classify(self.model_factory, state["req"], metadata, recheck_named_abstract=True)
                 if paper.stance != "CONTEXTUAL" and paper.quote:
                     classified = {**state["classified"], key: paper}
@@ -859,6 +859,8 @@ class VerificationEngine:
             async with asyncio.timeout(PDF_CHECK_SECONDS):
                 try:
                     async with asyncio.timeout(HTML_CHECK_SECONDS):
+                        if self.progress:
+                            self.progress("finding_html")
                         html = await _resolve_html(state["req"], paper)
                         if html:
                             evidence = await _check_html(self.model_factory, state["req"], paper, focus, html,
@@ -878,9 +880,6 @@ class VerificationEngine:
             limitations.append("PDF retrieval timed out before a readable copy was available.")
         except (httpx.HTTPError, TimeoutError, VerificationError):
             limitations.append("The targeted PDF evidence check could not complete.")
-        finally:
-            if self.progress:
-                self.progress("validating")
         return {**result, "full_text_attempted": True, "limitations": limitations}
 
     async def _assess_review_evidence(self, state, candidate, key, evidence):
@@ -915,6 +914,8 @@ class VerificationEngine:
         return {f"P{i}": abstract for i, (_, _, _, abstract) in enumerate(sources, 1)}
 
     async def _assess(self, state: GraphState) -> dict:
+        if self.progress:
+            self.progress("repair_verification_citations" if state.get("citation_repair") else "assessing")
         req = state["req"]
         sources = self._source_contexts(state)
         scope_papers = [(paper, text) for _, paper, text, _ in sources]
@@ -936,6 +937,8 @@ class VerificationEngine:
         scope = None
         if not insufficient and verdict != "NEEDS_REVIEW":
             try:
+                if self.progress:
+                    self.progress("check_verification_scope")
                 options = ({"allow_title_identity": True, "study_abstracts": self._study_abstracts(sources)}
                            if state.get("clef_keys") else {})
                 scope = await _check_scope(self.model_factory, req, scope_papers, verdict, **options)
@@ -1004,7 +1007,7 @@ class VerificationEngine:
 
     async def propose_directions(self, state: GraphState, *, repair: DirectionCandidates | None = None) -> DirectionCandidates:
         if self.progress:
-            self.progress("directions")
+            self.progress("repair_direction_citations" if repair is not None else "directions")
         no_matches = not state.get("matches")
         return await _directions(
             self.model_factory, state["req"], state.get("verdict", "NEEDS_REVIEW"),

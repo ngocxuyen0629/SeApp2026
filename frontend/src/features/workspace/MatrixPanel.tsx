@@ -35,7 +35,7 @@ export function MatrixPanel({ onAsk, onNext, compact = false }: {
   onNext?: () => void
   compact?: boolean
 }) {
-  const { bundle, thinking, refresh, paperAnalysisStatus } = useProject()
+  const { bundle, thinking, refresh, paperAnalysisSteps } = useProject()
   const b = bundle!
   const compareReasonId = useId()
   const findingsId = useId()
@@ -47,24 +47,26 @@ export function MatrixPanel({ onAsk, onNext, compact = false }: {
   const pdfInput = useRef<HTMLInputElement>(null)
   const pdfTarget = useRef<Paper>(null)
   const [attaching, setAttaching] = useState(false)
-  const [pdfStatus, setPdfStatus] = useState<{ projectId: string; text: string; error?: boolean }>()
+  const [pdfStatus, setPdfStatus] = useState<{ projectId: string; steps: string[]; error?: boolean }>()
   const busy = thinking || attaching
 
   const attachPdf = async (paper: Paper, file: File) => {
     setAttaching(true)
-    setPdfStatus({ projectId, text: `Saving PDF for “${paper.title}”…` })
+    setPdfStatus({ projectId, steps: [`Saving PDF for “${paper.title}”…`] })
+    const report = (text: string, error = false) => setPdfStatus((previous) => ({
+      projectId, steps: [...(previous?.steps ?? []), text], error,
+    }))
     let saved = false
     try {
       await uploadPaperPdf(projectId, file, undefined, paper.id)
       saved = true
-      setPdfStatus({ projectId, text: `Analyzing “${paper.title}” from the attached PDF…` })
-      const analysis = await analyzePaper(projectId, paper.id, (text) => setPdfStatus({ projectId, text }))
+      const analysis = await analyzePaper(projectId, paper.id, report)
       await refresh()
-      setPdfStatus({ projectId, text: analysis.analysisScope === 'FULL_TEXT'
+      report(analysis.analysisScope === 'FULL_TEXT'
         ? `Updated “${paper.title}” using the full text.`
-        : `PDF saved for “${paper.title}”, but no full-text analysis was available.` })
+        : `PDF saved for “${paper.title}”, but no full-text analysis was available.`)
     } catch (error) {
-      setPdfStatus({ projectId, error: true, text: `${saved ? 'PDF saved. ' : ''}${describeError(error)}` })
+      report(`${saved ? 'PDF saved. ' : ''}${describeError(error)}`, true)
     } finally {
       setAttaching(false)
     }
@@ -137,8 +139,11 @@ export function MatrixPanel({ onAsk, onNext, compact = false }: {
         pdfTarget.current = null
         if (file && target && !busy) void attachPdf(target, file)
       }} />
-      {pdfStatus?.projectId === projectId && <p role={pdfStatus.error ? 'alert' : 'status'}
-        className={clsx('mb-3 text-sm', pdfStatus.error ? 'text-bad' : 'text-ink-soft')}>{pdfStatus.text}</p>}
+      {pdfStatus?.projectId === projectId && <ol aria-label="PDF analysis steps"
+        className={clsx('mb-3 list-decimal ps-5 text-sm', pdfStatus.error ? 'text-bad' : 'text-ink-soft')}>
+        {pdfStatus.steps.map((step, index) => <li key={index}
+          role={index === pdfStatus.steps.length - 1 ? (pdfStatus.error ? 'alert' : 'status') : undefined}>{step}</li>)}
+      </ol>}
       {pending > 0 && <p className="mb-3 rounded-xl border border-line bg-sunken px-3 py-2 text-sm text-ink-soft">{pending} included {pending === 1 ? 'paper' : 'papers'} awaiting comparison.</p>}
       <BusyNotice active={thinking} />
       <details className="mb-3 rounded-xl border border-brand/30 bg-surface px-3 py-2">
@@ -181,14 +186,19 @@ export function MatrixPanel({ onAsk, onNext, compact = false }: {
                        <FileUp aria-hidden size={14} />Add PDF
                      </button>}
                     {paper.doi && <span className="mt-1 block truncate font-mono text-xs font-normal text-ink-faint">DOI: {paper.doi}</span>}
-                    {!a && fields.length === 0 && <span className="mt-1 block text-xs font-normal text-ink-soft">
-                      {paperAnalysisStatus?.[paper.id] ?? 'Awaiting comparison'}
-                    </span>}
+                     {paperAnalysisSteps?.[paper.id] && <ol aria-label={`Analysis steps for ${paper.title}`}
+                       className="mt-2 list-decimal space-y-1 ps-4 text-xs font-normal text-ink-soft">
+                       {paperAnalysisSteps[paper.id].map((step, index, steps) => (
+                         <li key={index} className={index === steps.length - 1 ? 'font-medium text-ink' : undefined}>{step}</li>
+                       ))}
+                     </ol>}
+                     {!a && !paperAnalysisSteps?.[paper.id] && fields.length === 0 &&
+                       <span className="mt-1 block text-xs font-normal text-ink-soft">Awaiting comparison</span>}
                     <CitationGraphButton paper={{ id: paper.id, title: paper.title, year: paper.year || null,
                       citationCount: paper.citationsKnown === false ? null : paper.citations }} onOpen={setGraphPaper} />
                   </th>
                   {!a && fields.length > 0 && <td colSpan={fields.length} className="px-3 py-3 text-sm text-ink-soft">
-                    {paperAnalysisStatus?.[paper.id] ?? 'Awaiting comparison'}
+                     {paperAnalysisSteps?.[paper.id] ? '—' : 'Awaiting comparison'}
                   </td>}
                   {a && fields.map((f) => {
                     const cell = a.cells[f.key]

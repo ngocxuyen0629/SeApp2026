@@ -52,12 +52,19 @@ def test_key_findings_endpoint_wraps_model_markdown_in_json(monkeypatch):
     monkeypatch.setattr(key_findings, "create_chat_model", factory)
     app = FastAPI()
     app.include_router(router)
+    request = {"sources": [
+        {"label": "E1", "title": "A", "scope": "FULL_TEXT", "field": "methodology", "value": "", "quote": context},
+    ]}
     with TestClient(app) as client:
-        response = client.post("/api/v1/papers/key-findings", json={"sources": [
-            {"label": "E1", "title": "A", "scope": "FULL_TEXT", "field": "methodology", "value": "", "quote": context},
-        ]})
+        response = client.post("/api/v1/papers/key-findings", json=request)
+        streamed = client.post("/api/v1/papers/key-findings/stream", json=request)
     assert response.status_code == 200
     assert response.json() == {"analysis": summary}
+    assert [json.loads(line.removeprefix("data: ")) for line in streamed.text.splitlines() if line] == [
+        {"type": "progress", "phase": "write_key_findings"},
+        {"type": "progress", "phase": "check_key_findings_citations"},
+        {"type": "result", "data": response.json()},
+    ]
 
 
 def test_benchmark_mode_drops_scores_without_a_matching_quote(monkeypatch):
@@ -114,11 +121,14 @@ def test_summary_supplements_an_omitted_paper_with_only_its_evidence(monkeypatch
         key_findings.Source(label="E3", title="B", scope="FULL_TEXT", field="evaluation_metrics",
                             value="", quote="Retention measured how many details participants remembered."),
     ])
+    phases = []
     if outcome == "timeout":
         with pytest.raises(key_findings.MissingComparisonCitation):
-            asyncio.run(key_findings.write_key_findings(request))
+            asyncio.run(key_findings.write_key_findings(request, phases.append))
     else:
-        assert asyncio.run(key_findings.write_key_findings(request)).analysis == f"{first}\n\n{result}"
+        assert asyncio.run(key_findings.write_key_findings(request, phases.append)).analysis == f"{first}\n\n{result}"
+    assert phases == ["write_key_findings", "check_key_findings_citations"] + (
+        [] if outcome == "already covered" else ["repair_key_findings", "check_key_findings_citations"])
     assert calls == ([["E1", "E2", "E3"]] if outcome == "already covered" else [["E1", "E2", "E3"], ["E2", "E3"]])
     assert models == (["first-writer"] if outcome == "already covered" else ["first-writer", "supplement-writer"])
 

@@ -29,8 +29,17 @@ async def analyze_stream(req: AnalyzeRequest, request: Request):
 
 @router.post("/key-findings", response_model=KeyFindingsResponse)
 async def key_findings(req: KeyFindingsRequest) -> KeyFindingsResponse:
+    return await _write_key_findings(req)
+
+
+@router.post("/key-findings/stream")
+async def key_findings_stream(req: KeyFindingsRequest):
+    return workflow_stream(lambda progress: _write_key_findings(req, progress))
+
+
+async def _write_key_findings(req: KeyFindingsRequest, progress=None) -> KeyFindingsResponse:
     try:
-        return await write_key_findings(req)
+        return await write_key_findings(req, progress)
     except MissingComparisonCitation as exc:
         raise HTTPException(502, f"{MISSING_CITATION}: {exc}") from exc
     except Exception as exc:

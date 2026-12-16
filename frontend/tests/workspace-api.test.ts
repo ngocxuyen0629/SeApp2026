@@ -160,11 +160,20 @@ it('analyses selected papers without writing a workspace report', async () => {
       type: 'paper-analysis-status', projectId: 'p', paperId: 'selected', text: 'Locating the full text or abstract…',
     })
     emit({ type: 'result', paperId: 'selected', data: { fields: {} } })
+  }).mockImplementationOnce(async (_path, _body, emit) => {
+    emit({ type: 'progress', phase: 'write_key_findings' })
+    emit({ type: 'progress', phase: 'repair_key_findings' })
+    expect(update).toHaveBeenLastCalledWith({
+      type: 'status', scope: 'workflow', text: 'Adding citations for papers missing from Key findings…',
+    })
+    emit({ type: 'result', data: { keyFindings: 'Summary' } })
   })
   expect(await askAgent(selected, 'Compare methods', undefined, update)).toMatchObject({ tab: 'matrix', reload: true })
   expect(apiEventStream).toHaveBeenCalledWith('/projects/p/paper-analyses/stream',
     { paperIds: ['selected'] }, expect.any(Function), 330000)
-  expect(apiRequest.mock.calls.map(([, path]) => path)).toEqual(['/projects/p/matrix/key-findings'])
+  expect(apiEventStream).toHaveBeenNthCalledWith(2, '/projects/p/matrix/key-findings/stream',
+    {}, expect.any(Function), 330000)
+  expect(apiRequest).not.toHaveBeenCalled()
 })
 
 it('streams up to ten analyses, preserves early results and handles legacy selections above ten', async () => {
@@ -185,6 +194,8 @@ it('streams up to ten analyses, preserves early results and handles legacy selec
     for (const id of ids.slice(2, 10)) emit(saved(id))
   }).mockImplementationOnce(async (_path, _body, emit) => {
     emit(saved('paper-11'))
+  }).mockImplementationOnce(async (_path, _body, emit) => {
+    emit({ type: 'result', data: { keyFindings: 'Summary' } })
   })
   const run = askAgent(selected, 'Compare methods', undefined, update)
   expect(apiEventStream).toHaveBeenCalledExactlyOnceWith('/projects/p/paper-analyses/stream',
@@ -201,7 +212,9 @@ it('streams up to ten analyses, preserves early results and handles legacy selec
   }))
   expect(apiEventStream).toHaveBeenNthCalledWith(2, '/projects/p/paper-analyses/stream',
     { paperIds: ['paper-11'] }, expect.any(Function), 330000)
-  expect(apiRequest).toHaveBeenCalledExactlyOnceWith('POST', '/projects/p/matrix/key-findings')
+  expect(apiEventStream).toHaveBeenNthCalledWith(3, '/projects/p/matrix/key-findings/stream',
+    {}, expect.any(Function), 330000)
+  expect(apiRequest).not.toHaveBeenCalled()
 })
 
 it('shows discovery milestones without retrying an interrupted mutation', async () => {
@@ -222,7 +235,11 @@ it('shows evidence search progress before receiving the saved verification repor
   vi.mocked(apiRequest).mockResolvedValueOnce([{ id: 'g1' }])
   vi.mocked(apiEventStream).mockImplementationOnce(async (_path, _body, emit) => {
     emit({ type: 'progress', phase: 'searching' })
-    expect(update).toHaveBeenLastCalledWith({ type: 'status', text: 'Searching for relevant papers…' })
+    expect(update).toHaveBeenLastCalledWith({ type: 'status', scope: 'workflow', text: 'Searching for relevant papers…' })
+    emit({ type: 'progress', phase: 'confirm_counterexample' })
+    expect(update).toHaveBeenLastCalledWith({
+      type: 'status', scope: 'workflow', text: 'Checking whether a paper directly contradicts the gap…',
+    })
     emit({ type: 'result', data: { gapId: 'g1', gapTitle: 'Gap', status: 'NEEDS_REVIEW',
       knownLimitations: [], papers: [], directions: [] } })
   })

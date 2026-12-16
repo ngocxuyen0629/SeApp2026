@@ -173,6 +173,12 @@ public class PaperController {
         return ApiResponse.success(matrixFindings.generate(user.getId(), projectId, benchmarkEvidence));
     }
 
+    @PostMapping("/projects/{projectId}/matrix/key-findings/stream")
+    public void streamMatrixFindings(@AuthenticationPrincipal CustomUserDetails user, @PathVariable UUID projectId,
+            @RequestParam(defaultValue = "false") boolean benchmarkEvidence, jakarta.servlet.http.HttpServletResponse response) {
+        WorkflowStream.run(response, progress -> matrixFindings.generate(user.getId(), projectId, benchmarkEvidence, progress));
+    }
+
     /** Looks a paper up across all projects of the current user. */
     @GetMapping("/papers/{paperId}")
     public ResponseEntity<ApiResponse<PaperDto>> getPaper(@AuthenticationPrincipal CustomUserDetails user,

@@ -768,7 +768,12 @@ describe('project page in the frame', () => {
 
   it('expands details below the selected gap, verifies once, and collapses on a second click', async () => {
     let finish!: (value: unknown) => void
-    client.askAgent.mockReturnValueOnce(new Promise((resolve) => { finish = resolve }))
+    const steps = ['Plan', 'Find papers', 'Classify papers', 'Check counterexample', 'Assess evidence',
+      'Check scope', 'Find full text', 'Read full text', 'Check report citations', 'Save verification']
+    client.askAgent.mockImplementationOnce((_bundle, _text, _gapId, update) => {
+      for (const text of steps) update({ type: 'status', scope: 'workflow', text })
+      return new Promise((resolve) => { finish = resolve })
+    })
     app('/projects/p1?tab=gaps')
     const inline = await screen.findByRole('region', { name: 'Gaps tools' })
     const list = within(inline).getByRole('list', { name: 'Candidate gaps' })
@@ -781,6 +786,9 @@ describe('project page in the frame', () => {
     expect(open).toHaveAttribute('aria-controls', detail.id)
     expect(open).toHaveFocus()
     await userEvent.click(within(detail).getByRole('button', { name: 'Validate this gap' }))
+    const progress = within(inline).getByRole('region', { name: 'Workflow progress' })
+    expect(within(progress).getAllByRole('listitem').map((step) => step.textContent)).toEqual(steps)
+    expect(within(progress).getByText('Save verification', { selector: 'li' })).toHaveAttribute('aria-current', 'step')
     const running = within(detail).getByRole('button', { name: 'Validating…' })
     expect(running).toBeDisabled()
     await userEvent.click(running)
@@ -789,6 +797,8 @@ describe('project page in the frame', () => {
     )
     finish({ message: { id: 'verified', role: 'agent', text: 'Verification finished.' } })
     expect(await screen.findByText('Verification finished.')).toBeInTheDocument()
+    expect(progress).toHaveTextContent('Check counterexample')
+    expect(within(progress).getByText('Save verification', { selector: 'li' })).not.toHaveAttribute('aria-current')
     expect(within(detail).getByRole('button', { name: 'Validate this gap' })).toBeEnabled()
     expect(screen.getByRole('button', { name: 'Open Gaps' })).toHaveAttribute('aria-pressed', 'true')
     await userEvent.click(open)

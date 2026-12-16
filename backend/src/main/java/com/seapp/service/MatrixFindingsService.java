@@ -3,6 +3,7 @@ package com.seapp.service;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import java.util.function.Consumer;
 import java.util.stream.Stream;
 
 import org.springframework.http.HttpStatus;
@@ -43,6 +44,11 @@ public class MatrixFindingsService {
     }
 
     public MatrixFindings generate(UUID userId, UUID projectId, boolean benchmarkEvidence) {
+        return generate(userId, projectId, benchmarkEvidence, null);
+    }
+
+    public MatrixFindings generate(UUID userId, UUID projectId, boolean benchmarkEvidence, Consumer<String> progress) {
+        if (progress != null) progress.accept("collect_comparison_evidence");
         var sources = new ArrayList<MatrixFindings.Source>();
         var references = new ArrayList<MatrixFindings.Reference>();
         var included = papers.list(userId, projectId).stream()
@@ -77,7 +83,8 @@ public class MatrixFindingsService {
         String analysis = NO_FINDINGS;
         if (!sources.isEmpty()) {
             try {
-                var response = ai.writeMatrixFindings(new MatrixFindings.Request(sources, benchmarkEvidence));
+                var request = new MatrixFindings.Request(sources, benchmarkEvidence);
+                var response = progress == null ? ai.writeMatrixFindings(request) : ai.writeMatrixFindings(request, progress);
                 if (response == null || response.analysis() == null || response.analysis().isBlank()) {
                     throw new RestClientException("Empty findings");
                 }
@@ -88,6 +95,9 @@ public class MatrixFindingsService {
                     throw new ApiException(ErrorCode.INTERNAL_ERROR,
                             "Key findings did not cite every paper with usable evidence after repair.", HttpStatus.BAD_GATEWAY);
                 }
+                if (progress != null) {
+                    throw new ApiException(ErrorCode.INTERNAL_ERROR, "Could not write key findings.", HttpStatus.BAD_GATEWAY);
+                }
                 throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Could not write key findings.", ex);
             }
         }
@@ -96,6 +106,7 @@ public class MatrixFindingsService {
                 ? "One included paper is not covered by the excerpts available for this summary."
                 : omitted + " included papers are not covered by the excerpts available for this summary.");
         var snapshot = new MatrixFindings(analysis, List.copyOf(references), coverageNote);
+        if (progress != null) progress.accept("saving_key_findings");
         jdbc.update("""
                 INSERT INTO project_matrix_findings(project_id, snapshot) VALUES (?, CAST(? AS jsonb))
                 ON CONFLICT (project_id) DO UPDATE SET snapshot = EXCLUDED.snapshot

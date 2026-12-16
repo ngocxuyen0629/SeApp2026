@@ -66,19 +66,26 @@ export async function getPaperGraph(projectId: string, paper: Omit<CitationPaper
 
 export interface AgentReply { message: ChatMessage; tab?: ResultsTab; reload?: boolean }
 export type AgentUpdate =
-  | { type: 'status'; text: string; scope?: 'clarification' }
+  | { type: 'status'; text: string; scope?: 'clarification' | 'workflow' }
   | { type: 'text'; delta: string }
   | { type: 'reset' }
-  | { type: 'paper-analysis-status'; projectId: string; paperId: string; text: string }
+  | { type: 'paper-analysis-status'; projectId: string; paperId: string; text: string; start?: boolean }
   | { type: 'paper-analysis-saved'; projectId: string; analysis: PaperAnalysis; evidence: Evidence[] }
 type UpdateAgent = (update: AgentUpdate) => void
 
 const WORKFLOW_PHASE: Record<string, string> = {
   resolve_source: 'Locating the full text or abstract…',
+  parse_attached_pdf: 'Reading the attached PDF…',
   extract_full_text: 'Extracting findings from the full text…',
   extract_abstract: 'Extracting findings from the abstract…',
   validate_evidence: 'Checking quotes against the source…',
+  metadata_only: 'No readable text found; using paper metadata…',
   saving_analysis: 'Saving the paper analysis…',
+  collect_comparison_evidence: 'Collecting source quotes for Key findings…',
+  write_key_findings: 'Writing the cited comparison summary…',
+  check_key_findings_citations: 'Checking that Key findings cite each paper with usable evidence…',
+  repair_key_findings: 'Adding citations for papers missing from Key findings…',
+  saving_key_findings: 'Saving Key findings…',
   generate_candidates: 'Finding potential gaps in the compared papers…',
   compare_candidates: 'Checking candidates against all compared papers…',
   build_verification_brief: 'Preparing evidence and questions for each gap…',
@@ -90,7 +97,12 @@ const WORKFLOW_PHASE: Record<string, string> = {
   searching: 'Searching for relevant papers…',
   classifying: 'Checking how the papers relate to this gap…',
   assessing: 'Assessing the evidence and scope of the gap…',
+  confirm_counterexample: 'Checking whether a paper directly contradicts the gap…',
+  check_verification_scope: 'Checking whether the evidence matches each condition of the gap…',
+  recheck_named_abstract: 'Rechecking the abstract of the paper named in the gap…',
+  repair_verification_citations: 'Repairing verification report citations…',
   guard_verification_citations: 'Checking the report’s source citations…',
+  finding_html: 'Looking for an ar5iv full-text version…',
   finding_pdf: 'Looking for an open-access PDF…',
   downloading_pdf: 'Downloading the PDF…',
   reading_html: 'Checking evidence in the HTML full text…',
@@ -98,6 +110,7 @@ const WORKFLOW_PHASE: Record<string, string> = {
   validating: 'Checking evidence against the source…',
   directions: 'Preparing research directions…',
   guard_direction_citations: 'Checking that each direction cites a source…',
+  repair_direction_citations: 'Repairing citations for the affected directions…',
   saving_verification: 'Saving the verification report…',
 }
 
@@ -521,7 +534,7 @@ async function analysePapers(bundle: ProjectBundle, update?: UpdateAgent): Promi
   const projectId = bundle.project.id
   let done = 0
   const failed: string[] = []
-  update?.({ type: 'status', text: 'Analysing included papers…' })
+  update?.({ type: 'status', scope: 'workflow', text: 'Analysing included papers…' })
   const report = (paperId: string, text: string) => update?.({ type: 'paper-analysis-status', projectId, paperId, text })
   const fail = (paperId: string, message: string) => {
     failed.push(message)
@@ -530,7 +543,7 @@ async function analysePapers(bundle: ProjectBundle, update?: UpdateAgent): Promi
   for (let offset = 0; offset < todo.length; offset += MAX_COMPARISON_PAPERS) {
     const paperIds = todo.slice(offset, offset + MAX_COMPARISON_PAPERS).map((paper) => paper.id)
     const pending = new Set(paperIds)
-    for (const id of paperIds) report(id, 'Analysing paper…')
+    for (const paperId of paperIds) update?.({ type: 'paper-analysis-status', projectId, paperId, text: 'Analysing paper…', start: true })
     let interrupted = 'The live connection ended. Reload the project to check whether the analysis finished before retrying.'
     try {
       await apiEventStream(`/projects/${projectId}/paper-analyses/stream`, { paperIds }, (value) => {
@@ -645,9 +658,14 @@ async function executeAgent(bundle: ProjectBundle, text: string, requestedGapId?
     const r = await analysePapers(bundle, update)
     let summaryNote = ''
     if (r.done > 0 || hasAnalyzed) {
-      update?.({ type: 'status', text: 'Writing the cited comparison summary…' })
+      const path = `/projects/${bundle.project.id}/matrix/key-findings`
       try {
-        await apiRequest('POST', `/projects/${bundle.project.id}/matrix/key-findings`)
+        if (update) {
+          update({ type: 'status', scope: 'workflow', text: 'Preparing Key findings…' })
+          await runWorkflow(path, (text) => update({ type: 'status', scope: 'workflow', text }))
+        } else {
+          await apiRequest('POST', path)
+        }
       } catch (error) {
         summaryNote = ` The comparison summary could not be updated. ${describeError(error)}`
       }
@@ -667,7 +685,7 @@ async function executeAgent(bundle: ProjectBundle, text: string, requestedGapId?
   }
   if (requestedGapId) {
     try {
-      update?.({ type: 'status', text: 'Checking the selected gap…' })
+      update?.({ type: 'status', scope: 'workflow', text: 'Checking the selected gap…' })
       const gaps = await apiRequest<Pick<GapDto, 'id'>[]>('GET', `/projects/${bundle.project.id}/gaps`)
       if (!gaps.some((g) => g.id === requestedGapId)) {
         return reply('This gap is no longer available. Reload the project and choose another gap.', 'gaps', undefined, true)
@@ -1068,10 +1086,10 @@ export async function listGaps(projectId: string): Promise<Gap[]> {
 
 /** Runs M6 for one gap. The server stores the report before this call returns. */
 export async function verifyGap(projectId: string, gapId: string, update?: UpdateAgent): Promise<{ gap: Gap; directions: Direction[]; paperCount: number; snapshotId?: string }> {
-  update?.({ type: 'status', text: 'Finding sources and checking evidence for the gap…' })
+  update?.({ type: 'status', scope: 'workflow', text: 'Finding sources and checking evidence for the gap…' })
   const path = `/projects/${projectId}/gaps/${gapId}/verification`
   const report = update
-    ? await runWorkflow<VerificationReportDto>(path, (text) => update({ type: 'status', text }))
+    ? await runWorkflow<VerificationReportDto>(path, (text) => update({ type: 'status', scope: 'workflow', text }))
     : await apiRequest<VerificationReportDto>('POST', path)
   return { ...mapReport(report), snapshotId: report.snapshotId }
 }
