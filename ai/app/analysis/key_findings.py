@@ -11,6 +11,7 @@ from langsmith import tracing_context
 from pydantic import BaseModel, Field
 
 from ..core.config import settings
+from ..core.llm.fallback import invoke_with_nvidia_fallback
 from ..core.llm.factory import create_chat_model
 
 log = logging.getLogger(__name__)
@@ -153,7 +154,10 @@ def _missing_sources(sources: list[Source], analysis: str) -> list[Source]:
 
 
 async def _summarize(model, prompt: str, request: KeyFindingsRequest) -> str:
-    reply = await model.ainvoke([SystemMessage(prompt), HumanMessage(request.model_dump_json(include={"sources"}))])
+    reply = await invoke_with_nvidia_fallback(
+        model.ainvoke, [SystemMessage(prompt), HumanMessage(request.model_dump_json(include={"sources"}))],
+        max_tokens=2400, fallback_timeout=25, label="M4 Key findings",
+    )
     if reply.response_metadata.get("finish_reason") in {"length", "content_filter"}:
         raise ValueError("Incomplete comparison summary")
     response = KeyFindingsResponse(analysis=reply.text)

@@ -1,5 +1,6 @@
 import asyncio
 import base64
+from unittest.mock import Mock
 
 import httpx
 import pymupdf
@@ -98,6 +99,23 @@ def test_m4_model_setting_is_independent_of_shared_model(monkeypatch, override, 
     assert calls == [expected]
     shared = create_chat_model(config=config, base_url="https://gateway.example", api_key="fixture-key")
     assert shared.model_name == "shared-model"
+
+
+@pytest.mark.parametrize("fields", ['{"methodology": {"value": "Survey"}}', ["invalid"]])
+def test_m4_handles_non_object_fields_from_model(monkeypatch, fields):
+    async def invoke(*args, **kwargs):
+        return AIMessage(content="", tool_calls=[{
+            "name": "record_analysis", "args": {"fields": fields}, "id": "m4-tool",
+        }])
+
+    monkeypatch.setattr(extraction, "invoke_with_nvidia_fallback", invoke)
+    monkeypatch.setattr(extraction, "create_chat_model", Mock())
+    if isinstance(fields, str):
+        assert asyncio.run(extraction._call_tool("system", "prompt"))["fields"]["methodology"]["value"] == "Survey"
+    else:
+        with pytest.raises(HTTPException) as error:
+            asyncio.run(extraction._call_tool("system", "prompt"))
+        assert error.value.status_code == 502
 
 
 @pytest.mark.parametrize("enabled", [True, False])

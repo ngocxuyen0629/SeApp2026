@@ -125,9 +125,14 @@ it('routes replies to clarification when a draft journey was marked done early',
 })
 
 it('starts the automatic search directly and uses its saved status after reload', async () => {
-  vi.mocked(apiRequest).mockResolvedValueOnce({ id: 'search', status: 'COMPLETED' })
-  await searchAfterClarification({ ...bundle, automaticSearchRequested: true }, vi.fn())
-  expect(apiRequest).toHaveBeenCalledExactlyOnceWith('POST', '/projects/p/literature-searches/automatic', {}, 450000)
+  vi.mocked(apiEventStream).mockImplementationOnce(async (_path, _body, onEvent) => {
+    onEvent({ type: 'progress', phase: 'model_fallback' })
+    onEvent({ type: 'result', data: { id: 'search', status: 'COMPLETED' } })
+  })
+  const update = vi.fn()
+  await expect(searchAfterClarification({ ...bundle, automaticSearchRequested: true }, update)).resolves.toMatchObject({ id: 'search' })
+  expect(apiEventStream).toHaveBeenCalledExactlyOnceWith('/projects/p/literature-searches/automatic/stream', {}, expect.any(Function), 450000)
+  expect(update).toHaveBeenCalledWith({ type: 'status', scope: 'workflow', text: 'Continuing with the fallback model…', fallback: true })
   vi.mocked(apiRequest).mockImplementation(async (_method, path) => {
     if (path === '/projects/p') return { id: 'p', title: 'Test', currentStage: 'LITERATURE_DISCOVERY',
       originalIdea: 'Idea', automaticSearchRequested: true, stages: [] }
@@ -143,12 +148,15 @@ it('starts the automatic search directly and uses its saved status after reload'
 })
 
 it('uses the confirmed-profile search and links results when Papers was opened too early', async () => {
-  vi.mocked(apiRequest).mockResolvedValueOnce({ results: [{ paper: { id: 'paper-1' } }] }).mockResolvedValueOnce({})
+  vi.mocked(apiEventStream).mockImplementationOnce(async (_path, _body, emit) => {
+    emit({ type: 'result', data: { results: [{ paper: { id: 'paper-1' } }] } })
+  })
+  vi.mocked(apiRequest).mockResolvedValueOnce({})
   const profileMeta = { version: 1, status: 'CLARIFIED', searchReady: true, canReview: true,
     canConfirm: true, blocking: [], lastReviewedVersion: 1 }
   await searchAfterClarification({ ...bundle, profileMeta }, vi.fn())
-  expect(apiRequest).toHaveBeenNthCalledWith(1, 'POST', '/projects/p/literature-searches', {}, 450000)
-  expect(apiRequest).toHaveBeenNthCalledWith(2, 'POST', '/projects/p/papers/paper-1')
+  expect(apiEventStream).toHaveBeenCalledExactlyOnceWith('/projects/p/literature-searches/stream', {}, expect.any(Function), 450000)
+  expect(apiRequest).toHaveBeenCalledExactlyOnceWith('POST', '/projects/p/papers/paper-1')
 })
 
 it('analyses selected papers without writing a workspace report', async () => {
@@ -158,6 +166,11 @@ it('analyses selected papers without writing a workspace report', async () => {
     emit({ type: 'progress', paperId: 'selected', phase: 'resolve_source' })
     expect(update).toHaveBeenLastCalledWith({
       type: 'paper-analysis-status', projectId: 'p', paperId: 'selected', text: 'Locating the full text or abstract…',
+    })
+    emit({ type: 'progress', paperId: 'selected', phase: 'model_fallback' })
+    expect(update).toHaveBeenLastCalledWith({
+      type: 'paper-analysis-status', projectId: 'p', paperId: 'selected', fallback: true,
+      text: 'Continuing with the fallback model…',
     })
     emit({ type: 'result', paperId: 'selected', data: { fields: {} } })
   }).mockImplementationOnce(async (_path, _body, emit) => {
@@ -239,6 +252,11 @@ it('shows evidence search progress before receiving the saved verification repor
     emit({ type: 'progress', phase: 'confirm_counterexample' })
     expect(update).toHaveBeenLastCalledWith({
       type: 'status', scope: 'workflow', text: 'Checking whether a paper directly contradicts the gap…',
+    })
+    emit({ type: 'progress', phase: 'model_fallback' })
+    expect(update).toHaveBeenLastCalledWith({
+      type: 'status', scope: 'workflow', fallback: true,
+      text: 'Continuing with the fallback model…',
     })
     emit({ type: 'result', data: { gapId: 'g1', gapTitle: 'Gap', status: 'NEEDS_REVIEW',
       knownLimitations: [], papers: [], directions: [] } })

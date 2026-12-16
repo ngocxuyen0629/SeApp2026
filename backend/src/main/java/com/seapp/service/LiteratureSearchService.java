@@ -45,6 +45,7 @@ import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Consumer;
 import java.util.regex.Pattern;
 
 @Service
@@ -98,8 +99,13 @@ public class LiteratureSearchService {
     }
 
     public LiteratureSearchResponse search(UUID userId, UUID projectId, LiteratureSearchRequest req) {
+        return search(userId, projectId, req, null);
+    }
+
+    public LiteratureSearchResponse search(UUID userId, UUID projectId, LiteratureSearchRequest req,
+                                           Consumer<String> progress) {
         var plan = Objects.requireNonNull(tx.execute(status -> planSearch(userId, projectId, req)));
-        var loaded = fetch(plan);
+        var loaded = fetch(plan, progress);
         return tx.execute(status -> persist(plan, loaded, false));
     }
 
@@ -138,6 +144,11 @@ public class LiteratureSearchService {
     }
 
     public LiteratureSearchResponse searchAfterClarification(UUID userId, UUID projectId) {
+        return searchAfterClarification(userId, projectId, null);
+    }
+
+    public LiteratureSearchResponse searchAfterClarification(UUID userId, UUID projectId,
+                                                               Consumer<String> progress) {
         tx.executeWithoutResult(status -> projectAccess.requireOwned(userId, projectId));
         var work = new CompletableFuture<LiteratureSearchResponse>();
         var prior = automaticInFlight.putIfAbsent(projectId, work);
@@ -150,7 +161,7 @@ public class LiteratureSearchService {
             }
         }
         try {
-            var result = runAutomaticSearch(userId, projectId);
+            var result = runAutomaticSearch(userId, projectId, progress);
             work.complete(result);
             return result;
         } catch (RuntimeException | Error failure) {
@@ -161,12 +172,13 @@ public class LiteratureSearchService {
         }
     }
 
-    private LiteratureSearchResponse runAutomaticSearch(UUID userId, UUID projectId) {
+    private LiteratureSearchResponse runAutomaticSearch(UUID userId, UUID projectId,
+                                                         Consumer<String> progress) {
         var existing = tx.execute(status -> searchRepository.findByProjectIdAndAfterClarificationTrue(projectId)
                 .filter(search -> search.getStatus() == SearchStatus.COMPLETED).map(this::response).orElse(null));
         if (existing != null) return existing;
         var plan = Objects.requireNonNull(tx.execute(status -> automaticPlan(userId, projectId)));
-        var loaded = fetch(plan);
+        var loaded = fetch(plan, progress);
         return tx.execute(status -> {
             var project = projectAccess.requireOwned(userId, projectId);
             // Only serialize persistence. Network calls can take minutes.
@@ -206,7 +218,7 @@ public class LiteratureSearchService {
         return new SearchPlan(project, request, SEMANTIC_SCHOLAR, query, profile, true);
     }
 
-    private Lookup fetch(SearchPlan plan) {
+    private Lookup fetch(SearchPlan plan, Consumer<String> progress) {
         var req = plan.request();
         int perPage = req.perPage() == null ? 0 : req.perPage();
         int page = req.page() == null ? 1 : req.page();
@@ -220,8 +232,10 @@ public class LiteratureSearchService {
         try {
             if (plan.scopeSearch() && plan.profile() != null && plan.profile().getProfileData() != null
                     && plan.profile().getProfileData().get("fields") instanceof Map<?, ?> fields) {
-                var papers = aiScholarClient.searchProfile(plan.query(), plan.project().getOriginalIdea(), fields,
-                        cutoff, perPage > 0 ? Math.min(20, perPage) : 20);
+                int limit = perPage > 0 ? Math.min(20, perPage) : 20;
+                var papers = progress == null
+                        ? aiScholarClient.searchProfile(plan.query(), plan.project().getOriginalIdea(), fields, cutoff, limit)
+                        : aiScholarClient.searchProfile(plan.query(), plan.project().getOriginalIdea(), fields, cutoff, limit, progress);
                 if (papers == null) throw new RestClientException("Empty profile search response");
                 return new Lookup(papers, cutoff);
             }

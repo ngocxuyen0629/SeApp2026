@@ -5,7 +5,7 @@ import time
 from typing import TYPE_CHECKING
 
 from ..core.llm.factory import create_chat_model
-from ..core.llm.structured import tool_arguments
+from ..core.llm.structured import decode_tool_containers, tool_arguments
 from ..core.config import settings
 from .runtime import ProviderFailure, provider_call
 from .schemas import (Candidate, CandidateGeneration, ComparisonOutput, ComparisonResult, BriefAnnotationsOutput)
@@ -96,10 +96,11 @@ async def _call_tool(node: str, schema, state: "GapWorkflowState", previous: dic
         snapshot = {"context": snapshot["context"], "evidence": [e.model_dump(mode="json", by_alias=True)
                     for p in state["request"].papers for e in p.evidence if e.evidence_id in ids]}
     payload = {"snapshot": snapshot, **previous}
+    parameters = schema.model_json_schema(by_alias=True)
     try:
         message = await provider_call(runtime, state["deadline"], node, dict(
             tools=[{"type": "function", "function": {"name": node, "description": NODE_INSTRUCTIONS[node],
-                    "parameters": schema.model_json_schema(by_alias=True)}}],
+                    "parameters": parameters}}],
             tool_choice=node,
             messages=[{"role": "system", "content": SYSTEM_PROMPT + "\n" + NODE_INSTRUCTIONS[node]},
                       {"role": "user", "content": json.dumps(payload, ensure_ascii=False)}]))
@@ -112,6 +113,7 @@ async def _call_tool(node: str, schema, state: "GapWorkflowState", previous: dic
     raw = tool_arguments(message, node)
     if raw is None:
         raise NodeFailure("GAP_AI_INVALID_OUTPUT", diagnostic_code="TOOL_ARGUMENTS_MISSING_OR_INVALID")
+    raw = decode_tool_containers(raw, parameters)
     validate_source_references(raw, state["request"])
     return raw
 

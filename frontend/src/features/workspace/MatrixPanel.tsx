@@ -3,6 +3,7 @@ import clsx from 'clsx'
 import { ArrowRight, CheckCircle2, FileUp, X } from 'lucide-react'
 import { analyzePaper, describeError, uploadPaperPdf } from '@/api/client'
 import { demoEnabled } from '@/api/demo'
+import { useFallbackToast } from '@/components/Toast'
 import { DEFAULT_MATRIX_FIELDS, FIELDS, authorsShort } from '@/lib/labels'
 import { useProject } from '@/store/project'
 import type { Evidence, MatrixFieldKey, Paper } from '@/types'
@@ -36,6 +37,7 @@ export function MatrixPanel({ onAsk, onNext, compact = false }: {
   compact?: boolean
 }) {
   const { bundle, thinking, refresh, paperAnalysisProgress } = useProject()
+  const notifyFallback = useFallbackToast()
   const b = bundle!
   const compareReasonId = useId()
   const findingsId = useId()
@@ -60,7 +62,14 @@ export function MatrixPanel({ onAsk, onNext, compact = false }: {
     try {
       await uploadPaperPdf(projectId, file, undefined, paper.id)
       saved = true
-      const analysis = await analyzePaper(projectId, paper.id, report)
+      let fallbackNotified = false
+      const analysis = await analyzePaper(projectId, paper.id, (text, phase) => {
+        if (!fallbackNotified && phase === 'model_fallback') {
+          notifyFallback()
+          fallbackNotified = true
+        }
+        report(text)
+      })
       await refresh()
       report(analysis.analysisScope === 'FULL_TEXT'
         ? `Updated “${paper.title}” using the full text.`

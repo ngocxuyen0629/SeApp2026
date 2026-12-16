@@ -4,7 +4,10 @@ import json
 from contextlib import suppress
 
 from fastapi import HTTPException
+from fastapi.encoders import jsonable_encoder
 from fastapi.responses import StreamingResponse
+
+from ..core.llm.fallback import fallback_progress
 
 
 def workflow_stream(work):
@@ -15,14 +18,17 @@ def workflow_stream(work):
             queue.put_nowait({"type": "progress", "phase": phase})
 
         async def run():
+            token = fallback_progress.set(progress)
             try:
                 result = await work(progress)
-                event = {"type": "result", "data": result.model_dump(mode="json", by_alias=True)}
+                event = {"type": "result", "data": jsonable_encoder(result)}
             except HTTPException as exc:
                 event = {"type": "error", "status": exc.status_code,
                          "data": getattr(exc, "stream_error", {"message": exc.detail})}
             except Exception:
                 event = {"type": "error", "status": 502, "data": {"message": "The AI workflow failed."}}
+            finally:
+                fallback_progress.reset(token)
             queue.put_nowait(event)
 
         task = asyncio.create_task(run())

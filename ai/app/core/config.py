@@ -11,6 +11,9 @@ class Settings(BaseSettings):
     llm_base_url: str = ""
     llm_api_key: SecretStr | None = None
     llm_model: str = "gpt-6-luna"
+    nvidia_api_key: SecretStr | None = None
+    nvidia_base_url: str = "https://integrate.api.nvidia.com/v1"
+    nvidia_model: str = "nvidia/nemotron-3.5-super-vl-120b-a12b"
     m3_llm_model: str = "cx/gpt-6.1-terra"
     m4_llm_model: str = "cx/gpt-6.2-sol"
     m4_llm_http2: bool = True

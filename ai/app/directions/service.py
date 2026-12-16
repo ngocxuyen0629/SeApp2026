@@ -22,8 +22,10 @@ from processed_pdf.ar5iv import HtmlDocument, fetch_ar5iv
 from processed_pdf.open_access import PdfFetchTimeout, fetch_full_text
 
 from ..core.config import settings
+from ..core.llm.fallback import invoke_with_nvidia_fallback
+from ..core.llm.fallback import is_transient_provider_error as _is_transient_provider_error
 from ..core.llm.factory import create_chat_model
-from ..core.llm.structured import tool_arguments
+from ..core.llm.structured import decode_tool_containers, tool_arguments
 from ..core.paper_identity import arxiv_id, is_arxiv, normalize_doi, source_identifier, title_key
 from ..papers.openalex_client import OpenAlexClient
 from ..papers.schemas import PaperMetadata
@@ -101,18 +103,6 @@ def source_priority(abstract: str | None, url: str | None, doi: str | None) -> t
     return bool((abstract or "").strip()), not preprint, bool(url or doi)
 
 
-def _is_transient_provider_error(error: Exception) -> bool:
-    # LangChain/OpenAI may wrap the transport exception; do not inspect/log its payload.
-    while error is not None:
-        if isinstance(error, (httpx.TransportError, ConnectionError, TimeoutError)):
-            return True
-        status = getattr(error, "status_code", None) or getattr(getattr(error, "response", None), "status_code", None)
-        if status in (408, 429, 500, 502, 503, 504):
-            return True
-        error = error.__cause__
-    return False
-
-
 async def _tool_call(model_factory, name: str, schema: dict, prompt: str, *, validation_schema: dict | None = None) -> dict:
     tool = {
         "type": "function",
@@ -125,8 +115,10 @@ async def _tool_call(model_factory, name: str, schema: dict, prompt: str, *, val
             model = model_factory(max_tokens=max_tokens).bind_tools(
                 [tool], tool_choice={"type": "function", "function": {"name": name}}
             )
-            message = await model.ainvoke([
-                SystemMessage(content=GAP_VERIFY_SYSTEM), HumanMessage(content=prompt + retry_note)])
+            message = await invoke_with_nvidia_fallback(
+                model.ainvoke, [SystemMessage(content=GAP_VERIFY_SYSTEM), HumanMessage(content=prompt + retry_note)],
+                tool=tool, max_tokens=max_tokens, label=f"M6 {name}", can_fallback=attempt > 0,
+            )
         except ValueError as error:
             raise VerificationError(503, "M6_CONFIGURATION", "LLM configuration unavailable") from error
         except Exception as error:
@@ -151,7 +143,9 @@ async def _tool_call(model_factory, name: str, schema: dict, prompt: str, *, val
                 max_tokens = max(max_tokens, min(8192, max_tokens * 2))
             continue
         try:
-            _validate(args, validation_schema if validation_schema is not None else schema)
+            output_schema = validation_schema if validation_schema is not None else schema
+            args = decode_tool_containers(args, output_schema)
+            _validate(args, output_schema)
             return args
         except VerificationError as error:
             logger.warning("M6 tool=%s code=%s: %s", name, error.code, error.detail)
@@ -271,7 +265,7 @@ async def _synthesize(model_factory, req: VerifyGapRequest, papers: list[FoundPa
         "novelty": SCORE_SCHEMA,
         "feasibility": SCORE_SCHEMA,
         "impact": SCORE_SCHEMA,
-        "known_limitations": {"type": "array", "items": {"type": "string"}},
+        "known_limitations": {"type": ["array", "string"], "items": {"type": "string"}},
         "citation_anchors": {"type": "array", "items": _schema({
             "text": {"type": "string"},
             "evidence_ids": {"type": "array", "items": {"type": "string"}},
@@ -286,10 +280,12 @@ async def _synthesize(model_factory, req: VerifyGapRequest, papers: list[FoundPa
     prompt = synthesis_prompt(f"{req.gap.title}\n{req.gap.description}", items, project_evidence, req.discovery_questions)
     if citation_repair:
         prompt += ("\nValidation error M6_CITATION_REQUIRED: the previous report had no valid citation. "
-                   "In known_limitations add one sourced factual sentence about the scope or findings of a relevant "
-                   "supplied excerpt and anchor that exact sentence. Do not support a stronger verdict or invent evidence.")
+                   "Choose one relevant excerpt with an E# or P# ID and quote one complete sentence from it verbatim "
+                   "as a standalone known_limitations item. Copy that identical string to citation_anchors[].text "
+                   "and put only its exact E# or P# ID in evidence_ids. Do not strengthen the verdict or invent evidence.")
     raw = await _tool_call(model_factory, "synthesize_verification", schema, prompt)
-    raw.setdefault("known_limitations", [])
+    limitations = raw.get("known_limitations", [])
+    raw["known_limitations"] = [limitations] if isinstance(limitations, str) else limitations
     return raw
 
 

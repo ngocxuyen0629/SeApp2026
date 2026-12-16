@@ -104,10 +104,13 @@ it('offers the unknown option even when it was only included in the display text
   expect(result.options).toContain(unknown)
 })
 
-it('distinguishes gateway failure from network failure and keeps the original error code', () => {
-  const error = describeError(new ApiError('GAP_AI_INVALID_OUTPUT', 502))
-  expect(error).not.toContain('could not be reached')
-  expect(error).toContain('GAP_AI_INVALID_OUTPUT')
+it('explains why gap search stopped and keeps network errors distinct', () => {
+  expect(describeError(new ApiError('Could not generate research gaps (GAP_AI_INVALID_OUTPUT)', 502)))
+    .toBe('Gap search stopped because the AI response did not pass validation. No new gaps were saved. (GAP_AI_INVALID_OUTPUT)')
+  expect(describeError(new ApiError('Could not generate research gaps (GAP_AI_TIMEOUT)', 504)))
+    .toBe('Gap search reached its time limit. No new gaps were saved. (GAP_AI_TIMEOUT)')
+  expect(describeError(new ApiError('Gap verification returned invalid structured output; retry is available', 502)))
+    .toBe('Gap verification stopped because the AI response did not pass validation. No new report was saved.')
   expect(describeError(new ApiError('network unavailable', 0))).toContain('Could not reach the server')
 })
 

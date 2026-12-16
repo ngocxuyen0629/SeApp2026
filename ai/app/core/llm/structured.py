@@ -3,6 +3,32 @@
 import json
 
 
+def decode_tool_containers(value, schema: dict, *, definitions=None):
+    """Decode JSON-encoded tool containers while leaving validation to the caller."""
+    if definitions is None:
+        definitions = schema.get("$defs", {})
+    ref = schema.get("$ref", "")
+    if ref.startswith("#/$defs/"):
+        schema = definitions.get(ref.removeprefix("#/$defs/"), schema)
+    expected = schema.get("type")
+    types = expected if isinstance(expected, list) else [expected]
+    if isinstance(value, str) and value.lstrip().startswith(("{", "[")):
+        try:
+            decoded = json.loads(value)
+        except ValueError:
+            pass
+        else:
+            if (isinstance(decoded, dict) and "object" in types) or (isinstance(decoded, list) and "array" in types):
+                value = decoded
+    if isinstance(value, dict) and "object" in types:
+        for key, field in schema.get("properties", {}).items():
+            if key in value:
+                value[key] = decode_tool_containers(value[key], field, definitions=definitions)
+    if isinstance(value, list) and "array" in types and "items" in schema:
+        return [decode_tool_containers(item, schema["items"], definitions=definitions) for item in value]
+    return value
+
+
 def json_object_from_text(content: object) -> dict | None:
     """The JSON object a model wrote as plain text (optionally in a ``` fence), or None."""
     if isinstance(content, list):

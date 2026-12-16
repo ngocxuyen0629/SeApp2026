@@ -14,6 +14,7 @@ import java.util.List;
 import java.time.LocalDate;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.function.Consumer;
 
 /**
  * Calls the Python AI service for scholarly source integration
@@ -55,12 +56,27 @@ public class AiScholarClient {
                 .retrieve().body(new ParameterizedTypeReference<List<Candidate>>() {});
     }
 
+    public List<Candidate> profileBenchmarkSuggestions(Map<?, ?> fields, Consumer<String> progress) {
+        return List.of(AiWorkflowStream.post(profileSuggestionsClient, "/api/v1/papers/profile-benchmark-suggestions/stream",
+                Map.of("fields", fields), Candidate[].class, progress));
+    }
+
     public List<PaperMetadata> searchProfile(String query, String idea, Map<?, ?> fields, LocalDate cutoff, int limit) {
+        return benchmarkClient.post().uri("/api/v1/papers/profile-search").body(profileSearchBody(query, idea, fields, cutoff, limit))
+                .retrieve().body(new ParameterizedTypeReference<List<PaperMetadata>>() {});
+    }
+
+    public List<PaperMetadata> searchProfile(String query, String idea, Map<?, ?> fields, LocalDate cutoff,
+                                             int limit, Consumer<String> progress) {
+        return List.of(AiWorkflowStream.post(benchmarkClient, "/api/v1/papers/profile-search/stream",
+                profileSearchBody(query, idea, fields, cutoff, limit), PaperMetadata[].class, progress));
+    }
+
+    private Map<String, Object> profileSearchBody(String query, String idea, Map<?, ?> fields, LocalDate cutoff, int limit) {
         var body = new LinkedHashMap<String, Object>(Map.of("query", query, "original_idea", idea,
                 "fields", fields, "limit", limit));
         if (cutoff != null) body.put("cutoff", cutoff.toString());
-        return benchmarkClient.post().uri("/api/v1/papers/profile-search").body(body)
-                .retrieve().body(new ParameterizedTypeReference<List<PaperMetadata>>() {});
+        return body;
     }
 
     public List<PaperMetadata> search(String provider, String query, int perPage, int page) {

@@ -4,6 +4,7 @@ import asyncio
 import json
 import random
 from collections.abc import Awaitable, Callable
+from contextvars import ContextVar
 from typing import Protocol, TypeVar
 from urllib.parse import urlparse
 
@@ -12,10 +13,13 @@ from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, Tool
 from pydantic_core import from_json
 
 from ..core.llm.factory import create_chat_model
+from ..core.llm.fallback import invoke_with_nvidia_fallback, nvidia_fallback_enabled, primary_unavailable
+from ..core.llm.structured import decode_tool_containers
 from .context import MAX_CONTEXT_CHARS, target_suffix
 from .models import Analysis, Composition, LlmContext, QuestionTarget, WebLookupRequest, WebRefinement, WebSearchCall
 
 T = TypeVar("T")
+_last_primary_attempt = ContextVar("clarification_last_primary_attempt", default=False)
 ANALYSIS_INTERNAL_FIELDS = {"web_lookup", "web_call_id", "web_refinement"}
 
 
@@ -132,6 +136,18 @@ def validate_composition(
     return value
 
 
+def _fallback_tool_data(data, tool, phase):
+    data = decode_tool_containers(data, tool["function"]["parameters"])
+    if phase == "analyze":
+        # The fallback may omit empty advisory lists or return a single explanation as text.
+        for name in ("conflicts", "scope_issues", "explanations"):
+            data.setdefault(name, [])
+        explanation = data["explanations"]
+        if isinstance(explanation, str):
+            data["explanations"] = [explanation] if explanation.strip() else []
+    return data
+
+
 class GatewayLlmClient:
     def __init__(self, settings, *, http_client=None, http_async_client=None,
                  event_loop=None, on_event=None, _test_base_url=None):
@@ -180,7 +196,7 @@ class GatewayLlmClient:
                     self.on_event({"type": "text", "delta": text[len(shown):]})
                 shown = text
         if full is None:
-            raise ConnectionError("Model stream ended without output")
+            raise LlmOutputError("STRUCTURED_OUTPUT", "Model stream ended without output")
         return full
 
     async def _invoke(self, context, target=None):
@@ -237,10 +253,53 @@ class GatewayLlmClient:
                                 name=web_call["name"], status="success" if web_result["status"] in {"found", "empty"} else "error",
                             ),
                         ])
-                    invocation = (
-                        self._stream(runnable, messages, context.phase)
-                        if streaming
-                        else runnable.ainvoke(messages)
+                    switched = False
+                    can_fallback = (_last_primary_attempt.get() and not self.settings.offline
+                                    and nvidia_fallback_enabled())
+                    backup_messages = None
+                    if can_fallback:
+                        guidance = (
+                            "\nFor the tool call, include all required arguments with their exact types. "
+                            "Use [] for empty arrays; never quote an array as a string."
+                        )
+                        if context.phase == "analyze":
+                            guidance += (
+                                " Only emit patches that change a field. Omit unchanged missing fields. "
+                                "For a non-null value use CONFIRMED, TENTATIVE or INFERRED. "
+                                "Use one pair of a copied USER message ID and an exact quote for each source. "
+                                "If two quotes come from the same message, repeat its ID for the second quote."
+                            )
+                        backup_messages = [SystemMessage(context.system_prompt + guidance), *messages[1:]]
+
+                    def switch():
+                        nonlocal switched
+                        switched = True
+                        if self.on_event:
+                            self.on_event({"type": "reset"})
+                            self.on_event({"type": "status", "phase": "model_fallback",
+                                           "text": "Continuing with the fallback model…"})
+
+                    async def invoke_primary(messages):
+                        try:
+                            return await (self._stream(runnable, messages, context.phase)
+                                          if streaming else runnable.ainvoke(messages))
+                        except Exception as error:
+                            response = getattr(error, "response", None)
+                            retry_after = response.headers.get("retry-after") if response is not None else None
+                            if retry_after and can_fallback and primary_unavailable(error):
+                                try:
+                                    defer = float(retry_after) > 5
+                                except ValueError:
+                                    defer = True
+                                if defer:
+                                    raise PermanentLlmError("Retry-After requires a manual retry") from None
+                            raise
+
+                    invocation = invoke_with_nvidia_fallback(
+                        invoke_primary, messages, max_tokens=output_tokens, label="M2 clarification",
+                        tool=None if can_search else tool, tools=tools if can_search else None,
+                        tool_choice=tool_choice, on_switch=switch, backup_messages=backup_messages,
+                        can_fallback=can_fallback,
                     )
                     # Request loops are short-lived; pooled sockets stay on the app's loop.
                     if self.event_loop is not None and self.event_loop is not asyncio.get_running_loop():
@@ -250,6 +309,8 @@ class GatewayLlmClient:
                     else:
                         raw = await invocation
         except asyncio.CancelledError:
+            raise
+        except (PermanentLlmError, LlmOutputError):
             raise
         except TimeoutError:
             self.last_error_info = {"provider_error_type": "TimeoutError", "http_status": None}
@@ -286,14 +347,14 @@ class GatewayLlmClient:
                     raise PermanentLlmError("Invalid Retry-After; retry manually") from None
             raise transient from None
         self.last_usage = dict(raw.usage_metadata or {})
-        if streaming and not raw.response_metadata.get("finish_reason"):
+        if streaming and not switched and not raw.response_metadata.get("finish_reason"):
             raise ValueError("Model stream ended without a finish reason")
         finish = str(raw.response_metadata.get("finish_reason", "stop")).lower()
         if finish in {"content_filter", "safety"}:
             raise PermanentLlmError("LLM gateway refused this request")
         if finish in {"length", "max_tokens"}:
             raise LlmOutputError("TRUNCATED", "LLM output was truncated")
-        if streaming and raw.tool_call_chunks:
+        if streaming and not switched and raw.tool_call_chunks:
             calls = raw.tool_call_chunks
             if len(calls) != 1 or calls[0].get("name") != tool["function"]["name"]:
                 raise ValueError("Unexpected clarification tool")
@@ -308,6 +369,11 @@ class GatewayLlmClient:
             call = calls[0]
             data = call["args"]
             if can_search and call["name"] == "web_search":
+                if switched:
+                    data = _fallback_tool_data(data, tools[-1], context.phase)
+                    lookup = data.get("lookup")
+                    if isinstance(lookup, dict) and isinstance(lookup.get("public_disambiguators"), list):
+                        lookup["public_disambiguators"] = lookup["public_disambiguators"][:2]
                 request = WebSearchCall(id=call.get("id"), lookup=data.get("lookup"))
                 if context.phase == "refine":
                     return request
@@ -324,6 +390,8 @@ class GatewayLlmClient:
             data = _json_from_text(raw.content)
             if data is None:
                 raise LlmOutputError("STRUCTURED_OUTPUT", "LLM did not return the required structured tool call")
+        if switched:
+            data = _fallback_tool_data(data, tool, context.phase)
         if context.phase == "analyze":
             return validate_analysis(data, context)
         if context.phase == "refine":
@@ -358,14 +426,19 @@ async def call_with_retry[T](
 ) -> T:
     loop = asyncio.get_running_loop()
     deadline = loop.time() + timeout
-    for index in range(min(2, attempts_remaining)):
+    attempts = min(2, attempts_remaining)
+    for index in range(attempts):
         if loop.time() >= deadline:
             raise TimeoutError("Model phase exceeded its time budget")
         # Persistence failure must never enter the provider retry handler.
         record_attempt()
         try:
             async with asyncio.timeout_at(deadline):
-                return await operation()
+                token = _last_primary_attempt.set(index + 1 == attempts)
+                try:
+                    return await operation()
+                finally:
+                    _last_primary_attempt.reset(token)
         except PermanentLlmError as error:
             if on_error:
                 on_error(error)
@@ -380,7 +453,7 @@ async def call_with_retry[T](
                 ) from error
             if (
                 isinstance(error, TimeoutError)
-                or index + 1 >= min(2, attempts_remaining)
+                or index + 1 >= attempts
                 or loop.time() >= deadline
             ):
                 raise

@@ -4,6 +4,7 @@ import {
   retryClarification as retryClarificationApi, selectDirection,
   searchAfterClarification, type AgentUpdate, type ResultsTab,
 } from '@/api/client'
+import { useFallbackToast } from '@/components/Toast'
 import { JOURNEY } from '@/lib/progress'
 import type { ChatMessage, Direction, Paper, ProjectBundle, StageId } from '@/types'
 
@@ -134,7 +135,18 @@ export interface SentReply { message: ChatMessage; tab?: ResultsTab }
 const Ctx = createContext<ProjectApi | null>(null)
 
 export function ProjectProvider({ projectId, children }: { projectId: string; children: ReactNode }) {
+  const notifyFallback = useFallbackToast()
   const [state, dispatch] = useReducer(reducer, { status: 'loading', bundle: null, thinking: false })
+  const agentUpdates = useCallback(() => {
+    let fallbackNotified = false
+    return (update: AgentUpdate) => {
+      if (!fallbackNotified && 'fallback' in update && update.fallback) {
+        notifyFallback()
+        fallbackNotified = true
+      }
+      dispatch({ type: 'agent-update', update })
+    }
+  }, [notifyFallback])
   const bundleRef = useRef<ProjectBundle | null>(null)
   bundleRef.current = state.bundle
   const automaticSearchInProgress = useRef(false)
@@ -179,7 +191,7 @@ export function ProjectProvider({ projectId, children }: { projectId: string; ch
     setProfilePaperSearch({ query })
     dispatch({ type: 'thinking', value: true })
     try {
-      const result = await searchAfterClarification(bundle, (update) => dispatch({ type: 'agent-update', update }))
+      const result = await searchAfterClarification(bundle, agentUpdates())
       if (result?.id) setProfilePaperSearch({ query: result.query ?? query, id: result.id })
       dispatch({ type: 'agent-update', update: { type: 'status', scope: 'workflow', text: 'Loading search results…' } })
       await refresh()
@@ -190,7 +202,7 @@ export function ProjectProvider({ projectId, children }: { projectId: string; ch
       automaticSearchInProgress.current = false
       dispatch({ type: 'thinking', value: false })
     }
-  }, [refresh])
+  }, [agentUpdates, refresh])
 
   const confirmProfileAndSearch = useCallback<ProjectApi['confirmProfileAndSearch']>(async (version, onSearchStart) => {
     const before = bundleRef.current
@@ -271,7 +283,7 @@ export function ProjectProvider({ projectId, children }: { projectId: string; ch
     dispatch({ type: 'thinking', value: true })
     try {
       dispatch({ type: 'agent-update', update: { type: 'status', scope: 'clarification', text: 'Resuming the previous clarification turn…' } })
-      await retryClarificationApi(projectId, clientTurnId, undefined, (update) => dispatch({ type: 'agent-update', update }))
+      await retryClarificationApi(projectId, clientTurnId, undefined, agentUpdates())
       await reloadClarification()
     } catch (error) {
       await reloadClarification().catch(() => {})
@@ -279,7 +291,7 @@ export function ProjectProvider({ projectId, children }: { projectId: string; ch
     } finally {
       dispatch({ type: 'thinking', value: false })
     }
-  }, [projectId, reloadClarification])
+  }, [agentUpdates, projectId, reloadClarification])
 
   const cancelClarification = useCallback<ProjectApi['cancelClarification']>(async () => {
     dispatch({ type: 'thinking', value: true })
@@ -299,7 +311,7 @@ export function ProjectProvider({ projectId, children }: { projectId: string; ch
     dispatch({ type: 'message', message: user })
     dispatch({ type: 'thinking', value: true })
     try {
-      const reply = await askAgent(b, text, verificationGapId, (update) => dispatch({ type: 'agent-update', update }), initialIdea)
+      const reply = await askAgent(b, text, verificationGapId, agentUpdates(), initialIdea)
       const clarification = !!reply.message.clarification
       if (clarification) {
         dispatch({ type: 'tag-message', id: user.id, clarification })
@@ -325,7 +337,7 @@ export function ProjectProvider({ projectId, children }: { projectId: string; ch
     } finally {
       dispatch({ type: 'thinking', value: false })
     }
-  }, [projectId, refreshBundle, runAutomaticSearch])
+  }, [agentUpdates, projectId, refreshBundle, runAutomaticSearch])
 
   const api = useMemo<ProjectApi>(
     () => ({ status, loadError, reload, bundle: state.bundle, thinking: state.thinking, liveReply: state.liveReply, paperAnalysisProgress: state.paperAnalysisProgress, refresh, updatePaper, setDirection, completeSteps, retryClarification, cancelClarification, sendMessage, confirmProfileAndSearch, profilePaperSearch, automaticSearchError: automaticSearchNotice, retryAutomaticSearch }),

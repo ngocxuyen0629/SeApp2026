@@ -6,7 +6,6 @@ import re
 from typing import TypedDict
 
 import httpx
-from openai import APIConnectionError, APIStatusError
 from processed_pdf.open_access import public_web_url
 
 from ..core.config import settings
@@ -30,20 +29,6 @@ def flatten(text):
     return ' '.join(text.split())
 
 
-async def _model_step(model, phase, prompt, data):
-    try:
-        return await _decide(model, prompt, data)
-    except UpstreamFailure as exc:
-        cause = exc.__cause__
-        if not isinstance(cause, APIConnectionError) and not (
-            isinstance(cause, APIStatusError) and cause.status_code in {502, 503, 504}
-        ):
-            raise
-        log.warning('Benchmark discovery: retrying %s after %s', phase, type(cause).__name__)
-        await asyncio.sleep(0.5)
-        return await _decide(model, prompt, data)
-
-
 class BenchmarkSuggestionState(TypedDict, total=False):
     profile: dict[str, str]
     deadline: float
@@ -54,10 +39,10 @@ class BenchmarkSuggestionState(TypedDict, total=False):
 
 async def plan_query(state: BenchmarkSuggestionState):
     async with asyncio.timeout_at(state['deadline']):
-        plan = await _model_step(
-            create_chat_model(model=settings.m3_llm_model, max_tokens=1000, timeout=20), 'query generation',
+        plan = await _decide(
+            create_chat_model(model=settings.m3_llm_model, max_tokens=1000, timeout=20),
             'Write a concise English web query to find benchmarks for the confirmed task and environment. '
-            'Keep any benchmark explicitly requested by the user. Return {query}.', state['profile'],
+            'Keep any benchmark explicitly requested by the user. Return {query}.', state['profile'], retry=True,
         )
     query = plan.get('query')
     if not isinstance(query, str) or not 5 <= len(query.strip()) <= 300 or '://' in query:
@@ -74,14 +59,14 @@ async def find_sources(state: BenchmarkSuggestionState):
 async def select_benchmarks(state: BenchmarkSuggestionState):
     results = state['results']
     async with asyncio.timeout_at(state['deadline']):
-        result = await _model_step(
-            create_chat_model(model=settings.m3_llm_model, max_tokens=2000, timeout=40), 'benchmark selection',
+        result = await _decide(
+            create_chat_model(model=settings.m3_llm_model, max_tokens=2000, timeout=40),
             'Select benchmarks or evaluation datasets that match the confirmed task and environment. '
             'Exclude tools, training-only data, and unrelated tasks. Prefer original or official sources when '
             'available, but a relevant credible source is enough. Return {benchmarks: [{name, source, quote, '
             'reason}]}, using the zero-based source index and a verbatim quote from its title or snippet that '
             'supports the benchmark and task. Explain the fit briefly in English.',
-            {'profile': state['profile'], 'results': results},
+            {'profile': state['profile'], 'results': results}, retry=True,
         )
     entries = result.get('benchmarks')
     if not isinstance(entries, list):
@@ -182,17 +167,18 @@ async def _find_origins(items):
 
     sources = await asyncio.gather(*(find(item) for item in items))
     pending = [(item, batch) for item, batch in zip(items, sources, strict=True) if batch and not item.origin]
-    for model in dict.fromkeys((settings.m3_llm_model or settings.llm_model, _ORIGIN_FALLBACK_MODEL)):
+    models = tuple(dict.fromkeys((settings.m3_llm_model or settings.llm_model, _ORIGIN_FALLBACK_MODEL)))
+    for model in models:
         if not pending:
             break
         try:
-            await _infer_origins(pending, model)
+            await _infer_origins(pending, model, can_fallback=model == models[-1])
         except UpstreamFailure as exc:
             log.info('Benchmark origin inference failed for %s: %s', model, type(exc).__name__)
         pending = [(item, batch) for item, batch in pending if not item.origin]
 
 
-async def _infer_origins(pending, model):
+async def _infer_origins(pending, model, *, can_fallback):
     decision = await _decide(
         create_chat_model(model=model, max_tokens=1500, timeout=18),
         'Identify the original scholarly publication that introduced each exact benchmark. A leaderboard, '
@@ -200,7 +186,7 @@ async def _infer_origins(pending, model):
         'Use only sources in the corresponding group. Return {origins: [{benchmark, source, title, quote}]}, '
         'where the integers are zero-based group and source indices. Copy the scholarly paper title from the '
         'source title and a verbatim snippet establishing that this paper introduces the benchmark. Omit unsure matches.',
-        [{'name': item.name, 'sources': batch} for item, batch in pending],
+        [{'name': item.name, 'sources': batch} for item, batch in pending], can_fallback=can_fallback,
     )
     origins = decision.get('origins')
     if not isinstance(origins, list):

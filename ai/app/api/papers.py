@@ -15,6 +15,7 @@ from ..papers.schemas import PaperMetadata, ProfileBenchmarkRequest, ProfileBenc
 from ..papers.semantic_scholar_client import SemanticScholarBusy, SemanticScholarClient
 from ..papers.services import UpstreamFailure
 from ..papers.workflow import benchmarks_configured, search_profile, suggest_benchmarks
+from .workflow_stream import workflow_stream
 
 router = APIRouter(tags=["papers"])
 log = logging.getLogger(__name__)
@@ -74,6 +75,12 @@ async def papers_profile_search(request: ProfileSearchRequest,
         raise HTTPException(502, 'Semantic Scholar search unavailable') from exc
 
 
+@router.post("/api/v1/papers/profile-search/stream")
+async def papers_profile_search_stream(request: ProfileSearchRequest, x_service_key: str = Header(default='')):
+    _require_service_key(x_service_key)
+    return workflow_stream(lambda _: papers_profile_search(request, x_service_key))
+
+
 def _require_service_key(x_service_key: str):
     expected = settings.clarification_service_key
     if not expected or not expected.get_secret_value():
@@ -100,6 +107,14 @@ async def papers_profile_benchmark_suggestions(
     except UpstreamFailure as exc:
         log.warning('Profile benchmark suggestions failed: %s', exc)
         raise HTTPException(502, str(exc)) from exc
+
+
+@router.post('/api/v1/papers/profile-benchmark-suggestions/stream')
+async def papers_profile_benchmark_suggestions_stream(
+    request: ProfileBenchmarkRequest, x_service_key: str = Header(default=''),
+):
+    _require_service_key(x_service_key)
+    return workflow_stream(lambda _: papers_profile_benchmark_suggestions(request, x_service_key))
 
 
 class CitationGraphSeed(BaseModel):

@@ -40,7 +40,7 @@ def test_suggestions_ground_benchmark_in_tavily_without_opening_documents(monkey
         return [{'url': 'https://arxiv.org/abs/2601.00001', 'title': 'SampleBench: A new task suite',
                  'content': 'We introduce SampleBench as a benchmark for synthetic samples.'}]
 
-    async def decide(model, prompt, data):
+    async def decide(model, prompt, data, **kwargs):
         if not calls:
             assert data['research_problem'] == 'Classify synthetic samples'
             return {'query': 'benchmark synthetic sample classification'}
@@ -87,7 +87,7 @@ def test_origin_fallback_reuses_sources_for_only_unresolved_benchmarks(monkeypat
         return [{'url': f'https://example.org/{name}', 'title': f'{name}: The original benchmark',
                  'content': f'{name} is introduced to evaluate synthetic tasks.'}]
 
-    async def decide(model, _, data):
+    async def decide(model, _, data, **kwargs):
         calls.append((model, [group['name'] for group in data]))
         hit = data[0]['sources'][0]
         return {'origins': [{'benchmark': 0, 'source': 0, 'title': hit['title'], 'quote': hit['content']}]}
@@ -113,22 +113,16 @@ def test_origin_fallback_reuses_sources_for_only_unresolved_benchmarks(monkeypat
     assert [item.origin.url for item in items] == ['https://example.org/Alpha', 'https://example.org/Beta']
 
 
-def test_retries_transient_llm_connection_error_once(monkeypatch):
-    calls = 0
+def test_retries_transient_llm_connection_error_once():
+    from langchain_core.messages import AIMessage
+    from types import SimpleNamespace
 
-    async def decide(*args):
-        nonlocal calls
-        calls += 1
-        if calls == 1:
-            cause = APIConnectionError(request=httpx.Request('POST', 'https://model.example'))
-            raise suggestions.UpstreamFailure('Benchmark model request failed') from cause
-        return {'query': 'synthetic benchmark'}
-
-    monkeypatch.setattr(suggestions, '_decide', decide)
-    assert asyncio.run(suggestions._model_step(None, 'query generation', 'prompt', {})) == {
+    cause = APIConnectionError(request=httpx.Request('POST', 'https://model.example'))
+    invoke = AsyncMock(side_effect=[cause, AIMessage(content='{"query":"synthetic benchmark"}')])
+    assert asyncio.run(suggestions._decide(SimpleNamespace(ainvoke=invoke), 'prompt', {}, retry=True)) == {
         'query': 'synthetic benchmark',
     }
-    assert calls == 2
+    assert invoke.await_count == 2
 
 
 def test_origin_with_no_doi_uses_semantic_scholar_title_match(monkeypatch):
