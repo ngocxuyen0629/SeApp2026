@@ -149,14 +149,13 @@ function Frame() {
       setNotice({ tab: landed, message: reply.message })
     } catch (e) { setError({ tab, text: describeError(e) }) }
   }
-  const stepProgress = liveReply && (liveReply.scope === 'workflow' || (thinking && liveReply.scope !== 'clarification'))
-    ? liveReply : undefined
+  const stepProgress = thinking && liveReply && liveReply.scope !== 'clarification' ? liveReply : undefined
   /** Progress, failure and plain replies of a step, shown at the top of that step's own tab. */
   const stepMessages = (tab: ResultsTab) => <>
     {error?.tab === tab && <p role="alert" className="mb-3 rounded-lg bg-bad-bg px-3 py-2 text-sm text-bad">{error.text}</p>}
     {!!stepProgress?.steps.length && stepTab === tab && <StepProgress label="Workflow progress"
       className="mb-3 rounded-lg border border-brand/20 bg-brand-soft px-3 py-2 text-sm"
-      steps={stepProgress.steps} running={thinking} />}
+      steps={stepProgress.steps} running />}
     {tab === 'papers' && automaticSearchError && !thinking && <div role="alert" className="mb-3 flex flex-wrap items-center gap-2 rounded-lg border border-line bg-surface px-3 py-2 text-sm">
       <p className="min-w-0 flex-1">{automaticSearchError}</p>
       <button type="button" onClick={() => void retryAutomaticSearch()}
