@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { toChatMessage, replyFromView, type ClarificationView } from '../src/api/mappers'
 import { ApiError, apiBlob, apiEventStream, apiRequest } from '../src/api/http'
@@ -17,7 +17,7 @@ const explanation = 'Cần làm rõ **cách đo**.'
 const full = `${explanation}\n${question}`
 const structured = { kind: 'QUESTION', question, explanation, options: ['Nhớ sai', 'Bỏ sót'] }
 
-it('keeps the active M2 step and previous lookup steps visible until the saved reply arrives', () => {
+it('shows the active M2 step and lets the user open previous lookup steps until the saved reply arrives', () => {
   const read = 'Đang đọc yêu cầu và kiểm tra hồ sơ…'
   const lookup = 'Đang tra cứu thuật ngữ công khai…'
   const review = 'Đang phân tích kết quả tra cứu…'
@@ -32,6 +32,9 @@ it('keeps the active M2 step and previous lookup steps visible until the saved r
     store.liveReply = { scope: 'clarification', status: lookup, steps, text: '' }
     rerender(<ChatPanel onSend={vi.fn()} />)
     expect(screen.getByRole('status')).toHaveTextContent(lookup)
+    const previous = screen.getByText('Previous steps')
+    expect(previous.closest('details')).not.toHaveAttribute('open')
+    fireEvent.click(previous)
     expect(screen.getByText(review)).toBeVisible()
     expect(screen.getAllByText(lookup)).toHaveLength(2)
     store.thinking = false

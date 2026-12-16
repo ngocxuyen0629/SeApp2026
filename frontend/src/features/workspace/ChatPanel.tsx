@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import clsx from 'clsx'
-import { Check, ChevronDown, Send, Sparkles } from 'lucide-react'
+import { Send, Sparkles } from 'lucide-react'
 import { useProject } from '@/store/project'
 import { isClarifying } from '@/lib/progress'
 import { describeError } from '@/api/client'
 import { AgentText } from './AgentText'
-import { BusyNotice } from './shared'
+import { BusyNotice, StepProgress } from './shared'
 
 function Avatar() {
   return (
@@ -118,33 +118,8 @@ export function ChatPanel({ onSend, onStartIdea, retryStart }: {
           <div className="flex items-start">
             <Avatar />
             <div className="min-w-0 flex-1 py-1">
-              <div className="mb-2 rounded-xl border border-line bg-sunken px-3 py-2">
-                {liveReply.scope === 'clarification' && liveReply.steps.length > 1 && (
-                  <ol aria-label="Steps completed" className="mb-1 space-y-1 text-xs text-ink-soft">
-                    {liveReply.steps.slice(0, -1).map((step, index) => (
-                      <li key={index} className="flex items-center gap-2">
-                        <Check aria-hidden="true" className="size-2 shrink-0" />
-                        {step}
-                      </li>
-                    ))}
-                  </ol>
-                )}
-                <div role="status" className="flex items-center gap-2 text-sm font-medium text-brand">
-                  <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-brand motion-safe:animate-pulse" />
-                  {liveReply.status}
-                </div>
-                {liveReply.scope !== 'clarification' && liveReply.steps.length > 1 && (
-                  <details className="group mt-1 text-xs text-ink-soft">
-                    <summary className="inline-flex cursor-pointer items-center gap-1 rounded py-1">
-                      <ChevronDown aria-hidden="true" size={12} className="group-open:rotate-180" />
-                      Steps so far
-                    </summary>
-                    <ol className="mt-1 list-disc space-y-1 pl-4">
-                      {liveReply.steps.slice(0, -1).map((step, index) => <li key={index}>{step}</li>)}
-                    </ol>
-                  </details>
-                )}
-              </div>
+              {!!liveReply.steps.length && <StepProgress label="Clarification progress" steps={liveReply.steps} running
+                className="mb-2 rounded-xl border border-line bg-sunken px-3 py-2 text-sm" />}
               <div aria-live="off">
                 {liveText && <p className="mb-1 text-xs text-ink-soft">Writing a reply…</p>}
                 {completed && <AgentText text={completed} />}

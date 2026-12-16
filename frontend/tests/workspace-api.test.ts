@@ -224,7 +224,7 @@ it('shows discovery milestones without retrying an interrupted mutation', async 
   })
   const result = await askAgent({ ...bundle, analyses: [{ paperId: 'p1' }] } as ProjectBundle,
     'Show research gaps', undefined, update)
-  expect(update).toHaveBeenLastCalledWith({ type: 'status', text: 'Checking candidates against all compared papers…' })
+  expect(update).toHaveBeenLastCalledWith({ type: 'status', scope: 'workflow', text: 'Checking candidates against all compared papers…' })
   expect(result.message.text).toContain('Reload the project')
   expect(apiEventStream).toHaveBeenCalledTimes(1)
   expect(apiRequest).not.toHaveBeenCalled()

@@ -69,7 +69,7 @@ export type AgentUpdate =
   | { type: 'status'; text: string; scope?: 'clarification' | 'workflow' }
   | { type: 'text'; delta: string }
   | { type: 'reset' }
-  | { type: 'paper-analysis-status'; projectId: string; paperId: string; text: string; start?: boolean }
+  | { type: 'paper-analysis-status'; projectId: string; paperId: string; text: string; start?: boolean; failed?: boolean }
   | { type: 'paper-analysis-saved'; projectId: string; analysis: PaperAnalysis; evidence: Evidence[] }
 type UpdateAgent = (update: AgentUpdate) => void
 
@@ -497,15 +497,15 @@ async function findPapers(bundle: ProjectBundle, update?: UpdateAgent, timeout?:
   // The confirmed profile's own search query is better than the raw idea; fall back to the idea when there is none
   let query = bundle.clarification?.searchQuery?.trim() || bundle.project.originalIdea
   const byProfile = bundle.profileMeta?.searchReady
-  update?.({ type: 'status', text: 'Searching Semantic Scholar for papers…' })
+  update?.({ type: 'status', scope: 'workflow', text: 'Searching Semantic Scholar for papers…' })
   let res = await apiRequest<SearchDto>('POST', `/projects/${id}/literature-searches`, byProfile ? {} : { query }, timeout)
   // A confirmed scope may differ from the original idea after the user edits the brief.
   if (res.results.length === 0 && !byProfile && query !== bundle.project.originalIdea) {
-    update?.({ type: 'status', text: 'Retrying Semantic Scholar with the original idea…' })
+    update?.({ type: 'status', scope: 'workflow', text: 'Retrying Semantic Scholar with the original idea…' })
     query = bundle.project.originalIdea
     res = await apiRequest<SearchDto>('POST', `/projects/${id}/literature-searches`, { query })
   }
-  update?.({ type: 'status', text: res.results.length
+  update?.({ type: 'status', scope: 'workflow', text: res.results.length
     ? `Semantic Scholar returned ${res.results.length} ${res.results.length === 1 ? 'paper' : 'papers'}. Adding candidates…`
     : 'No papers made the ranked list. You can check the pre-filter results in the Papers tab.' })
   return { ...await linkCandidates(bundle, res.results.map((r) => r.paper.id)),
@@ -538,7 +538,7 @@ async function analysePapers(bundle: ProjectBundle, update?: UpdateAgent): Promi
   const report = (paperId: string, text: string) => update?.({ type: 'paper-analysis-status', projectId, paperId, text })
   const fail = (paperId: string, message: string) => {
     failed.push(message)
-    report(paperId, message)
+    update?.({ type: 'paper-analysis-status', projectId, paperId, text: message, failed: true })
   }
   for (let offset = 0; offset < todo.length; offset += MAX_COMPARISON_PAPERS) {
     const paperIds = todo.slice(offset, offset + MAX_COMPARISON_PAPERS).map((paper) => paper.id)
@@ -717,10 +717,10 @@ async function executeAgent(bundle: ProjectBundle, text: string, requestedGapId?
       return reply('Research gaps need compared papers first. Compare your included papers now:', undefined, ['Compare methods'])
     }
     try {
-      update?.({ type: 'status', text: 'Cross-checking the analysed papers for gaps…' })
+      update?.({ type: 'status', scope: 'workflow', text: 'Cross-checking the analysed papers for gaps…' })
       const path = `/projects/${bundle.project.id}/gaps/generate`
       const gaps = update
-        ? await runWorkflow<unknown[]>(path, (text) => update({ type: 'status', text }))
+        ? await runWorkflow<unknown[]>(path, (text) => update({ type: 'status', scope: 'workflow', text }))
         : await apiRequest<unknown[]>('POST', path, {})
       return reply(
         gaps.length > 0
@@ -773,7 +773,7 @@ export async function confirmProfile(projectId: string, profileVersion: number, 
 }
 
 export async function searchAfterClarification(bundle: ProjectBundle, update: UpdateAgent) {
-  update({ type: 'status', text: 'Searching for papers using the confirmed profile…' })
+  update({ type: 'status', scope: 'workflow', text: 'Searching for papers using the confirmed profile…' })
   if (demoEnabled()) return demo.searchAfterClarification(bundle)
   if (bundle.automaticSearchRequested && !bundle.automaticSearchCompleted) {
     return apiRequest<Pick<SearchDto, 'id' | 'query'>>('POST', `/projects/${bundle.project.id}/literature-searches/automatic`, {}, 450000)

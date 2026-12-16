@@ -4,7 +4,7 @@ import { ArrowRight, Check, ChevronRight, Compass, Layers, Target } from 'lucide
 import type { ResultsTab } from '@/api/client'
 import { useProject } from '@/store/project'
 import type { Direction, Gap } from '@/types'
-import { AnimatedCollapse, CARD, H3, Stat, StatRow, stagger } from './shared'
+import { AnimatedCollapse, CARD, H3, Stat, StatRow, StepProgress, stagger } from './shared'
 import { AiAssessment } from './AiAssessment'
 import { AgentText } from './AgentText'
 import { EvidenceCitation } from './EvidenceCitation'
@@ -152,6 +152,7 @@ function DirectionDetail({ direction: d, gap, detailRef, busy, saving, failed, o
           {chosen && <Check aria-hidden size={14} strokeWidth={3} />}
           {saving ? 'Saving…' : chosen ? 'Chosen' : 'Choose this'}
         </button>
+        {saving && <StepProgress label="Direction selection progress" steps={['Saving your direction…']} running className="mt-2 text-sm" />}
         {failed && <p role="alert" className="mt-2 text-sm text-bad">Could not save your choice. Try again.</p>}
       </div>
     </header>

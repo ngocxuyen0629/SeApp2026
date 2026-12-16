@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { Link, useLocation, useNavigate, useOutletContext } from 'react-router-dom'
 import clsx from 'clsx'
-import { ProgressBar, ProgressRing, Stat, accentFor } from './shared'
+import { ProgressBar, ProgressRing, Stat, StepProgress, accentFor } from './shared'
 import { BrandPattern } from './BrandPattern'
 import { ArrowRight, ArrowUp, FileText, FolderKanban, History, LayoutGrid, Lightbulb, List, Plus, Sparkles, TrendingUp } from 'lucide-react'
 import { createProject } from '@/api/client'
@@ -155,6 +155,7 @@ export function HomePage() {
             </button>
           </div>
         </form>
+        {starting && <StepProgress label="Project creation progress" steps={['Creating project…']} running className="mt-2 text-sm" />}
         {startError && <p role="alert" className="mt-2 text-sm text-bad">{startError}</p>}
         <ul className="stagger mt-3 flex flex-wrap gap-2">
           {exampleSet.map((e) => (

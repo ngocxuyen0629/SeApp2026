@@ -32,7 +32,7 @@ interface State {
   bundle: ProjectBundle | null
   thinking: boolean
   liveReply?: LiveReply
-  paperAnalysisSteps?: Record<string, string[]>
+  paperAnalysisProgress?: Record<string, { steps: string[]; running: boolean; error?: boolean }>
 }
 
 function reducer(state: State, a: Action): State {
@@ -47,14 +47,19 @@ function reducer(state: State, a: Action): State {
     if (update.type === 'paper-analysis-status' || update.type === 'paper-analysis-saved') {
       const bundle = state.bundle
       if (!bundle || bundle.project.id !== update.projectId) return state
-      const previous = state.paperAnalysisSteps?.[update.type === 'paper-analysis-status' ? update.paperId : update.analysis.paperId] ?? []
+      const paperId = update.type === 'paper-analysis-status' ? update.paperId : update.analysis.paperId
+      const previous = state.paperAnalysisProgress?.[paperId]?.steps ?? []
       if (update.type === 'paper-analysis-status') {
-        if (!update.start && previous.at(-1) === update.text) return state
+        if (!update.start && !update.failed && previous.at(-1) === update.text) return state
         const steps = update.start ? [update.text] : [...previous, update.text]
-        return { ...state, paperAnalysisSteps: { ...state.paperAnalysisSteps, [update.paperId]: steps } }
+        return { ...state, paperAnalysisProgress: {
+          ...state.paperAnalysisProgress, [paperId]: { steps, running: !update.failed, error: update.failed },
+        } }
       }
       const { analysis, evidence } = update
-      return { ...state, paperAnalysisSteps: { ...state.paperAnalysisSteps, [analysis.paperId]: [...previous, 'Analysis saved'] }, bundle: {
+      return { ...state, paperAnalysisProgress: {
+        ...state.paperAnalysisProgress, [paperId]: { steps: [...previous, 'Analysis saved'], running: false },
+      }, bundle: {
         ...bundle,
         analyses: [...bundle.analyses.filter((item) => item.paperId !== analysis.paperId), analysis],
         evidence: [...bundle.evidence.filter((item) => item.paperId !== analysis.paperId), ...evidence],
@@ -63,8 +68,7 @@ function reducer(state: State, a: Action): State {
     const previous = state.liveReply ?? { status: '', steps: [], text: '' }
     if (update.type === 'status' && previous.status === update.text && previous.scope === update.scope) return state
     const liveReply = update.type === 'status'
-      ? { ...previous, scope: update.scope, status: update.text,
-        steps: [...(update.scope === 'workflow' ? previous.steps : previous.steps.slice(-7)), update.text] }
+      ? { ...previous, scope: update.scope, status: update.text, steps: [...previous.steps, update.text] }
       : { ...previous, text: update.type === 'reset' ? '' : previous.text + update.delta }
     return { ...state, liveReply }
   }
@@ -103,7 +107,7 @@ interface ProjectApi {
   bundle: ProjectBundle | null
   thinking: boolean
   liveReply?: LiveReply
-  paperAnalysisSteps?: State['paperAnalysisSteps']
+  paperAnalysisProgress?: State['paperAnalysisProgress']
   updatePaper: (id: string, patch: Partial<Pick<Paper, 'selection' | 'readStatus'>>) => void
   setDirection: (id: string, selection: Direction['selection']) => Promise<void>
   /** Marks every unfinished step up to `through` done, stopping at the first one the server does not allow. */
@@ -177,6 +181,7 @@ export function ProjectProvider({ projectId, children }: { projectId: string; ch
     try {
       const result = await searchAfterClarification(bundle, (update) => dispatch({ type: 'agent-update', update }))
       if (result?.id) setProfilePaperSearch({ query: result.query ?? query, id: result.id })
+      dispatch({ type: 'agent-update', update: { type: 'status', scope: 'workflow', text: 'Loading search results…' } })
       await refresh()
       dispatch({ type: 'automatic-search-completed' })
     } catch (error) {
@@ -323,8 +328,8 @@ export function ProjectProvider({ projectId, children }: { projectId: string; ch
   }, [projectId, refreshBundle, runAutomaticSearch])
 
   const api = useMemo<ProjectApi>(
-    () => ({ status, loadError, reload, bundle: state.bundle, thinking: state.thinking, liveReply: state.liveReply, paperAnalysisSteps: state.paperAnalysisSteps, refresh, updatePaper, setDirection, completeSteps, retryClarification, cancelClarification, sendMessage, confirmProfileAndSearch, profilePaperSearch, automaticSearchError: automaticSearchNotice, retryAutomaticSearch }),
-    [status, loadError, reload, state.bundle, state.thinking, state.liveReply, state.paperAnalysisSteps, refresh, updatePaper, setDirection, completeSteps, retryClarification, cancelClarification, sendMessage, confirmProfileAndSearch, profilePaperSearch, automaticSearchNotice, retryAutomaticSearch],
+    () => ({ status, loadError, reload, bundle: state.bundle, thinking: state.thinking, liveReply: state.liveReply, paperAnalysisProgress: state.paperAnalysisProgress, refresh, updatePaper, setDirection, completeSteps, retryClarification, cancelClarification, sendMessage, confirmProfileAndSearch, profilePaperSearch, automaticSearchError: automaticSearchNotice, retryAutomaticSearch }),
+    [status, loadError, reload, state.bundle, state.thinking, state.liveReply, state.paperAnalysisProgress, refresh, updatePaper, setDirection, completeSteps, retryClarification, cancelClarification, sendMessage, confirmProfileAndSearch, profilePaperSearch, automaticSearchNotice, retryAutomaticSearch],
   )
   return <Ctx.Provider value={api}>{children}</Ctx.Provider>
 }
