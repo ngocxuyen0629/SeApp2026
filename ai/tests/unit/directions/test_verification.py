@@ -6,7 +6,7 @@ import httpx
 import pytest
 
 from app.directions import service as svc
-from app.directions.schemas import ExistingDirection, GapInput, GapEvidenceInput, VerifyGapRequest, VerifyGapResponse
+from app.directions.schemas import ExistingDirection, GapInput, GapEvidenceInput, QueryItem, VerifyGapRequest, VerifyGapResponse
 from app.papers.schemas import PaperMetadata
 from processed_pdf import PdfText
 from processed_pdf.ar5iv import HtmlDocument, HtmlSection
@@ -699,6 +699,51 @@ def test_search_balances_queries_and_reserves_slots_for_second_round():
         "first-1", "third-1", "first-2", "second-2", "third-2", "first-3",
         "follow-up-2", "follow-up-3",
     ]
+
+
+def test_parallel_openalex_limits_concurrency_and_preserves_query_order(monkeypatch):
+    monkeypatch.setattr(svc.settings, "m6_parallel_openalex_enabled", True)
+
+    async def run():
+        active = 0
+        peak = 0
+        started = []
+        completed = []
+        group_started = asyncio.Event()
+        second_done = asyncio.Event()
+
+        class Searcher:
+            async def search(self, query, per_page):
+                nonlocal active, peak
+                active += 1
+                peak = max(peak, active)
+                started.append(query)
+                if len(started) == 3:
+                    group_started.set()
+                try:
+                    await group_started.wait()
+                    if query == "first":
+                        await second_done.wait()
+                    elif query == "second":
+                        second_done.set()
+                    elif query == "failed":
+                        raise ValueError("non-retryable")
+                    completed.append(query)
+                    return [paper(doi=None, external_id=query, title=f"{query} paper")]
+                finally:
+                    active -= 1
+
+        queries = [QueryItem(query=query) for query in ("first", "second", "failed", "last")]
+        result = await asyncio.wait_for(svc.VerificationEngine(None, Searcher()).search({
+            "req": gap_req(), "rounds": 1, "queries": queries, "round_queries": queries,
+        }), timeout=2)
+        assert peak == 3
+        assert completed.index("second") < completed.index("first")
+        assert [match[1].query for match in result["matches"]] == ["first", "second", "last"]
+        assert queries[2].purpose == "Search unavailable for this query"
+        assert result["limitations"] == ["Some paper searches failed; evidence coverage is incomplete"]
+
+    asyncio.run(run())
 
 
 def test_same_title_uses_one_source_and_prefers_publisher_across_queries():

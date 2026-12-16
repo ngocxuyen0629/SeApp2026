@@ -27,7 +27,7 @@ _READ_POST_FIELDS = {
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     app.state.scholar_queue = asyncio.Lock()
-    app.state.openalex_queue = asyncio.Lock()
+    app.state.openalex_queue = asyncio.Semaphore(settings.openalex_gateway_concurrency)
     app.state.arxiv_queue = asyncio.Lock()
     app.state.ar5iv = Ar5ivFetcher()
     async with httpx.AsyncClient(timeout=30) as client:

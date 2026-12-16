@@ -623,6 +623,7 @@ class VerificationEngine:
         self.model_factory = model_factory
         self.searcher = searcher
         self.progress = progress
+        self.parallel_openalex = settings.m6_parallel_openalex_enabled
 
     async def plan(self, state: GraphState) -> dict:
         if self.progress:
@@ -664,8 +665,7 @@ class VerificationEngine:
             round_queries = await _generate_queries(self.model_factory, req, f"Find the exact DOI {doi}.")
             history = history + round_queries
 
-        batches = []
-        for q in round_queries:
+        async def fetch_query(q):
             try:
                 for attempt in range(2):
                     try:
@@ -676,12 +676,26 @@ class VerificationEngine:
                             raise
                         logger.warning("M6 stage=search attempt=1 retrying type=%s", type(error).__name__)
                         await asyncio.sleep(0.5)
-                batches.append([(_key(paper), q, paper) for paper in results
-                                if not doi or normalize_doi(paper.doi) == doi])
+                return [(_key(paper), q, paper) for paper in results
+                        if not doi or normalize_doi(paper.doi) == doi]
             except Exception as error:  # partial results remain usable, with an explicit limitation
                 logger.warning("M6 stage=search code=M6_PROVIDER_UNAVAILABLE type=%s status=%s",
                                type(error).__name__, getattr(getattr(error, "response", None), "status_code", None))
                 q.purpose = "Search unavailable for this query"
+                return None
+
+        if self.parallel_openalex and len(round_queries) > 1:
+            slots = asyncio.Semaphore(3)
+
+            async def fetch_with_slot(query):
+                async with slots:
+                    return await fetch_query(query)
+
+            # Preserve query order for the ranked merge even when requests finish out of order.
+            results_by_query = await asyncio.gather(*(fetch_with_slot(q) for q in round_queries))
+        else:
+            results_by_query = [await fetch_query(q) for q in round_queries]
+        batches = [batch for batch in results_by_query if batch is not None]
         if not batches:
             raise VerificationError(502, "M6_PROVIDER_UNAVAILABLE", "Paper search provider unavailable")
         if len(batches) < len(round_queries):

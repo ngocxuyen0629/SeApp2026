@@ -2,6 +2,7 @@ import asyncio
 from time import monotonic
 
 import httpx
+import pytest
 from pydantic import SecretStr
 
 from processed_pdf import ar5iv, open_access
@@ -120,6 +121,43 @@ def test_gateway_serializes_search_clients_without_blocking_openalex(monkeypatch
 
     asyncio.run(verify())
     assert calls == ["first", "parallel", "second", "related"]
+
+
+@pytest.mark.parametrize("concurrency", [1, 3])
+def test_openalex_gateway_limits_upstream_concurrency(monkeypatch, concurrency):
+    monkeypatch.setattr(gateway.settings, "openalex_gateway_concurrency", concurrency)
+    monkeypatch.setattr(gateway.settings, "clarification_service_key", SecretStr("test-key"))
+
+    async def run():
+        ready, release = asyncio.Event(), asyncio.Event()
+        active = peak = 0
+
+        async def upstream(params):
+            nonlocal active, peak
+            active += 1
+            peak = max(peak, active)
+            if active == concurrency:
+                ready.set()
+            try:
+                await release.wait()
+                return httpx.Response(200, json={"results": []})
+            finally:
+                active -= 1
+
+        monkeypatch.setattr(gateway._openalex, "search_upstream", upstream)
+        async with gateway.lifespan(gateway.app), httpx.AsyncClient(transport=httpx.ASGITransport(app=gateway.app)) as client:
+            calls = [asyncio.create_task(client.get("http://gateway/openalex/works",
+                                                   headers={"X-Service-Key": "test-key"})) for _ in range(4)]
+            try:
+                await asyncio.wait_for(ready.wait(), timeout=2)
+                assert active == concurrency
+            finally:
+                release.set()
+                responses = await asyncio.gather(*calls)
+            assert peak == concurrency
+            assert all(response.status_code == 200 for response in responses)
+
+    asyncio.run(run())
 
 
 def test_profile_uses_openalex_after_gateway_rate_limit(monkeypatch):
