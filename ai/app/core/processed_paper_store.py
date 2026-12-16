@@ -1,4 +1,4 @@
-"""Store parsed public HTML and PDF sources in PostgreSQL."""
+"""Keep parsed public HTML and PDF sources in PostgreSQL for later reuse."""
 
 import asyncio
 from contextlib import contextmanager
@@ -35,18 +35,17 @@ def _connect(dsn):
         yield db
 
 
-def _read(dsn, source_type, key, ttl):
+def _read(dsn, source_type, key):
     with _connect(dsn) as db:
         row = db.execute(
             """SELECT content FROM processed_papers
-               WHERE source_type = %s AND source_key = %s AND reusable
-                 AND parsed_at > now() - %s * interval '1 second'""",
-            (source_type, key, ttl),
+               WHERE source_type = %s AND source_key = %s AND reusable""",
+            (source_type, key),
         ).fetchone()
     return row[0] if row else None
 
 
-def _write(dsn, paper, source_type, key, source_url, content, reusable, ttl):
+def _write(dsn, paper, source_type, key, source_url, content, reusable):
     with _connect(dsn) as db:
         db.execute("""
             INSERT INTO processed_papers
@@ -56,16 +55,15 @@ def _write(dsn, paper, source_type, key, source_url, content, reusable, ttl):
                 paper_key = excluded.paper_key, source_url = excluded.source_url,
                 content = excluded.content, parsed_at = excluded.parsed_at, reusable = excluded.reusable
             WHERE excluded.reusable OR NOT processed_papers.reusable
-                OR processed_papers.parsed_at <= now() - %s * interval '1 second'
-        """, (paper, source_type, key, source_url, Jsonb(content), reusable, ttl))
+        """, (paper, source_type, key, source_url, Jsonb(content), reusable))
 
 
 async def load_source(source_type: str, key: str) -> dict | None:
-    dsn, ttl = settings.processed_papers_db_dsn, settings.fulltext_cache_ttl_seconds
-    if not dsn or ttl <= 0:
+    dsn = settings.processed_papers_db_dsn
+    if not dsn:
         return None
     try:
-        return await asyncio.to_thread(_read, dsn.get_secret_value(), source_type, key, ttl)
+        return await asyncio.to_thread(_read, dsn.get_secret_value(), source_type, key)
     except (OSError, psycopg.Error, ValueError) as error:
         log.warning("Processed-paper lookup skipped (%s)", type(error).__name__)
         return None
@@ -73,10 +71,10 @@ async def load_source(source_type: str, key: str) -> dict | None:
 
 async def save_source(paper: str, source_type: str, key: str, source_url: str, content: dict,
                       *, reusable: bool = True) -> None:
-    dsn, ttl = settings.processed_papers_db_dsn, settings.fulltext_cache_ttl_seconds
-    if not dsn or ttl <= 0:
+    dsn = settings.processed_papers_db_dsn
+    if not dsn:
         return
     try:
-        await asyncio.to_thread(_write, dsn.get_secret_value(), paper, source_type, key, source_url, content, reusable, ttl)
+        await asyncio.to_thread(_write, dsn.get_secret_value(), paper, source_type, key, source_url, content, reusable)
     except (OSError, psycopg.Error, ValueError) as error:
         log.warning("Processed-paper write skipped (%s)", type(error).__name__)
