@@ -57,7 +57,7 @@ def test_analysis_reads_uploaded_pdf(monkeypatch):
 
 
 def _fake_tool(calls, *, block_id="B0001"):
-    async def fake(system, prompt):
+    async def fake(system, prompt, *, http_client=None):
         calls.append(prompt)
         return {"fields": {"methodology": {
             "value": "BERT", "confidence": 0.9,
@@ -98,6 +98,45 @@ def test_m4_model_setting_is_independent_of_shared_model(monkeypatch, override, 
     assert calls == [expected]
     shared = create_chat_model(config=config, base_url="https://gateway.example", api_key="fixture-key")
     assert shared.model_name == "shared-model"
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+def test_m4_analyze_routes_share_the_gateway_client_for_the_app_lifetime(monkeypatch, enabled):
+    from app import main
+
+    async def no_preload(path):
+        return None
+
+    class Model:
+        def bind_tools(self, *args, **kwargs):
+            return self
+
+        async def ainvoke(self, messages):
+            return AIMessage(content="", tool_calls=[{"name": "record_analysis", "args": {"fields": {}}, "id": "m4"}])
+
+    seen = []
+
+    def make_model(*, http_async_client, **kwargs):
+        seen.append(http_async_client)
+        return Model()
+
+    monkeypatch.setattr(main, "preload_docling", no_preload)
+    monkeypatch.setattr(settings, "m4_llm_http2", enabled)
+    monkeypatch.setattr(extraction, "create_chat_model", make_model)
+    with TestClient(main.app) as client:
+        gateway = main.app.state.paper_analysis_http_client
+        body = {"title": "Evaluation paper", "abstractText": "A study measured student outcomes."}
+        assert client.post("/api/v1/papers/analyze", json=body).status_code == 200
+        stream = client.post("/api/v1/papers/analyze/stream", json=body)
+        assert stream.status_code == 200
+        assert '"type": "result"' in stream.text
+        assert seen == [gateway, gateway]
+        if enabled:
+            assert isinstance(gateway, httpx.AsyncClient) and not gateway.is_closed
+        else:
+            assert gateway is None
+    if enabled:
+        assert gateway.is_closed
 
 
 @pytest.mark.parametrize(("error", "attempts"), [
@@ -234,7 +273,7 @@ def test_slow_fulltext_analysis_falls_back_to_abstract(monkeypatch):
     monkeypatch.setattr(settings, "fulltext_analysis_timeout_seconds", 0.05)
     calls = []
 
-    async def tool(system, prompt):
+    async def tool(system, prompt, *, http_client=None):
         calls.append(prompt)
         if "Full text" in prompt:
             await asyncio.sleep(5)
@@ -253,7 +292,7 @@ def test_slow_fulltext_analysis_falls_back_to_abstract(monkeypatch):
 
 
 def test_fulltext_failure_without_abstract_is_reported(monkeypatch):
-    async def failing(system, prompt):
+    async def failing(system, prompt, *, http_client=None):
         raise workflow.HTTPException(502, "LLM gateway error")
 
     async def fetch(doi, url, **kwargs):
@@ -295,7 +334,7 @@ def test_graph_routes_metadata_without_model_call(monkeypatch):
 def test_graph_returns_504_on_full_text_timeout_without_abstract(monkeypatch):
     monkeypatch.setattr(settings, "fulltext_analysis_timeout_seconds", 0.05)
 
-    async def slow_tool(system, prompt):
+    async def slow_tool(system, prompt, *, http_client=None):
         await asyncio.sleep(5)
 
     monkeypatch.setattr(extraction, "_call_tool", slow_tool)

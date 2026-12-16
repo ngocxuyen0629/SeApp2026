@@ -30,7 +30,7 @@ def test_opt_in_selects_numeric_table_pages_and_only_keeps_original_quotes(monke
         return [{"metadata": {"page_number": 2}, "text": rendered,
                  "page_boxes": [{"class": "table", "pos": [0, len(rendered)]}]}]
 
-    async def extract(header, text, *, source_label):
+    async def extract(header, text, *, source_label, http_client=None):
         assert "Extracted table from PDF p. 2 (reading aid)" in text
         assert "Previously stored text" not in text
         return {"fields": {"main_findings": {"value": "A reported 12.30.", "evidence": [

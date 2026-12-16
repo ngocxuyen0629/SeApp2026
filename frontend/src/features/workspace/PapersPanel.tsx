@@ -6,6 +6,7 @@ import { Badge } from '@/components/ui'
 import { ConfirmDialog } from '@/components/ConfirmDialog'
 import { LevelBadge } from '@/components/badges'
 import { authorsShort, formatDateTime } from '@/lib/labels'
+import { MAX_COMPARISON_PAPERS } from '@/lib/comparison'
 import { downloadText, toBibTeX } from '@/lib/evidence'
 import { Search } from 'lucide-react'
 import { useProject } from '@/store/project'
@@ -110,6 +111,7 @@ function SearchStages({ search, projectPapers, includeNew, sortBy, openCitationG
   const benchmarkBaselines = baselines?.filter((item) => item.benchmark === benchmark)
   const linked = new Set(bundle!.papers.map((paper) => paper.id))
   const selected = new Set(bundle!.papers.filter((paper) => paper.selection === 'selected').map((paper) => paper.id))
+  const selectionFull = selected.size >= MAX_COMPARISON_PAPERS
 
   useEffect(() => {
     let active = true
@@ -143,7 +145,7 @@ function SearchStages({ search, projectPapers, includeNew, sortBy, openCitationG
   }, [key, hasSavedBenchmarks])
 
   const select = async (id: string) => {
-    if (busy !== null) return
+    if (busy !== null || selectionFull) return
     setError(null)
     setBusy(id)
     const projectId = bundle!.project.id
@@ -256,7 +258,7 @@ function SearchStages({ search, projectPapers, includeNew, sortBy, openCitationG
                </div>
             </div>
             <button type="button" aria-label={`${selected.has(paper.id) ? 'Remove' : 'Add'} ${paper.title} ${selected.has(paper.id) ? 'from' : 'to'} comparison`}
-              aria-pressed={selected.has(paper.id)} disabled={busy !== null}
+              aria-pressed={selected.has(paper.id)} disabled={busy !== null || (selectionFull && !selected.has(paper.id))}
               onClick={() => linked.has(paper.id)
                 ? updatePaper(paper.id, { selection: selected.has(paper.id) ? 'candidate' : 'selected' })
                 : void select(paper.id)}
@@ -303,7 +305,8 @@ function SearchStages({ search, projectPapers, includeNew, sortBy, openCitationG
         {benchmarkEvidence.map((snapshot, index) => <BenchmarkEvidencePanel key={index} evidence={snapshot} />)}
       </section>}
     </section>
-     {metadataSearch && current && <PaperList papers={resultPapers} search={{ linked, busy, select }} openCitationGraph={openCitationGraph} />}
+     {metadataSearch && current && <PaperList papers={resultPapers} selectionFull={selectionFull}
+       search={{ linked, busy, select }} openCitationGraph={openCitationGraph} />}
     </>
   )
 }
@@ -416,8 +419,9 @@ export function PapersPanel({ onAsk, onCompare = () => onAsk('Compare methods') 
   }
   const papers = (sortBy === 'rank' ? b.papers : [...b.papers].sort(paperOrder(sortBy)))
     .filter((p) => which === 'all' || (which === 'included' ? p.selection === 'selected' : p.selection !== 'selected'))
-  const included = b.papers.filter((p) => p.selection === 'selected').length
   const bag = b.papers.filter((p) => p.selection === 'selected')
+  const included = bag.length
+  const selectionFull = included >= MAX_COMPARISON_PAPERS
   return (
       <div className="@container">
         <div className="grid gap-4 @3xl:grid-cols-[minmax(0,1fr)_17rem]">
@@ -425,6 +429,9 @@ export function PapersPanel({ onAsk, onCompare = () => onAsk('Compare methods') 
             <div className="rounded-xl border border-line bg-surface p-4 @3xl:sticky @3xl:top-0">
               <h3 className="font-sans text-sm font-semibold tracking-normal text-ink">Papers to compare</h3>
               {!included && <p className="mt-3 text-xs text-ink-soft">Select papers to compare.</p>}
+              {selectionFull && <p role="status" className="mt-3 text-xs text-ink-soft">
+                Compare up to {MAX_COMPARISON_PAPERS} papers. Remove one before adding another.
+              </p>}
               {bag.length > 0 && (
                 <ul className="mt-3 max-h-56 space-y-1 overflow-y-auto border-t border-line pt-3">
                   {bag.map((p) => (
@@ -477,7 +484,7 @@ export function PapersPanel({ onAsk, onCompare = () => onAsk('Compare methods') 
                      className="inline-flex min-h-9 items-center gap-1.5 rounded-md text-sm font-medium text-white hover:underline focus-visible:outline-2 focus-visible:outline-white">
                      <Sparkles aria-hidden size={15} />Benchmark suggestions
                    </button>}
-                  <PaperPdfUpload key={projectId} projectId={projectId} onUploaded={refresh} />
+                  <PaperPdfUpload key={projectId} projectId={projectId} onUploaded={refresh} selectionFull={selectionFull} />
                </div>
                  <div id={findId} hidden={!findOpen} className="mt-2 rounded-lg bg-surface p-3 text-ink">
                  {b.profileMeta?.status === 'CLARIFIED' &&
@@ -513,7 +520,7 @@ export function PapersPanel({ onAsk, onCompare = () => onAsk('Compare methods') 
              projectPapers={papers} includeNew={which !== 'included'} sortBy={sortBy}
              openCitationGraph={setCitationRoot} />}
         </section>}
-         {staged.length === 0 && <PaperList papers={papers} openCitationGraph={setCitationRoot} />}
+         {staged.length === 0 && <PaperList papers={papers} selectionFull={selectionFull} openCitationGraph={setCitationRoot} />}
          </div>
          <PaperCitationGraph key={projectId} projectId={projectId} paper={citationRoot} onClose={() => setCitationRoot(null)} />
        </div>
@@ -554,16 +561,17 @@ function RemovePaperButton({ p }: { p: Paper }) {
   )
 }
 
-function PaperList({ papers, search, openCitationGraph }: {
+function PaperList({ papers, search, selectionFull, openCitationGraph }: {
   papers: Paper[]
   search?: { linked: Set<string>; busy: string | null; select: (id: string) => Promise<void> }
+  selectionFull: boolean
   openCitationGraph: (paper: CitationRoot) => void
 }) {
   const { updatePaper } = useProject()
   return <>
     {papers.length === 0 && <p className="rounded-xl border border-dashed border-line-strong bg-surface px-4 py-6 text-center text-sm text-ink-soft">No paper matches.</p>}
     <ul aria-label="Papers" className="space-y-2.5">
-      {papers.map((paper, i) => <PaperCard key={paper.id} i={i} p={paper} openCitationGraph={openCitationGraph}
+      {papers.map((paper, i) => <PaperCard key={paper.id} i={i} p={paper} openCitationGraph={openCitationGraph} selectionFull={selectionFull}
         searchCandidate={search && !search.linked.has(paper.id)
           ? { select: () => void search.select(paper.id), busy: search.busy !== null, selecting: search.busy === paper.id }
           : undefined}
@@ -572,9 +580,10 @@ function PaperList({ papers, search, openCitationGraph }: {
   </>
 }
 
-function PaperCard({ p, i, onSelect, searchCandidate, openCitationGraph }: {
+function PaperCard({ p, i, onSelect, searchCandidate, selectionFull, openCitationGraph }: {
   p: Paper; i: number; onSelect: (s: Paper['selection']) => void
   searchCandidate?: { select: () => void; busy: boolean; selecting: boolean }
+  selectionFull: boolean
   openCitationGraph: (paper: CitationRoot) => void
 }) {
   const included = p.selection === 'selected'
@@ -616,14 +625,15 @@ function PaperCard({ p, i, onSelect, searchCandidate, openCitationGraph }: {
           )}
         </div>
         <div className="flex shrink-0 flex-col items-end gap-2">
-          {searchCandidate ? <button type="button" onClick={searchCandidate.select} disabled={searchCandidate.busy}
+          {searchCandidate ? <button type="button" onClick={searchCandidate.select} disabled={searchCandidate.busy || selectionFull}
             aria-label={`Add ${p.title} to comparison`} aria-pressed={false}
             className="inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-line-strong bg-surface px-3 text-sm font-medium text-brand hover:border-brand hover:bg-brand-soft disabled:opacity-50">
             {searchCandidate.selecting ? <Loader2 aria-hidden size={14} className="animate-spin" /> : <Plus aria-hidden size={14} />}
             {searchCandidate.selecting ? 'Adding…' : 'Add to comparison'}
           </button> :
           <button type="button" onClick={() => onSelect(included ? 'candidate' : 'selected')} aria-pressed={included}
-            className={clsx('inline-flex min-h-10 items-center gap-1.5 rounded-lg border px-3 text-sm font-medium',
+            disabled={selectionFull && !included}
+            className={clsx('inline-flex min-h-10 items-center gap-1.5 rounded-lg border px-3 text-sm font-medium disabled:opacity-50',
               included ? 'border-brand/30 bg-brand-soft text-brand' : 'border-line-strong bg-surface text-brand hover:border-brand hover:bg-brand-soft')}>
             {included ? <Check aria-hidden size={14} strokeWidth={3} /> : <Plus aria-hidden size={14} />}
             {included ? 'In comparison' : 'Add to comparison'}

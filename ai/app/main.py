@@ -1,5 +1,6 @@
 """Composition root for the Scholia AI service."""
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
+import httpx
 from fastapi import FastAPI
 from processed_pdf import preload_docling
 from .api.analysis import router as analysis_router
@@ -13,8 +14,13 @@ from .gaps.runtime import GapRunLimiter, M5BodyLimit
 @asynccontextmanager
 async def lifespan(app):
     app.state.m5_limiter = GapRunLimiter(settings.m5_max_concurrent_runs)
-    await preload_docling(settings.pdf_docling_models_path)
-    yield
+    async with AsyncExitStack() as clients:
+        app.state.paper_analysis_http_client = (
+            await clients.enter_async_context(httpx.AsyncClient(http2=True, timeout=settings.llm_timeout_seconds))
+            if settings.m4_llm_http2 else None
+        )
+        await preload_docling(settings.pdf_docling_models_path)
+        yield
 
 app = FastAPI(title="Scholia AI service", description="Scholarly search, paper analysis, clarification and gap exploration.", lifespan=lifespan)
 app.add_middleware(M5BodyLimit)

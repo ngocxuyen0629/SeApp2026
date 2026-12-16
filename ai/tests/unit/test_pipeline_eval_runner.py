@@ -308,7 +308,7 @@ def test_m4_long_case_scores_evidence_from_the_entire_paper(monkeypatch, overrid
     case = m4_case("M4-009")
     calls = []
 
-    async def fake_tool(system, prompt):
+    async def fake_tool(system, prompt, *, http_client=None):
         calls.append(prompt)
         sample = "We enrolled 84 students across four introductory database courses."
         finding = "The worked-example group fixed a median of 9 faulty joins versus 6 in the checklist group."

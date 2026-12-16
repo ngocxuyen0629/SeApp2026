@@ -29,7 +29,7 @@ def test_uploaded_pdf_table_quote_retains_original_page(monkeypatch, tmp_path):
         assert models_path == tmp_path
         yield 2, f"Table 1. Cityscapes results\nMethod | Validation | Test\n{row}"
 
-    async def extract(header, text, *, source_label):
+    async def extract(header, text, *, source_label, http_client=None):
         assert f"Method | Validation | Test\n{row}" in text
         return {"fields": {"main_findings": {"value": "Example scored 83.58 on test.",
                                              "evidence": [{"text": row}]}}}

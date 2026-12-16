@@ -167,12 +167,16 @@ class _SummaryState(TypedDict, total=False):
     repaired: bool
 
 
-async def _require_cited_summary(prompt: str, request: KeyFindingsRequest) -> str:
+async def _require_cited_summary(prompt: str, request: KeyFindingsRequest, progress=None) -> str:
     async def write(_state):
+        if progress:
+            progress("write_key_findings")
         model = create_chat_model(model=settings.m4_key_findings_llm_model, max_tokens=2400)
         return {"analysis": await _summarize(model, prompt, request)}
 
     async def guard(state):
+        if progress:
+            progress("check_key_findings_citations")
         missing = _missing_sources(request.sources, state["analysis"])
         if missing or len(state["analysis"]) > MAX_SUMMARY_CHARS:
             log.warning("Compare stage=guard_paper_coverage code=%s attempt=%s missing_labels=%s",
@@ -182,6 +186,8 @@ async def _require_cited_summary(prompt: str, request: KeyFindingsRequest) -> st
         return {"missing_sources": missing}
 
     async def repair(state):
+        if progress:
+            progress("repair_key_findings")
         model = create_chat_model(model=settings.m4_key_findings_supplement_llm_model, max_tokens=2400)
         repair_prompt = prompt + SUPPLEMENT_PROMPT + (
             "\nValidation error COMPARE_CITATION_REQUIRED: papers in these excerpts were not cited. "
@@ -210,7 +216,7 @@ async def _require_cited_summary(prompt: str, request: KeyFindingsRequest) -> st
     return result["analysis"]
 
 
-async def write_key_findings(request: KeyFindingsRequest) -> KeyFindingsResponse:
+async def write_key_findings(request: KeyFindingsRequest, progress=None) -> KeyFindingsResponse:
     if not any(source.quote.strip() for source in request.sources):
         return KeyFindingsResponse(analysis=NO_FINDINGS)
     prompt = PROMPT
@@ -218,5 +224,5 @@ async def write_key_findings(request: KeyFindingsRequest) -> KeyFindingsResponse
         prompt += "\nDo not guess a value from ambiguous benchmark table formatting."
     with tracing_context(enabled=False):
         async with asyncio.timeout(60):
-            analysis = await _require_cited_summary(prompt, request)
+            analysis = await _require_cited_summary(prompt, request, progress)
     return KeyFindingsResponse(analysis=analysis)

@@ -35,7 +35,7 @@ export function MatrixPanel({ onAsk, onNext, compact = false }: {
   onNext?: () => void
   compact?: boolean
 }) {
-  const { bundle, thinking, refresh } = useProject()
+  const { bundle, thinking, refresh, paperAnalysisSteps } = useProject()
   const b = bundle!
   const compareReasonId = useId()
   const findingsId = useId()
@@ -47,24 +47,26 @@ export function MatrixPanel({ onAsk, onNext, compact = false }: {
   const pdfInput = useRef<HTMLInputElement>(null)
   const pdfTarget = useRef<Paper>(null)
   const [attaching, setAttaching] = useState(false)
-  const [pdfStatus, setPdfStatus] = useState<{ projectId: string; text: string; error?: boolean }>()
+  const [pdfStatus, setPdfStatus] = useState<{ projectId: string; steps: string[]; error?: boolean }>()
   const busy = thinking || attaching
 
   const attachPdf = async (paper: Paper, file: File) => {
     setAttaching(true)
-    setPdfStatus({ projectId, text: `Saving PDF for “${paper.title}”…` })
+    setPdfStatus({ projectId, steps: [`Saving PDF for “${paper.title}”…`] })
+    const report = (text: string, error = false) => setPdfStatus((previous) => ({
+      projectId, steps: [...(previous?.steps ?? []), text], error,
+    }))
     let saved = false
     try {
       await uploadPaperPdf(projectId, file, undefined, paper.id)
       saved = true
-      setPdfStatus({ projectId, text: `Analyzing “${paper.title}” from the attached PDF…` })
-      const analysis = await analyzePaper(projectId, paper.id, (text) => setPdfStatus({ projectId, text }))
+      const analysis = await analyzePaper(projectId, paper.id, report)
       await refresh()
-      setPdfStatus({ projectId, text: analysis.analysisScope === 'FULL_TEXT'
+      report(analysis.analysisScope === 'FULL_TEXT'
         ? `Updated “${paper.title}” using the full text.`
-        : `PDF saved for “${paper.title}”, but no full-text analysis was available.` })
+        : `PDF saved for “${paper.title}”, but no full-text analysis was available.`)
     } catch (error) {
-      setPdfStatus({ projectId, error: true, text: `${saved ? 'PDF saved. ' : ''}${describeError(error)}` })
+      report(`${saved ? 'PDF saved. ' : ''}${describeError(error)}`, true)
     } finally {
       setAttaching(false)
     }
@@ -80,11 +82,13 @@ export function MatrixPanel({ onAsk, onNext, compact = false }: {
   const quotes = new Map(b.evidence.map((e) => [e.id, e]))
   const comparison = b.comparison
   const references = new Map(comparison?.evidenceReferences?.map((reference) => [reference.evidenceId, reference]))
-  const rows = b.analyses.map((a) => ({ a, paper: b.papers.find((p) => p.id === a.paperId)! })).filter((r) => r.paper)
-    .sort((x, y) => byRank(x.paper, y.paper))
-  const pending = b.papers.filter((p) => p.selection === 'selected' && !b.analyses.some((a) => a.paperId === p.id)).length
+  const analyses = new Map(b.analyses.map((analysis) => [analysis.paperId, analysis]))
+  const rows = b.papers.filter((paper) => paper.selection === 'selected' || analyses.has(paper.id)).sort(byRank)
+    .map((paper) => ({ paper, a: analyses.get(paper.id) }))
+  const pending = rows.filter(({ a }) => !a).length
+  const comparedTotal = rows.length - pending
 
-  const cells = rows.flatMap((r) => FIELDS.map((f) => r.a.cells[f.key]))
+  const cells = rows.flatMap(({ a }) => a ? FIELDS.map((field) => a.cells[field.key]) : [])
   const quoteIds = new Set([...references.keys(), ...cells.flatMap((cell) => [cell?.evidenceId, ...(cell?.evidenceIds ?? [])])])
   const sourceQuotes = b.evidence.filter((quote) => quoteIds.has(quote.id))
   const reported = cells.filter((c) => c?.value).length
@@ -115,7 +119,7 @@ export function MatrixPanel({ onAsk, onNext, compact = false }: {
       {b.loadErrors?.matrix && <div role="alert" className="mb-3 rounded-xl border border-bad/30 bg-bad-bg p-3 text-sm text-bad">Paper ranking couldn’t be loaded; the comparison is still shown. <button type="button" onClick={() => void refresh()} className="font-semibold underline">Retry loading matrix</button></div>}
       {!compact && <div aria-label="Comparison summary" className="mb-4">
         <div className="grid grid-cols-3 gap-2.5">
-           <SummaryTile label="papers compared" value={rows.length} />
+            <SummaryTile label="papers compared" value={comparedTotal} />
           <SummaryTile label="fields reported" value={`${pct}%`} bar={pct} />
            <SummaryTile label="quotes checked" value={`${checked}/${sourceQuotes.length}`} bar={sourceQuotes.length ? Math.round((checked / sourceQuotes.length) * 100) : 0} tone="ok" />
         </div>
@@ -135,8 +139,11 @@ export function MatrixPanel({ onAsk, onNext, compact = false }: {
         pdfTarget.current = null
         if (file && target && !busy) void attachPdf(target, file)
       }} />
-      {pdfStatus?.projectId === projectId && <p role={pdfStatus.error ? 'alert' : 'status'}
-        className={clsx('mb-3 text-sm', pdfStatus.error ? 'text-bad' : 'text-ink-soft')}>{pdfStatus.text}</p>}
+      {pdfStatus?.projectId === projectId && <ol aria-label="PDF analysis steps"
+        className={clsx('mb-3 list-decimal ps-5 text-sm', pdfStatus.error ? 'text-bad' : 'text-ink-soft')}>
+        {pdfStatus.steps.map((step, index) => <li key={index}
+          role={index === pdfStatus.steps.length - 1 ? (pdfStatus.error ? 'alert' : 'status') : undefined}>{step}</li>)}
+      </ol>}
       {pending > 0 && <p className="mb-3 rounded-xl border border-line bg-sunken px-3 py-2 text-sm text-ink-soft">{pending} included {pending === 1 ? 'paper' : 'papers'} awaiting comparison.</p>}
       <BusyNotice active={thinking} />
       <details className="mb-3 rounded-xl border border-brand/30 bg-surface px-3 py-2">
@@ -163,26 +170,37 @@ export function MatrixPanel({ onAsk, onNext, compact = false }: {
               </tr>
             </thead>
             <tbody>
-              {rows.map(({ a, paper }) => (
-                <tr key={a.paperId} className="group border-b border-line align-top transition-colors even:bg-sunken/50 last:border-0 hover:bg-brand-soft/60">
+              {rows.map(({ paper, a }) => (
+                <tr key={paper.id} className="group border-b border-line align-top transition-colors even:bg-sunken/50 last:border-0 hover:bg-brand-soft/60">
                   <th scope="row" className="sticky left-0 z-10 w-36 min-w-36 max-w-36 border-r border-line bg-surface px-4 py-3.5 text-left transition-colors group-even:bg-sunken group-hover:bg-brand-soft sm:w-60 sm:min-w-60 sm:max-w-60">
                     {paper.venue && <span className="mb-1.5 block w-fit max-w-full truncate rounded bg-sunken px-1.5 py-0.5 font-mono text-xs font-normal text-ink-faint">{paper.venue} {paper.year}</span>}
                     <span className="block text-sm font-semibold leading-snug text-brand">{paper.title}</span>
                     <span className="mt-1.5 block text-xs font-normal text-ink-soft">{authorsShort(paper.authors)}, {paper.year}</span>
-                     {a.scope && <span className="mt-1 block text-xs font-medium text-ink-soft">
+                     {a?.scope && <span className="mt-1 block text-xs font-medium text-ink-soft">
                        {{ FULL_TEXT: 'Full text', ABSTRACT: 'Abstract only', METADATA: 'Metadata only' }[a.scope]}
                      </span>}
-                     {a.scope === 'ABSTRACT' && !demoEnabled() && <button type="button" disabled={busy}
+                     {a?.scope === 'ABSTRACT' && !demoEnabled() && <button type="button" disabled={busy}
                        aria-label={`Add PDF to ${paper.title}`}
                        className="inline-flex min-h-9 items-center gap-1.5 rounded-md text-xs font-medium text-brand hover:underline disabled:opacity-50"
                        onClick={() => { pdfTarget.current = paper; pdfInput.current?.click() }}>
                        <FileUp aria-hidden size={14} />Add PDF
                      </button>}
                     {paper.doi && <span className="mt-1 block truncate font-mono text-xs font-normal text-ink-faint">DOI: {paper.doi}</span>}
+                     {paperAnalysisSteps?.[paper.id] && <ol aria-label={`Analysis steps for ${paper.title}`}
+                       className="mt-2 list-decimal space-y-1 ps-4 text-xs font-normal text-ink-soft">
+                       {paperAnalysisSteps[paper.id].map((step, index, steps) => (
+                         <li key={index} className={index === steps.length - 1 ? 'font-medium text-ink' : undefined}>{step}</li>
+                       ))}
+                     </ol>}
+                     {!a && !paperAnalysisSteps?.[paper.id] && fields.length === 0 &&
+                       <span className="mt-1 block text-xs font-normal text-ink-soft">Awaiting comparison</span>}
                     <CitationGraphButton paper={{ id: paper.id, title: paper.title, year: paper.year || null,
                       citationCount: paper.citationsKnown === false ? null : paper.citations }} onOpen={setGraphPaper} />
                   </th>
-                  {fields.map((f) => {
+                  {!a && fields.length > 0 && <td colSpan={fields.length} className="px-3 py-3 text-sm text-ink-soft">
+                     {paperAnalysisSteps?.[paper.id] ? '—' : 'Awaiting comparison'}
+                  </td>}
+                  {a && fields.map((f) => {
                     const cell = a.cells[f.key]
                     const v = cell?.value
                     const ev = cell?.evidenceId ? quotes.get(cell.evidenceId) : undefined
@@ -244,8 +262,8 @@ export function MatrixPanel({ onAsk, onNext, compact = false }: {
       </section>}
        {onNext && (hasGaps
         ? <NextStep label={<>Go to Gaps <ArrowRight aria-hidden size={15} /></>} onClick={onNext} />
-         : <NextStep label="Find gaps" onClick={rows.length === 0 || thinking ? undefined : onNext}
-           missing={rows.length === 0 ? 'Compare at least one paper before looking for gaps.' : thinking ? 'Wait for the current step to finish.' : undefined} />)}
+         : <NextStep label="Find gaps" onClick={comparedTotal === 0 || thinking ? undefined : onNext}
+           missing={comparedTotal === 0 ? 'Compare at least one paper before looking for gaps.' : thinking ? 'Wait for the current step to finish.' : undefined} />)}
     </>
   )
 }

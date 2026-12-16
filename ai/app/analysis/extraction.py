@@ -4,6 +4,7 @@ import asyncio
 import logging
 import re
 
+import httpx
 import tiktoken
 from fastapi import HTTPException
 from langchain_core.messages import HumanMessage, SystemMessage
@@ -106,7 +107,7 @@ def validate_evidence(raw: dict, source: str, *, abstract_only: bool = False,
     return AnalyzeResponse(fields=fields, confidence=_clamp(raw.get("confidence")) or 0.0)
 
 
-async def _call_tool(system: str, prompt: str) -> dict:
+async def _call_tool(system: str, prompt: str, *, http_client: httpx.AsyncClient | None = None) -> dict:
     tool = {
         "type": "function",
         "function": {
@@ -116,7 +117,8 @@ async def _call_tool(system: str, prompt: str) -> dict:
         },
     }
     try:
-        model = create_chat_model(model=settings.m4_llm_model, max_tokens=settings.llm_max_tokens).bind_tools(
+        model = create_chat_model(model=settings.m4_llm_model, max_tokens=settings.llm_max_tokens,
+                                  http_async_client=http_client).bind_tools(
             [tool],
             tool_choice={"type": "function", "function": {"name": "record_analysis"}},
         )
@@ -139,11 +141,12 @@ async def _call_tool(system: str, prompt: str) -> dict:
     return args
 
 
-async def extract_source(header: str, text: str, *, source_label: str) -> dict:
+async def extract_source(header: str, text: str, *, source_label: str,
+                         http_client: httpx.AsyncClient | None = None) -> dict:
     tokens = await asyncio.to_thread(lambda: len(tiktoken.get_encoding("o200k_base").encode_ordinary(text)))
     if tokens > MAX_PAPER_TOKENS:
         raise HTTPException(413, f"This document is too large to analyze (limit: {MAX_PAPER_TOKENS:,} tokens).")
     blocks = make_blocks(text)
     numbered = "\n\n".join(f"[{block_id}] {block}" for block_id, block in blocks.items())
-    raw = await _call_tool(SYSTEM_PROMPT, f"{header}\n\n{source_label}:\n{numbered}")
+    raw = await _call_tool(SYSTEM_PROMPT, f"{header}\n\n{source_label}:\n{numbered}", http_client=http_client)
     return attach_source_quotes(raw, text, blocks)

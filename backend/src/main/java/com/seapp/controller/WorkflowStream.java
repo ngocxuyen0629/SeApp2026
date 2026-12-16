@@ -1,9 +1,12 @@
 package com.seapp.controller;
 
 import java.io.IOException;
+import java.util.HashMap;
 import java.util.Map;
+import java.util.UUID;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.Supplier;
 
 import org.springframework.http.MediaType;
 import org.springframework.security.access.AccessDeniedException;
@@ -29,40 +32,56 @@ final class WorkflowStream implements Consumer<String> {
     }
 
     static void run(HttpServletResponse response, Function<Consumer<String>, ?> work) {
+        runEvents(response, stream -> work.apply(stream));
+    }
+
+    static void runEvents(HttpServletResponse response, Function<WorkflowStream, ?> work) {
         response.setContentType(MediaType.TEXT_EVENT_STREAM_VALUE);
         response.setCharacterEncoding("UTF-8");
         response.setHeader("Cache-Control", "no-cache");
         response.setHeader("X-Accel-Buffering", "no");
         WorkflowStream stream = new WorkflowStream(response);
+        stream.runWork(null, () -> work.apply(stream));
+    }
+
+    void paper(UUID paperId, Function<Consumer<String>, ?> work) {
+        runWork(paperId, () -> work.apply(phase -> send(paperId, Map.of("type", "progress", "phase", phase))));
+    }
+
+    private void runWork(UUID paperId, Supplier<?> work) {
         try {
-            stream.send(Map.of("type", "result", "data", work.apply(stream)));
+            send(paperId, Map.of("type", "result", "data", work.get()));
         } catch (ApiException ex) {
-            stream.error(ex.getStatus().value(), ex.getMessage());
+            error(paperId, ex.getStatus().value(), ex.getMessage());
         } catch (GapVerificationException ex) {
-            stream.error(ex.getStatus().value(), ex.getMessage());
+            error(paperId, ex.getStatus().value(), ex.getMessage());
         } catch (AiServiceException ex) {
-            stream.error(502, ex.getMessage());
+            error(paperId, 502, ex.getMessage());
         } catch (ResourceNotFoundException ex) {
-            stream.error(404, ex.getMessage());
+            error(paperId, 404, ex.getMessage());
         } catch (AccessDeniedException ex) {
-            stream.error(403, "You don't have permission to do this.");
+            error(paperId, 403, "You don't have permission to do this.");
         } catch (RuntimeException ex) {
             log.error("Workflow failed while streaming", ex);
-            stream.error(500, "The workflow could not be completed.");
+            error(paperId, 500, "The workflow could not be completed.");
         }
     }
 
     @Override
     public void accept(String phase) {
-        send(Map.of("type", "progress", "phase", phase));
+        send(null, Map.of("type", "progress", "phase", phase));
     }
 
-    private void error(int status, String message) {
-        send(Map.of("type", "error", "status", status, "message", message));
+    private void error(UUID paperId, int status, String message) {
+        send(paperId, Map.of("type", "error", "status", status, "message", message));
     }
 
-    private void send(Map<String, ?> event) {
+    private synchronized void send(UUID paperId, Map<String, Object> event) {
         if (disconnected) return;
+        if (paperId != null) {
+            event = new HashMap<>(event);
+            event.put("paperId", paperId);
+        }
         try {
             response.getOutputStream().write(("data: " + JSON.writeValueAsString(event) + "\n\n")
                     .getBytes(java.nio.charset.StandardCharsets.UTF_8));

@@ -2,8 +2,8 @@ import { useEffect, useRef, useState, type ChangeEvent } from 'react'
 import { FileUp } from 'lucide-react'
 import { describeError, getPaperPdfFile, listPaperPdfs, uploadPaperPdf, type StoredPaperPdf } from '@/api/client'
 
-export function PaperPdfUpload({ projectId, onUploaded }: {
-  projectId: string; onUploaded: () => Promise<unknown>
+export function PaperPdfUpload({ projectId, onUploaded, selectionFull = false }: {
+  projectId: string; onUploaded: () => Promise<unknown>; selectionFull?: boolean
 }) {
   const [uploads, setUploads] = useState<StoredPaperPdf[]>([])
   const [pendingFile, setPendingFile] = useState('')
@@ -24,7 +24,7 @@ export function PaperPdfUpload({ projectId, onUploaded }: {
   const upload = async (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.currentTarget.files?.[0]
     event.currentTarget.value = ''
-    if (!file || pendingFile) return
+    if (!file || pendingFile || selectionFull) return
     setError('')
     setSavedTitle('')
     setPendingFile(file.name)
@@ -56,7 +56,8 @@ export function PaperPdfUpload({ projectId, onUploaded }: {
   return <>
     <input ref={fileInput} hidden type="file" name="file" aria-label="PDF file" accept=".pdf,application/pdf"
       onChange={(event) => void upload(event)} />
-    <button type="button" aria-disabled={!!pendingFile} onClick={() => { if (!pendingFile) fileInput.current?.click() }}
+    <button type="button" disabled={selectionFull} aria-disabled={!!pendingFile || selectionFull}
+      onClick={() => { if (!pendingFile && !selectionFull) fileInput.current?.click() }}
       className="inline-flex min-h-9 items-center gap-1.5 rounded-md text-sm font-medium text-white hover:underline focus-visible:outline-2 focus-visible:outline-white aria-disabled:opacity-50">
       <FileUp size={15} aria-hidden />Upload PDF
     </button>

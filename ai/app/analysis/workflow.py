@@ -5,6 +5,7 @@ import base64
 import logging
 from typing import Callable, TypedDict
 
+import httpx
 from fastapi import HTTPException
 from langgraph.graph import END, START, StateGraph
 from langsmith import tracing_context
@@ -43,6 +44,7 @@ class _AnalysisState(TypedDict, total=False):
     raw: dict
     response: AnalyzeResponse
     progress: Callable[[str], None] | None
+    http_client: httpx.AsyncClient | None
 
 
 def _report(state: _AnalysisState, phase: str):
@@ -57,6 +59,7 @@ async def _resolve_source(state: _AnalysisState) -> dict:
     pdf = None
     html = None
     if req.pdf_base64 is not None and (not full or req.read_pdf_tables):
+        _report(state, "parse_attached_pdf")
         try:
             data = base64.b64decode(req.pdf_base64, validate=True)
             pdf = (await read_pdf(data, read_pdf_tables=True) if req.read_pdf_tables
@@ -72,10 +75,13 @@ async def _resolve_source(state: _AnalysisState) -> dict:
         cached = await lookup_document(req.doi, req.source_url)
         full = cached.analysis_text() if cached else ""
         if not full and not req.read_pdf_tables:
+            _report(state, "finding_html")
             html = await fetch_ar5iv(req.doi, req.source_url, req.title)
             full = html.text if html else ""
-        if (not full or req.read_pdf_tables) and (pdf := await _fetch_full_text_bounded(req)):
-            full = pdf.text
+        if not full or req.read_pdf_tables:
+            _report(state, "finding_pdf")
+            if pdf := await _fetch_full_text_bounded(req):
+                full = pdf.text
     header = extraction.build_paper_header(req)
     if req.read_pdf_tables:
         header += ("\nFor benchmark scores, retain the model, metric, split and reported evaluation conditions. "
@@ -95,7 +101,8 @@ async def _analyze_full_text(state: _AnalysisState) -> dict:
     html = state.get("html")
     try:
         raw = await asyncio.wait_for(
-            extraction.extract_source(state["header"], state["full_text"], source_label="Full text"),
+            extraction.extract_source(state["header"], state["full_text"], source_label="Full text",
+                                      http_client=state.get("http_client")),
             settings.fulltext_analysis_timeout_seconds,
         )
         if html:
@@ -119,11 +126,13 @@ async def _analyze_full_text(state: _AnalysisState) -> dict:
 
 async def _extract_abstract(state: _AnalysisState) -> dict:
     _report(state, "extract_abstract")
-    raw = await extraction.extract_source(state["header"], state["abstract"], source_label="Abstract")
+    raw = await extraction.extract_source(state["header"], state["abstract"], source_label="Abstract",
+                                          http_client=state.get("http_client"))
     return {"raw": raw, "scope": "ABSTRACT"}
 
 
 def _metadata(state: _AnalysisState) -> dict:
+    _report(state, "metadata_only")
     return {"response": AnalyzeResponse(fields={k: FieldResult() for k in FIELDS}, confidence=0.0, scope="METADATA")}
 
 
@@ -167,7 +176,8 @@ def _build_analysis_graph():
 _analysis_graph = _build_analysis_graph()
 
 
-async def analyze_paper(req: AnalyzeRequest, progress: Callable[[str], None] | None = None) -> AnalyzeResponse:
+async def analyze_paper(req: AnalyzeRequest, progress: Callable[[str], None] | None = None, *,
+                        http_client: httpx.AsyncClient | None = None) -> AnalyzeResponse:
     with tracing_context(enabled=False):
-        result = await _analysis_graph.ainvoke({"request": req, "progress": progress})
+        result = await _analysis_graph.ainvoke({"request": req, "progress": progress, "http_client": http_client})
     return result["response"]

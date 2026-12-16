@@ -77,6 +77,11 @@ public class AiServiceClient {
                 .body(MatrixFindings.Response.class);
     }
 
+    public MatrixFindings.Response writeMatrixFindings(MatrixFindings.Request request, Consumer<String> progress) {
+        return AiWorkflowStream.post(analysisRestClient, "/api/v1/papers/key-findings/stream",
+                request, MatrixFindings.Response.class, progress);
+    }
+
     public record PdfMetadata(String title, String author, Boolean titleMatches) {}
 
     public PdfMetadata readPdfMetadata(byte[] pdf) {
