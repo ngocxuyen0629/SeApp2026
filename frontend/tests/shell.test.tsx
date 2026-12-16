@@ -781,7 +781,7 @@ describe('project page in the frame', () => {
     const open = within(list).getByRole('button', { name: 'Missing populations' })
     await userEvent.click(open)
     const detail = within(inline).getByRole('region', { name: 'Details: Missing populations' })
-    expect(open.nextElementSibling).toContainElement(detail)
+    expect(open.parentElement?.nextElementSibling).toContainElement(detail)
     expect(open).toHaveAttribute('aria-expanded', 'true')
     expect(open).toHaveAttribute('aria-controls', detail.id)
     expect(open).toHaveFocus()

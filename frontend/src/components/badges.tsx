@@ -1,4 +1,4 @@
-import { BookOpen, BookOpenText, Circle, CircleAlert, CircleCheck, CircleDot, CircleX, FileText, Quote } from 'lucide-react'
+import { BookOpen, BookOpenText, ChevronDown, Circle, CircleAlert, CircleCheck, CircleDot, CircleX, FileText, Quote } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import type { Evidence, ExtractionLevel, GapStatus, Paper, StageStatus } from '@/types'
 import { GAP_STATUS, LEVEL, READ, STAGE_STATUS, VERIFICATION } from '@/lib/labels'
@@ -22,9 +22,11 @@ export function VerificationBadge({ status }: { status: Evidence['verification']
 const GAP_ICON: Record<GapStatus, LucideIcon> = {
   evidence_supported: CircleCheck, needs_verification: CircleAlert, candidate: CircleDot, refuted: CircleX,
 }
-export function GapStatusBadge({ status }: { status: GapStatus }) {
+export function GapStatusBadge({ status, editable }: { status: GapStatus; editable?: boolean }) {
   const g = GAP_STATUS[status]
-  return <Badge tone={g.tone} icon={GAP_ICON[status]} title={g.note}>{g.label}</Badge>
+  return <Badge tone={g.tone} icon={GAP_ICON[status]} title={g.note}>
+    {g.label}{editable && <ChevronDown aria-hidden size={12} />}
+  </Badge>
 }
 
 export const STAGE_ICON: Record<StageStatus, LucideIcon> = {

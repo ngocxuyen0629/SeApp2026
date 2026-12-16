@@ -15,6 +15,7 @@ import type { Paper } from '@/types'
 import { BenchmarkBaselinePanel } from './BenchmarkBaselinePanel'
 import { BenchmarkEvidencePanel } from './BenchmarkEvidencePanel'
 import { PaperPdfUpload } from './pdf/PaperPdfUpload'
+import { AddPaperByTitle } from './AddPaperByTitle'
 import { CitationGraphButton, PaperCitationGraph, type CitationRoot } from './PaperCitationGraph'
 import { CARD, Chips, H3, PaperSourceLink, StepProgress, Toolbar, stagger } from './shared'
 import { BrandBackdrop } from './BrandPattern'
@@ -485,6 +486,8 @@ export function PapersPanel({ onAsk, onCompare = () => onAsk('Compare methods') 
                      <Sparkles aria-hidden size={15} />Benchmark suggestions
                    </button>}
                   <PaperPdfUpload key={projectId} projectId={projectId} onUploaded={refresh} selectionFull={selectionFull} />
+                  <AddPaperByTitle key={`title:${projectId}`} projectId={projectId} papers={b.papers}
+                    disabled={selectionFull || thinking} refresh={refresh} />
                </div>
                  <div id={findId} hidden={!findOpen} className="mt-2 rounded-lg bg-surface p-3 text-ink">
                  {b.profileMeta?.status === 'CLARIFIED' &&

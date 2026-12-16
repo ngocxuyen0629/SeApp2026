@@ -2,6 +2,7 @@ import clsx from 'clsx'
 import { Fragment, useEffect, useRef, useState, type Ref } from 'react'
 import { ArrowRight, Check, ChevronRight, Compass, Layers, Target } from 'lucide-react'
 import type { ResultsTab } from '@/api/client'
+import { GAP_STATUS } from '@/lib/labels'
 import { useProject } from '@/store/project'
 import type { Direction, Gap } from '@/types'
 import { AnimatedCollapse, CARD, H3, Stat, StatRow, StepProgress, stagger } from './shared'
@@ -75,7 +76,7 @@ export function DirectionsPanel({ compact = false, onNavigate }: { compact?: boo
             <thead className="sr-only"><tr><th scope="col">Direction</th></tr></thead>
             <tbody>{list.map((d) => {
               const open = picked === d.id
-              const gap = gaps.get(d.gapId)?.title
+              const gap = gaps.get(d.gapId)
               return <Fragment key={d.id}>
                  <tr className={clsx('border-t border-line motion-safe:transition-colors', open && 'bg-brand-soft')}>
                   <th scope="row" className="px-4 py-1">
@@ -88,10 +89,10 @@ export function DirectionsPanel({ compact = false, onNavigate }: { compact?: boo
                       <span className="min-w-0 font-medium [overflow-wrap:anywhere] group-hover:underline group-hover:underline-offset-2">{d.title}</span>
                     </button>
                     <div className="-mt-1 mb-2 ml-5 space-y-1 text-xs font-normal text-ink-soft [overflow-wrap:anywhere]">
-                      {gap && <p className="text-sm font-medium text-brand">From gap: {gap}</p>}
-                       {d.selection === 'selected' && !open && <p className="font-medium text-ok">Chosen</p>}
-                      {d.unverifiedDraft ? <p>Unverified draft</p>
-                          : d.source === 'verification' && <p>From source check</p>}
+                      {gap && <p className="text-sm font-medium text-brand">From gap: {gap.title}</p>}
+                      {d.selection === 'selected' && !open && <p className="font-medium text-ok">Chosen</p>}
+                      {d.unverifiedDraft ? <p>{GAP_STATUS[gap?.status ?? 'needs_verification'].label}</p>
+                        : d.source === 'verification' && <p>From source check</p>}
                     </div>
                   </th>
                 </tr>
@@ -138,7 +139,7 @@ function DirectionDetail({ direction: d, gap, detailRef, busy, saving, failed, o
           {chosen && <p className="mb-2 text-xs font-medium text-ok">Your direction</p>}
           <h3 className={H3}>{d.title}</h3>
           {gap && <p className="mt-1 text-sm font-medium text-brand">From gap: {gap.title}</p>}
-          {d.unverifiedDraft && <p className="mt-1 text-xs text-ink-soft">Unverified draft</p>}
+          {d.unverifiedDraft && <p className="mt-1 text-xs text-ink-soft">{GAP_STATUS[gap?.status ?? 'needs_verification'].label}</p>}
         </>}
         {d.researchQuestion && <div className={clsx('max-w-prose', !detailRef && 'mt-4')}>
           <h4 className="mb-1 text-sm font-semibold text-ink">Research question</h4>

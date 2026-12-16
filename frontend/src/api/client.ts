@@ -1018,7 +1018,7 @@ export async function discoverBenchmarkSuggestions(projectId: string): Promise<B
   return apiRequest('POST', `/projects/${projectId}/benchmark-suggestions/discover`, undefined, 110_000)
 }
 
-export async function searchOpenAlexPapers(projectId: string, query: string, benchmarkName?: string): Promise<{ id: string }> {
+export async function searchOpenAlexPapers(projectId: string, query: string, benchmarkName?: string): Promise<Pick<SearchDto, 'id' | 'results'>> {
   if (demoEnabled()) throw new Error('OpenAlex search is available in your own projects.')
   const fromPublicationDate = benchmarkName
     ? new Date(Date.now() - 3 * 365 * 86_400_000).toISOString().slice(0, 10) : undefined
