@@ -3,14 +3,10 @@
 import asyncio
 import json
 import time
-from itertools import chain
 from typing import TypedDict
 
 import httpx
-from langchain_core.messages import AIMessage, AnyMessage, ToolMessage
-from langchain_core.tools import tool
 from langgraph.graph import END, START, StateGraph
-from langgraph.prebuilt import ToolNode, ToolRuntime
 from pydantic import ValidationError
 
 from .context import build_context
@@ -18,17 +14,17 @@ from .intents import (
     AFFIRMATIONS, EXPLAIN_DECISION, is_regenerate_keywords, normalized_answer, session_decision_answer,
 )
 from .llm import LlmOutputError, PermanentLlmError, call_with_retry
-from .models import Analysis, Attempt, Composition, FieldValue, Patch, QuestionTarget, Reply, Session, WebLookupRequest, WebRefinement, WebSearchCall
+from .models import Analysis, Attempt, Composition, FieldValue, GroundedComposition, Patch, Reply, Session
 from .profile_guidance import EXPLORATION_FIELDS, open_questions
 from .question_policy import choose_question, normalize_question_history
 from .rendering import (
     local_reply,
     limit_main_reply,
-    render_web_citations,
+    plain_markdown,
+    render_grounded_answer,
     question_text,
     render_issue,
     render_review,
-    render_source_links,
     render_suggestions,
 )
 from .rules import (
@@ -36,36 +32,15 @@ from .rules import (
     issue_fingerprint, resolve_chat_issue,
 )
 from .search import keywords_current
-from .web_search import EXTERNAL_LINK, TavilyWebSearch, meaningful_tokens, public_query, public_topic_query
+from .web_search import TavilyWebSearch, merge_sources, public_queries, rank_sources
 
-WEB_LOOKUP_TIMEOUT_SECONDS = 6
-TOPIC_GROUNDING_TIMEOUT_SECONDS = 3.5
-MAX_TOPIC_GROUNDINGS = 2
+WEB_SEARCH_TIMEOUT_SECONDS = 8
+
 
 class GraphState(TypedDict, total=False):
     session: Session
-    analyze_next: str
-    messages: list[AnyMessage]
     prepared: dict
     result: object
-
-
-def clarification_focus(analysis):
-    focus = analysis.clarification_focus
-    if (focus and focus.question.strip() and not EXTERNAL_LINK.search(focus.question)
-            and not set(analysis.acts) & {"OFF_TOPIC", "REJECT_PROPOSAL", "DEFER"}):
-        return focus
-    return None
-
-
-def _previous_turn_was_focus(session: Session) -> bool:
-    pending = session.pending_question
-    if not pending:
-        return False
-    return any(
-        message.role == "USER" and str(message.id) == pending.context_revision
-        for message in session.recent_messages[:-1]
-    )
 
 
 class TurnEngine:
@@ -100,77 +75,132 @@ class TurnEngine:
         if self.on_event:
             self.on_event({"type": "status", "text": text})
 
-    def context(self, *, phase, candidate=None, target=None, focus=None, web_history=(),
-                generate_keywords=None, allow_reply=False, grounding=()):
+    def context(self, *, phase, candidate=None, target=None,
+                generate_keywords=None, allow_reply=False, grounding=(), ambiguity=None):
         started = time.perf_counter()
         try:
             recent = self.session.recent_messages
             history = self.store.history_before(recent[0].sequence) if recent else ()
+            catalog = self.store.web_source_catalog() if phase == "analyze" and self.web_enabled else None
+            restrictions = self.store.restricted_terms() if catalog is not None else []
             return build_context(self.session, phase=phase, candidate=candidate, target=target,
-                                 history=history, focus=focus, web_history=web_history,
+                                 history=history, source_catalog=catalog,
+                                 restricted_terms=tuple(term.quote for term in restrictions),
                                  generate_keywords=generate_keywords, allow_reply=allow_reply,
-                                 grounding=grounding)
+                                 grounding=grounding, ambiguity=ambiguity)
         finally:
             self.timings["context_s"] += time.perf_counter() - started
 
-    def _previous_user_texts(self, message):
-        return chain(
-            (self.session.original_idea,),
-            (earlier.text for earlier in self.store.history_before(message.sequence) if earlier.role == "USER"),
-        )
+    @property
+    def web_enabled(self):
+        return self.settings.web_search_enabled and not self.settings.offline
 
-    async def lookup_sources(self, lookup):
-        if not self.settings.web_search_enabled or self.settings.offline:
-            return "blocked", []
-        message = self.session.recent_messages[-1]
-        query = public_query(lookup, message.text, self.settings, self._previous_user_texts(message))
-        if not query:
-            return "blocked", []
-        self.status("Looking up public terminology…")
-        try:
-            async with asyncio.timeout(WEB_LOOKUP_TIMEOUT_SECONDS):
-                try:
-                    sources = await self.web_search.search(query)
-                except (httpx.TimeoutException, TimeoutError):
-                    sources = await self.web_search.search(query)
-            status = "found" if sources else "empty"
-        except (httpx.TimeoutException, TimeoutError):
-            sources, status = [], "timeout"
-        except httpx.HTTPStatusError as error:
-            sources, status = [], "rate_limited" if error.response.status_code == 429 else "unavailable"
-        except (httpx.HTTPError, ValueError):
-            sources, status = [], "unavailable"
-        return status, sources
+    def remember_restrictions(self, analysis):
+        excerpts = analysis.restricted_terms
+        if not excerpts:
+            return
+        messages = {message.id: message for message in self.store.get_messages(
+            [excerpt.message_id for excerpt in excerpts]
+        )}
+        verified = [
+            excerpt for excerpt in excerpts if (
+                (message := messages.get(excerpt.message_id)) and message.role == "USER"
+                and excerpt.quote.strip() and excerpt.quote in message.text
+            )
+        ]
+        self.store.remember_restrictions(verified)
+        return len(verified) == len(excerpts)
 
-    async def ground_topic(self, query_text: str):
-        if (existing := self.store.topic_grounding(self.session)) is not None:
-            return existing
-        if (
-            not self.settings.web_search_enabled
-            or self.settings.offline
-            or self.store.topic_grounding_count() >= MAX_TOPIC_GROUNDINGS
-        ):
-            return "blocked", []
-        message = self.session.recent_messages[-1]
-        query = public_topic_query(query_text, message.text, self.settings, self._previous_user_texts(message))
-        if not query:
-            return "blocked", []
-        self.status("Checking domain context…")
-        started = time.perf_counter()
-        try:
-            async with asyncio.timeout(TOPIC_GROUNDING_TIMEOUT_SECONDS):
-                sources = await self.web_search.search(query, exact_match=False)
-            status = "found" if sources else "empty"
-        except (httpx.TimeoutException, TimeoutError):
-            sources, status = [], "timeout"
-        except httpx.HTTPStatusError as error:
-            sources, status = [], "rate_limited" if error.response.status_code == 429 else "unavailable"
-        except (httpx.HTTPError, ValueError):
-            sources, status = [], "unavailable"
-        self.store.save_topic_grounding(
-            self.session, query, status, sources, (time.perf_counter() - started) * 1000,
+    async def retrieve_evidence(self, analysis):
+        catalog = self.store.web_source_catalog()
+        reuse_ids = list(analysis.reuse_source_ids)
+        missing = []
+        for need in analysis.information_needs:
+            proof = need.support
+            source = catalog.get(proof.source_id) if proof else None
+            quote = " ".join(proof.quote.split()) if proof else ""
+            if source and len(quote) >= 12 and quote in " ".join(source.snippet.split()):
+                reuse_ids.append(proof.source_id)
+            else:
+                missing.append(need)
+        reused = [catalog[key] for key in dict.fromkeys(reuse_ids) if key in catalog]
+        if self.remember_restrictions(analysis) is False:
+            return reused
+        latest = self.session.recent_messages[-1]
+        secrets = [key.get_secret_value() for key in (self.settings.api_key, self.settings.web_search_api_key) if key]
+        searches = public_queries(
+            missing, latest, catalog,
+            [term.quote for term in self.store.restricted_terms()], secrets,
         )
-        return status, sources
+        pending = []
+        groups = [[] for _ in searches]
+        for index, planned in enumerate(searches):
+            query = planned.query
+            result = self.store.web_query_result(self.session, query)
+            if result and result[0] in {"found", "empty"}:
+                groups[index] = result[1]
+                continue
+            options = {"prefer_primary": True} if planned.prefer_primary else {}
+            cached = self.web_search.cached(query, **options) if hasattr(self.web_search, "cached") else None
+            attempt = self.store.reserve_web_query(
+                self.session, query, self.settings.web_request_budget, from_cache=cached is not None
+            )
+            if attempt is None:
+                continue
+            if cached is not None:
+                groups[index] = cached
+                self.store.finish_web_query(attempt, "found", cached)
+            else:
+                pending.append((index, query, attempt, options))
+
+        timed_out = []
+
+        async def search(index, query, attempt, options):
+            try:
+                sources = await self.web_search.search(query, **options)
+                status = "found" if sources else "empty"
+            except (TimeoutError, httpx.TimeoutException):
+                sources, status = [], "timeout"
+                timed_out.append((index, query, options))
+            except httpx.HTTPStatusError as error:
+                sources, status = [], "rate_limited" if error.response.status_code == 429 else "unavailable"
+            except (httpx.HTTPError, OSError, ValueError):
+                sources, status = [], "unavailable"
+            except asyncio.CancelledError:
+                self.store.finish_web_query(attempt, "interrupted", [])
+                raise
+            groups[index] = sources
+            self.store.finish_web_query(attempt, status, sources)
+
+        async def run_batch(batch):
+            try:
+                async with asyncio.timeout(WEB_SEARCH_TIMEOUT_SECONDS):
+                    await asyncio.gather(*(search(*entry) for entry in batch))
+            except TimeoutError:
+                pass
+
+        if pending:
+            self.status("Checking web sources…")
+            await run_batch(pending)
+            # Only provider timeouts get one extra attempt within the session budget.
+            retries = []
+            for index, query, options in timed_out:
+                attempt = self.store.reserve_web_query(self.session, query, self.settings.web_request_budget)
+                if attempt is not None:
+                    retries.append((index, query, attempt, options))
+            if retries:
+                self.status("Retrying timed-out web searches…")
+                await run_batch(retries)
+
+        # An in-flight turn created by an earlier release can use results it already fetched.
+        if not searches and not reused and (analysis.web_lookup or analysis.web_refinement or analysis.grounding_query):
+            groups = [sources for _, _, status, sources in self.store.web_call_history(self.session) if status == "found"]
+            legacy = self.store.topic_grounding(self.session) or self.store.legacy_web_lookup(self.session)
+            if legacy and legacy[0] == "found":
+                groups.append(legacy[1])
+        if searches:
+            groups = [rank_sources(planned, sources) for planned, sources in zip(searches, groups, strict=True)]
+        return merge_sources(groups, reused)
 
     async def _call(self, phase, operation):
         turn = self.store.get_turn(self.session.pending_turn.client_turn_id)
@@ -239,7 +269,7 @@ class TurnEngine:
             value = await call_with_retry(
                 operation,
                 record_attempt=record,
-                attempts_remaining=1 if phase == "ANALYZE_WEB" else 2 - len(used),
+                attempts_remaining=2 - len(used),
                 timeout=self.settings.timeout_seconds,
                 backoff=not self.settings.offline,
                 on_error=record_error,
@@ -262,14 +292,7 @@ class TurnEngine:
             self._steps_turn_id = turn_id
             self.turn_steps = []
         if self.session.pending_turn.phase == "COMPOSE":
-            analysis = self.session.pending_turn.analysis
-            next_node = "compose"
-            if analysis.web_lookup and analysis.web_call_id:
-                history = self.store.web_call_history(self.session)
-                if (not history or history[-1][0] != analysis.web_call_id
-                        or await self._analyze_web_result(history)):
-                    next_node = "tool"
-            return self._analyze_route(next_node)
+            return {"session": self.session}
         self.status("Reading the request and checking the profile…")
         question = self.session.pending_question
         message = self.session.recent_messages[-1]
@@ -388,6 +411,11 @@ class TurnEngine:
                 self.timings["model_s"] += time.perf_counter() - started
             started = time.perf_counter()
             analysis = Analysis.model_validate(raw)
+            if self.web_enabled:
+                # Never use the request fields when compaction removed the search authorization context.
+                if not json.loads(context.payload).get("web_search_available"):
+                    analysis = analysis.model_copy(update={"information_needs": [], "reuse_source_ids": []})
+                self.remember_restrictions(analysis)
             try:
                 candidate = apply_analysis(
                     self.session.current_profile, analysis, list(context.source_index.values())
@@ -424,10 +452,6 @@ class TurnEngine:
             return candidate, analysis
 
         (candidate, analysis), outcome = await self._call("ANALYZE", operation)
-        if _previous_turn_was_focus(self.session) and (analysis.clarification_focus or analysis.web_lookup):
-            analysis = analysis.model_copy(
-                update={"clarification_focus": None, "web_lookup": None, "web_call_id": None}
-            )
         self.session = self.store.save_candidate(
             self.session,
             candidate,
@@ -435,104 +459,7 @@ class TurnEngine:
             outcome=outcome,
             expected_revision=self.session.revision,
         )
-        return self._analyze_route("tool" if analysis.web_lookup and analysis.web_call_id else "compose")
-
-    def _analyze_route(self, next_node):
-        result = {"session": self.session, "analyze_next": next_node}
-        if next_node == "tool":
-            analysis = self.session.pending_turn.analysis
-            result["messages"] = [AIMessage(content="", tool_calls=[{
-                "name": "web_search", "id": analysis.web_call_id,
-                "args": {"lookup": analysis.web_lookup.model_dump(mode="json")},
-            }])]
-        return result
-
-    async def execute_web_search(self, session, call):
-        self.session = session
-        pending = self.session.pending_turn
-        analysis, candidate = pending.analysis, pending.candidate
-        history = self.store.web_call_history(session)
-        if not self.store.reserve_web_call(self.session, call):
-            _, _, status, sources = next(row for row in history if row[0] == call.id)
-            return status, sources
-        started = time.perf_counter()
-        previous = self.store.legacy_web_lookup(self.session) if not history else None
-        if previous:
-            status, sources = previous
-        elif (clarification_focus(analysis)
-                and "ASK_SUGGESTIONS" not in analysis.acts
-                and not any(issue.status == "OPEN" for issue in (
-                    candidate.profile_data.conflicts + candidate.profile_data.scope_issues
-                ))):
-            status, sources = await self.lookup_sources(call.lookup)
-        else:
-            status, sources = "blocked", []
-        self.store.finish_web_call(
-            self.session, call.id, sources, status=status, elapsed_ms=(time.perf_counter() - started) * 1000,
-        )
-        return status, sources
-
-    async def _analyze_web_result(self, history):
-        pending = self.session.pending_turn
-        analysis, candidate = pending.analysis, pending.candidate
-        source_count = sum(len(sources) for _, _, _, sources in history)
-        call_ids = {call_id for call_id, _, _, _ in history}
-        self.status("Analyzing lookup results…")
-
-        async def operation():
-            started = time.perf_counter()
-            try:
-                raw = await self.llm.analyze(context)
-            finally:
-                self.timings["model_s"] += time.perf_counter() - started
-            if isinstance(raw, WebSearchCall):
-                if raw.id in call_ids:
-                    raise LlmOutputError("DUPLICATE_TOOL_CALL", "Web search must use a new tool call ID")
-                return raw
-            result = WebRefinement.model_validate(raw)
-            if (EXTERNAL_LINK.search(result.question or "")
-                    or any(index > source_count for index in result.web_source_ids)):
-                raise LlmOutputError("INVALID_SOURCE", "Refinement must cite known source IDs")
-            return result if (result.question or "").strip() and (not source_count or result.web_source_ids) else None
-
-        try:
-            context = self.context(phase="refine", candidate=candidate, focus=analysis.clarification_focus,
-                                   web_history=history)
-            result, outcome = await self._call("ANALYZE_WEB", operation)
-        except (ValueError, TimeoutError, ConnectionError, OSError):
-            return False
-        if isinstance(result, WebSearchCall):
-            updates = {"web_lookup": result.lookup, "web_call_id": result.id}
-        else:
-            updates = {"web_lookup": None, "web_call_id": None, "web_refinement": result}
-            if (
-                isinstance(result, WebRefinement)
-                and result.web_source_ids
-                and analysis.clarification_focus is not None
-            ):
-                focus_field = analysis.clarification_focus.field
-                if focus_field != "constraints":
-                    before = getattr(self.session.current_profile.profile_data.fields, focus_field)
-                    after = getattr(candidate.profile_data.fields, focus_field)
-                    before_note = before.clarification_needed if isinstance(before, FieldValue) else None
-                    if (
-                        isinstance(after, FieldValue)
-                        and after.clarification_needed
-                        and after.clarification_needed != before_note
-                    ):
-                        candidate = candidate.model_copy(deep=True)
-                        getattr(candidate.profile_data.fields, focus_field).clarification_needed = None
-                        candidate.profile_data.unresolved_questions = open_questions(candidate)
-                        candidate.profile_data.readiness = evaluate_readiness(candidate)
-                        if candidate.status not in {"NEEDS_REVIEW", "CONFIRMED"}:
-                            candidate.status = (
-                                "READY_FOR_REVIEW" if candidate.profile_data.readiness.can_review else "IN_PROGRESS"
-                            )
-        analysis = analysis.model_copy(update=updates)
-        self.session = self.store.save_candidate(
-            self.session, candidate, analysis, outcome=outcome, expected_revision=self.session.revision,
-        )
-        return isinstance(result, WebSearchCall)
+        return {"session": self.session}
 
     async def compose(self, state):
         self.session = state["session"]
@@ -547,7 +474,6 @@ class TurnEngine:
             is_regenerate_keywords(self.session.recent_messages[-1].text)
             and ready
         )
-        focus = None if regenerate or _previous_turn_was_focus(self.session) else clarification_focus(analysis)
         local_turn = not any(attempt.logical_call == "ANALYZE" for attempt in pending.attempts)
         unchanged_profile = canonical_payload(candidate) == canonical_payload(self.session.current_profile)
         if local_turn and not regenerate and analysis.explanations and unchanged_profile:
@@ -565,10 +491,16 @@ class TurnEngine:
                     "reply_data": reply_data, "preserve_decision": True,
                 },
             }
+        need = analysis.clarification_need
+        legacy_focus = analysis.web_refinement or analysis.clarification_focus
+        priority_field = (need.field if need else legacy_focus.field if legacy_focus else None)
+        priority_reason = need.ambiguity if need else legacy_focus.question if legacy_focus else None
+        if regenerate or local_turn or set(analysis.acts) & {"OFF_TOPIC", "REJECT_PROPOSAL", "DEFER"}:
+            priority_field = None
         target = (
             self.session.pending_question
-            if unchanged_profile and self.session.pending_question and not regenerate and not ready
-            else choose_question(self.session, candidate)
+            if unchanged_profile and self.session.pending_question and not regenerate and not ready and not priority_field
+            else choose_question(self.session, candidate, priority_field=priority_field, ambiguity=priority_reason)
         )
         data = candidate.profile_data
         issue = next((i for i in data.conflicts + data.scope_issues if i.status == "OPEN"), None)
@@ -585,27 +517,21 @@ class TurnEngine:
                     "decision": None if shortened else issue,
                 },
             }
-        cited_sources = {}
-        unused_sources = []
-        lookup_term = ""
-        if focus:
-            if refinement := analysis.web_refinement:
-                if refinement.web_source_ids:
-                    history = self.store.web_call_history(self.session)
-                    lookup_term = next((lookup["term"] for _, lookup, _, results in history if results), "")
-                    sources = [source for _, _, _, results in history for source in results]
-                    if not history:
-                        _, sources = self.store.legacy_web_lookup(self.session) or ("empty", [])
-                    cited_sources = {index: sources[index - 1] for index in refinement.web_source_ids}
-                focus = refinement
-            target = QuestionTarget(
-                field=focus.field, reason="MISSING" if focus.field == "constraints" else "REFINE",
-                context_revision=str(self.session.recent_messages[-1].id),
-            )
         if local_turn and not regenerate and ready:
             target = None
         just_confirmed = candidate.status == "CONFIRMED" and self.session.current_profile.status != "CONFIRMED"
-        confirm_only = ready and target is None and (
+        # A request for public evidence belongs to the new topic, even if the turn
+        # also rejects or defers something in the previous topic.
+        wants_web = self.web_enabled and bool(analysis.information_needs or analysis.reuse_source_ids)
+        # A factual reply does not consume the user's pending profile question.
+        direct_reply = (
+            wants_web and set(analysis.acts) == {"ASK_EXPLANATION"} and not priority_field
+            and not local_turn and not regenerate and not just_confirmed
+            and bool(self.store.web_source_catalog(limit=1))
+        )
+        if direct_reply:
+            target = None
+        confirm_only = ready and target is None and not wants_web and (
             local_turn or not unchanged_profile or regenerate or just_confirmed
             or (self.session.pending_decision is None and candidate.status != "CONFIRMED")
         )
@@ -613,7 +539,7 @@ class TurnEngine:
         explanation = "\n".join(analysis.explanations) if local_turn else ""
         reply_data = local_reply(target, candidate, language=language) if target else Reply(kind="NOTICE")
         outcome = None
-        needs_keywords = not focus and not keywords_current(candidate) and ready and (confirm_only or regenerate)
+        needs_keywords = not keywords_current(candidate) and ready and (confirm_only or regenerate)
         should_compose = (not just_confirmed) and (
             not local_turn
             or regenerate
@@ -626,38 +552,14 @@ class TurnEngine:
             )
             or needs_keywords
         )
-        fresh_grounding_sources = []
-        compose_grounding_sources = []
-        if focus:
-            question, unused_sources = render_web_citations(focus.question, cited_sources, lookup_term)
-            reply_data.question = question
-            reply_data.options = []
-            explanation = ""
-        elif just_confirmed:
+        if just_confirmed:
             reply_data = Reply(kind="NOTICE", options=["Find papers" if english else "Tìm bài báo"])
             question = render_review(candidate, language=language)
         elif should_compose:
-            grounded_acts = {"ASK_SUGGESTIONS", "ASK_EXPLANATION"} & set(analysis.acts)
-            if (
-                not local_turn
-                and grounded_acts
-                and analysis.grounding_query
-                and not analysis.web_lookup
-                and not analysis.web_refinement
-            ):
-                _, fresh_grounding_sources = await self.ground_topic(analysis.grounding_query)
-            compose_grounding_sources = fresh_grounding_sources
-            if not compose_grounding_sources and not local_turn and (grounded_acts or (target is not None and target.reason == "REFINE")):
-                fields = candidate.profile_data.fields
-                hint_parts = [
-                    fields.topic.value,
-                    fields.phenomenon_or_intervention.value,
-                    self.session.recent_messages[-1].text if self.session.recent_messages else None,
-                ]
-                query_hint = " ".join(part for part in hint_parts if isinstance(part, str) and part.strip())
-                if not meaningful_tokens(query_hint):
-                    query_hint = self.session.original_idea
-                compose_grounding_sources = self.store.recent_web_sources(limit=3, query_hint=query_hint)
+            can_retrieve = self.web_enabled and allow_question and not local_turn and not regenerate
+            if not wants_web and set(analysis.acts) & {"OFF_TOPIC", "DEFER", "REJECT_PROPOSAL"}:
+                can_retrieve = False
+            sources = await self.retrieve_evidence(analysis) if can_retrieve else []
 
             async def operation():
                 started = time.perf_counter()
@@ -666,7 +568,11 @@ class TurnEngine:
                 finally:
                     self.timings["model_s"] += time.perf_counter() - started
                 started = time.perf_counter()
-                composition = Composition.model_validate(raw)
+                if isinstance(raw, GroundedComposition) or (isinstance(raw, dict) and "answer_blocks" in raw):
+                    grounded = GroundedComposition.model_validate(raw)
+                    composition = render_grounded_answer(grounded, context.visible_sources, english=english)
+                else:
+                    composition = Composition.model_validate(raw)
                 if not allow_question and (composition.question or composition.options):
                     raise ValueError("Compose cannot ask without a target")
                 if needs_keywords and target is None and not composition.search_keywords.limited().core_terms:
@@ -678,7 +584,7 @@ class TurnEngine:
                 context = self.context(
                     phase="compose", candidate=candidate, target=target,
                     generate_keywords=needs_keywords, allow_reply=(allow_question and target is None),
-                    grounding=compose_grounding_sources,
+                    grounding=sources, ambiguity=priority_reason if priority_field else None,
                 )
                 composition, outcome = await self._call("COMPOSE", operation)
                 explanation = composition.explanation or explanation
@@ -720,7 +626,12 @@ class TurnEngine:
                         "\nYou can use the suggestions below to continue." if english
                         else "\nBạn có thể dùng các gợi ý dưới đây để tiếp tục."
                     )
-                    question = question_text(target, candidate, language=language)
+                    question = (
+                        plain_markdown(legacy_focus.question)
+                        if legacy_focus and legacy_focus.question and priority_field == target.field
+                        else question_text(target, candidate, language=language)
+                    )
+                    reply_data.question = question
         else:
             question = (
                 question_text(target, candidate, language=language) if target
@@ -740,10 +651,6 @@ class TurnEngine:
         elif allow_question and not question.strip():
             question = explanation.strip() or render_review(candidate, language=language)
         reply, shortened = limit_main_reply(question, language=language)
-        if unused_sources:
-            reply += "\n\n" + render_source_links(unused_sources, prefix="Lookup sources" if english else "Nguồn tra cứu")
-        if fresh_grounding_sources:
-            reply += "\n\n" + render_source_links(fresh_grounding_sources, prefix="Sources consulted" if english else "Nguồn đã tham khảo")
         if shortened:
             decision = None
         reply_data.explanation = explanation
@@ -754,7 +661,7 @@ class TurnEngine:
             "prepared": {
                 "candidate": candidate,
                 "reply": reply,
-                "target": target,
+                "target": self.session.pending_question if direct_reply and unchanged_profile else target,
                 "outcome": outcome,
                 "reply_data": reply_data,
                 "decision": decision,
@@ -785,26 +692,12 @@ class TurnEngine:
 def build_graph(llm, store, settings, on_event=None, web_search=None):
     engine = TurnEngine(llm, store, settings, on_event, web_search)
 
-    @tool("web_search")
-    async def run_web_search(lookup: WebLookupRequest, runtime: ToolRuntime) -> ToolMessage:
-        """Look up one public entity using Tavily."""
-        call = WebSearchCall(id=runtime.tool_call_id, lookup=lookup)
-        status, sources = await engine.execute_web_search(runtime.state["session"], call)
-        return ToolMessage(
-            content=json.dumps({"status": status, "sources": [source.model_dump(mode="json") for source in sources]}, ensure_ascii=False),
-            tool_call_id=call.id, name="web_search", status="success" if status in {"found", "empty"} else "error",
-        )
-
     graph = StateGraph(GraphState)
     graph.add_node("analyze", engine.analyze)
-    graph.add_node("tool", ToolNode([run_web_search], handle_tool_errors=False))
     graph.add_node("compose", engine.compose)
     graph.add_node("commit", engine.commit)
     graph.add_edge(START, "analyze")
-    graph.add_conditional_edges(
-        "analyze", lambda state: state.get("analyze_next", "compose"), ["tool", "compose"],
-    )
-    graph.add_edge("tool", "analyze")
+    graph.add_edge("analyze", "compose")
     graph.add_edge("compose", "commit")
     graph.add_edge("commit", END)
     compiled = graph.compile()
