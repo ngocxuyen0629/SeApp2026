@@ -19,7 +19,17 @@ final class AiWorkflowStream {
     private AiWorkflowStream() { }
 
     static <T> T post(RestClient client, String path, Object request, Class<T> result, Consumer<String> progress) {
-        return client.post().uri(path).contentType(MediaType.APPLICATION_JSON)
+        return post(client, path, request, result, progress, null);
+    }
+
+    static <T> T post(RestClient client, String path, Object request, Class<T> result, Consumer<String> progress, String serviceKey) {
+        var call = client.post().uri(path).contentType(MediaType.APPLICATION_JSON);
+        var runId = WorkflowCheckpoint.current();
+        if (runId != null) {
+            call.header("X-Workflow-Run", runId.toString());
+            if (serviceKey != null && !serviceKey.isBlank()) call.header("X-Service-Key", serviceKey);
+        }
+        return call
                 .accept(MediaType.TEXT_EVENT_STREAM).body(request).exchange((outbound, response) -> {
                     if (response.getStatusCode().isError()) {
                         throw new RestClientResponseException("AI workflow request failed", response.getStatusCode(),

@@ -7,6 +7,7 @@ from typing import TypedDict
 
 from langchain_core.messages import HumanMessage, SystemMessage
 from langgraph.graph import END, START, StateGraph
+from ..core.workflow_checkpoint import invoke_workflow
 from langsmith import tracing_context
 from pydantic import BaseModel, Field
 
@@ -216,7 +217,8 @@ async def _require_cited_summary(prompt: str, request: KeyFindingsRequest, progr
     graph.add_conditional_edges("guard_paper_coverage",
                                 lambda state: "repair_missing_papers" if state["missing_sources"] else END)
     graph.add_edge("repair_missing_papers", "guard_paper_coverage")
-    result = await graph.compile().ainvoke({})
+    result = await invoke_workflow(graph, "m4-findings-v1", request, {}, checkpoint_types=(Source,),
+                                   discard_on_error=lambda error: isinstance(error, MissingComparisonCitation))
     return result["analysis"]
 
 

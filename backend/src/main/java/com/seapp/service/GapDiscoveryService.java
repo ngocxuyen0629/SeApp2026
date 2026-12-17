@@ -1,5 +1,10 @@
 package com.seapp.service;
 
+import java.nio.charset.StandardCharsets;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.LockModeType;
+import com.seapp.client.WorkflowCheckpoint;
+
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -98,8 +103,9 @@ public class GapDiscoveryService {
     private final ObjectMapper objectMapper;
     private final WorkflowEngineService workflow;
     private final TransactionTemplate tx;
+    private final EntityManager entityManager;
 
-    private record Prepared(AiGapGeneration.Request request, UUID runId, Set<UUID> evidenceIds) {
+    private record Prepared(AiGapGeneration.Request request, UUID runId, Set<UUID> evidenceIds, String checkpoint) {
     }
 
     /** Generates gaps for the project and returns the ones just created (possibly none). */
@@ -235,6 +241,14 @@ public class GapDiscoveryService {
                 profile == null ? null : profile.getProfileData(), profile == null,
                 profile == null ? null : profile.getClarificationStatus().name());
 
+        UUID checkpointRun = WorkflowCheckpoint.current();
+        String checkpoint = checkpointRun == null ? null : UUID.nameUUIDFromBytes(
+                (checkpointRun + ":" + mapper.toJson(new AiGapGeneration.Request(null, maxGaps, context, papers)))
+                        .getBytes(StandardCharsets.UTF_8)).toString();
+        Map<String, Object> input = new LinkedHashMap<>();
+        input.put("maxGaps", maxGaps);
+        input.put("paperIds", papers.stream().map(AiGapGeneration.PaperInput::paperId).toList());
+        if (checkpoint != null) input.put("checkpoint", checkpoint);
         AgentRun run = runRepository.save(AgentRun.builder()
                 .project(project)
                 .workflowType(WORKFLOW_TYPE)
@@ -243,11 +257,10 @@ public class GapDiscoveryService {
                 .iterationCount(1)
                 .maxIterations(1)
                 .startedAt(Instant.now())
-                .inputReference(mapper.toJson(Map.of(
-                        "maxGaps", maxGaps,
-                        "paperIds", papers.stream().map(AiGapGeneration.PaperInput::paperId).toList())))
+                .inputReference(mapper.toJson(input))
                 .build());
-        return new Prepared(new AiGapGeneration.Request(run.getId(), maxGaps, context, papers), run.getId(), evidenceIds);
+        return new Prepared(new AiGapGeneration.Request(run.getId(), maxGaps, context, papers),
+                run.getId(), evidenceIds, checkpoint);
     }
 
     private Map<String, Object> fields(PaperAnalysis a) {
@@ -277,6 +290,20 @@ public class GapDiscoveryService {
     private List<GapDto> save(UUID projectId, Prepared prepared, AiGapGeneration.Response response) {
         AgentRun run = runRepository.findById(prepared.runId()).orElseThrow();
         ResearchProject project = run.getProject();
+        if (prepared.checkpoint() != null) {
+            entityManager.lock(project, LockModeType.PESSIMISTIC_WRITE);
+            var previous = runRepository.findCompletedGapCheckpoint(projectId, prepared.checkpoint());
+            if (previous.isPresent()) {
+                run.setStatus(AgentRunStatus.COMPLETED);
+                run.setCurrentStep("recovered");
+                run.setCompletedAt(Instant.now());
+                run.setOutputReference(previous.get().getOutputReference());
+                runRepository.save(run);
+                var ids = new ArrayList<UUID>();
+                parseJson(run.getOutputReference()).path("gapIds").forEach(id -> ids.add(UUID.fromString(id.asText())));
+                return toDtos(gapRepository.findAllById(ids));
+            }
+        }
         List<ResearchGap> created = new ArrayList<>();
 
         for (AiGapGeneration.Gap g : response.gaps()) {

@@ -5,7 +5,7 @@ from time import monotonic
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Header, HTTPException, Security, status
+from fastapi import APIRouter, Header, HTTPException, Request, Security, status
 from fastapi.responses import JSONResponse
 from fastapi.security import APIKeyHeader
 
@@ -40,6 +40,7 @@ def _error(status_code: int, code: str, message: str):
 @router.post("/gaps/verify/stream")
 async def verification_stream(
     req: VerifyGapRequest,
+    request: Request,
     x_service_key: Annotated[str | None, Security(service_key_header)] = None,
 ):
     expected = os.getenv("SEAPP_SERVICE_KEY", "")
@@ -53,7 +54,7 @@ async def verification_stream(
             exc.stream_error = {"error": getattr(exc, "code", "M6_PROVIDER_UNAVAILABLE"), "message": exc.detail}
             raise
 
-    return workflow_stream(run)
+    return workflow_stream(run, request)
 
 
 @router.post(

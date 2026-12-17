@@ -5,6 +5,7 @@ from langgraph.graph import END, START, StateGraph
 from langsmith import tracing_context
 
 from ..core.config import settings
+from ..core.workflow_checkpoint import invoke_workflow
 from . import benchmark_nodes, search_nodes
 from .schemas import PaperMetadata, ProfileBenchmarkSuggestion, ProfileSearchRequest
 
@@ -15,7 +16,6 @@ _profile_search_graph = (
     .add_edge(START, 'plan_search')
     .add_edge('plan_search', 'retrieve_papers')
     .add_edge('retrieve_papers', END)
-    .compile()
 )
 
 _benchmark_graph = (
@@ -29,13 +29,13 @@ _benchmark_graph = (
     .add_conditional_edges('find_sources', lambda state: bool(state['results']), {True: 'select_benchmarks', False: END})
     .add_conditional_edges('select_benchmarks', lambda state: bool(state['items']), {True: 'verify_origins', False: END})
     .add_edge('verify_origins', END)
-    .compile()
 )
 
 
 async def search_profile(request: ProfileSearchRequest) -> list[PaperMetadata]:
     with tracing_context(enabled=False):
-        result = await _profile_search_graph.ainvoke({'request': request})
+        result = await invoke_workflow(_profile_search_graph, "m3-search-v1", request, {"request": request},
+                                       checkpoint_types=(PaperMetadata,))
     return result['papers']
 
 
@@ -46,7 +46,7 @@ def benchmarks_configured() -> bool:
 
 async def suggest_benchmarks(profile: dict[str, str]) -> list[ProfileBenchmarkSuggestion]:
     with tracing_context(enabled=False):
-        state = await _benchmark_graph.ainvoke({
-            'profile': profile, 'deadline': asyncio.get_running_loop().time() + 85,
-        })
+        state = await invoke_workflow(_benchmark_graph, "m3-benchmarks-v1", profile, {"profile": profile},
+                                      context=asyncio.get_running_loop().time() + 85,
+                                      checkpoint_types=(ProfileBenchmarkSuggestion,))
     return state.get('items', [])

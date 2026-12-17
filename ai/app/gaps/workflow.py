@@ -1,4 +1,4 @@
-"""Bounded, in-memory M5 graph; the caller owns persistence and authorization."""
+"""Bounded M5 graph; the caller owns published reports and authorization."""
 import asyncio
 import json
 import logging
@@ -9,10 +9,12 @@ from datetime import datetime, timezone
 from typing import Any, Callable, TypedDict
 
 from langgraph.graph import END, START, StateGraph
+from langgraph.runtime import Runtime
 from pydantic import ValidationError
 
 from . import nodes as gap_nodes
 from ..core.config import settings
+from ..core.workflow_checkpoint import invoke_workflow
 from .schemas import (BriefAnnotationsOutput, Candidate, ComparisonResult, GenerateGapsRequest, GenerateGapsResponse, WorkflowTraceEntry)
 from .validation import GapValidationError, assemble_draft, input_warnings, validate_draft
 
@@ -30,10 +32,9 @@ class GapWorkflowState(TypedDict, total=False):
     validationErrors: list[dict]
     repairCount: int
     llmCallCount: int
-    deadline: float
     trace: list[WorkflowTraceEntry]
-    runtime: dict[str, Any]
-    progress: Callable[[str], None] | None
+    providerAttempts: int
+    transientRetries: int
 
 
 class GapWorkflowFailure(Exception):
@@ -125,9 +126,14 @@ def _record(state, node, started, clock_start, status, output=None, code=None):
 
 
 def _tracked(node, func):
-    async def invoke(state):
-        if state.get("progress"):
-            state["progress"](node)
+    async def invoke(state, runtime: Runtime[dict[str, Any]]):
+        context = runtime.context
+        for counter in ("llmCallCount", "providerAttempts", "transientRetries"):
+            context[counter] = state.get(counter, 0)
+        context["trace"][:] = state["trace"]
+        state = {**state, "runtime": context, "trace": context["trace"], "deadline": context["deadline"]}
+        if progress := context["progress"]:
+            progress(node)
         started = datetime.now(timezone.utc)
         clock_start = time.monotonic()
         attempt = 1 + sum(step.node == node for step in state["trace"])
@@ -140,7 +146,8 @@ def _tracked(node, func):
                             [error["code"] for error in errors])
             _record(state, node, started, clock_start, "FAILED" if errors else "COMPLETED", output,
                     errors[0]["code"] if errors else None)
-            return output
+            return {**output, "trace": list(state["trace"]), "providerAttempts": context["providerAttempts"],
+                    "transientRetries": context["transientRetries"]}
         except (Exception, asyncio.CancelledError) as exc:
             code = _error_code(exc)
             details = None
@@ -182,11 +189,14 @@ async def _validate_node(state):
     return validate_output(state)
 
 
-async def _empty_result(state):
+async def _empty_result(state, runtime: Runtime[dict[str, Any]]):
+    context = runtime.context
+    state = {**state, "trace": list(state["trace"])}
     now = datetime.now(timezone.utc)
     _record(state, "build_verification_brief", now, time.monotonic(), "SKIPPED", {"reason": "No candidates survived comparison."})
     warnings = input_warnings(state["request"])
-    return {"result": GenerateGapsResponse(model=state["runtime"]["model"], prompt_version=state["runtime"]["promptVersion"],
+    return {"trace": state["trace"],
+            "result": GenerateGapsResponse(model=context["model"], prompt_version=context["promptVersion"],
                                            graph_version=GRAPH_VERSION, warnings=warnings,
                                            no_gap_reason=state["comparison"].no_gap_reason, workflow_trace=[], gaps=[])}
 
@@ -205,23 +215,26 @@ def _build_graph():
     graph.add_conditional_edges("validate_output", lambda s: "repair_output" if s["validationErrors"] else END)
     graph.add_edge("repair_output", "validate_output")
     graph.add_edge("empty_result", END)
-    return graph.compile()
+    return graph
 
 
 async def run_gap_workflow(request: GenerateGapsRequest, progress: Callable[[str], None] | None = None) -> GenerateGapsResponse:
     trace = []
-    runtime = {"llmCallCount": 0, "model": settings.m5_llm_model or settings.llm_model,
+    runtime = {"model": settings.m5_llm_model or settings.llm_model,
                "promptVersion": settings.m5_prompt_version, "graphVersion": GRAPH_VERSION,
-               "runId": str(request.run_id), "invocationId": str(uuid4())}
+               "runId": str(request.run_id), "invocationId": str(uuid4()), "progress": progress,
+               "deadline": time.monotonic() + settings.m5_graph_timeout_seconds, "trace": trace}
     initial: GapWorkflowState = {"request": request.model_copy(deep=True), "candidates": [], "draftAnnotations": {},
                                  "validationErrors": [], "repairCount": 0, "llmCallCount": 0,
-                                 "deadline": time.monotonic() + settings.m5_graph_timeout_seconds,
-                                 "trace": trace, "runtime": runtime, "progress": progress}
+                                 "trace": []}
     try:
         async with asyncio.timeout(settings.m5_graph_timeout_seconds):
-            final = await _build_graph().ainvoke(initial, config={"recursion_limit": 12})
+            final = await invoke_workflow(_build_graph(), GRAPH_VERSION, request.model_dump(mode="json", exclude={"run_id"}),
+                                          initial, config={"recursion_limit": 12}, context=runtime,
+                                          checkpoint_types=(Candidate, ComparisonResult, GenerateGapsResponse, WorkflowTraceEntry),
+                                          discard_on_error=lambda error: _error_code(error) == "GAP_AI_INVALID_OUTPUT")
         result = final["result"]
-        result.workflow_trace = trace
+        result.workflow_trace = final["trace"]
         return result
     except Exception as exc:
         _cap_trace(trace)

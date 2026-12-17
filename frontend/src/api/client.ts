@@ -135,7 +135,7 @@ async function runWorkflow<T>(path: string, onPhase: WorkflowProgress, timeout =
       } else if (event?.type === 'error') {
         throw new ApiError(event.message ?? 'The workflow failed.', event.status ?? 502)
       }
-    }, timeout)
+    }, timeout, true)
   } catch (error) {
     if (error instanceof ApiError && error.status !== 200) throw error
     if (result !== undefined) return result
@@ -583,7 +583,7 @@ async function analysePapers(bundle: ProjectBundle, update?: UpdateAgent): Promi
           pending.delete(paperId)
           fail(paperId, describeError(new ApiError(event.message ?? 'The analysis failed.', event.status ?? 502)))
         }
-      }, 330000)
+      }, 330000, true)
     } catch (error) {
       if (error instanceof ApiError && error.status !== 200) interrupted = describeError(error)
     }

@@ -231,6 +231,29 @@ it('allows a streaming request to receive a JSON missing-session error', async (
   expect(fetchMock).toHaveBeenCalledTimes(1)
 })
 
+it('reuses the interrupted workflow run and clears it after receiving a result', async () => {
+  const path = '/projects/checkpoint/gaps/g1/verification/stream'
+  const key = `seapp.workflow-run:${path}`
+  const ids: Array<string | null> = []
+  vi.stubGlobal('fetch', vi.fn(async (_url: string, init: RequestInit) => {
+    ids.push(new Headers(init.headers).get('X-Workflow-Run'))
+    if (ids.length === 1) throw new TypeError('offline')
+    return new Response('data: {"type":"result","data":{}}\n\n', {
+      headers: { 'Content-Type': 'text/event-stream' },
+    })
+  }))
+  try {
+    await expect(apiEventStream(path, {}, vi.fn(), 1000, true)).rejects.toThrow('offline')
+    expect(localStorage.getItem(key)).toContain(ids[0])
+    await apiEventStream(path, {}, vi.fn(), 1000, true)
+    expect(ids[0]).toBeTruthy()
+    expect(ids[1]).toEqual(ids[0])
+    expect(localStorage.getItem(key)).toBeNull()
+  } finally {
+    localStorage.removeItem(key)
+  }
+})
+
 it('keeps sign-in when a streaming request still returns 401 after a successful refresh', async () => {
   localStorage.setItem('seapp.session', JSON.stringify({ token: 'old', refreshToken: 'refresh', email: 'test@example.test', name: 'Test' }))
   const expired = vi.fn()

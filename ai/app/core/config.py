@@ -41,6 +41,7 @@ class Settings(BaseSettings):
     cloudflare_api_token: SecretStr | None = None
     clarification_service_key: SecretStr | None = None
     fulltext_cache_path: Path | None = None
+    workflow_checkpoint_dir: Path | None = None
     fulltext_cache_ttl_seconds: int = 7 * 24 * 60 * 60
     processed_papers_db_dsn: SecretStr | None = None
     pdf_docling_models_path: Path | None = None

@@ -6,7 +6,7 @@ from datetime import date
 from hmac import compare_digest
 
 import httpx
-from fastapi import APIRouter, Header, HTTPException, Query
+from fastapi import APIRouter, Header, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
 from ..core.config import settings
@@ -76,9 +76,9 @@ async def papers_profile_search(request: ProfileSearchRequest,
 
 
 @router.post("/api/v1/papers/profile-search/stream")
-async def papers_profile_search_stream(request: ProfileSearchRequest, x_service_key: str = Header(default='')):
+async def papers_profile_search_stream(request: ProfileSearchRequest, http_request: Request, x_service_key: str = Header(default='')):
     _require_service_key(x_service_key)
-    return workflow_stream(lambda _: papers_profile_search(request, x_service_key))
+    return workflow_stream(lambda _: papers_profile_search(request, x_service_key), http_request)
 
 
 def _require_service_key(x_service_key: str):
@@ -111,10 +111,10 @@ async def papers_profile_benchmark_suggestions(
 
 @router.post('/api/v1/papers/profile-benchmark-suggestions/stream')
 async def papers_profile_benchmark_suggestions_stream(
-    request: ProfileBenchmarkRequest, x_service_key: str = Header(default=''),
+    request: ProfileBenchmarkRequest, http_request: Request, x_service_key: str = Header(default=''),
 ):
     _require_service_key(x_service_key)
-    return workflow_stream(lambda _: papers_profile_benchmark_suggestions(request, x_service_key))
+    return workflow_stream(lambda _: papers_profile_benchmark_suggestions(request, x_service_key), http_request)
 
 
 class CitationGraphSeed(BaseModel):

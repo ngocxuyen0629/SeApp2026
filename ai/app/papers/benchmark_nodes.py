@@ -6,6 +6,7 @@ import re
 from typing import TypedDict
 
 import httpx
+from langgraph.runtime import Runtime
 from processed_pdf.open_access import public_web_url
 
 from ..core.config import settings
@@ -31,14 +32,13 @@ def flatten(text):
 
 class BenchmarkSuggestionState(TypedDict, total=False):
     profile: dict[str, str]
-    deadline: float
     query: str
     results: list[dict]
     items: list[ProfileBenchmarkSuggestion]
 
 
-async def plan_query(state: BenchmarkSuggestionState):
-    async with asyncio.timeout_at(state['deadline']):
+async def plan_query(state: BenchmarkSuggestionState, runtime: Runtime[float]):
+    async with asyncio.timeout_at(runtime.context):
         plan = await _decide(
             create_chat_model(model=settings.m3_llm_model, max_tokens=1000, timeout=20),
             'Write a concise English web query to find benchmarks for the confirmed task and environment. '
@@ -50,15 +50,15 @@ async def plan_query(state: BenchmarkSuggestionState):
     return {'query': query.strip()}
 
 
-async def find_sources(state: BenchmarkSuggestionState):
-    async with asyncio.timeout_at(state['deadline']):
+async def find_sources(state: BenchmarkSuggestionState, runtime: Runtime[float]):
+    async with asyncio.timeout_at(runtime.context):
         hits = await _search(state['query'])
     return {'results': [row for row in hits if public_web_url(row['url'])]}
 
 
-async def select_benchmarks(state: BenchmarkSuggestionState):
+async def select_benchmarks(state: BenchmarkSuggestionState, runtime: Runtime[float]):
     results = state['results']
-    async with asyncio.timeout_at(state['deadline']):
+    async with asyncio.timeout_at(runtime.context):
         result = await _decide(
             create_chat_model(model=settings.m3_llm_model, max_tokens=2000, timeout=40),
             'Select benchmarks or evaluation datasets that match the confirmed task and environment. '
@@ -92,9 +92,9 @@ async def select_benchmarks(state: BenchmarkSuggestionState):
     return {'items': list(suggestions.values())[:8]}
 
 
-async def verify_origins(state: BenchmarkSuggestionState):
+async def verify_origins(state: BenchmarkSuggestionState, runtime: Runtime[float]):
     items = [item.model_copy(deep=True) for item in state['items']]
-    remaining = max(0, state['deadline'] - asyncio.get_running_loop().time())
+    remaining = max(0, runtime.context - asyncio.get_running_loop().time())
     try:
         async with asyncio.timeout(min(42, remaining)):
             await _find_origins(items)

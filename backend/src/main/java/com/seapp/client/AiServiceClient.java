@@ -27,6 +27,8 @@ public class AiServiceClient {
     /** Paper analysis may fetch an open-access PDF before extracting cited findings. */
     private final RestClient analysisRestClient;
     private final RestClient pdfMetadataRestClient;
+    @Value("${seapp.ai.service-key:}")
+    private String workflowServiceKey;
 
     public AiServiceClient(@Value("${seapp.ai.base-url}") String baseUrl,
             @Value("${seapp.ai.timeout-seconds}") long timeoutSeconds,
@@ -55,7 +57,8 @@ public class AiServiceClient {
     }
 
     public AiGapGeneration.Response generateGaps(AiGapGeneration.Request request, Consumer<String> progress) {
-        return AiWorkflowStream.post(gapRestClient, "/api/v1/gaps/generate/stream", request, AiGapGeneration.Response.class, progress);
+        return AiWorkflowStream.post(gapRestClient, "/api/v1/gaps/generate/stream", request, AiGapGeneration.Response.class,
+                progress, workflowServiceKey);
     }
 
     public AiPaperAnalysis.Response analyzePaper(AiPaperAnalysis.Request request) {
@@ -67,7 +70,8 @@ public class AiServiceClient {
     }
 
     public AiPaperAnalysis.Response analyzePaper(AiPaperAnalysis.Request request, Consumer<String> progress) {
-        return AiWorkflowStream.post(analysisRestClient, "/api/v1/papers/analyze/stream", request, AiPaperAnalysis.Response.class, progress);
+        return AiWorkflowStream.post(analysisRestClient, "/api/v1/papers/analyze/stream", request, AiPaperAnalysis.Response.class,
+                progress, workflowServiceKey);
     }
     public MatrixFindings.Response writeMatrixFindings(MatrixFindings.Request request) {
         return analysisRestClient.post()
@@ -79,7 +83,7 @@ public class AiServiceClient {
 
     public MatrixFindings.Response writeMatrixFindings(MatrixFindings.Request request, Consumer<String> progress) {
         return AiWorkflowStream.post(analysisRestClient, "/api/v1/papers/key-findings/stream",
-                request, MatrixFindings.Response.class, progress);
+                request, MatrixFindings.Response.class, progress, workflowServiceKey);
     }
 
     public record PdfMetadata(String title, String author, Boolean titleMatches) {}

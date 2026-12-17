@@ -1,10 +1,8 @@
 """Gap verification pipeline (M6) as a finite LangGraph.
 
-Nodes: plan → search → classify → synthesize → directions. When the synthesis
-says the evidence is insufficient on its own, the graph goes back to `plan`
-once for a second, differently-targeted search round (MAX_SEARCH_ROUNDS).
-Java owns persistence; this graph is stateless across calls. Every expensive
-step is injectable so tests can run fully offline with fakes.
+Search may loop once when evidence is insufficient. The verdict and any
+proposed directions pass the citation guard before Java saves the report.
+Internal streams can resume the graph from a durable checkpoint.
 """
 import asyncio
 import json
@@ -18,6 +16,7 @@ import httpx
 from fastapi import HTTPException
 from langchain_core.messages import HumanMessage, SystemMessage
 from langgraph.graph import END, START, StateGraph
+from ..core.workflow_checkpoint import invoke_workflow
 from processed_pdf.ar5iv import HtmlDocument, fetch_ar5iv
 from processed_pdf.open_access import PdfFetchTimeout, fetch_full_text
 
@@ -1114,7 +1113,7 @@ class VerificationEngine:
         cmap = state.get("classified", {})
         return [cmap[key] for key, _, _ in state.get("matches", []) if key in cmap]
 
-    def build_graph(self):
+    def build_graph(self, *, compile_graph=True):
         graph = StateGraph(GraphState)
         graph.add_node("plan", self.plan)
         graph.add_node("search", self.search)
@@ -1136,7 +1135,7 @@ class VerificationEngine:
         graph.add_conditional_edges("guard_citations", self.route_after_citations,
                                     ["finalize_verdict", "directions", END])
         graph.add_edge("directions", "guard_citations")
-        return graph.compile()
+        return graph.compile() if compile_graph else graph
 
 
 async def verify_gap(
@@ -1153,7 +1152,10 @@ async def verify_gap(
     deadline = clock() + timeout_seconds
     try:
         async with asyncio.timeout(timeout_seconds):
-            state = await engine.build_graph().ainvoke({"req": req})
+            state = await invoke_workflow(engine.build_graph(compile_graph=False), "m6-verification-v1", req, {"req": req},
+                                          checkpoint_types=(QueryItem, PaperMetadata, FoundPaper, DirectionItem, CitationAnchor),
+                                          discard_on_error=lambda error: isinstance(error, VerificationError)
+                                          and error.code == "M6_CITATION_REQUIRED")
     except TimeoutError as error:
         raise VerificationError(504, "M6_TIMEOUT", "Gap verification deadline exceeded") from error
 

@@ -330,7 +330,7 @@ def _graph_nodes(request):
     async def collect():
         return [
             node
-            async for _, update in workflow._analysis_graph.astream(
+            async for _, update in workflow._analysis_graph.compile().astream(
                 {"request": request}, stream_mode="updates", subgraphs=True,
             )
             for node in update

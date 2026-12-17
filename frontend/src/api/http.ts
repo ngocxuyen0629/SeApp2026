@@ -81,13 +81,30 @@ function refreshSession(usedToken: string | null): Promise<boolean> {
 }
 
 /** Reads the single-line JSON data events emitted by the authenticated chat stream. */
-export async function apiEventStream(path: string, body: object, receive: (event: unknown) => void, timeout = 90000) {
+export async function apiEventStream(
+  path: string, body: object, receive: (event: unknown) => void, timeout = 90000, checkpoint = false,
+) {
+  const key = `seapp.workflow-run:${path}`
+  let runId: string | undefined
+  if (checkpoint) {
+    try {
+      const [saved, started] = (localStorage.getItem(key) ?? '').split(':')
+      if (saved && Date.now() - Number(started) < 24 * 60 * 60 * 1000) runId = saved
+      else {
+        runId = crypto.randomUUID()
+        localStorage.setItem(key, `${runId}:${Date.now()}`)
+      }
+    } catch { /* Workflows still run when browser storage is unavailable. */ }
+  }
+  let completed = false
+  let failed = false
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), timeout)
   const send = (token: string | null) => fetch(`${BASE}${path}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream, application/json',
-      ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...(runId ? { 'X-Workflow-Run': runId } : {}) },
     body: JSON.stringify(body),
     signal: controller.signal,
   })
@@ -120,11 +137,21 @@ export async function apiEventStream(path: string, body: object, receive: (event
         while ((newline = pending.indexOf('\n')) >= 0) {
           const line = pending.slice(0, newline).trimEnd()
           pending = pending.slice(newline + 1)
-          if (line.startsWith('data: ')) receive(JSON.parse(line.slice(6)))
+          if (line.startsWith('data: ')) {
+            const event = JSON.parse(line.slice(6))
+            receive(event)
+            if (event?.type === 'error') failed = true
+            if (event?.type === 'result' && !event.paperId) completed = true
+          }
         }
       }
     } finally { reader.releaseLock() }
   } finally {
+    if (completed && !failed && runId) {
+      try {
+        if (localStorage.getItem(key)?.startsWith(`${runId}:`)) localStorage.removeItem(key)
+      } catch { /* The result was received even if storage is unavailable. */ }
+    }
     clearTimeout(timer)
     controller.abort()
   }

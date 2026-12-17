@@ -26,7 +26,7 @@ async def generate_gaps_stream(request: GenerateGapsRequest, http_request: Reque
             error.stream_error = failure.body()
             raise error from exc
 
-    return workflow_stream(run)
+    return workflow_stream(run, http_request)
 
 
 def preserve_validation_contract(app):

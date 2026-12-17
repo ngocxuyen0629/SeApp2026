@@ -131,7 +131,7 @@ it('starts the automatic search directly and uses its saved status after reload'
   })
   const update = vi.fn()
   await expect(searchAfterClarification({ ...bundle, automaticSearchRequested: true }, update)).resolves.toMatchObject({ id: 'search' })
-  expect(apiEventStream).toHaveBeenCalledExactlyOnceWith('/projects/p/literature-searches/automatic/stream', {}, expect.any(Function), 450000)
+  expect(apiEventStream).toHaveBeenCalledExactlyOnceWith('/projects/p/literature-searches/automatic/stream', {}, expect.any(Function), 450000, true)
   expect(update).toHaveBeenCalledWith({ type: 'status', scope: 'workflow', text: 'Continuing with the fallback model…', fallback: true })
   vi.mocked(apiRequest).mockImplementation(async (_method, path) => {
     if (path === '/projects/p') return { id: 'p', title: 'Test', currentStage: 'LITERATURE_DISCOVERY',
@@ -155,7 +155,7 @@ it('uses the confirmed-profile search and links results when Papers was opened t
   const profileMeta = { version: 1, status: 'CLARIFIED', searchReady: true, canReview: true,
     canConfirm: true, blocking: [], lastReviewedVersion: 1 }
   await searchAfterClarification({ ...bundle, profileMeta }, vi.fn())
-  expect(apiEventStream).toHaveBeenCalledExactlyOnceWith('/projects/p/literature-searches/stream', {}, expect.any(Function), 450000)
+  expect(apiEventStream).toHaveBeenCalledExactlyOnceWith('/projects/p/literature-searches/stream', {}, expect.any(Function), 450000, true)
   expect(apiRequest).toHaveBeenCalledExactlyOnceWith('POST', '/projects/p/papers/paper-1')
 })
 
@@ -183,9 +183,9 @@ it('analyses selected papers without writing a workspace report', async () => {
   })
   expect(await askAgent(selected, 'Compare methods', undefined, update)).toMatchObject({ tab: 'matrix', reload: true })
   expect(apiEventStream).toHaveBeenCalledWith('/projects/p/paper-analyses/stream',
-    { paperIds: ['selected'] }, expect.any(Function), 330000)
+    { paperIds: ['selected'] }, expect.any(Function), 330000, true)
   expect(apiEventStream).toHaveBeenNthCalledWith(2, '/projects/p/matrix/key-findings/stream',
-    {}, expect.any(Function), 330000)
+    {}, expect.any(Function), 330000, true)
   expect(apiRequest).not.toHaveBeenCalled()
 })
 
@@ -212,7 +212,7 @@ it('streams up to ten analyses, preserves early results and handles legacy selec
   })
   const run = askAgent(selected, 'Compare methods', undefined, update)
   expect(apiEventStream).toHaveBeenCalledExactlyOnceWith('/projects/p/paper-analyses/stream',
-    { paperIds: ids.slice(0, 10) }, expect.any(Function), 330000)
+    { paperIds: ids.slice(0, 10) }, expect.any(Function), 330000, true)
   expect(update).toHaveBeenCalledWith(expect.objectContaining({
     type: 'paper-analysis-saved', analysis: expect.objectContaining({ paperId: 'paper-2' }),
     evidence: [expect.objectContaining({ id: 'paper-2', quote: 'Source quote' })],
@@ -224,9 +224,9 @@ it('streams up to ten analyses, preserves early results and handles legacy selec
     type: 'paper-analysis-status', paperId: 'paper-1', text: expect.stringContaining('Analysis failed'),
   }))
   expect(apiEventStream).toHaveBeenNthCalledWith(2, '/projects/p/paper-analyses/stream',
-    { paperIds: ['paper-11'] }, expect.any(Function), 330000)
+    { paperIds: ['paper-11'] }, expect.any(Function), 330000, true)
   expect(apiEventStream).toHaveBeenNthCalledWith(3, '/projects/p/matrix/key-findings/stream',
-    {}, expect.any(Function), 330000)
+    {}, expect.any(Function), 330000, true)
   expect(apiRequest).not.toHaveBeenCalled()
 })
 
@@ -262,7 +262,7 @@ it('shows evidence search progress before receiving the saved verification repor
       knownLimitations: [], papers: [], directions: [] } })
   })
   expect((await askAgent(bundle, 'Verify this gap', 'g1', update)).message.text).toContain('No papers were found')
-  expect(apiEventStream).toHaveBeenCalledWith('/projects/p/gaps/g1/verification/stream', {}, expect.any(Function), 330000)
+  expect(apiEventStream).toHaveBeenCalledWith('/projects/p/gaps/g1/verification/stream', {}, expect.any(Function), 330000, true)
 })
 
 it('does not count an earlier selected M6 direction as a new proposal', async () => {

@@ -4,7 +4,7 @@ from unittest.mock import AsyncMock, Mock
 
 import httpx
 import pytest
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
 from langchain_core.messages import AIMessage, AIMessageChunk
 from openai import APIConnectionError, APIStatusError, APITimeoutError
@@ -48,8 +48,8 @@ def test_stream_announces_fallback_before_emitting_the_successful_result(monkeyp
     app = FastAPI()
 
     @app.post("/stream")
-    async def stream():
-        return workflow_stream(work)
+    async def stream(request: Request):
+        return workflow_stream(work, request)
 
     with TestClient(app) as client:
         response = client.post("/stream")

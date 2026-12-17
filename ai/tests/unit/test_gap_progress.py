@@ -4,6 +4,7 @@ from uuid import uuid4
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from langgraph.runtime import Runtime
 
 from app.api import gaps
 from app.gaps.runtime import GapRunLimiter
@@ -18,10 +19,10 @@ def test_gap_progress_reports_actual_node_before_execution():
         events.append("executed")
         return {}
 
-    state = {"trace": [], "progress": events.append}
-    assert asyncio.run(_tracked("generate_candidates", node)(state)) == {}
+    runtime = Runtime(context={"trace": [], "progress": events.append, "deadline": 0})
+    update = asyncio.run(_tracked("generate_candidates", node)({"trace": []}, runtime))
     assert events == ["generate_candidates", "executed"]
-    assert state["trace"][0].status == "COMPLETED"
+    assert update["trace"][0].status == "COMPLETED"
 
 
 def test_gap_stream_reports_progress_and_final_result(monkeypatch):
