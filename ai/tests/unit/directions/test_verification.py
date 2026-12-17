@@ -118,6 +118,27 @@ def test_verification_graph_retries_missing_citation_once(repair_succeeds, caplo
     assert "code=M6_CITATION_REQUIRED attempt=1" in caplog.text
 
 
+def test_citation_repair_keeps_accepted_scope_on_the_same_evidence():
+    quote = paper().abstract_text
+    report = {"verdict": "EVIDENCE_SUPPORTED", "reasoning_summary": quote}
+    responses = iter([
+        {"queries": [{"query": "screening"}]},
+        {"stance": "SUPPORTING", "claim": quote, "quote": quote, "confidence": 90},
+        report,
+        scope_match(quote),
+        {**report, "citation_anchors": [{"text": quote, "evidence_ids": ["P1"]}]},
+        {"directions": []},
+    ])
+    phases = []
+    result = asyncio.run(svc.verify_gap(
+        gap_req(), model_factory=lambda **_: SeqModel(responses, cite_project_excerpt=False),
+        searcher=FakeOpenAlex([paper()]), progress=phases.append,
+    ))
+    assert result.verdict == "EVIDENCE_SUPPORTED"
+    assert result.citation_anchors[0].evidence_ids == ["P1"]
+    assert phases.count("repair_verification_citations") == phases.count("check_verification_scope") == 1
+
+
 @pytest.mark.parametrize("repair_result", ["valid", "invalid", "omitted", "malformed"])
 def test_direction_guard_repairs_only_failed_proposals(repair_result, caplog):
     anchor = {"text": PROJECT_FINDING, "evidence_ids": ["E1"]}

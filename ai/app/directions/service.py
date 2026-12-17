@@ -388,12 +388,14 @@ async def _check_scope(model_factory, req: VerifyGapRequest,
             "For every other condition use evidence_kind PASSAGE and quote the body of the supplied source."
         )
     if early_stop:
+        schema["properties"]["reasoning_quote"] = {"type": ["string", "null"]}
         prompt += (
             "\nThis check can end verification. Independently verify the claimed counterexample. Include a condition "
             "for the actual result or completed work that makes the exact gap claim false. Require direct evidence "
             "of that result and every applicable scope qualifier from the same experiment in one source. "
             "A proposal, future work, tool description, neighboring experiment, partial result, or unknown detail "
-            "cannot close the gap. Return null or mark UNKNOWN if the text leaves reasonable doubt."
+            "cannot close the gap. Return null or mark UNKNOWN if the text leaves reasonable doubt. "
+            "If all conditions match, copy one verbatim result sentence as reasoning_quote; otherwise set it to null."
         )
     check = await _tool_call(model_factory, "check_verification_scope", schema, prompt)
     source_text = _norm(sources.get(check["source_id"], ""))
@@ -610,10 +612,14 @@ class GraphState(TypedDict, total=False):
     full_text_attempted: bool
     named_abstract_rechecked: bool
     full_text_evidence: dict
-    direction_candidates: DirectionCandidates
+    direction_candidates: DirectionCandidates | None
     direction_list: list
     limitations: list[str]
     citation_repair: bool
+    assessment_pending: bool
+    direction_repair: bool
+    direction_repaired: bool
+    assessment: dict | None
 
 
 class VerificationEngine:
@@ -640,7 +646,7 @@ class VerificationEngine:
                          f"Find new evidence for these unresolved conditions: {focus or 'the exact gap'}")
         queries = await _generate_queries(self.model_factory, state["req"], follow_up)
         return {"queries": state.get("queries", []) + queries, "round_queries": queries,
-                "rounds": state.get("rounds", 0) + 1}
+                "rounds": state.get("rounds", 0) + 1, "assessment": None}
 
     async def search(self, state: GraphState) -> dict:
         if self.progress:
@@ -755,22 +761,46 @@ class VerificationEngine:
 
     def route_after_classify(self, state: GraphState):
         if self.counterexample_keys(state):
-            return "verify_counterexample"
+            return "finalize_verdict"
         if state.get("matches"):
             return "synthesize"
         req = state["req"]
-        return END if req.has_direction_drafts or req.existing_directions else "directions"
+        return "finish_search" if req.has_direction_drafts or req.existing_directions else "directions"
 
     def counterexample_keys(self, state: GraphState) -> set[str]:
         unchecked = set(state.get("clef_keys", ())) - set(state.get("checked_counterexamples", ()))
         return {key for key, paper in state.get("classified", {}).items()
                 if key in unchecked and paper.stance == "CONTRADICTING" and paper.quote}
 
-    async def verify_counterexample(self, state: GraphState) -> dict:
+    async def finalize_verdict(self, state: GraphState) -> dict:
+        if state.get("citation_repair"):
+            previous = state["synthesis"].get("citation_anchors", [])
+            result = await self.synthesize(state)
+            repaired = result["synthesis"].get("citation_anchors", [])
+            previous_basis = [(anchor.text, tuple(anchor.evidence_ids)) for anchor in previous]
+            repaired_basis = [(anchor.text, tuple(anchor.evidence_ids)) for anchor in repaired]
+            if (result["verdict"], result["insufficient"], result["reasoning"], repaired_basis) != (
+                state["verdict"], state["insufficient"], state["reasoning"], previous_basis,
+            ):
+                result.update(direction_candidates=None, direction_repaired=False)
+            return result
+
+        if assessment := state.get("assessment"):
+            return {**assessment, "assessment_pending": False}
         candidates = self.counterexample_keys(state)
         update = {"checked_counterexamples": [*state.get("checked_counterexamples", []), *sorted(candidates)]}
         checked = await self._confirm_counterexample(state, candidates)
-        return {**update, **(checked or {})}
+        return {**update, **(checked or {}), "assessment_pending": checked is None}
+
+    def route_after_finalize(self, state: GraphState):
+        if state.get("assessment_pending"):
+            return "synthesize"
+        # Repair an ungrounded report before spending a model call on directions.
+        if (state.get("counterexample_confirmed") or (state.get("clef_keys") and state.get("verdict") == "CONTRADICTED")
+                or (self._report_has_sources(state) and not state["synthesis"].get("citation_anchors"))
+                or state.get("direction_candidates") is not None):
+            return "guard_citations"
+        return "directions"
 
     async def _confirm_counterexample(self, state: GraphState, candidates: set[str]) -> dict | None:
         if self.progress:
@@ -793,10 +823,12 @@ class VerificationEngine:
             return None
         excerpt = _scope_excerpt(text, paper.quote, scope["conditions"])
         reasoning = f'A paper reports a counterexample in the required scope: “{excerpt}”'
+        quote = (scope.get("reasoning_quote") or "").strip()
+        anchor = quote if quote and reasoning.count(quote) == 1 and quote in excerpt else reasoning
         return {"counterexample_confirmed": True, "verdict": "CONTRADICTED", "reasoning": reasoning,
                 "insufficient": False, "scope_check": scope, "needs_more_search": False,
                 "classified": {**state["classified"], key: paper.model_copy(update={"quote": excerpt})},
-                "synthesis": {"citation_anchors": [CitationAnchor(text=reasoning, evidence_ids=[source_id])],
+                "synthesis": {"citation_anchors": [CitationAnchor(text=anchor, evidence_ids=[source_id])],
                               "known_limitations": []}}
 
     async def synthesize(self, state: GraphState) -> dict:
@@ -855,7 +887,7 @@ class VerificationEngine:
                 paper = await _classify(self.model_factory, state["req"], metadata, recheck_named_abstract=True)
                 if paper.stance != "CONTEXTUAL" and paper.quote:
                     classified = {**state["classified"], key: paper}
-                    checked = await self._assess({**state, "classified": classified})
+                    checked = await self._assess({**state, "classified": classified, "scope_check": None})
                     if checked["verdict"] != "NEEDS_REVIEW" and not checked["insufficient"]:
                         return {**checked, "classified": classified, "named_abstract_rechecked": True}
             except VerificationError:
@@ -898,7 +930,7 @@ class VerificationEngine:
         if self.progress:
             self.progress("validating")
         checked_paper, passage = evidence
-        updated = {**state, "classified": {**state["classified"], key: checked_paper},
+        updated = {**state, "scope_check": None, "classified": {**state["classified"], key: checked_paper},
                    "full_text_evidence": {**state.get("full_text_evidence", {}), key: passage}}
         if state.get("clef_keys") and checked_paper.stance == "CONTRADICTING":
             confirmed = await self._confirm_counterexample(updated, {key})
@@ -944,8 +976,11 @@ class VerificationEngine:
         needs_more_search = bool(raw.get("insufficient_evidence"))
         reasoning = str(raw.get("reasoning_summary") or "")
         original_reasoning = reasoning
-        scope = None
-        if not insufficient and verdict != "NEEDS_REVIEW":
+        prior_scope = state.get("scope_check") or {}
+        # Citation repair uses the same evidence; keep an accepted scope unless the assessment changes.
+        scope = prior_scope if (state.get("citation_repair") and verdict == state.get("verdict")
+                                and not insufficient and prior_scope.get("accepted")) else None
+        if not insufficient and verdict != "NEEDS_REVIEW" and scope is None:
             try:
                 if self.progress:
                     self.progress("check_verification_scope")
@@ -984,36 +1019,52 @@ class VerificationEngine:
         return {"synthesis": raw, "verdict": verdict, "insufficient": insufficient,
                 "needs_more_search": needs_more_search, "reasoning": reasoning, "scope_check": scope}
 
+    async def prepare_assessment(self, state: GraphState) -> dict:
+        result = await self.synthesize(state)
+        assessment = {key: result.pop(key) for key in ("verdict", "reasoning", "synthesis")}
+        return {**result, "assessment": assessment}
+
     def route_after_synthesize(self, state: GraphState):
-        if state.get("citation_repair"):
-            return "guard_citations"
-        if state.get("clef_keys") and state.get("verdict") == "CONTRADICTED":
-            return "guard_citations"
+        contradicted = state.get("clef_keys") and state["assessment"]["verdict"] == "CONTRADICTED"
         # Another keyword search cannot add an independent source about an exact publication's contents.
-        if _named_doi(state["req"]):
-            return "guard_citations"
-        if state.get("needs_more_search") and state.get("rounds", 0) < MAX_SEARCH_ROUNDS:
+        if (not state.get("citation_repair") and not contradicted and not _named_doi(state["req"])
+                and state.get("needs_more_search") and state.get("rounds", 0) < MAX_SEARCH_ROUNDS):
             return "plan"  # fresh queries for a second, differently-targeted round
-        return "guard_citations"
+        return "finalize_verdict"
+
+    def _report_has_sources(self, state: GraphState) -> bool:
+        return any(item.evidence_id and item.text.strip() for item in state["req"].gap_evidence) or any(
+            (paper.quote or "").strip() for paper in self.ordered_papers(state))
 
     async def guard_citations(self, state: GraphState) -> dict:
-        if self.progress:
-            self.progress("guard_verification_citations")
-        has_excerpts = any(item.evidence_id and item.text.strip() for item in state["req"].gap_evidence) or any(
-            (paper.quote or "").strip() for paper in self.ordered_papers(state))
-        missing = has_excerpts and not state["synthesis"].get("citation_anchors")
-        if missing:
-            logger.warning("M6 stage=guard_citations code=M6_CITATION_REQUIRED attempt=%s",
-                           2 if state.get("citation_repair") else 1)
-            if state.get("citation_repair"):
-                raise VerificationError(502, "M6_CITATION_REQUIRED",
-                                        "The verification report had no valid source citation after repair.")
-        return {"citation_repair": missing}
+        update = {"citation_repair": False}
+        if (report := state.get("synthesis")) is not None:
+            if self.progress:
+                self.progress("guard_verification_citations")
+            papers = self.ordered_papers(state)
+            raw = {**report, "citation_anchors": [
+                anchor.model_dump() for anchor in report.get("citation_anchors", [])
+            ]}
+            anchors = _citation_anchors(raw, state["reasoning"], state["req"], [paper.quote for paper in papers], papers)
+            if self._report_has_sources(state) and not anchors:
+                logger.warning("M6 stage=guard_citations code=M6_CITATION_REQUIRED attempt=%s",
+                               2 if state.get("citation_repair") else 1)
+                if state.get("citation_repair"):
+                    raise VerificationError(502, "M6_CITATION_REQUIRED",
+                                            "The verification report had no valid source citation after repair.")
+                return {"citation_repair": True, "counterexample_confirmed": False}
+            update["synthesis"] = {**report, "citation_anchors": anchors}
+
+        if not state.get("counterexample_confirmed"):
+            update.update(self._guard_directions(state))
+        return update
 
     def route_after_citations(self, state: GraphState):
         if state.get("citation_repair"):
-            return "synthesize"
-        return END if state.get("clef_keys") and state.get("verdict") == "CONTRADICTED" else "directions"
+            return "finalize_verdict"
+        if state.get("direction_repair"):
+            return "directions"
+        return END
 
     async def propose_directions(self, state: GraphState, *, repair: DirectionCandidates | None = None) -> DirectionCandidates:
         if self.progress:
@@ -1027,35 +1078,34 @@ class VerificationEngine:
         )
 
     async def directions(self, state: GraphState) -> dict:
+        if state.get("direction_repair"):
+            candidates = state["direction_candidates"]
+            failed = {index: candidate for index, candidate in candidates.items() if candidate[1]}
+            try:
+                repairs = await self.propose_directions(state, repair=failed)
+            except VerificationError:
+                repairs = {}
+            return {"direction_candidates": candidates | repairs, "direction_repair": False,
+                    "direction_repaired": True}
         try:
             return {"direction_candidates": await self.propose_directions(state)}
         except VerificationError:
             return {"direction_candidates": {},
                     "limitations": [*state.get("limitations", []), "AI direction proposals could not be generated."]}
 
-    async def guard_direction_citations(self, state: GraphState) -> dict:
-        candidates = state["direction_candidates"]
+    def _guard_directions(self, state: GraphState) -> dict:
+        candidates = state.get("direction_candidates") or {}
         if candidates and self.progress:
             self.progress("guard_direction_citations")
         failed = {index: candidate for index, candidate in candidates.items() if candidate[1]}
-        if not failed:
-            return {"direction_list": [item for item, _ in candidates.values()]}
-
-        logger.warning("M6 stage=guard_direction_citations code=DIRECTION_CITATION_REQUIRED attempt=1 indexes=%s",
-                       list(failed))
-        try:
-            repairs = await self.propose_directions(state, repair=failed)
-        except VerificationError:
-            repairs = {}
-        if self.progress:
-            self.progress("guard_direction_citations")
-
-        valid = {index: item for index, (item, errors) in (candidates | repairs).items() if not errors}
-        result = {"direction_list": list(valid.values())}
-        omitted = failed.keys() - valid.keys()
-        if omitted:
+        if failed and not state.get("direction_repaired"):
+            logger.warning("M6 stage=guard_direction_citations code=DIRECTION_CITATION_REQUIRED attempt=1 indexes=%s",
+                           list(failed))
+            return {"direction_repair": True}
+        result = {"direction_list": [item for item, errors in candidates.values() if not errors]}
+        if failed:
             logger.warning("M6 stage=guard_direction_citations code=DIRECTION_CITATION_REQUIRED attempt=2 indexes=%s",
-                           sorted(omitted))
+                           sorted(failed))
             result["limitations"] = [*state.get("limitations", []),
                                      "Some directions were omitted because no source citation could be validated after repair."]
         return result
@@ -1069,21 +1119,23 @@ class VerificationEngine:
         graph.add_node("plan", self.plan)
         graph.add_node("search", self.search)
         graph.add_node("classify", self.classify)
-        graph.add_node("verify_counterexample", self.verify_counterexample)
-        graph.add_node("synthesize", self.synthesize)
+        graph.add_node("finish_search", lambda _: {})
+        graph.add_node("synthesize", self.prepare_assessment)
+        graph.add_node("finalize_verdict", self.finalize_verdict)
         graph.add_node("guard_citations", self.guard_citations)
         graph.add_node("directions", self.directions)
-        graph.add_node("guard_direction_citations", self.guard_direction_citations)
         graph.add_edge(START, "plan")
         graph.add_edge("plan", "search")
         graph.add_edge("search", "classify")
-        graph.add_conditional_edges("classify", self.route_after_classify)
-        graph.add_conditional_edges("verify_counterexample",
-                                    lambda state: END if state.get("counterexample_confirmed") else "synthesize")
-        graph.add_conditional_edges("synthesize", self.route_after_synthesize)
-        graph.add_conditional_edges("guard_citations", self.route_after_citations)
-        graph.add_edge("directions", "guard_direction_citations")
-        graph.add_edge("guard_direction_citations", END)
+        graph.add_conditional_edges("classify", self.route_after_classify,
+                                    ["finalize_verdict", "synthesize", "finish_search", "directions"])
+        graph.add_edge("finish_search", END)
+        graph.add_conditional_edges("synthesize", self.route_after_synthesize, ["plan", "finalize_verdict"])
+        graph.add_conditional_edges("finalize_verdict", self.route_after_finalize,
+                                    ["synthesize", "guard_citations", "directions"])
+        graph.add_conditional_edges("guard_citations", self.route_after_citations,
+                                    ["finalize_verdict", "directions", END])
+        graph.add_edge("directions", "guard_citations")
         return graph.compile()
 
 
