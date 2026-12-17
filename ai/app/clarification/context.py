@@ -78,7 +78,7 @@ def explored_perspectives(messages, *, limit: int = 9, max_item_chars: int = 160
 def build_context(
     session: Session, *, phase: Literal["analyze", "refine", "compose"], candidate: Profile | None = None,
     target: QuestionTarget | None = None, history=(), focus=None, web_history=(),
-    generate_keywords: bool | None = None, allow_reply: bool = False,
+    generate_keywords: bool | None = None, allow_reply: bool = False, grounding=(),
 ) -> LlmContext:
     profile = candidate or session.current_profile
     current = session.recent_messages[-1:]
@@ -115,6 +115,11 @@ def build_context(
         )
         if target is None and allow_reply:
             mandatory["allow_reply"] = True
+        if grounding:
+            mandatory["web_grounding"] = [
+                {"id": index, "title": source.title, "snippet": source.snippet}
+                for index, source in enumerate(grounding[:3], 1)
+            ]
         if angles := explored_perspectives(chain(history, session.recent_messages[:-1])):
             mandatory["explored_perspectives"] = angles
     elif phase == "refine":
@@ -198,6 +203,9 @@ def build_context(
         # Compress only the model payload; validators still receive the original messages.
         wire_sources = _compact_sources(profile, sources)
         payload = encode(selected)
+        if len(payload) > budget and "web_grounding" in mandatory:
+            mandatory.pop("web_grounding", None)
+            payload = encode(selected)
         if len(payload) > budget and "explored_perspectives" in mandatory:
             mandatory.pop("explored_perspectives", None)
             payload = encode(selected)

@@ -462,6 +462,73 @@ class SqliteSessionStore:
             )
         ]
 
+    def topic_grounding(self, session):
+        if not self.connection.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='topic_groundings'"
+        ).fetchone():
+            return None
+        row = self.connection.execute(
+            "SELECT status, sources FROM topic_groundings WHERE turn_id=?",
+            (str(session.pending_turn.client_turn_id),),
+        ).fetchone()
+        if not row:
+            return None
+        return row["status"], [WebSource.model_validate(source) for source in json.loads(row["sources"] or "[]")]
+
+    def save_topic_grounding(self, session, query: str, status: str, sources: list[WebSource], elapsed_ms: float) -> None:
+        with self._transaction():
+            self.connection.execute(
+                "CREATE TABLE IF NOT EXISTS topic_groundings("
+                "turn_id TEXT PRIMARY KEY REFERENCES turns(id), "
+                "query TEXT NOT NULL, status TEXT NOT NULL, sources TEXT NOT NULL, elapsed_ms REAL)"
+            )
+            self._write(
+                "INSERT INTO topic_groundings(turn_id, query, status, sources, elapsed_ms) "
+                "VALUES(?, ?, ?, ?, ?) ON CONFLICT(turn_id) DO NOTHING",
+                (
+                    str(session.pending_turn.client_turn_id),
+                    query,
+                    status,
+                    json.dumps([source.model_dump() for source in sources], ensure_ascii=False),
+                    elapsed_ms,
+                ),
+            )
+
+    def topic_grounding_count(self) -> int:
+        if not self.connection.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='topic_groundings'"
+        ).fetchone():
+            return 0
+        row = self.connection.execute("SELECT COUNT(*) FROM topic_groundings WHERE status='found'").fetchone()
+        return int(row[0]) if row else 0
+
+    def recent_web_sources(self, *, limit: int = 3) -> list[WebSource]:
+        rows: list[tuple[int, int, str]] = []
+        for table in ("web_tool_calls", "topic_groundings"):
+            if not self.connection.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,)
+            ).fetchone():
+                continue
+            for row in self.connection.execute(
+                f"SELECT t.rowid AS turn_order, w.rowid AS row_order, w.sources "
+                f"FROM {table} w JOIN turns t ON t.id = w.turn_id "
+                f"WHERE w.status = 'found' ORDER BY t.rowid DESC, w.rowid DESC LIMIT 5"
+            ):
+                rows.append((row["turn_order"], row["row_order"], row["sources"]))
+        rows.sort(key=lambda item: (item[0], item[1]), reverse=True)
+        selected: list[WebSource] = []
+        seen_urls: set[str] = set()
+        for _, _, raw_sources in rows:
+            for raw in json.loads(raw_sources or "[]"):
+                source = WebSource.model_validate(raw)
+                if source.url in seen_urls:
+                    continue
+                seen_urls.add(source.url)
+                selected.append(source)
+                if len(selected) >= limit:
+                    return selected
+        return selected
+
     def validate_profile(self, profile, extra_messages=()):
         sources = {m.id: m for m in self.get_messages(source_ids(profile)) + list(extra_messages)}
         for value in profile.profile_data.fields.__dict__.values():

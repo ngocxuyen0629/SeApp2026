@@ -33,7 +33,7 @@ class LlmOutputError(ValueError):
         self.code = code
 
 
-def generation_schema(model, *, allow_question=True):
+def generation_schema(model, *, allow_question=True, include_grounding=False):
     """Keep array bounds local so the gateway tool schema stays broadly compatible."""
 
     def simplify(value):
@@ -59,6 +59,10 @@ def generation_schema(model, *, allow_question=True):
         for name in ANALYSIS_INTERNAL_FIELDS:
             schema["properties"].pop(name)
             schema["required"].remove(name)
+        if not include_grounding:
+            schema["properties"].pop("grounding_query", None)
+            if "grounding_query" in schema["required"]:
+                schema["required"].remove("grounding_query")
     return schema
 
 
@@ -101,7 +105,7 @@ def preview_text(source: str, phase: str) -> str:
 def validate_analysis(raw: object, context: LlmContext) -> Analysis:
     from .rules import apply_analysis
 
-    optional = ANALYSIS_INTERNAL_FIELDS | {"clarification_focus", "suggested_title"}
+    optional = ANALYSIS_INTERNAL_FIELDS | {"clarification_focus", "suggested_title", "grounding_query"}
     if (not isinstance(raw, dict) or not (set(Analysis.model_fields) - optional).issubset(raw)
             or any(raw.get(name) is not None for name in ANALYSIS_INTERNAL_FIELDS)):
         raise LlmOutputError("SCHEMA", "Analysis must contain every schema field")
@@ -220,14 +224,18 @@ class GatewayLlmClient:
                 "refine_clarification", "Analyze the search evidence and select the next clarification question.",
                 generation_schema(WebRefinement),
             )
-        else:
-            output_tokens = self.settings.analyze_output_tokens
-            tool = self._structured_tool("analyze_clarification", "Analyze the clarification context.", generation_schema(Analysis))
-        tools = [tool]
         can_search = context.phase in {"analyze", "refine"} and self.settings.web_search_enabled and not self.settings.offline
+        if context.phase == "analyze":
+            output_tokens = self.settings.analyze_output_tokens
+            tool = self._structured_tool(
+                "analyze_clarification",
+                "Analyze the clarification context.",
+                generation_schema(Analysis, include_grounding=can_search),
+            )
+        tools = [tool]
         if can_search:
             prompt_data["web_search_available"] = True
-            schema = generation_schema(Analysis) if context.phase == "analyze" else {
+            schema = generation_schema(Analysis, include_grounding=True) if context.phase == "analyze" else {
                 "type": "object", "properties": {}, "required": [], "additionalProperties": False,
             }
             schema["properties"]["lookup"] = generation_schema(WebLookupRequest)

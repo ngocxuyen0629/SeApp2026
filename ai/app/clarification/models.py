@@ -268,6 +268,7 @@ class Analysis(Model):
     web_lookup: WebLookupRequest | None = None
     web_call_id: str | None = Field(default=None, min_length=1, max_length=128)
     web_refinement: WebRefinement | None = None
+    grounding_query: str | None = Field(default=None, min_length=1, max_length=160)
 
     @field_validator("suggested_title", mode="before")
     @classmethod
