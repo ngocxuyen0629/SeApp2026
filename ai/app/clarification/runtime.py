@@ -26,6 +26,7 @@ from .rules import REQUIRED_FIELDS, evaluate_readiness, issue_fingerprint
 from .search import initial_search_query, keywords_current
 from .service import ClarificationService
 from .store import SqliteSessionStore
+from .web_search import WebSearchCache
 from .workflow import build_graph
 
 
@@ -38,6 +39,7 @@ class ApiRuntime:
         self.http_client = None
         self.http_async_client = None
         self.llm_loop = None
+        self.web_search_cache = WebSearchCache()
 
     @asynccontextmanager
     async def lifespan(self, _app):
@@ -192,12 +194,16 @@ class ApiRuntime:
                         event_loop=self.llm_loop,
                         on_event=on_event,
                     )
-            service = ClarificationService(
-                build_graph(llm, store, self.settings, on_event), store, self.settings
-            )
+            graph = build_graph(llm, store, self.settings, on_event)
+            engine = getattr(graph, "turn_engine", None)
+            if engine is not None and hasattr(engine, "configure_web_search"):
+                engine.configure_web_search(self.web_search_cache)
+            service = ClarificationService(graph, store, self.settings)
             try:
                 return await operation(service, session)
             finally:
+                if engine is not None and hasattr(engine, "aclose"):
+                    await engine.aclose()
                 if llm is not None and hasattr(llm, "aclose"):
                     await llm.aclose()
 

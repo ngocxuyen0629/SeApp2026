@@ -1,9 +1,12 @@
 """Look up a public entity with one bounded search request."""
 
 import asyncio
+from collections import OrderedDict
 from html import unescape
 import re
 from collections.abc import Iterable
+import threading
+import time
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 import httpx
@@ -26,9 +29,33 @@ _AUTHORITATIVE_HOSTS = {
     "arxiv.org", "aclanthology.org", "openreview.net", "github.com",
     "huggingface.co", "paperswithcode.com", "wikipedia.org",
     "dl.acm.org", "ieeexplore.ieee.org", "nature.com", "science.org",
+    "semanticscholar.org", "scholar.google.com", "pubmed.ncbi.nlm.nih.gov",
+    "springer.com", "sciencedirect.com", "jmlr.org",
+    "proceedings.neurips.cc", "proceedings.mlr.press", "ojs.aaai.org",
+    "pytorch.org", "tensorflow.org", "scikit-learn.org",
 }
-_DEPRIORITIZED_HOSTS = {"wikiwand.com"}
+_DEPRIORITIZED_HOSTS = {
+    "wikiwand.com", "quora.com", "reddit.com", "pinterest.com",
+    "facebook.com", "twitter.com", "x.com", "linkedin.com",
+    "youtube.com", "tiktok.com", "instagram.com",
+    "brainly.com", "chegg.com", "coursehero.com",
+}
 _MULTI_HIT_HOSTS = {"arxiv.org", "github.com"}
+_GENERIC_QUERY_WORDS = PUBLIC_QUALIFIERS | {
+    "a", "an", "the", "in", "on", "of", "to", "for", "with", "and", "or", "by", "from",
+    "vs", "as", "at", "is", "are", "be", "how", "what", "why", "which", "into", "about",
+    "over", "under", "between", "using", "use", "based", "more", "details", "explain",
+    "clarify", "elaborate", "tell", "data", "datasets", "models", "benchmarks", "libraries",
+    "papers", "releases", "task", "tasks", "tool", "tools", "evaluation", "evaluate",
+    "survey", "surveys", "research", "method", "methods", "system", "systems", "problem",
+    "problems", "direction", "directions", "review", "overview", "analysis", "learning",
+    "study", "studies", "approach", "approaches", "comparison", "compare", "open",
+    "latest", "recent", "new", "best", "top", "ai", "ml", "nlp", "llm", "llms",
+    "là", "của", "và", "cho", "về", "với", "các", "một", "trong", "này", "đó", "khi",
+    "từ", "theo", "như", "để", "làm", "rõ", "định", "nghĩa", "thêm", "nữa", "gì", "nào",
+    "sao", "thế", "vậy", "nhé", "nha", "giúp", "mình", "tôi", "bạn", "em", "anh", "chị",
+    "muốn", "tìm", "hiểu", "nghiên", "cứu", "chủ", "đề", "hướng", "góc", "nhìn", "đi",
+}
 
 
 def canonicalize_url(url: str) -> str:
@@ -58,6 +85,23 @@ def _host(url: str) -> str:
         return ""
 
 
+def _matches_host(host: str, domains: set[str]) -> bool:
+    return bool(host) and any(host == domain or host.endswith(f".{domain}") for domain in domains)
+
+
+def meaningful_tokens(text: str) -> list[str]:
+    tokens: list[str] = []
+    seen: set[str] = set()
+    for word in re.findall(r"[\w-]+", text):
+        folded = word.casefold()
+        if folded in _GENERIC_QUERY_WORDS or folded in seen:
+            continue
+        if len(word) >= 3 or any(ch.isdigit() for ch in word) or "-" in word:
+            seen.add(folded)
+            tokens.append(word)
+    return tokens
+
+
 def rank_sources(sources: list[WebSource], *, limit: int = 3) -> list[WebSource]:
     unique: list[WebSource] = []
     seen_urls: set[str] = set()
@@ -73,12 +117,12 @@ def rank_sources(sources: list[WebSource], *, limit: int = 3) -> list[WebSource]
         host = _host(source.url)
         priority = 0
         if (
-            host in _AUTHORITATIVE_HOSTS
+            _matches_host(host, _AUTHORITATIVE_HOSTS)
             or host.endswith((".edu", ".gov", ".github.io"))
             or host.startswith("docs.")
         ):
             priority -= 2
-        if host in _DEPRIORITIZED_HOSTS or len(source.snippet) < 40:
+        if _matches_host(host, _DEPRIORITIZED_HOSTS) or len(source.snippet) < 40:
             priority += 2
         return (priority, idx)
 
@@ -132,7 +176,7 @@ def public_topic_query(
             or PRIVATE_CONTEXT.search(cleaned)
             or EXTERNAL_LINK.search(cleaned)):
         return None
-    words = [word for word in re.findall(r"[\w-]+", cleaned) if len(word) >= 2]
+    words = meaningful_tokens(cleaned)
     for text in previous_texts:
         if PRIVATE_CONTEXT.search(text) and any(
             re.search(rf"(?<![\w-]){re.escape(word)}(?![\w-])", text, re.IGNORECASE)
@@ -144,26 +188,85 @@ def public_topic_query(
     return cleaned
 
 
+class WebSearchCache:
+    def __init__(self, *, max_entries: int = 128, ttl_seconds: float = 600.0):
+        self.max_entries = max_entries
+        self.ttl_seconds = ttl_seconds
+        self._lock = threading.Lock()
+        self._entries: OrderedDict[tuple[bool, str, bool], tuple[float, tuple[WebSource, ...]]] = OrderedDict()
+
+    @staticmethod
+    def make_key(api_key: str | None, query: str, exact_match: bool) -> tuple[bool, str, bool]:
+        return (bool(api_key), " ".join(query.casefold().split()), bool(exact_match))
+
+    def get(self, key: tuple[bool, str, bool]) -> list[WebSource] | None:
+        now = time.monotonic()
+        with self._lock:
+            entry = self._entries.get(key)
+            if entry is None:
+                return None
+            expires_at, sources = entry
+            if now >= expires_at:
+                del self._entries[key]
+                return None
+            self._entries.move_to_end(key)
+            return list(sources)
+
+    def set(self, key: tuple[bool, str, bool], sources: list[WebSource]) -> None:
+        if not sources:
+            return
+        expires_at = time.monotonic() + self.ttl_seconds
+        with self._lock:
+            self._entries[key] = (expires_at, tuple(sources))
+            self._entries.move_to_end(key)
+            while len(self._entries) > self.max_entries:
+                self._entries.popitem(last=False)
+
+
 class TavilyWebSearch:
     endpoint = "https://api.tavily.com/search"
 
     def __init__(self, api_key: str | None):
         self.api_key = api_key
+        self._cache: WebSearchCache | None = None
+        self._reuse_client = False
+        self._client: httpx.AsyncClient | None = None
+        self._client_loop = None
+
+    async def aclose(self) -> None:
+        client, self._client, self._client_loop = self._client, None, None
+        if client is not None and not client.is_closed:
+            await client.aclose()
 
     async def search(self, query: str, *, exact_match: bool = True) -> list[WebSource]:
+        cache_key = None
+        if self._cache is not None:
+            cache_key = WebSearchCache.make_key(self.api_key, query, exact_match)
+            cached = self._cache.get(cache_key)
+            if cached is not None:
+                return cached
         headers = (
             {"Authorization": f"Bearer {self.api_key}"} if self.api_key
             else {"X-Tavily-Access-Mode": "keyless"}
         )
         fetch_limit = 3 if exact_match else 5
-        async with asyncio.timeout(3), httpx.AsyncClient(timeout=3, follow_redirects=False) as client:
-            response = await client.post(self.endpoint, headers=headers, json={
-                "query": query, "search_depth": "basic", "max_results": fetch_limit,
-                "auto_parameters": False, "include_answer": False,
-                "include_raw_content": False, "safe_search": True, "exact_match": exact_match,
-            })
-            response.raise_for_status()
-            payload = response.json()
+        request_body = {
+            "query": query, "search_depth": "basic", "max_results": fetch_limit,
+            "auto_parameters": False, "include_answer": False,
+            "include_raw_content": False, "safe_search": True, "exact_match": exact_match,
+        }
+        if self._reuse_client:
+            loop = asyncio.get_running_loop()
+            if self._client is None or self._client.is_closed or self._client_loop is not loop:
+                self._client = httpx.AsyncClient(timeout=3, follow_redirects=False)
+                self._client_loop = loop
+            async with asyncio.timeout(3):
+                response = await self._client.post(self.endpoint, headers=headers, json=request_body)
+        else:
+            async with asyncio.timeout(3), httpx.AsyncClient(timeout=3, follow_redirects=False) as client:
+                response = await client.post(self.endpoint, headers=headers, json=request_body)
+        response.raise_for_status()
+        payload = response.json()
         results = payload.get("results", []) if isinstance(payload, dict) else []
         if not isinstance(results, list):
             return []
@@ -181,7 +284,10 @@ class TavilyWebSearch:
             except ValidationError:
                 continue
             parsed_sources.append(source)
-        return rank_sources(parsed_sources, limit=3)
+        ranked = rank_sources(parsed_sources, limit=3)
+        if self._cache is not None and cache_key is not None and ranked:
+            self._cache.set(cache_key, ranked)
+        return ranked
 
 
 def _text(value, limit):

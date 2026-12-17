@@ -149,6 +149,10 @@ def _fallback_tool_data(data, tool, phase):
         explanation = data["explanations"]
         if isinstance(explanation, str):
             data["explanations"] = [explanation] if explanation.strip() else []
+        if "grounding_query" in data:
+            gq = data["grounding_query"]
+            if not isinstance(gq, str) or not gq.strip() or gq.strip().lower() in {"null", "none"}:
+                data["grounding_query"] = None
     return data
 
 

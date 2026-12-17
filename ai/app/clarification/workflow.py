@@ -36,7 +36,7 @@ from .rules import (
     issue_fingerprint, resolve_chat_issue,
 )
 from .search import keywords_current
-from .web_search import EXTERNAL_LINK, TavilyWebSearch, public_query, public_topic_query
+from .web_search import EXTERNAL_LINK, TavilyWebSearch, meaningful_tokens, public_query, public_topic_query
 
 WEB_LOOKUP_TIMEOUT_SECONDS = 6
 TOPIC_GROUNDING_TIMEOUT_SECONDS = 3.5
@@ -74,12 +74,24 @@ class TurnEngine:
         self.session = None
         self.on_event = on_event
         key = settings.web_search_api_key
+        self._owns_web_search = web_search is None
         self.web_search = web_search if web_search is not None else TavilyWebSearch(
             key.get_secret_value() if key else None,
         )
         self.timings = {"context_s": 0.0, "model_s": 0.0, "validation_s": 0.0}
         self.turn_steps: list[str] = []
         self._steps_turn_id = None
+
+    def configure_web_search(self, cache) -> None:
+        if isinstance(self.web_search, TavilyWebSearch):
+            if cache is not None:
+                self.web_search._cache = cache
+            if self._owns_web_search:
+                self.web_search._reuse_client = True
+
+    async def aclose(self) -> None:
+        if hasattr(self.web_search, "aclose"):
+            await self.web_search.aclose()
 
     def status(self, text):
         cleaned = (text or "").strip()
@@ -636,7 +648,16 @@ class TurnEngine:
                 _, fresh_grounding_sources = await self.ground_topic(analysis.grounding_query)
             compose_grounding_sources = fresh_grounding_sources
             if not compose_grounding_sources and not local_turn and (grounded_acts or (target is not None and target.reason == "REFINE")):
-                compose_grounding_sources = self.store.recent_web_sources(limit=3)
+                fields = candidate.profile_data.fields
+                hint_parts = [
+                    fields.topic.value,
+                    fields.phenomenon_or_intervention.value,
+                    self.session.recent_messages[-1].text if self.session.recent_messages else None,
+                ]
+                query_hint = " ".join(part for part in hint_parts if isinstance(part, str) and part.strip())
+                if not meaningful_tokens(query_hint):
+                    query_hint = self.session.original_idea
+                compose_grounding_sources = self.store.recent_web_sources(limit=3, query_hint=query_hint)
 
             async def operation():
                 started = time.perf_counter()

@@ -32,6 +32,7 @@ from .models import (
 from .intents import decision_answer, is_regenerate_keywords
 from .rendering import decision_question
 from .rules import _validate_source, canonical_payload, chat_budget_exhausted, issue_fingerprint, source_ids
+from .web_search import meaningful_tokens
 
 SCHEMA = """
 CREATE TABLE sessions(id TEXT PRIMARY KEY, revision INTEGER NOT NULL, metadata TEXT NOT NULL,
@@ -502,7 +503,7 @@ class SqliteSessionStore:
         row = self.connection.execute("SELECT COUNT(*) FROM topic_groundings WHERE status='found'").fetchone()
         return int(row[0]) if row else 0
 
-    def recent_web_sources(self, *, limit: int = 3) -> list[WebSource]:
+    def recent_web_sources(self, *, limit: int = 3, query_hint: str | None = None) -> list[WebSource]:
         rows: list[tuple[int, int, str]] = []
         for table in ("web_tool_calls", "topic_groundings"):
             if not self.connection.execute(
@@ -516,6 +517,7 @@ class SqliteSessionStore:
             ):
                 rows.append((row["turn_order"], row["row_order"], row["sources"]))
         rows.sort(key=lambda item: (item[0], item[1]), reverse=True)
+        hint_tokens = {token.casefold() for token in meaningful_tokens(query_hint)} if query_hint else set()
         selected: list[WebSource] = []
         seen_urls: set[str] = set()
         for _, _, raw_sources in rows:
@@ -524,6 +526,12 @@ class SqliteSessionStore:
                 if source.url in seen_urls:
                     continue
                 seen_urls.add(source.url)
+                if hint_tokens:
+                    source_tokens = {
+                        token.casefold() for token in meaningful_tokens(f"{source.title} {source.snippet}")
+                    }
+                    if not (hint_tokens & source_tokens):
+                        continue
                 selected.append(source)
                 if len(selected) >= limit:
                     return selected
