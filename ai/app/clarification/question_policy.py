@@ -44,7 +44,9 @@ def normalize_question_history(session: Session, candidate: Profile | None = Non
     return updated
 
 
-def choose_question(session: Session, candidate: Profile) -> QuestionTarget | None:
+def choose_question(
+    session: Session, candidate: Profile, *, priority_field=None, ambiguity=None
+) -> QuestionTarget | None:
     required = unresolved_required_fields(candidate)
     needs_scope = any(
         reason.endswith(":target|context")
@@ -66,6 +68,14 @@ def choose_question(session: Session, candidate: Profile) -> QuestionTarget | No
                 return pending
             return QuestionTarget(field=field, reason=reason, context_revision=fingerprint)
     fields = candidate.profile_data.fields
+    if priority_field and ambiguity:
+        value = getattr(fields, priority_field)
+        if isinstance(value, list) or not (value.deferred or value.not_applicable):
+            context = hashlib.sha256(ambiguity.strip().casefold().encode()).hexdigest()
+            pending = session.pending_question
+            if pending and (pending.field, pending.reason) == (priority_field, "REFINE"):
+                return pending
+            return QuestionTarget(field=priority_field, reason="REFINE", context_revision=context)
     intervention = fields.phenomenon_or_intervention
     for name in required:
         value = getattr(fields, name)

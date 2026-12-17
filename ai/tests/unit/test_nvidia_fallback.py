@@ -13,7 +13,7 @@ from pydantic import BaseModel, SecretStr
 from app.analysis import extraction
 from app.api.workflow_stream import workflow_stream
 from app.clarification.llm import GatewayLlmClient, call_with_retry
-from app.clarification.models import Analysis, LlmContext, Profile, Settings
+from app.clarification.models import GroundedComposition, LlmContext, Settings, WebSource
 from app.core.llm import fallback
 from app.core.llm.structured import decode_tool_containers
 from app.directions import service as verification
@@ -170,13 +170,16 @@ def test_clarification_discards_interrupted_stream_before_switching(monkeypatch)
     request = httpx.Request("POST", "https://primary.example")
 
     async def chunks(_):
-        yield AIMessageChunk(content='{"acts":["ASK_EXPLANATION"],"explanations":["Unfinished')
+        yield AIMessageChunk(content='{"answer_blocks":[{"text":"Unfinished","source_ids":[],"source_quotes":[]},{"text":"Still')
         raise APIConnectionError(request=request)
 
     primary.astream.side_effect = chunks
     raw = AIMessage(content="", tool_calls=[{
-        "name": "analyze_clarification", "id": "backup",
-        "args": {"reply_language": "en", "acts": [], "patches": "[]", "explanations": "One explanation."},
+        "name": "compose_clarification", "id": "backup",
+        "args": {
+            "answer_blocks": '[{"text":"Final answer","source_ids":[1],"source_quotes":["Evidence from the source."]}]',
+            "options": "[]", "explanation": "", "search_keywords": {},
+        },
     }])
 
     async def backup_response(*args, **kwargs):
@@ -196,12 +199,15 @@ def test_clarification_discards_interrupted_stream_before_switching(monkeypatch)
     gateway.settings = Settings(offline=False, web_search_enabled=False)
     gateway.on_event, gateway.event_loop = events.append, None
 
+    source = WebSource(title="Public source", url="https://example.test", snippet="Evidence from the source.")
+    context = LlmContext(phase="compose", payload='{"allow_reply":true}', visible_sources={1: source})
     result = asyncio.run(call_with_retry(
-        lambda: gateway.analyze(LlmContext(profile=Profile(), payload="{}")),
+        lambda: gateway.compose(context, None),
         record_attempt=lambda: None, attempts_remaining=2, backoff=False,
     ))
-    assert isinstance(result, Analysis)
-    assert result.explanations == ["One explanation."]
+    assert isinstance(result, GroundedComposition)
+    assert result.answer_blocks[0].text == "Final answer"
+    assert result.answer_blocks[0].source_ids == [1]
     assert events[0] == {"type": "text", "delta": "Unfinished"}
     assert len([event for event in events if event.get("phase") == "model_fallback"]) == 1
 

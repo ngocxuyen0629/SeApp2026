@@ -226,11 +226,6 @@ class WebLookupRequest(Model):
     question_dependency: str = Field(min_length=1, max_length=300)
 
 
-class WebSearchCall(Model):
-    id: str = Field(min_length=1, max_length=128)
-    lookup: WebLookupRequest
-
-
 class ClarificationFocus(Model):
     field: FieldName
     question: str = Field(min_length=1, max_length=400)
@@ -245,7 +240,9 @@ class WebRefinement(Model):
 class WebSource(Model):
     title: str = Field(min_length=1, max_length=160)
     url: str = Field(min_length=1, max_length=600)
-    snippet: str = Field(min_length=1, max_length=400)
+    # One bounded excerpt per lookup plus one from the previous turn.
+    snippet: str = Field(min_length=1, max_length=3 * 1800 + 2 * len("\n[…]\n"))
+    score: Annotated[float, Field(ge=0, le=1)] | None = None
 
     @field_validator("url")
     @classmethod
@@ -255,6 +252,41 @@ class WebSource(Model):
                 or parsed.username is not None or any(c.isspace() or c in '<>\\' for c in value)):
             raise ValueError("Invalid web source URL")
         return value
+
+
+class UserExcerpt(Model):
+    message_id: UUID
+    quote: Annotated[str, Field(min_length=1, max_length=160)]
+
+
+class PublicTerm(Model):
+    quote: Annotated[str, Field(min_length=1, max_length=160)]
+    message_id: UUID | None = None
+    source_id: str | None = None
+
+    @model_validator(mode="after")
+    def one_source(self):
+        if (self.message_id is None) == (self.source_id is None):
+            raise ValueError("Provide exactly one source for the public term")
+        return self
+
+
+class SourceQuote(Model):
+    source_id: str
+    quote: Annotated[str, Field(min_length=12, max_length=300)]
+
+
+class InformationNeed(Model):
+    fact: Annotated[str, Field(min_length=1, max_length=300)]
+    public_terms: list[PublicTerm] = Field(min_length=1, max_length=4)
+    reference: Annotated[str, Field(min_length=1, max_length=120)] | None = None
+    prefer_primary: bool = False
+    support: SourceQuote | None = None
+
+
+class ClarificationNeed(Model):
+    field: FieldName
+    ambiguity: Annotated[str, Field(min_length=1, max_length=300)]
 
 
 class Analysis(Model):
@@ -270,6 +302,11 @@ class Analysis(Model):
     web_call_id: str | None = Field(default=None, min_length=1, max_length=128)
     web_refinement: WebRefinement | None = None
     grounding_query: str | None = Field(default=None, min_length=1, max_length=160)
+
+    clarification_need: ClarificationNeed | None = None
+    information_needs: list[InformationNeed] = Field(default_factory=list, max_length=2)
+    restricted_terms: list[UserExcerpt] = Field(default_factory=list, max_length=30)
+    reuse_source_ids: list[str] = Field(default_factory=list, max_length=3)
 
     @field_validator("suggested_title", mode="before")
     @classmethod
@@ -379,6 +416,19 @@ class Composition(Model):
         return self
 
 
+class AnswerBlock(Model):
+    text: Text
+    source_ids: list[Annotated[StrictInt, Field(ge=1)]] = Field(max_length=3)
+    source_quotes: list[Annotated[str, Field(min_length=1, max_length=300)]] = Field(max_length=3)
+
+
+class GroundedComposition(Model):
+    answer_blocks: list[AnswerBlock] = Field(min_length=1, max_length=12)
+    explanation: str = Field(default="", max_length=16000)
+    options: list[Text] = Field(default_factory=list, max_length=3)
+    search_keywords: KeywordGroups = Field(default_factory=KeywordGroups)
+
+
 class TurnResult(Model):
     session: Session
     display_text: str = Field(max_length=32768)
@@ -391,7 +441,8 @@ class LlmContext(Model):
     source_index: dict[UUID, Message] = Field(default_factory=dict)
     system_prompt: str = ""
     payload: str = ""
-    phase: Literal["analyze", "refine", "compose"] = "analyze"
+    phase: Literal["analyze", "compose"] = "analyze"
+    visible_sources: dict[int, WebSource] = Field(default_factory=dict)
     profile: Profile | None = None
     pending_question: QuestionTarget | None = None
 
@@ -410,6 +461,7 @@ class Settings(Model):
     base_url: str | None = None
     label: str = "LIVE"
     compose_questions: StrictBool = False
+    web_request_budget: Annotated[int, Field(ge=0)] = 8
     web_search_enabled: StrictBool = False
     web_search_api_key: SecretStr | None = None
     max_questions: Counter = 8

@@ -41,6 +41,7 @@ def load_settings(*, offline: bool, env_file: Path | None = Path(".env")) -> Set
         base_url=setting("LLM_BASE_URL") or None,
         compose_questions=compose == "true",
         web_search_enabled=web_search == "true",
+        web_request_budget=setting("CLARIFICATION_WEB_REQUEST_BUDGET", "8"),
         web_search_api_key=SecretStr(web_key) if web_key else None,
         timeout_seconds=int(timeout),
     )

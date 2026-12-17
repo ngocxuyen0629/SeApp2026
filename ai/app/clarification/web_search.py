@@ -1,61 +1,25 @@
-"""Look up a public entity with one bounded search request."""
+"""Validate public queries and retrieve bounded web evidence."""
 
 import asyncio
 from collections import OrderedDict
-from html import unescape
-import re
-from collections.abc import Iterable
+from dataclasses import dataclass
+from html.parser import HTMLParser
+import hashlib
+import unicodedata
 import threading
 import time
-from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+from urllib.parse import parse_qsl, unquote, urlencode, urlsplit, urlunsplit
 
 import httpx
 from pydantic import ValidationError
 
-from .models import Settings, WebLookupRequest, WebSource
+from .models import WebSource
 
 
-PUBLIC_QUALIFIERS = {
-    "benchmark", "dataset", "model", "software", "library", "paper", "release",
-    "phiên bản", "mô hình", "bộ dữ liệu", "công cụ", "thư viện", "bài báo",
-}
-PRIVATE_CONTEXT = re.compile(
-    r"\b(?:nội bộ|riêng tư|bí mật|tự thu|chưa công bố|internal|private|confidential|unpublished)\b",
-    re.IGNORECASE,
-)
-EXTERNAL_LINK = re.compile(r"(?i)(?:\b(?:https?\s*:|mailto\s*:|www\.)|\]\s*[\[(]|<\s*//)")
 _TRACKING_PARAMS = {"fbclid", "gclid", "mc_cid", "mc_eid"}
-_AUTHORITATIVE_HOSTS = {
-    "arxiv.org", "aclanthology.org", "openreview.net", "github.com",
-    "huggingface.co", "paperswithcode.com", "wikipedia.org",
-    "dl.acm.org", "ieeexplore.ieee.org", "nature.com", "science.org",
-    "semanticscholar.org", "scholar.google.com", "pubmed.ncbi.nlm.nih.gov",
-    "springer.com", "sciencedirect.com", "jmlr.org",
-    "proceedings.neurips.cc", "proceedings.mlr.press", "ojs.aaai.org",
-    "pytorch.org", "tensorflow.org", "scikit-learn.org",
-}
-_DEPRIORITIZED_HOSTS = {
-    "wikiwand.com", "quora.com", "reddit.com", "pinterest.com",
-    "facebook.com", "twitter.com", "x.com", "linkedin.com",
-    "youtube.com", "tiktok.com", "instagram.com",
-    "brainly.com", "chegg.com", "coursehero.com",
-}
-_MULTI_HIT_HOSTS = {"arxiv.org", "github.com"}
-_GENERIC_QUERY_WORDS = PUBLIC_QUALIFIERS | {
-    "a", "an", "the", "in", "on", "of", "to", "for", "with", "and", "or", "by", "from",
-    "vs", "as", "at", "is", "are", "be", "how", "what", "why", "which", "into", "about",
-    "over", "under", "between", "using", "use", "based", "more", "details", "explain",
-    "clarify", "elaborate", "tell", "data", "datasets", "models", "benchmarks", "libraries",
-    "papers", "releases", "task", "tasks", "tool", "tools", "evaluation", "evaluate",
-    "survey", "surveys", "research", "method", "methods", "system", "systems", "problem",
-    "problems", "direction", "directions", "review", "overview", "analysis", "learning",
-    "study", "studies", "approach", "approaches", "comparison", "compare", "open",
-    "latest", "recent", "new", "best", "top", "ai", "ml", "nlp", "llm", "llms",
-    "là", "của", "và", "cho", "về", "với", "các", "một", "trong", "này", "đó", "khi",
-    "từ", "theo", "như", "để", "làm", "rõ", "định", "nghĩa", "thêm", "nữa", "gì", "nào",
-    "sao", "thế", "vậy", "nhé", "nha", "giúp", "mình", "tôi", "bạn", "em", "anh", "chị",
-    "muốn", "tìm", "hiểu", "nghiên", "cứu", "chủ", "đề", "hướng", "góc", "nhìn", "đi",
-}
+MAX_QUERY_LENGTH = 160
+MAX_QUERY_WORDS = 10
+MAX_GROUNDING_SOURCES = 6
 
 
 def canonicalize_url(url: str) -> str:
@@ -78,114 +42,175 @@ def canonicalize_url(url: str) -> str:
     ))
 
 
-def _host(url: str) -> str:
-    try:
-        return (urlsplit(url).hostname or "").lower().removeprefix("www.")
-    except ValueError:
-        return ""
+def source_id(source):
+    return hashlib.sha256(canonicalize_url(source.url).encode()).hexdigest()[:16]
 
 
-def _matches_host(host: str, domains: set[str]) -> bool:
-    return bool(host) and any(host == domain or host.endswith(f".{domain}") for domain in domains)
-
-
-def meaningful_tokens(text: str) -> list[str]:
-    tokens: list[str] = []
-    seen: set[str] = set()
-    for word in re.findall(r"[\w-]+", text):
-        folded = word.casefold()
-        if folded in _GENERIC_QUERY_WORDS or folded in seen:
-            continue
-        if len(word) >= 3 or any(ch.isdigit() for ch in word) or "-" in word:
-            seen.add(folded)
-            tokens.append(word)
-    return tokens
-
-
-def rank_sources(sources: list[WebSource], *, limit: int = 3) -> list[WebSource]:
-    unique: list[WebSource] = []
-    seen_urls: set[str] = set()
-    for source in sources:
-        clean_url = canonicalize_url(source.url)
-        if clean_url in seen_urls:
-            continue
-        seen_urls.add(clean_url)
-        unique.append(source.model_copy(update={"url": clean_url}) if clean_url != source.url else source)
-
-    def score(item: tuple[int, WebSource]) -> tuple[int, int]:
-        idx, source = item
-        host = _host(source.url)
-        priority = 0
-        if (
-            _matches_host(host, _AUTHORITATIVE_HOSTS)
-            or host.endswith((".edu", ".gov", ".github.io"))
-            or host.startswith("docs.")
-        ):
-            priority -= 2
-        if _matches_host(host, _DEPRIORITIZED_HOSTS) or len(source.snippet) < 40:
-            priority += 2
-        return (priority, idx)
-
-    selected: list[WebSource] = []
-    host_counts: dict[str, int] = {}
-    for _, source in sorted(enumerate(unique), key=score):
-        host = _host(source.url)
-        cap = 2 if host in _MULTI_HIT_HOSTS else 1
-        if host_counts.get(host, 0) >= cap:
-            continue
-        host_counts[host] = host_counts.get(host, 0) + 1
-        selected.append(source)
-        if len(selected) >= limit:
-            break
-    return selected
-
-
-def public_query(
-    lookup: WebLookupRequest, latest_text: str, settings: Settings, previous_texts: Iterable[str] = (),
-) -> str | None:
-    term = lookup.term.strip()
-    if (latest_text.lstrip().startswith("/") or PRIVATE_CONTEXT.search(latest_text)
-            or not re.fullmatch(r"\w(?:[\w .+&'’()/-]{0,98}[\w+)])?", term)
-            or term.casefold() in PUBLIC_QUALIFIERS or not lookup.question_dependency.strip()
-            or len(term.split()) > 8):
-        return None
-
-    def appears(value, text=latest_text):
-        return re.search(rf"(?<![\w-]){re.escape(value)}(?![\w-])", text, re.IGNORECASE)
-
-    if not appears(term):
-        return None
-    if any(PRIVATE_CONTEXT.search(text) and appears(term, text) for text in previous_texts):
-        return None
-    if any(key and key.get_secret_value() in term for key in (settings.api_key, settings.web_search_api_key)):
-        return None
-    qualifiers = [
-        word for word in lookup.public_disambiguators
-        if word.casefold() in PUBLIC_QUALIFIERS and appears(word)
+def merge_sources(result_groups, previous, *, limit=MAX_GROUNDING_SOURCES):
+    """Cover each query before filling remaining slots by provider rank."""
+    # Reused evidence must survive even when a new search fills every slot.
+    result_groups = [*result_groups, previous]
+    selected = {}
+    excerpts = {}
+    for rank in range(max(map(len, result_groups), default=0)):
+        for group in result_groups:
+            if rank >= len(group):
+                continue
+            source = group[rank]
+            key = source_id(source)
+            if key not in selected and len(selected) >= limit:
+                continue
+            selected.setdefault(key, source)
+            # Different questions often retrieve different passages of the same page.
+            passages = excerpts.setdefault(key, [])
+            if source.snippet not in passages and len(passages) < 3:
+                passages.append(source.snippet)
+    return [
+        source.model_copy(update={"snippet": "\n[…]\n".join(excerpts[key])})
+        for key, source in selected.items()
     ]
-    return " ".join([f'"{term}"', *dict.fromkeys(qualifiers)])
 
 
-def public_topic_query(
-    query: str, latest_text: str, settings: Settings, previous_texts: Iterable[str] = (),
-) -> str | None:
-    cleaned = " ".join(query.split())
-    if (not cleaned or len(cleaned) > 160 or len(cleaned.split()) > 10
-            or latest_text.lstrip().startswith("/")
-            or PRIVATE_CONTEXT.search(latest_text)
-            or PRIVATE_CONTEXT.search(cleaned)
-            or EXTERNAL_LINK.search(cleaned)):
-        return None
-    words = meaningful_tokens(cleaned)
-    for text in previous_texts:
-        if PRIVATE_CONTEXT.search(text) and any(
-            re.search(rf"(?<![\w-]){re.escape(word)}(?![\w-])", text, re.IGNORECASE)
-            for word in words
-        ):
-            return None
-    if any(key and key.get_secret_value() in cleaned for key in (settings.api_key, settings.web_search_api_key)):
-        return None
-    return cleaned
+def normalize_term(value):
+    return " ".join(unicodedata.normalize("NFKC", value).casefold().split())
+
+
+def _identifier_parts(value):
+    parts = "".join(char if char.isalnum() else " " for char in normalize_term(value)).split()
+    return {part for part in parts if len(part) >= 3}
+
+
+def _valid_term(value):
+    if not value or not any(char.isalnum() for char in value):
+        return False
+    if any(not (char.isalnum() or char.isspace() or char in ".-+'’&()") for char in value):
+        return False
+    for word in value.split():
+        candidate = word.strip("().'’")
+        if "." in candidate and urlsplit("//" + candidate).hostname:
+            labels = candidate.split(".")
+            if all(labels) and labels[-1].isalpha() and len(labels[-1]) >= 2:
+                return False
+    return True
+
+
+@dataclass(frozen=True)
+class PublicSearch:
+    query: str
+    subject: str
+    reference: str | None
+    prefer_primary: bool
+
+
+def _search_tokens(value):
+    # Retain dotted versions and separate letters from digits for identifiers in URL slugs.
+    value = normalize_term(value)
+    tokens = []
+    token = []
+    for index, char in enumerate(value):
+        dotted_number = (
+            char == "." and index > 0 and index + 1 < len(value)
+            and value[index - 1].isdecimal() and value[index + 1].isdecimal()
+        )
+        if not char.isalnum() and not dotted_number:
+            if token:
+                tokens.append("".join(token))
+                token.clear()
+            continue
+        if token and char.isalnum() and token[-1].isalpha() and char.isdecimal():
+            tokens.append("".join(token))
+            token.clear()
+        token.append(char)
+    if token:
+        tokens.append("".join(token))
+    return tuple(tokens)
+
+
+def _contains_tokens(haystack, needle):
+    return bool(needle) and any(
+        haystack[i:i + len(needle)] == needle for i in range(len(haystack) - len(needle) + 1)
+    )
+
+
+def rank_sources(search, sources):
+    """Rank within one information need before merging with other needs."""
+    subject = set(_search_tokens(search.subject))
+    identity = _search_tokens(search.reference) if search.reference else ()
+    context_words = {word for word in subject if len(word) >= 3 and not word.isdecimal()}
+
+    def rank(source):
+        url = urlsplit(source.url)
+        host = set(_search_tokens(url.hostname or ""))
+        heading = _search_tokens(source.title)
+        path = _search_tokens(unquote(url.path))
+        excerpt = _search_tokens(source.snippet)
+        if _contains_tokens(heading, identity) or _contains_tokens(path, identity):
+            reference_match = 3
+        elif identity and set(identity).issubset(host.union(heading, path)):
+            reference_match = 2
+        else:
+            reference_match = int(_contains_tokens(excerpt, identity))
+        relevant = len(subject.intersection((*heading, *path)))
+        # A matching publisher hostname is a preference signal, not verification.
+        publisher_match = len(context_words & host) if search.prefer_primary and relevant else 0
+        return reference_match, publisher_match, relevant, source.score if source.score is not None else 0
+
+    return sorted(sources, key=rank, reverse=True)
+
+
+def public_queries(needs, latest, catalog, restrictions, secrets):
+    """Build queries from validated public terms and, if needed, a public document preference."""
+    if latest.text.lstrip().startswith("/"):
+        return []
+    restricted_phrases = {normalize_term(term) for term in restrictions}
+    restricted_parts = set().union(*(_identifier_parts(term) for term in restricted_phrases))
+    approved = {}
+    for need in needs:
+        terms = []
+        for term in need.public_terms:
+            if term.message_id == latest.id:
+                source_text = latest.text
+            elif term.source_id in catalog:
+                source_text = catalog[term.source_id].title
+            else:
+                break
+            quote = term.quote.strip()
+            if quote not in source_text:
+                break
+            # Validate provenance before dropping sentence and title separators.
+            cleaned = unicodedata.normalize("NFKC", quote).strip("?!。 ")
+            if term.source_id:
+                cleaned = cleaned.translate(str.maketrans("—–|·", "    "))
+            cleaned = " ".join(cleaned.split())
+            if not _valid_term(cleaned):
+                break
+            normalized = normalize_term(cleaned)
+            if (any(phrase and phrase in normalized for phrase in restricted_phrases)
+                    or _identifier_parts(cleaned) & restricted_parts):
+                break
+            terms.append(cleaned)
+        else:
+            subject = " ".join(dict.fromkeys(terms))
+            reference = need.reference if need.reference and _contains_tokens(
+                _search_tokens(subject), _search_tokens(need.reference)
+            ) else None
+            if need.prefer_primary and reference:
+                # Reorder only verbatim terms that passed provenance checks.
+                subject = " ".join(sorted(
+                    dict.fromkeys(terms),
+                    key=lambda term: normalize_term(term) != normalize_term(reference),
+                ))
+            primary_query = f"{subject} official specification"
+            query = primary_query if (
+                need.prefer_primary and len(primary_query) <= MAX_QUERY_LENGTH
+                and len(primary_query.split()) <= MAX_QUERY_WORDS
+            ) else subject
+            normalized = normalize_term(query)
+            if (subject and len(query) <= MAX_QUERY_LENGTH and len(query.split()) <= MAX_QUERY_WORDS
+                    and not any(secret and normalize_term(secret) in normalized for secret in secrets)
+                    and not any(phrase and phrase in normalized for phrase in restricted_phrases)):
+                approved.setdefault(normalized, PublicSearch(query, subject, reference, need.prefer_primary))
+    return list(approved.values())
 
 
 class WebSearchCache:
@@ -196,8 +221,8 @@ class WebSearchCache:
         self._entries: OrderedDict[tuple[bool, str, bool], tuple[float, tuple[WebSource, ...]]] = OrderedDict()
 
     @staticmethod
-    def make_key(api_key: str | None, query: str, exact_match: bool) -> tuple[bool, str, bool]:
-        return (bool(api_key), " ".join(query.casefold().split()), bool(exact_match))
+    def make_key(api_key: str | None, query: str, prefer_primary: bool = False) -> tuple[bool, str, bool]:
+        return bool(api_key), normalize_term(query), prefer_primary
 
     def get(self, key: tuple[bool, str, bool]) -> list[WebSource] | None:
         now = time.monotonic()
@@ -238,10 +263,13 @@ class TavilyWebSearch:
         if client is not None and not client.is_closed:
             await client.aclose()
 
-    async def search(self, query: str, *, exact_match: bool = True) -> list[WebSource]:
+    def cached(self, query, *, prefer_primary=False):
+        return self._cache.get(WebSearchCache.make_key(self.api_key, query, prefer_primary)) if self._cache else None
+
+    async def search(self, query: str, *, prefer_primary: bool = False) -> list[WebSource]:
         cache_key = None
         if self._cache is not None:
-            cache_key = WebSearchCache.make_key(self.api_key, query, exact_match)
+            cache_key = WebSearchCache.make_key(self.api_key, query, prefer_primary)
             cached = self._cache.get(cache_key)
             if cached is not None:
                 return cached
@@ -249,21 +277,24 @@ class TavilyWebSearch:
             {"Authorization": f"Bearer {self.api_key}"} if self.api_key
             else {"X-Tavily-Access-Mode": "keyless"}
         )
-        fetch_limit = 3 if exact_match else 5
+        fetch_limit = 8
         request_body = {
-            "query": query, "search_depth": "basic", "max_results": fetch_limit,
+            "query": query, "search_depth": "advanced" if prefer_primary else "basic", "max_results": fetch_limit,
             "auto_parameters": False, "include_answer": False,
-            "include_raw_content": False, "safe_search": True, "exact_match": exact_match,
+            "include_raw_content": False, "safe_search": True, "exact_match": False,
         }
+        if prefer_primary:
+            request_body["chunks_per_source"] = 3
+        timeout = 7 if prefer_primary else 5
         if self._reuse_client:
             loop = asyncio.get_running_loop()
             if self._client is None or self._client.is_closed or self._client_loop is not loop:
-                self._client = httpx.AsyncClient(timeout=3, follow_redirects=False)
+                self._client = httpx.AsyncClient(timeout=7, follow_redirects=False)
                 self._client_loop = loop
-            async with asyncio.timeout(3):
+            async with asyncio.timeout(timeout):
                 response = await self._client.post(self.endpoint, headers=headers, json=request_body)
         else:
-            async with asyncio.timeout(3), httpx.AsyncClient(timeout=3, follow_redirects=False) as client:
+            async with asyncio.timeout(timeout), httpx.AsyncClient(timeout=7, follow_redirects=False) as client:
                 response = await client.post(self.endpoint, headers=headers, json=request_body)
         response.raise_for_status()
         payload = response.json()
@@ -279,18 +310,43 @@ class TavilyWebSearch:
             try:
                 source = WebSource(
                     title=_text(result.get("title"), 160), url=clean_url,
-                    snippet=_text(result.get("content"), 400),
+                    snippet=_text(result.get("content"), 1800 if prefer_primary else 800), score=_score(result.get("score")),
                 )
             except ValidationError:
                 continue
             parsed_sources.append(source)
-        ranked = rank_sources(parsed_sources, limit=3)
-        if self._cache is not None and cache_key is not None and ranked:
-            self._cache.set(cache_key, ranked)
-        return ranked
+        if self._cache is not None and cache_key is not None:
+            self._cache.set(cache_key, parsed_sources)
+        return parsed_sources
+
+
+def _score(value):
+    return float(value) if type(value) in {float, int} and 0 <= value <= 1 else None
+
+
+class _ExcerptParser(HTMLParser):
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.parts = []
+        self.hidden = None
+
+    def handle_starttag(self, tag, attrs):
+        if tag in {"script", "style"}:
+            self.hidden = tag
+
+    def handle_endtag(self, tag):
+        if tag == self.hidden:
+            self.hidden = None
+
+    def handle_data(self, data):
+        if not self.hidden:
+            self.parts.append(data)
 
 
 def _text(value, limit):
     if not isinstance(value, str):
         return ""
-    return " ".join(re.sub(r"<[^>]*>", " ", unescape(value)).split())[:limit]
+    parser = _ExcerptParser()
+    parser.feed(value)
+    parser.close()
+    return " ".join(" ".join(parser.parts).split())[:limit]

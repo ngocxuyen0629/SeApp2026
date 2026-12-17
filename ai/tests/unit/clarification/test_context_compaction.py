@@ -5,7 +5,7 @@ from app.clarification.models import FieldValue, Message, QuestionTarget, Reply,
 
 
 def test_clarification_prompts_allow_markdown_and_latex():
-    for phase in ("analyze", "compose", "refine"):
+    for phase in ("analyze", "compose"):
         prompt = context.PROMPTS[phase]
         assert "short headings, lists, or bold" in prompt
         assert "$...$ for inline formulas" in prompt
