@@ -78,8 +78,13 @@ class TurnEngine:
             key.get_secret_value() if key else None,
         )
         self.timings = {"context_s": 0.0, "model_s": 0.0, "validation_s": 0.0}
+        self.turn_steps: list[str] = []
+        self._steps_turn_id = None
 
     def status(self, text):
+        cleaned = (text or "").strip()
+        if cleaned and (not self.turn_steps or self.turn_steps[-1] != cleaned) and len(self.turn_steps) < 20:
+            self.turn_steps.append(cleaned)
         if self.on_event:
             self.on_event({"type": "status", "text": text})
 
@@ -240,6 +245,10 @@ class TurnEngine:
 
     async def analyze(self, state):
         self.session = state["session"]
+        turn_id = self.session.pending_turn.client_turn_id if self.session.pending_turn else None
+        if self._steps_turn_id != turn_id:
+            self._steps_turn_id = turn_id
+            self.turn_steps = []
         if self.session.pending_turn.phase == "COMPOSE":
             analysis = self.session.pending_turn.analysis
             next_node = "compose"
@@ -746,6 +755,7 @@ class TurnEngine:
             reply_data=prepared.get("reply_data"),
             decision=prepared.get("decision"),
             preserve_decision=prepared.get("preserve_decision", False),
+            steps=list(self.turn_steps[:20]),
         )
         self.session = result.session
         return {"session": result.session, "result": result}

@@ -152,7 +152,7 @@ def build_context(
                 }
 
     memory = []
-    wire_sources = {key: source.model_dump(mode="json") for key, source in sources.items()}
+    wire_sources = {key: source.model_dump(mode="json", exclude={"steps"}) for key, source in sources.items()}
 
     def encode(messages):
         # Recent messages already carry their IDs and exact text. Send older sources once.
@@ -161,7 +161,7 @@ def build_context(
         memory_payload = {"history_excerpts": excerpts} if excerpts else {}
         return json.dumps(
             mandatory | memory_payload | {
-                "messages": [message.model_dump(mode="json") for message in messages],
+                "messages": [message.model_dump(mode="json", exclude={"steps"}) for message in messages],
                 "source_index": {
                     str(key): value for key, value in wire_sources.items()
                     if key not in ids

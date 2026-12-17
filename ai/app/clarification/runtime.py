@@ -90,15 +90,16 @@ class ApiRuntime:
     def view(self, store, session, result=None, notice=None):
         profile = session.current_profile
         reply, text = None, None
+        steps: list[str] = []
         messages = store.messages(limit=1, active_only=True)
         if messages and messages[-1].role == "ASSISTANT":
             latest = messages[-1]
             if latest.related_profile_id == profile.id:
-                reply, text = latest.reply, latest.text
+                reply, text, steps = latest.reply, latest.text, list(latest.steps)
         if result is not None:
-            reply, text = result.reply, result.display_text
+            reply, text, steps = result.reply, result.display_text, list(result.steps)
         if notice is not None:
-            reply, text = Reply(kind="NOTICE"), notice
+            reply, text, steps = Reply(kind="NOTICE"), notice, []
         question = session.pending_question
         return SessionView(
             session_id=session.id,
@@ -115,6 +116,7 @@ class ApiRuntime:
             suggested_title=session.suggested_title,
             reply=reply,
             display_text=text,
+            steps=steps,
         )
 
     def create(self, project_id, request):

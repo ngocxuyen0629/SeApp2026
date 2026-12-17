@@ -198,6 +198,7 @@ class Message(Model):
     reply_to: UUID | None = None
     related_profile_id: UUID | None = None
     reply: Reply | None = None
+    steps: list[Text] = Field(default_factory=list, max_length=20)
     timestamp: datetime = Field(default_factory=now)
 
     @model_validator(mode="after")
@@ -382,6 +383,7 @@ class TurnResult(Model):
     session: Session
     display_text: str = Field(max_length=32768)
     reply: Reply | None = None
+    steps: list[Text] = Field(default_factory=list, max_length=20)
 
 
 class LlmContext(Model):

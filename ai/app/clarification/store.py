@@ -572,7 +572,7 @@ class SqliteSessionStore:
         row = self.get_turn(turn_id)
         if row and row["status"] == "COMPLETED":
             reply = self.get_messages([row["reply_id"]])[0]
-            return TurnResult(session=self._view(), display_text=reply.text, reply=reply.reply)
+            return TurnResult(session=self._view(), display_text=reply.text, reply=reply.reply, steps=reply.steps)
         return None
 
     def commit_turn(
@@ -587,6 +587,7 @@ class SqliteSessionStore:
         reply_data: Reply | None = None,
         decision: Issue | Literal["CONFIRM"] | None = None,
         preserve_decision: bool = False,
+        steps: list[str] | None = None,
     ):
         turn_id = session.pending_turn.client_turn_id
         existing = self.completed_result(session, turn_id)
@@ -630,6 +631,7 @@ class SqliteSessionStore:
                 text=reply,
                 related_profile_id=updated.current_profile.id,
                 reply=reply_data,
+                steps=list(steps or [])[:20],
             )
             if decision:
                 issue = decision if isinstance(decision, Issue) else None
@@ -651,7 +653,7 @@ class SqliteSessionStore:
             updated.pending_turn = None
             updated.run_status = "WAITING_USER"
             self._save_metadata(updated)
-        return TurnResult(session=self._view(), display_text=reply, reply=reply_data)
+        return TurnResult(session=self._view(), display_text=reply, reply=reply_data, steps=message.steps)
 
     def cancel_turn(self, session, command_id, *, expected_revision):
         previous = self.get_turn(command_id)
