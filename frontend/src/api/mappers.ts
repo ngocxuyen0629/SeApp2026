@@ -47,11 +47,12 @@ export interface ClarificationView {
   pendingTurn?: { clientTurnId: string; phase: string } | null
   reply?: ClarificationReply | null
   displayText?: string | null
+  steps?: string[]
 }
 export interface KeywordsDto { core_terms?: unknown[]; synonyms?: unknown[]; optional_terms?: unknown[] }
 export interface ProfileFieldDto { value: unknown; status?: string; origin?: string; deferred?: boolean; not_applicable?: boolean }
 export interface ClarificationMessageDto {
-  id: string; sequence: number; role: string; text: string | null; reply?: ClarificationReply | null; timestamp: string
+  id: string; sequence: number; role: string; text: string | null; reply?: ClarificationReply | null; steps?: string[]; timestamp: string
 }
 
 export interface HistoryEventDto {
@@ -133,6 +134,11 @@ export function toDirection(d: DirectionDto, rank: number): Direction {
 
 // ---- clarification --------------------------------------------------------------------------
 
+function normalizeSteps(steps?: string[] | null): string[] | undefined {
+  const clean = (steps ?? []).map((step) => step.trim()).filter(Boolean)
+  return clean.length ? clean : undefined
+}
+
 /** One chat bubble from a stored conversation message. */
 export function toChatMessage(m: ClarificationMessageDto): ChatMessage {
   const agent = m.role !== 'USER'
@@ -141,6 +147,7 @@ export function toChatMessage(m: ClarificationMessageDto): ChatMessage {
     id: m.id, role: agent ? 'agent' : 'user', text: agent ? content.text : (m.text ?? ''),
     options: agent ? content.options : undefined,
     explain: agent ? content.explain : undefined,
+    steps: agent ? normalizeSteps(m.steps) : undefined,
   }
 }
 
@@ -164,8 +171,9 @@ function stripOfflineBanner(text: string): string {
 /** The agent's answer to the turn that was just sent. */
 export function replyFromView(view: ClarificationView, id: string): ChatMessage {
   const content = clarificationContent(view.displayText, view.reply)
+  const steps = normalizeSteps(view.steps)
   return {
-    id, role: 'agent', ...content, text: content.text || 'I updated the problem profile.',
+    id, role: 'agent', ...content, ...(steps ? { steps } : {}), text: content.text || 'I updated the problem profile.',
   }
 }
 

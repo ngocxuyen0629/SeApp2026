@@ -133,6 +133,7 @@ class SessionView(Contract):
     suggested_title: str | None = None
     reply: Reply | None = None
     display_text: str | None = None
+    steps: list[str] = Field(default_factory=list)
 
 
 class MessagePage(Contract):

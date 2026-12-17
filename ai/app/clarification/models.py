@@ -198,6 +198,7 @@ class Message(Model):
     reply_to: UUID | None = None
     related_profile_id: UUID | None = None
     reply: Reply | None = None
+    steps: list[Text] = Field(default_factory=list, max_length=20)
     timestamp: datetime = Field(default_factory=now)
 
     @model_validator(mode="after")
@@ -268,6 +269,7 @@ class Analysis(Model):
     web_lookup: WebLookupRequest | None = None
     web_call_id: str | None = Field(default=None, min_length=1, max_length=128)
     web_refinement: WebRefinement | None = None
+    grounding_query: str | None = Field(default=None, min_length=1, max_length=160)
 
     @field_validator("suggested_title", mode="before")
     @classmethod
@@ -381,6 +383,7 @@ class TurnResult(Model):
     session: Session
     display_text: str = Field(max_length=32768)
     reply: Reply | None = None
+    steps: list[Text] = Field(default_factory=list, max_length=20)
 
 
 class LlmContext(Model):

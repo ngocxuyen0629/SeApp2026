@@ -1,5 +1,6 @@
 import json
 import re
+from urllib.parse import urlsplit
 
 from .models import FieldValue, Issue, Profile, QuestionTarget, Reply, WebSource
 from .profile_guidance import QUESTIONS, clarification_reason, open_questions
@@ -43,6 +44,20 @@ def render_web_citations(
 
     question = pattern.sub(replace, question)
     return question, [source for source_id, source in sources.items() if source_id not in linked]
+
+
+def render_source_links(sources, *, prefix: str) -> str:
+    if not sources:
+        return ""
+    links = []
+    for index, source in enumerate(sources, 1):
+        try:
+            host = (urlsplit(source.url).hostname or "").lower().removeprefix("www.")
+        except ValueError:
+            host = ""
+        label = f"{index} · {host}" if host else str(index)
+        links.append(f"[{label}](<{source.url}>)")
+    return f"{prefix}: " + ", ".join(links)
 
 GUIDANCE = {
     "research_problem": (
