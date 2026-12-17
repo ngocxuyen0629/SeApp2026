@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import clsx from 'clsx'
-import { Send, Sparkles } from 'lucide-react'
+import { Check, ChevronDown, Send, Sparkles } from 'lucide-react'
 import { useProject } from '@/store/project'
 import { isClarifying } from '@/lib/progress'
 import { describeError } from '@/api/client'
@@ -109,6 +109,22 @@ export function ChatPanel({ onSend, onStartIdea, retryStart }: {
           <div key={m.id} className={clsx('agent-turn flex', m.role === 'user' && 'justify-end')}>
             {m.role === 'agent' && <Avatar />}
             <div className={m.role === 'user' ? 'bg-brand max-w-[85%] whitespace-pre-wrap rounded-2xl rounded-br-md px-4 py-2.5 text-sm font-medium leading-relaxed text-white' : 'min-w-0 flex-1 py-1 text-base text-ink'}>
+              {m.role === 'agent' && !!m.steps?.length && (
+                <details className="group mb-2 rounded-xl border border-line bg-sunken px-3 py-1.5 text-xs text-ink-soft">
+                  <summary className="inline-flex cursor-pointer list-none items-center gap-1.5 py-0.5 font-medium text-ink-soft hover:text-ink [&::-webkit-details-marker]:hidden">
+                    <ChevronDown aria-hidden="true" size={13} className="shrink-0 transition-transform group-open:rotate-180" />
+                    <span>{m.steps.length === 1 ? '1 step' : `${m.steps.length} steps`}</span>
+                  </summary>
+                  <ol aria-label="Steps completed" className="mt-1.5 space-y-1 border-t border-line/70 pt-1.5">
+                    {m.steps.map((step, index) => (
+                      <li key={index} className="flex items-center gap-2">
+                        <Check aria-hidden="true" className="size-3 shrink-0 text-brand" />
+                        <span>{step}</span>
+                      </li>
+                    ))}
+                  </ol>
+                </details>
+              )}
               {m.role === 'agent' ? <AgentText text={m.explain && !m.text.includes(m.explain) ? `${m.explain}\n\n${m.text}` : m.text}
                 options={m.options} evidenceReferences={m.evidenceReferences} /> : m.text}
             </div>

@@ -26,6 +26,7 @@ from .rules import REQUIRED_FIELDS, evaluate_readiness, issue_fingerprint
 from .search import initial_search_query, keywords_current
 from .service import ClarificationService
 from .store import SqliteSessionStore
+from .web_search import WebSearchCache
 from .workflow import build_graph
 
 
@@ -38,6 +39,7 @@ class ApiRuntime:
         self.http_client = None
         self.http_async_client = None
         self.llm_loop = None
+        self.web_search_cache = WebSearchCache()
 
     @asynccontextmanager
     async def lifespan(self, _app):
@@ -90,15 +92,16 @@ class ApiRuntime:
     def view(self, store, session, result=None, notice=None):
         profile = session.current_profile
         reply, text = None, None
+        steps: list[str] = []
         messages = store.messages(limit=1, active_only=True)
         if messages and messages[-1].role == "ASSISTANT":
             latest = messages[-1]
             if latest.related_profile_id == profile.id:
-                reply, text = latest.reply, latest.text
+                reply, text, steps = latest.reply, latest.text, list(latest.steps)
         if result is not None:
-            reply, text = result.reply, result.display_text
+            reply, text, steps = result.reply, result.display_text, list(result.steps)
         if notice is not None:
-            reply, text = Reply(kind="NOTICE"), notice
+            reply, text, steps = Reply(kind="NOTICE"), notice, []
         question = session.pending_question
         return SessionView(
             session_id=session.id,
@@ -115,6 +118,7 @@ class ApiRuntime:
             suggested_title=session.suggested_title,
             reply=reply,
             display_text=text,
+            steps=steps,
         )
 
     def create(self, project_id, request):
@@ -190,12 +194,16 @@ class ApiRuntime:
                         event_loop=self.llm_loop,
                         on_event=on_event,
                     )
-            service = ClarificationService(
-                build_graph(llm, store, self.settings, on_event), store, self.settings
-            )
+            graph = build_graph(llm, store, self.settings, on_event)
+            engine = getattr(graph, "turn_engine", None)
+            if engine is not None and hasattr(engine, "configure_web_search"):
+                engine.configure_web_search(self.web_search_cache)
+            service = ClarificationService(graph, store, self.settings)
             try:
                 return await operation(service, session)
             finally:
+                if engine is not None and hasattr(engine, "aclose"):
+                    await engine.aclose()
                 if llm is not None and hasattr(llm, "aclose"):
                     await llm.aclose()
 

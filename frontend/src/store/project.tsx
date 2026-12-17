@@ -308,14 +308,27 @@ export function ProjectProvider({ projectId, children }: { projectId: string; ch
     const b = bundleRef.current
     if (!b) return undefined
     const user: ChatMessage = { id: `u${Date.now()}`, role: 'user', text }
+    const forward = agentUpdates()
+    let streamedSteps: string[] = []
     dispatch({ type: 'message', message: user })
     dispatch({ type: 'thinking', value: true })
     try {
-      const reply = await askAgent(b, text, verificationGapId, agentUpdates(), initialIdea)
+      const reply = await askAgent(b, text, verificationGapId, (update) => {
+        if (update.type === 'status') {
+          const cleaned = update.text.trim()
+          if (cleaned && streamedSteps[streamedSteps.length - 1] !== cleaned) {
+            streamedSteps = [...streamedSteps.slice(-49), cleaned]
+          }
+        }
+        forward(update)
+      }, initialIdea)
       const clarification = !!reply.message.clarification
+      const message = clarification && !reply.message.steps?.length && streamedSteps.length
+        ? { ...reply.message, steps: streamedSteps }
+        : reply.message
       if (clarification) {
         dispatch({ type: 'tag-message', id: user.id, clarification })
-        dispatch({ type: 'message', message: reply.message })
+        dispatch({ type: 'message', message })
       } else dispatch({ type: 'discard-message', id: user.id })
       if (reply.reload) {
         const latest = await refreshBundle()
@@ -325,7 +338,7 @@ export function ProjectProvider({ projectId, children }: { projectId: string; ch
           await runAutomaticSearch(latest)
         }
       }
-      return { message: reply.message, tab: reply.tab }
+      return { message, tab: reply.tab }
     } catch (error) {
       // Clarification answers report failures as replies; a thrown error belongs to a workflow step.
       dispatch({ type: 'discard-message', id: user.id })

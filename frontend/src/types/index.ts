@@ -52,6 +52,7 @@ export interface ChatMessage {
   options?: string[]
   evidenceReferences?: EvidenceReference[]
   explain?: string
+  steps?: string[]
   timestamp?: string
   /**
    * true: a turn of the clarifying conversation, shown in the Clarify chat. false: a workflow step's request or

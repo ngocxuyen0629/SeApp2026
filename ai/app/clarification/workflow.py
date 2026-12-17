@@ -19,7 +19,7 @@ from .intents import (
 )
 from .llm import LlmOutputError, PermanentLlmError, call_with_retry
 from .models import Analysis, Attempt, Composition, FieldValue, Patch, QuestionTarget, Reply, Session, WebLookupRequest, WebRefinement, WebSearchCall
-from .profile_guidance import EXPLORATION_FIELDS
+from .profile_guidance import EXPLORATION_FIELDS, open_questions
 from .question_policy import choose_question, normalize_question_history
 from .rendering import (
     local_reply,
@@ -28,6 +28,7 @@ from .rendering import (
     question_text,
     render_issue,
     render_review,
+    render_source_links,
     render_suggestions,
 )
 from .rules import (
@@ -35,9 +36,11 @@ from .rules import (
     issue_fingerprint, resolve_chat_issue,
 )
 from .search import keywords_current
-from .web_search import EXTERNAL_LINK, TavilyWebSearch, public_query
+from .web_search import EXTERNAL_LINK, TavilyWebSearch, meaningful_tokens, public_query, public_topic_query
 
 WEB_LOOKUP_TIMEOUT_SECONDS = 6
+TOPIC_GROUNDING_TIMEOUT_SECONDS = 3.5
+MAX_TOPIC_GROUNDINGS = 2
 
 class GraphState(TypedDict, total=False):
     session: Session
@@ -71,36 +74,56 @@ class TurnEngine:
         self.session = None
         self.on_event = on_event
         key = settings.web_search_api_key
+        self._owns_web_search = web_search is None
         self.web_search = web_search if web_search is not None else TavilyWebSearch(
             key.get_secret_value() if key else None,
         )
         self.timings = {"context_s": 0.0, "model_s": 0.0, "validation_s": 0.0}
+        self.turn_steps: list[str] = []
+        self._steps_turn_id = None
+
+    def configure_web_search(self, cache) -> None:
+        if isinstance(self.web_search, TavilyWebSearch):
+            if cache is not None:
+                self.web_search._cache = cache
+            if self._owns_web_search:
+                self.web_search._reuse_client = True
+
+    async def aclose(self) -> None:
+        if hasattr(self.web_search, "aclose"):
+            await self.web_search.aclose()
 
     def status(self, text):
+        cleaned = (text or "").strip()
+        if cleaned and (not self.turn_steps or self.turn_steps[-1] != cleaned) and len(self.turn_steps) < 20:
+            self.turn_steps.append(cleaned)
         if self.on_event:
             self.on_event({"type": "status", "text": text})
 
     def context(self, *, phase, candidate=None, target=None, focus=None, web_history=(),
-                generate_keywords=None, allow_reply=False):
+                generate_keywords=None, allow_reply=False, grounding=()):
         started = time.perf_counter()
         try:
             recent = self.session.recent_messages
             history = self.store.history_before(recent[0].sequence) if recent else ()
             return build_context(self.session, phase=phase, candidate=candidate, target=target,
                                  history=history, focus=focus, web_history=web_history,
-                                 generate_keywords=generate_keywords, allow_reply=allow_reply)
+                                 generate_keywords=generate_keywords, allow_reply=allow_reply,
+                                 grounding=grounding)
         finally:
             self.timings["context_s"] += time.perf_counter() - started
+
+    def _previous_user_texts(self, message):
+        return chain(
+            (self.session.original_idea,),
+            (earlier.text for earlier in self.store.history_before(message.sequence) if earlier.role == "USER"),
+        )
 
     async def lookup_sources(self, lookup):
         if not self.settings.web_search_enabled or self.settings.offline:
             return "blocked", []
         message = self.session.recent_messages[-1]
-        previous_texts = chain(
-            (self.session.original_idea,),
-            (earlier.text for earlier in self.store.history_before(message.sequence) if earlier.role == "USER"),
-        )
-        query = public_query(lookup, message.text, self.settings, previous_texts)
+        query = public_query(lookup, message.text, self.settings, self._previous_user_texts(message))
         if not query:
             return "blocked", []
         self.status("Looking up public terminology…")
@@ -117,6 +140,36 @@ class TurnEngine:
             sources, status = [], "rate_limited" if error.response.status_code == 429 else "unavailable"
         except (httpx.HTTPError, ValueError):
             sources, status = [], "unavailable"
+        return status, sources
+
+    async def ground_topic(self, query_text: str):
+        if (existing := self.store.topic_grounding(self.session)) is not None:
+            return existing
+        if (
+            not self.settings.web_search_enabled
+            or self.settings.offline
+            or self.store.topic_grounding_count() >= MAX_TOPIC_GROUNDINGS
+        ):
+            return "blocked", []
+        message = self.session.recent_messages[-1]
+        query = public_topic_query(query_text, message.text, self.settings, self._previous_user_texts(message))
+        if not query:
+            return "blocked", []
+        self.status("Checking domain context…")
+        started = time.perf_counter()
+        try:
+            async with asyncio.timeout(TOPIC_GROUNDING_TIMEOUT_SECONDS):
+                sources = await self.web_search.search(query, exact_match=False)
+            status = "found" if sources else "empty"
+        except (httpx.TimeoutException, TimeoutError):
+            sources, status = [], "timeout"
+        except httpx.HTTPStatusError as error:
+            sources, status = [], "rate_limited" if error.response.status_code == 429 else "unavailable"
+        except (httpx.HTTPError, ValueError):
+            sources, status = [], "unavailable"
+        self.store.save_topic_grounding(
+            self.session, query, status, sources, (time.perf_counter() - started) * 1000,
+        )
         return status, sources
 
     async def _call(self, phase, operation):
@@ -204,6 +257,10 @@ class TurnEngine:
 
     async def analyze(self, state):
         self.session = state["session"]
+        turn_id = self.session.pending_turn.client_turn_id if self.session.pending_turn else None
+        if self._steps_turn_id != turn_id:
+            self._steps_turn_id = turn_id
+            self.turn_steps = []
         if self.session.pending_turn.phase == "COMPOSE":
             analysis = self.session.pending_turn.analysis
             next_node = "compose"
@@ -448,6 +505,29 @@ class TurnEngine:
             updates = {"web_lookup": result.lookup, "web_call_id": result.id}
         else:
             updates = {"web_lookup": None, "web_call_id": None, "web_refinement": result}
+            if (
+                isinstance(result, WebRefinement)
+                and result.web_source_ids
+                and analysis.clarification_focus is not None
+            ):
+                focus_field = analysis.clarification_focus.field
+                if focus_field != "constraints":
+                    before = getattr(self.session.current_profile.profile_data.fields, focus_field)
+                    after = getattr(candidate.profile_data.fields, focus_field)
+                    before_note = before.clarification_needed if isinstance(before, FieldValue) else None
+                    if (
+                        isinstance(after, FieldValue)
+                        and after.clarification_needed
+                        and after.clarification_needed != before_note
+                    ):
+                        candidate = candidate.model_copy(deep=True)
+                        getattr(candidate.profile_data.fields, focus_field).clarification_needed = None
+                        candidate.profile_data.unresolved_questions = open_questions(candidate)
+                        candidate.profile_data.readiness = evaluate_readiness(candidate)
+                        if candidate.status not in {"NEEDS_REVIEW", "CONFIRMED"}:
+                            candidate.status = (
+                                "READY_FOR_REVIEW" if candidate.profile_data.readiness.can_review else "IN_PROGRESS"
+                            )
         analysis = analysis.model_copy(update=updates)
         self.session = self.store.save_candidate(
             self.session, candidate, analysis, outcome=outcome, expected_revision=self.session.revision,
@@ -546,6 +626,8 @@ class TurnEngine:
             )
             or needs_keywords
         )
+        fresh_grounding_sources = []
+        compose_grounding_sources = []
         if focus:
             question, unused_sources = render_web_citations(focus.question, cited_sources, lookup_term)
             reply_data.question = question
@@ -555,6 +637,28 @@ class TurnEngine:
             reply_data = Reply(kind="NOTICE", options=["Find papers" if english else "Tìm bài báo"])
             question = render_review(candidate, language=language)
         elif should_compose:
+            grounded_acts = {"ASK_SUGGESTIONS", "ASK_EXPLANATION"} & set(analysis.acts)
+            if (
+                not local_turn
+                and grounded_acts
+                and analysis.grounding_query
+                and not analysis.web_lookup
+                and not analysis.web_refinement
+            ):
+                _, fresh_grounding_sources = await self.ground_topic(analysis.grounding_query)
+            compose_grounding_sources = fresh_grounding_sources
+            if not compose_grounding_sources and not local_turn and (grounded_acts or (target is not None and target.reason == "REFINE")):
+                fields = candidate.profile_data.fields
+                hint_parts = [
+                    fields.topic.value,
+                    fields.phenomenon_or_intervention.value,
+                    self.session.recent_messages[-1].text if self.session.recent_messages else None,
+                ]
+                query_hint = " ".join(part for part in hint_parts if isinstance(part, str) and part.strip())
+                if not meaningful_tokens(query_hint):
+                    query_hint = self.session.original_idea
+                compose_grounding_sources = self.store.recent_web_sources(limit=3, query_hint=query_hint)
+
             async def operation():
                 started = time.perf_counter()
                 try:
@@ -574,6 +678,7 @@ class TurnEngine:
                 context = self.context(
                     phase="compose", candidate=candidate, target=target,
                     generate_keywords=needs_keywords, allow_reply=(allow_question and target is None),
+                    grounding=compose_grounding_sources,
                 )
                 composition, outcome = await self._call("COMPOSE", operation)
                 explanation = composition.explanation or explanation
@@ -636,8 +741,9 @@ class TurnEngine:
             question = explanation.strip() or render_review(candidate, language=language)
         reply, shortened = limit_main_reply(question, language=language)
         if unused_sources:
-            links = ", ".join(f"[{index}](<{source.url}>)" for index, source in enumerate(unused_sources, 1))
-            reply += f"\n\n{'Lookup sources' if english else 'Nguồn tra cứu'} {links}"
+            reply += "\n\n" + render_source_links(unused_sources, prefix="Lookup sources" if english else "Nguồn tra cứu")
+        if fresh_grounding_sources:
+            reply += "\n\n" + render_source_links(fresh_grounding_sources, prefix="Sources consulted" if english else "Nguồn đã tham khảo")
         if shortened:
             decision = None
         reply_data.explanation = explanation
@@ -670,6 +776,7 @@ class TurnEngine:
             reply_data=prepared.get("reply_data"),
             decision=prepared.get("decision"),
             preserve_decision=prepared.get("preserve_decision", False),
+            steps=list(self.turn_steps[:20]),
         )
         self.session = result.session
         return {"session": result.session, "result": result}
