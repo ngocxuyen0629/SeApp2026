@@ -9,4 +9,5 @@ Then write a concise value and any items a reader can verify from that field's q
 Keep the central method, evaluation and findings. For a table result, select the result row and
 the header or surrounding text that identifies its metric, split and conditions. If an item or detail
 is not supported by the selected quotations, omit it. If a field has no supporting quote, leave
-its value null, items empty and evidence_spans empty. Write in the paper's language."""
+its value null, items empty and evidence_spans empty. Write values and items in English; preserve
+proper names, technical identifiers, and source quotations verbatim."""
