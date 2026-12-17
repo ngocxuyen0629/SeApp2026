@@ -36,22 +36,24 @@ def test_early_counterexample_requires_grounded_scope(monkeypatch, verified):
     monkeypatch.setattr(svc, "_check_scope", scope)
     engine = svc.VerificationEngine(None, None)
     state = source_state()
-    assert engine.route_after_classify(state) == "verify_counterexample"
-    verdict = asyncio.run(engine.verify_counterexample(state))
+    assert engine.route_after_classify(state) == "finalize_verdict"
+    verdict = asyncio.run(engine.finalize_verdict(state))
     if verified:
         assert verdict["counterexample_confirmed"] and verdict["verdict"] == "CONTRADICTED"
         assert verdict["synthesis"]["citation_anchors"][0].evidence_ids == ["P1"]
         assert QUOTE in verdict["reasoning"]
     else:
         assert "verdict" not in verdict
-        assert engine.route_after_classify({**state, **verdict}) == "synthesize"
+        assert engine.route_after_finalize({**state, **verdict}) == "synthesize"
 
 
 @pytest.mark.parametrize("found_counterexample", [True, False])
 def test_contextual_paper_gets_targeted_read_and_can_remain_in_review(monkeypatch, found_counterexample):
     engine = svc.VerificationEngine(None, None)
     state = source_state(MISSING, "CONTEXTUAL")
-    initial = {"verdict": "NEEDS_REVIEW", "insufficient": True, "synthesis": {}, "reasoning": "Missing CPU.",
+    initial = {"verdict": "NEEDS_REVIEW", "insufficient": True,
+               "synthesis": {"citation_anchors": [svc.CitationAnchor(text=MISSING, evidence_ids=["P1"])]},
+               "reasoning": MISSING,
                "scope_check": None}
     calls = []
 
@@ -79,16 +81,21 @@ def test_contextual_paper_gets_targeted_read_and_can_remain_in_review(monkeypatc
     monkeypatch.setattr(svc, "_check_pdf", pdf)
     monkeypatch.setattr(engine, "_confirm_counterexample", confirm)
     assert engine.route_after_classify(state) == "synthesize"
-    result = asyncio.run(engine.synthesize(state))
+    result = asyncio.run(engine.prepare_assessment(state))
     assert calls == ["W1"]
     assert result["full_text_attempted"]
     expected = "CONTRADICTED" if found_counterexample else "NEEDS_REVIEW"
-    assert result["verdict"] == expected
-    assert engine.route_after_citations({**state, **result}) == (svc.END if found_counterexample else "directions")
+    assert "verdict" not in result
+    assert result["assessment"]["verdict"] == expected
+    assert engine.route_after_synthesize({**state, **result}) == "finalize_verdict"
+    finalized = asyncio.run(engine.finalize_verdict({**state, **result}))
+    assert finalized["verdict"] == expected
+    assert engine.route_after_finalize({**state, **result, **finalized}) == ("guard_citations" if found_counterexample else "directions")
 
 
 def test_confirmed_counterexample_bypasses_direction_nodes(monkeypatch):
-    engine = svc.VerificationEngine(None, None)
+    phases = []
+    engine = svc.VerificationEngine(None, None, phases.append)
     state = source_state()
 
     async def plan(initial):
@@ -114,9 +121,28 @@ def test_confirmed_counterexample_bypasses_direction_nodes(monkeypatch):
     monkeypatch.setattr(engine, "classify", classify)
     monkeypatch.setattr(engine, "synthesize", unexpected)
     monkeypatch.setattr(engine, "directions", unexpected)
-    result = asyncio.run(engine.build_graph().ainvoke({"req": REQUEST}))
+    graph = engine.build_graph()
+    assert "verify_counterexample" not in graph.get_graph().nodes
+    assert "finalize_verdict" in graph.get_graph().nodes
+    assert "guard_direction_citations" not in graph.get_graph().nodes
+    result = asyncio.run(graph.ainvoke({"req": REQUEST}))
     assert result["verdict"] == "CONTRADICTED"
     assert "direction_list" not in result
+    assert phases == ["confirm_counterexample", "guard_verification_citations"]
+    assert result["synthesis"]["citation_anchors"][0].evidence_ids == ["P1"]
+
+
+def test_final_guard_rejects_a_counterexample_citation_missing_from_the_report():
+    engine = svc.VerificationEngine(None, None)
+    state = {**source_state(), "counterexample_confirmed": True, "reasoning": QUOTE,
+             "synthesis": {"citation_anchors": [svc.CitationAnchor(text="Different sentence.", evidence_ids=["P1"])]}}
+
+    first = asyncio.run(engine.guard_citations(state))
+    assert first == {"citation_repair": True, "counterexample_confirmed": False}
+    assert engine.route_after_citations(first) == "finalize_verdict"
+    with pytest.raises(svc.VerificationError) as exc:
+        asyncio.run(engine.guard_citations({**state, **first}))
+    assert exc.value.code == "M6_CITATION_REQUIRED"
 
 
 def test_uncertain_llm_verdict_leads_to_unverified_direction_drafts(monkeypatch):

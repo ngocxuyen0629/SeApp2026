@@ -17,6 +17,7 @@ import com.seapp.security.CustomUserDetails;
 import com.seapp.service.BenchmarkSuggestionService;
 
 import jakarta.validation.Valid;
+import jakarta.servlet.http.HttpServletResponse;
 import lombok.RequiredArgsConstructor;
 
 @RestController
@@ -35,6 +36,12 @@ public class BenchmarkSuggestionController {
     public ResponseEntity<ApiResponse<BenchmarkSuggestionDto>> discover(
             @AuthenticationPrincipal CustomUserDetails user, @PathVariable UUID projectId) {
         return ApiResponse.success(suggestions.discover(user.getId(), projectId));
+    }
+
+    @PostMapping("/discover/stream")
+    public void discoverStream(@AuthenticationPrincipal CustomUserDetails user, @PathVariable UUID projectId,
+                               HttpServletResponse response) {
+        WorkflowStream.run(response, progress -> suggestions.discover(user.getId(), projectId, progress));
     }
 
     @PostMapping("/add")

@@ -7,10 +7,12 @@ from typing import TypedDict
 
 from langchain_core.messages import HumanMessage, SystemMessage
 from langgraph.graph import END, START, StateGraph
+from ..core.workflow_checkpoint import invoke_workflow
 from langsmith import tracing_context
 from pydantic import BaseModel, Field
 
 from ..core.config import settings
+from ..core.llm.fallback import invoke_with_nvidia_fallback
 from ..core.llm.factory import create_chat_model
 
 log = logging.getLogger(__name__)
@@ -153,7 +155,10 @@ def _missing_sources(sources: list[Source], analysis: str) -> list[Source]:
 
 
 async def _summarize(model, prompt: str, request: KeyFindingsRequest) -> str:
-    reply = await model.ainvoke([SystemMessage(prompt), HumanMessage(request.model_dump_json(include={"sources"}))])
+    reply = await invoke_with_nvidia_fallback(
+        model.ainvoke, [SystemMessage(prompt), HumanMessage(request.model_dump_json(include={"sources"}))],
+        max_tokens=2400, fallback_timeout=25, label="M4 Key findings",
+    )
     if reply.response_metadata.get("finish_reason") in {"length", "content_filter"}:
         raise ValueError("Incomplete comparison summary")
     response = KeyFindingsResponse(analysis=reply.text)
@@ -212,7 +217,8 @@ async def _require_cited_summary(prompt: str, request: KeyFindingsRequest, progr
     graph.add_conditional_edges("guard_paper_coverage",
                                 lambda state: "repair_missing_papers" if state["missing_sources"] else END)
     graph.add_edge("repair_missing_papers", "guard_paper_coverage")
-    result = await graph.compile().ainvoke({})
+    result = await invoke_workflow(graph, "m4-findings-v1", request, {}, checkpoint_types=(Source,),
+                                   discard_on_error=lambda error: isinstance(error, MissingComparisonCitation))
     return result["analysis"]
 
 

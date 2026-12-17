@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { toChatMessage, replyFromView, type ClarificationView } from '../src/api/mappers'
 import { ApiError, apiBlob, apiEventStream, apiRequest } from '../src/api/http'
@@ -17,7 +17,7 @@ const explanation = 'Cần làm rõ **cách đo**.'
 const full = `${explanation}\n${question}`
 const structured = { kind: 'QUESTION', question, explanation, options: ['Nhớ sai', 'Bỏ sót'] }
 
-it('keeps the active M2 step and previous lookup steps visible until the saved reply arrives', () => {
+it('shows the active M2 step and lets the user open previous lookup steps until the saved reply arrives', () => {
   const read = 'Đang đọc yêu cầu và kiểm tra hồ sơ…'
   const lookup = 'Đang tra cứu thuật ngữ công khai…'
   const review = 'Đang phân tích kết quả tra cứu…'
@@ -32,6 +32,9 @@ it('keeps the active M2 step and previous lookup steps visible until the saved r
     store.liveReply = { scope: 'clarification', status: lookup, steps, text: '' }
     rerender(<ChatPanel onSend={vi.fn()} />)
     expect(screen.getByRole('status')).toHaveTextContent(lookup)
+    const previous = screen.getByText('Previous steps')
+    expect(previous.closest('details')).not.toHaveAttribute('open')
+    fireEvent.click(previous)
     expect(screen.getByText(review)).toBeVisible()
     expect(screen.getAllByText(lookup)).toHaveLength(2)
     store.thinking = false
@@ -101,10 +104,13 @@ it('offers the unknown option even when it was only included in the display text
   expect(result.options).toContain(unknown)
 })
 
-it('distinguishes gateway failure from network failure and keeps the original error code', () => {
-  const error = describeError(new ApiError('GAP_AI_INVALID_OUTPUT', 502))
-  expect(error).not.toContain('could not be reached')
-  expect(error).toContain('GAP_AI_INVALID_OUTPUT')
+it('explains why gap search stopped and keeps network errors distinct', () => {
+  expect(describeError(new ApiError('Could not generate research gaps (GAP_AI_INVALID_OUTPUT)', 502)))
+    .toBe('Gap search stopped because the AI response did not pass validation. No new gaps were saved. (GAP_AI_INVALID_OUTPUT)')
+  expect(describeError(new ApiError('Could not generate research gaps (GAP_AI_TIMEOUT)', 504)))
+    .toBe('Gap search reached its time limit. No new gaps were saved. (GAP_AI_TIMEOUT)')
+  expect(describeError(new ApiError('Gap verification returned invalid structured output; retry is available', 502)))
+    .toBe('Gap verification stopped because the AI response did not pass validation. No new report was saved.')
   expect(describeError(new ApiError('network unavailable', 0))).toContain('Could not reach the server')
 })
 
@@ -223,6 +229,29 @@ it('allows a streaming request to receive a JSON missing-session error', async (
   await expect(apiEventStream('/projects/p/clarification/turns/stream', { text: 'idea' }, vi.fn()))
     .rejects.toMatchObject({ status: 404, message: 'SESSION_NOT_FOUND' })
   expect(fetchMock).toHaveBeenCalledTimes(1)
+})
+
+it('reuses the interrupted workflow run and clears it after receiving a result', async () => {
+  const path = '/projects/checkpoint/gaps/g1/verification/stream'
+  const key = `seapp.workflow-run:${path}`
+  const ids: Array<string | null> = []
+  vi.stubGlobal('fetch', vi.fn(async (_url: string, init: RequestInit) => {
+    ids.push(new Headers(init.headers).get('X-Workflow-Run'))
+    if (ids.length === 1) throw new TypeError('offline')
+    return new Response('data: {"type":"result","data":{}}\n\n', {
+      headers: { 'Content-Type': 'text/event-stream' },
+    })
+  }))
+  try {
+    await expect(apiEventStream(path, {}, vi.fn(), 1000, true)).rejects.toThrow('offline')
+    expect(localStorage.getItem(key)).toContain(ids[0])
+    await apiEventStream(path, {}, vi.fn(), 1000, true)
+    expect(ids[0]).toBeTruthy()
+    expect(ids[1]).toEqual(ids[0])
+    expect(localStorage.getItem(key)).toBeNull()
+  } finally {
+    localStorage.removeItem(key)
+  }
 })
 
 it('keeps sign-in when a streaming request still returns 401 after a successful refresh', async () => {

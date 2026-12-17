@@ -3,6 +3,7 @@ import clsx from 'clsx'
 import { ArrowRight, CheckCircle2, FileUp, X } from 'lucide-react'
 import { analyzePaper, describeError, uploadPaperPdf } from '@/api/client'
 import { demoEnabled } from '@/api/demo'
+import { useFallbackToast } from '@/components/Toast'
 import { DEFAULT_MATRIX_FIELDS, FIELDS, authorsShort } from '@/lib/labels'
 import { useProject } from '@/store/project'
 import type { Evidence, MatrixFieldKey, Paper } from '@/types'
@@ -10,7 +11,7 @@ import { AgentText } from './AgentText'
 import { EvidenceSourceLink } from './EvidenceCitation'
 import { NextStep } from './GapsPanel'
 import { CitationGraphButton, PaperCitationGraph, type CitationRoot } from './PaperCitationGraph'
-import { AskButton, BusyNotice, byRank } from './shared'
+import { AskButton, BusyNotice, PaperSourceLink, StepProgress, byRank } from './shared'
 import { BrandBackdrop } from './BrandPattern'
 
 interface Picked { paperId: string; field: MatrixFieldKey; evidenceId: string; trigger: HTMLButtonElement }
@@ -35,7 +36,8 @@ export function MatrixPanel({ onAsk, onNext, compact = false }: {
   onNext?: () => void
   compact?: boolean
 }) {
-  const { bundle, thinking, refresh, paperAnalysisSteps } = useProject()
+  const { bundle, thinking, refresh, paperAnalysisProgress } = useProject()
+  const notifyFallback = useFallbackToast()
   const b = bundle!
   const compareReasonId = useId()
   const findingsId = useId()
@@ -60,7 +62,14 @@ export function MatrixPanel({ onAsk, onNext, compact = false }: {
     try {
       await uploadPaperPdf(projectId, file, undefined, paper.id)
       saved = true
-      const analysis = await analyzePaper(projectId, paper.id, report)
+      let fallbackNotified = false
+      const analysis = await analyzePaper(projectId, paper.id, (text, phase) => {
+        if (!fallbackNotified && phase === 'model_fallback') {
+          notifyFallback()
+          fallbackNotified = true
+        }
+        report(text)
+      })
       await refresh()
       report(analysis.analysisScope === 'FULL_TEXT'
         ? `Updated “${paper.title}” using the full text.`
@@ -84,7 +93,7 @@ export function MatrixPanel({ onAsk, onNext, compact = false }: {
   const references = new Map(comparison?.evidenceReferences?.map((reference) => [reference.evidenceId, reference]))
   const analyses = new Map(b.analyses.map((analysis) => [analysis.paperId, analysis]))
   const rows = b.papers.filter((paper) => paper.selection === 'selected' || analyses.has(paper.id)).sort(byRank)
-    .map((paper) => ({ paper, a: analyses.get(paper.id) }))
+    .map((paper) => ({ paper, a: analyses.get(paper.id), progress: paperAnalysisProgress?.[paper.id] }))
   const pending = rows.filter(({ a }) => !a).length
   const comparedTotal = rows.length - pending
 
@@ -139,11 +148,8 @@ export function MatrixPanel({ onAsk, onNext, compact = false }: {
         pdfTarget.current = null
         if (file && target && !busy) void attachPdf(target, file)
       }} />
-      {pdfStatus?.projectId === projectId && <ol aria-label="PDF analysis steps"
-        className={clsx('mb-3 list-decimal ps-5 text-sm', pdfStatus.error ? 'text-bad' : 'text-ink-soft')}>
-        {pdfStatus.steps.map((step, index) => <li key={index}
-          role={index === pdfStatus.steps.length - 1 ? (pdfStatus.error ? 'alert' : 'status') : undefined}>{step}</li>)}
-      </ol>}
+      {pdfStatus?.projectId === projectId && <StepProgress label="PDF analysis steps" className="mb-3 text-sm"
+        steps={pdfStatus.steps} running={attaching} error={pdfStatus.error} />}
       {pending > 0 && <p className="mb-3 rounded-xl border border-line bg-sunken px-3 py-2 text-sm text-ink-soft">{pending} included {pending === 1 ? 'paper' : 'papers'} awaiting comparison.</p>}
       <BusyNotice active={thinking} />
       <details className="mb-3 rounded-xl border border-brand/30 bg-surface px-3 py-2">
@@ -170,7 +176,7 @@ export function MatrixPanel({ onAsk, onNext, compact = false }: {
               </tr>
             </thead>
             <tbody>
-              {rows.map(({ paper, a }) => (
+              {rows.map(({ paper, a, progress }) => (
                 <tr key={paper.id} className="group border-b border-line align-top transition-colors even:bg-sunken/50 last:border-0 hover:bg-brand-soft/60">
                   <th scope="row" className="sticky left-0 z-10 w-36 min-w-36 max-w-36 border-r border-line bg-surface px-4 py-3.5 text-left transition-colors group-even:bg-sunken group-hover:bg-brand-soft sm:w-60 sm:min-w-60 sm:max-w-60">
                     {paper.venue && <span className="mb-1.5 block w-fit max-w-full truncate rounded bg-sunken px-1.5 py-0.5 font-mono text-xs font-normal text-ink-faint">{paper.venue} {paper.year}</span>}
@@ -186,19 +192,18 @@ export function MatrixPanel({ onAsk, onNext, compact = false }: {
                        <FileUp aria-hidden size={14} />Add PDF
                      </button>}
                     {paper.doi && <span className="mt-1 block truncate font-mono text-xs font-normal text-ink-faint">DOI: {paper.doi}</span>}
-                     {paperAnalysisSteps?.[paper.id] && <ol aria-label={`Analysis steps for ${paper.title}`}
-                       className="mt-2 list-decimal space-y-1 ps-4 text-xs font-normal text-ink-soft">
-                       {paperAnalysisSteps[paper.id].map((step, index, steps) => (
-                         <li key={index} className={index === steps.length - 1 ? 'font-medium text-ink' : undefined}>{step}</li>
-                       ))}
-                     </ol>}
-                     {!a && !paperAnalysisSteps?.[paper.id] && fields.length === 0 &&
+                     {progress && <StepProgress label={`Analysis steps for ${paper.title}`} className="mt-2 text-xs font-normal"
+                       steps={progress.steps} running={thinking && progress.running} error={progress.error} />}
+                     {!a && !progress && fields.length === 0 &&
                        <span className="mt-1 block text-xs font-normal text-ink-soft">Awaiting comparison</span>}
-                    <CitationGraphButton paper={{ id: paper.id, title: paper.title, year: paper.year || null,
-                      citationCount: paper.citationsKnown === false ? null : paper.citations }} onOpen={setGraphPaper} />
+                     <div className="flex flex-wrap items-center gap-x-3">
+                       <PaperSourceLink url={paper.url} />
+                       <CitationGraphButton paper={{ id: paper.id, title: paper.title, year: paper.year || null,
+                         citationCount: paper.citationsKnown === false ? null : paper.citations }} onOpen={setGraphPaper} />
+                     </div>
                   </th>
                   {!a && fields.length > 0 && <td colSpan={fields.length} className="px-3 py-3 text-sm text-ink-soft">
-                     {paperAnalysisSteps?.[paper.id] ? '—' : 'Awaiting comparison'}
+                     {progress ? '—' : 'Awaiting comparison'}
                   </td>}
                   {a && fields.map((f) => {
                     const cell = a.cells[f.key]

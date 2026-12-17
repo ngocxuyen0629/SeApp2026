@@ -1,7 +1,7 @@
 """Environment-driven settings of the AI service."""
 from pathlib import Path
 
-from pydantic import SecretStr
+from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -11,6 +11,9 @@ class Settings(BaseSettings):
     llm_base_url: str = ""
     llm_api_key: SecretStr | None = None
     llm_model: str = "gpt-6-luna"
+    nvidia_api_key: SecretStr | None = None
+    nvidia_base_url: str = "https://integrate.api.nvidia.com/v1"
+    nvidia_model: str = "nvidia/nemotron-3.5-super-vl-120b-a12b"
     m3_llm_model: str = "cx/gpt-6.1-terra"
     m4_llm_model: str = "cx/gpt-6.2-sol"
     m4_llm_http2: bool = True
@@ -27,15 +30,18 @@ class Settings(BaseSettings):
     m5_max_concurrent_runs: int = 2
     m6_llm_model: str = "cx/gpt-6.1-terra"
     m6_clef_classification_enabled: bool = False
+    m6_parallel_openalex_enabled: bool = False
     m6_direction_clef_enabled: bool = False
     openalex_base_url: str = "https://api.openalex.org"
     openalex_api_key: SecretStr | None = None
+    openalex_gateway_concurrency: int = Field(default=1, ge=1, le=3)
     scholar_gateway_url: str = ""
     tavily_api_key: SecretStr | None = None
     cloudflare_account_id: str = ""
     cloudflare_api_token: SecretStr | None = None
     clarification_service_key: SecretStr | None = None
     fulltext_cache_path: Path | None = None
+    workflow_checkpoint_dir: Path | None = None
     fulltext_cache_ttl_seconds: int = 7 * 24 * 60 * 60
     processed_papers_db_dsn: SecretStr | None = None
     pdf_docling_models_path: Path | None = None

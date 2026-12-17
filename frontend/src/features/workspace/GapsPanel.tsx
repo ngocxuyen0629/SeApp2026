@@ -3,7 +3,6 @@ import clsx from 'clsx'
 import { ArrowRight, CheckCheck, ChevronRight, CircleHelp, Lightbulb, Quote } from 'lucide-react'
 import { describeError, type ResultsTab } from '@/api/client'
 import { Badge } from '@/components/ui'
-import { GapStatusBadge } from '@/components/badges'
 import { useProject } from '@/store/project'
 import type { Gap } from '@/types'
 import { AnimatedCollapse, AskButton, BusyNotice, Chips, H3, Stat, StatRow, Toolbar, stagger } from './shared'
@@ -13,6 +12,7 @@ import { AgentText } from './AgentText'
 import { AiAssessment } from './AiAssessment'
 import { EvidenceCitation } from './EvidenceCitation'
 import { BrandBackdrop } from './BrandPattern'
+import { GapReviewBadge, useGapReview } from './GapReviewBadge'
 
 /** Plain words for the AI's refutation-criteria effects and scope keys; unknown codes fall back to sentence case. */
 const EFFECT: Record<string, string> = { REFUTE: 'Would refute the gap', NARROW: 'Would narrow the gap', WEAKEN: 'Would weaken the gap' }
@@ -61,6 +61,7 @@ export function GapsPanel({ wide, onAsk, onNavigate, compact = false }: {
   const [which, setWhich] = useState<Which>('all')
   const [newestFirst, setNewestFirst] = useState(true)
   const [type, setType] = useState('all')
+  const { disabled: reviewBusy, onReview, savingReview, reviewError } = useGapReview()
   const of = (g: Gap) => (g.status === 'evidence_supported' ? 'supported' : g.status === 'refuted' ? 'refuted' : 'review')
   const gaps = all.filter((g) => (which === 'all' || of(g) === which) && (type === 'all' || g.type === type))
     .sort((a, b) => (newestFirst ? b.updatedAt.localeCompare(a.updatedAt) : a.title.localeCompare(b.title)))
@@ -108,7 +109,7 @@ export function GapsPanel({ wide, onAsk, onNavigate, compact = false }: {
       {compact && <header className={clsx('relative isolate flex flex-wrap items-center justify-between gap-2 bg-brand px-4 py-3', joinedHeader ? 'rounded-t-xl' : 'mb-4 rounded-xl')}>
         <BrandBackdrop variant="gaps" />
         <h2 className="font-sans text-lg font-semibold tracking-normal text-white">Gaps{all.length > 0 && <span className="ml-2 text-sm font-normal text-white">{all.length}</span>}</h2>
-        {all.length > 0 && <button type="button" disabled={thinking} onClick={() => void onAsk('Show research gaps')}
+        {all.length > 0 && <button type="button" disabled={reviewBusy} onClick={() => void onAsk('Show research gaps')}
           className="min-h-10 rounded-lg border border-line bg-surface px-3 text-sm font-medium text-brand hover:bg-brand-soft focus-visible:outline-2 focus-visible:outline-brand disabled:opacity-50">Look for gaps again</button>}
       </header>}
       {!compact && <><header className="tab-hero mb-4">
@@ -122,10 +123,12 @@ export function GapsPanel({ wide, onAsk, onNavigate, compact = false }: {
       </StatRow></>}
       {bundle!.loadErrors?.gaps && <div role="alert" className="mb-3 rounded-xl border border-bad/30 bg-bad-bg p-3 text-sm text-bad">Research gaps could not be loaded{bundle!.loadErrors.gapsReason ? `: ${bundle!.loadErrors.gapsReason}` : ''}. This does not mean the project has no gaps. <button type="button" onClick={() => void refresh()} className="font-semibold underline">Retry loading gaps</button></div>}
       {bundle!.loadErrors?.verification && <div role="alert" className="mb-3 rounded-xl border border-bad/30 bg-bad-bg p-3 text-sm text-bad">Saved source checks could not be loaded. <button type="button" onClick={() => void refresh()} className="font-semibold underline">Retry loading source checks</button></div>}
-      {!compact && (all.length > 0 || !next) && <Toolbar action={<AskButton busy={thinking || (all.length === 0 && bundle!.analyses.length === 0)} onClick={() => onAsk('Show research gaps')}>{all.length ? 'Look for gaps again' : 'Find gaps'}</AskButton>}>
+      {!compact && (all.length > 0 || !next) && <Toolbar action={<AskButton busy={reviewBusy || (all.length === 0 && bundle!.analyses.length === 0)} onClick={() => onAsk('Show research gaps')}>{all.length ? 'Look for gaps again' : 'Find gaps'}</AskButton>}>
         {all.length > 0 && filters}
       </Toolbar>}
       <BusyNotice active={thinking} />
+      {savingReview && <p role="status" className="sr-only">Saving review…</p>}
+      {reviewError && <p role="alert" className="my-2 text-sm text-bad">{reviewError}</p>}
       <p role="status" className={gaps.length > 0 && gaps.length < all.length ? 'mb-2 text-xs text-ink-faint' : 'sr-only'}>
         Showing {gaps.length} of {all.length} candidate gaps
       </p>
@@ -147,19 +150,18 @@ export function GapsPanel({ wide, onAsk, onNavigate, compact = false }: {
                 const on = picked?.id === g.id
                 const detailId = `gap-details-${g.id}`
                 return <li key={g.id}>
-                  <button type="button" aria-expanded={on} aria-controls={on ? detailId : undefined}
-                    aria-label={g.title} onClick={() => pickGap(g.id, on)}
-                     className={clsx('flex min-h-11 w-full items-start gap-2 px-3 py-3 text-left motion-safe:transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-brand',
-                      on ? 'bg-brand-soft text-brand' : 'text-ink hover:bg-sunken')}>
-                     <ChevronRight aria-hidden size={15} className={clsx('mt-0.5 shrink-0 motion-safe:transition-transform', on && 'rotate-90')} />
-                    <span className="min-w-0">
-                      <span className="block break-words text-sm font-semibold leading-snug">{g.title}</span>
-                      <span className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-ink-soft">
-                        <span>{g.type}</span><GapStatusBadge status={g.status} />
-                      </span>
-                    </span>
-                  </button>
-                  <AnimatedCollapse open={on}><GapDetail id={detailId} gap={g} onAsk={onAsk} /></AnimatedCollapse>
+                   <div className={clsx('relative px-3 py-3 motion-safe:transition-colors', on ? 'bg-brand-soft text-brand' : 'text-ink hover:bg-sunken')}>
+                     <button type="button" aria-expanded={on} aria-controls={on ? detailId : undefined}
+                       onClick={() => pickGap(g.id, on)}
+                       className="flex w-full items-start gap-2 break-words text-left text-sm font-semibold leading-snug after:absolute after:inset-0 focus-visible:outline-2 focus-visible:outline-brand">
+                       <ChevronRight aria-hidden size={15} className={clsx('mt-0.5 shrink-0 motion-safe:transition-transform', on && 'rotate-90')} />
+                       <span className="min-w-0">{g.title}</span>
+                     </button>
+                     <div className="ml-[23px] mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-ink-soft">
+                       <span>{g.type}</span><GapReviewBadge gap={g} disabled={reviewBusy} onReview={onReview} />
+                     </div>
+                   </div>
+                   <AnimatedCollapse open={on}><GapDetail id={detailId} gap={g} onAsk={onAsk} savingReview={savingReview} /></AnimatedCollapse>
                 </li>
               })}
             </ul>
@@ -173,33 +175,32 @@ export function GapsPanel({ wide, onAsk, onNavigate, compact = false }: {
             const quoteCount = g.verification ? g.verification.papers.filter((p) => p.quote).length : g.links.length
             return (
               <li key={g.id} style={stagger(i)} className="card-in">
-                <button type="button" aria-current={on} aria-expanded={!wide ? on : undefined} onClick={() => pickGap(g.id, on && !wide)}
-                  className={clsx('group relative flex w-full items-start gap-3 overflow-hidden rounded-xl border bg-surface p-4 text-left transition-[border-color,box-shadow] duration-200',
-                    on ? 'border-brand shadow-pop' : 'border-line hover:border-brand/40')}>
-                  <span aria-hidden className={clsx('absolute inset-y-0 left-0 w-1 transition-colors', on ? 'bg-brand' : 'bg-transparent group-hover:bg-brand/40')} />
-                  <span className="min-w-0 flex-1">
-                    <span className="flex flex-wrap items-center gap-1.5">
-                      <Badge tone="brand">{g.type}</Badge>
-                      <GapStatusBadge status={g.status} />
-                    </span>
-                    <span className={clsx(H3, 'mt-2 block', g.status === 'refuted' && 'text-ink-faint line-through')}>{g.title}</span>
-                    <span className="tabular mt-1.5 block text-xs text-ink-faint">{paperCount} {paperCount === 1 ? 'paper' : 'papers'} · {quoteCount} {quoteCount === 1 ? 'quote' : 'quotes'}</span>
-                  </span>
-                  <ChevronRight aria-hidden size={16} className={clsx('mt-1 shrink-0 text-ink-faint transition-transform', on && (wide ? 'text-brand' : 'rotate-90 text-brand'))} />
-                </button>
-                {!wide && <AnimatedCollapse open={on}><div className="pt-2"><GapDetail gap={g} onAsk={onAsk} /></div></AnimatedCollapse>}
+                 <div className={clsx('group relative flex flex-col rounded-xl border bg-surface p-4 transition-[border-color,box-shadow] duration-200',
+                     on ? 'border-brand shadow-pop' : 'border-line hover:border-brand/40')}>
+                   <span aria-hidden className={clsx('absolute inset-y-0 left-0 w-1 rounded-l-xl transition-colors', on ? 'bg-brand' : 'bg-transparent group-hover:bg-brand/40')} />
+                   <button type="button" aria-current={on} aria-expanded={!wide ? on : undefined} onClick={() => pickGap(g.id, on && !wide)}
+                     className="min-w-0 text-left after:absolute after:inset-0 focus-visible:outline-2 focus-visible:outline-brand">
+                     <span className={clsx(H3, 'mt-2 block', g.status === 'refuted' && 'text-ink-faint line-through')}>{g.title}</span>
+                     <span className="tabular mt-1.5 block text-xs text-ink-faint">{paperCount} {paperCount === 1 ? 'paper' : 'papers'} · {quoteCount} {quoteCount === 1 ? 'quote' : 'quotes'}</span>
+                     <ChevronRight aria-hidden size={16} className={clsx('absolute right-4 top-4 text-ink-faint transition-transform', on && (wide ? 'text-brand' : 'rotate-90 text-brand'))} />
+                   </button>
+                   <div className="order-first flex flex-wrap items-center gap-1.5 pr-5">
+                     <Badge tone="brand">{g.type}</Badge><GapReviewBadge gap={g} disabled={reviewBusy} onReview={onReview} />
+                   </div>
+                 </div>
+                 {!wide && <AnimatedCollapse open={on}><div className="pt-2"><GapDetail gap={g} onAsk={onAsk} savingReview={savingReview} /></div></AnimatedCollapse>}
               </li>
             )
           })}
         </ul>
-        {wide && picked && <div className="min-w-0 lg:sticky lg:top-0"><GapDetail key={picked.id} gap={picked} onAsk={onAsk} /></div>}
+        {wide && picked && <div className="min-w-0 lg:sticky lg:top-0"><GapDetail key={picked.id} gap={picked} onAsk={onAsk} savingReview={savingReview} /></div>}
       </div>}
       {next}
     </div>
   )
 }
 
-function GapDetail({ id, gap: g, onAsk }: { id?: string; gap: Gap; onAsk: AskAboutGap }) {
+function GapDetail({ id, gap: g, onAsk, savingReview }: { id?: string; gap: Gap; onAsk: AskAboutGap; savingReview: boolean }) {
   const { thinking } = useProject()
   const [verifying, setVerifying] = useState(false)
   const [verificationError, setVerificationError] = useState<string | null>(null)
@@ -229,7 +230,7 @@ function GapDetail({ id, gap: g, onAsk }: { id?: string; gap: Gap; onAsk: AskAbo
           <p className="mt-1 text-xs text-ink-soft">{origin === 'explicit_limitation' ? 'Author-stated limitation' : origin === 'system_inference' ? 'AI-inferred opportunity · not a proven gap' : 'Claim origin not reported'}</p>
         </div>
         <div className="max-w-56">
-          <button type="button" disabled={thinking || verifying} onClick={() => void verify()}
+          <button type="button" disabled={thinking || verifying || savingReview} onClick={() => void verify()}
             className={clsx('inline-flex min-h-10 items-center rounded-lg px-3 py-2 text-sm font-semibold focus-visible:outline-2 focus-visible:outline-brand disabled:opacity-50',
               g.verification ? 'border border-line text-brand hover:bg-brand-soft' : 'btn-aurora')}>
             {verifying ? 'Validating…' : g.verification ? 'Revalidate this gap' : 'Validate this gap'}

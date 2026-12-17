@@ -45,7 +45,7 @@ it('preserves unknown M6 scores and their rationale after verify', async () => {
   const update = vi.fn()
   const result = await verifyGap('post', 'gap', update)
   expect(update).toHaveBeenCalledWith({ type: 'status', scope: 'workflow', text: 'Finding sources and checking evidence for the gap…' })
-  expect(apiEventStream).toHaveBeenCalledWith('/projects/post/gaps/gap/verification/stream', {}, expect.any(Function), 330000)
+  expect(apiEventStream).toHaveBeenCalledWith('/projects/post/gaps/gap/verification/stream', {}, expect.any(Function), 330000, true)
   expect(apiRequest).not.toHaveBeenCalled()
   expect(result.directions[0].novelty).toEqual({ value: null, rationale: 'Unknown novelty' })
   expect(result.directions[0].impact.value).toBeNull()

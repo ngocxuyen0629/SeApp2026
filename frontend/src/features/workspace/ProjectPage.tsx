@@ -1,12 +1,12 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate, useOutletContext, useParams, useSearchParams } from 'react-router-dom'
-import { Check, ChevronDown, FolderOpen, X } from 'lucide-react'
+import { FolderOpen, X } from 'lucide-react'
 import { ProjectProvider, useProject } from '@/store/project'
 import type { ChatMessage, StageId } from '@/types'
 import { describeError, type ResultsTab } from '@/api/client'
 import type { WorkspaceContext } from '@/components/layout/Workspace'
 import { ProjectHeader } from './ProjectHeader'
-import { ProjectLoadError } from './shared'
+import { ProjectLoadError, StepProgress } from './shared'
 import { ProfilePanel } from './ProfilePanel'
 import { PapersPanel } from './PapersPanel'
 import { ChatResults } from './ChatResults'
@@ -149,13 +149,13 @@ function Frame() {
       setNotice({ tab: landed, message: reply.message })
     } catch (e) { setError({ tab, text: describeError(e) }) }
   }
-  const stepProgress = liveReply && (liveReply.scope === 'workflow' || (thinking && liveReply.scope !== 'clarification'))
-    ? liveReply : undefined
+  const stepProgress = thinking && liveReply && liveReply.scope !== 'clarification' ? liveReply : undefined
   /** Progress, failure and plain replies of a step, shown at the top of that step's own tab. */
   const stepMessages = (tab: ResultsTab) => <>
     {error?.tab === tab && <p role="alert" className="mb-3 rounded-lg bg-bad-bg px-3 py-2 text-sm text-bad">{error.text}</p>}
-    {stepProgress && stepTab === tab && <StepProgress status={stepProgress.status} steps={stepProgress.steps}
-      expanded={stepProgress.scope === 'workflow'} running={thinking} />}
+    {!!stepProgress?.steps.length && stepTab === tab && <StepProgress label="Workflow progress"
+      className="mb-3 rounded-lg border border-brand/20 bg-brand-soft px-3 py-2 text-sm"
+      steps={stepProgress.steps} running />}
     {tab === 'papers' && automaticSearchError && !thinking && <div role="alert" className="mb-3 flex flex-wrap items-center gap-2 rounded-lg border border-line bg-surface px-3 py-2 text-sm">
       <p className="min-w-0 flex-1">{automaticSearchError}</p>
       <button type="button" onClick={() => void retryAutomaticSearch()}
@@ -220,34 +220,4 @@ function Frame() {
       )} />
     </div>
   )
-}
-
-/** What a running workflow step is doing; its result lands in that step's own tab. */
-function StepProgress({ status, steps, expanded, running }: {
-  status: string; steps: string[]; expanded: boolean; running: boolean
-}) {
-  if (expanded) return <section aria-label="Workflow progress" className="mb-3 rounded-lg border border-brand/20 bg-brand-soft px-3 py-2 text-sm">
-    <p className="font-medium text-brand">Workflow steps</p>
-    <ol className="mt-1 list-decimal space-y-1 ps-5 text-ink-soft">
-      {steps.map((step, index) => (
-        <li key={index} aria-current={running && index === steps.length - 1 ? 'step' : undefined}
-          className={running && index === steps.length - 1 ? 'font-medium text-brand' : undefined}>{step}</li>
-      ))}
-    </ol>
-    <span role="status" className="sr-only">{running ? status : ''}</span>
-  </section>
-  return <div className="mb-3 rounded-lg border border-brand/20 bg-brand-soft px-3 py-2 text-sm">
-    <div role="status" className="flex items-center gap-2 font-medium text-brand">
-      <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-brand motion-safe:animate-pulse" />
-      {status}
-    </div>
-    {steps.length > 1 && <details className="group mt-1 text-xs text-ink-soft">
-      <summary className="inline-flex cursor-pointer items-center gap-1 rounded py-1">
-        <ChevronDown aria-hidden="true" size={12} className="group-open:rotate-180" />Previous steps
-      </summary>
-      <ol className="mt-1 space-y-1">
-        {steps.slice(0, -1).map((step, index) => <li key={index} className="flex items-center gap-2"><Check aria-hidden="true" className="size-3 shrink-0" />{step}</li>)}
-      </ol>
-    </details>}
-  </div>
 }

@@ -11,8 +11,9 @@ from langchain_core.messages import HumanMessage, SystemMessage
 from openai import APIConnectionError, APITimeoutError, APIStatusError
 
 from ..core.config import settings
+from ..core.llm.fallback import invoke_with_nvidia_fallback
 from ..core.llm.factory import create_chat_model
-from ..core.llm.structured import tool_arguments
+from ..core.llm.structured import decode_tool_containers, tool_arguments
 from .prompts import SYSTEM_PROMPT
 from .schemas import FIELDS, AnalyzeRequest, AnalyzeResponse, FieldResult
 from .source_spans import MAX_FIELD_QUOTES, attach_source_quotes, make_blocks
@@ -123,21 +124,35 @@ async def _call_tool(system: str, prompt: str, *, http_client: httpx.AsyncClient
             tool_choice={"type": "function", "function": {"name": "record_analysis"}},
         )
         messages = [SystemMessage(content=system), HumanMessage(content=prompt)]
-        try:
-            message = await model.ainvoke(messages)
-        except (APIConnectionError, APIStatusError) as error:
-            if isinstance(error, APITimeoutError) or (isinstance(error, APIStatusError) and error.status_code != 503):
-                raise
-            log.warning("M4 model call encountered a transient gateway error, retrying once")
-            await asyncio.sleep(0.5)
-            message = await model.ainvoke(messages)
+
+        async def invoke_primary(input_messages):
+            try:
+                return await model.ainvoke(input_messages)
+            except (APIConnectionError, APIStatusError) as error:
+                if isinstance(error, APITimeoutError) or (isinstance(error, APIStatusError) and error.status_code != 503):
+                    raise
+                log.warning("M4 model call encountered a transient gateway error, retrying once")
+                await asyncio.sleep(0.5)
+                return await model.ainvoke(input_messages)
+
+        message = await invoke_with_nvidia_fallback(
+            invoke_primary, messages, tool=tool, max_tokens=settings.llm_max_tokens,
+            fallback_timeout=65, label="M4 extraction",
+        )
     except ValueError as error:
         raise HTTPException(503, str(error)) from error
     except Exception as error:
         raise HTTPException(502, f"LLM gateway error: {error}") from error
     args = tool_arguments(message, "record_analysis")
     if args is None:
+        log.warning("M4 model returned no analysis tool call (finish=%s)",
+                    (getattr(message, "response_metadata", {}) or {}).get("finish_reason"))
         raise HTTPException(502, "LLM không trả về kết quả có cấu trúc")
+    args = decode_tool_containers(args, tool["function"]["parameters"])
+    fields = args.get("fields")
+    if not isinstance(fields, dict):
+        log.warning("M4 analysis tool returned invalid fields (type=%s)", type(args.get("fields")).__name__)
+        raise HTTPException(502, "LLM trả về các trường phân tích không hợp lệ")
     return args
 
 

@@ -60,11 +60,13 @@ it('shows the cited validation evidence for a direction’s source gap', async (
   expect(within(screen.getByRole('region', { name: 'Evidence [S1]' })).getByText('Exact abstract quote.')).toBeVisible()
 })
 
-it('labels fallback directions as unverified drafts and shows only available scores', async () => {
+it('uses the source gap status on fallback drafts and only shows available scores', async () => {
   const bundle = store.bundle as { directions: { unverifiedDraft?: boolean }[] }
   bundle.directions[0].unverifiedDraft = true
   render(<DirectionsPanel compact />)
-  expect(screen.getByText('Unverified draft')).toBeVisible()
+  expect(screen.getByText('Needs verification')).toBeVisible()
+  expect(screen.queryByText('Unverified draft')).not.toBeInTheDocument()
+  expect(screen.queryByRole('combobox')).not.toBeInTheDocument()
   expect(screen.queryByRole('columnheader', { name: /novelty|feasibility|impact/i })).not.toBeInTheDocument()
   await userEvent.click(screen.getByRole('button', { name: 'View details: Replication' }))
   await userEvent.click(screen.getByText('AI assessment (for reference)'))

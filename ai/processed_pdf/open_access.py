@@ -251,7 +251,7 @@ async def fetch_full_text(doi: str | None, source_url: str | None, *, title: str
             return None
         if len(document.text) <= 2000:
             return None
-        if retain_pdf:
+        if retain_pdf or settings.processed_papers_db_dsn:
             try:
                 document.archive_sha256 = await asyncio.to_thread(archive_pdf, result[1])
             except OSError:

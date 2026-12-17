@@ -24,7 +24,7 @@ async def analyze(req: AnalyzeRequest, request: Request) -> AnalyzeResponse:
 @router.post("/analyze/stream")
 async def analyze_stream(req: AnalyzeRequest, request: Request):
     http_client = getattr(request.app.state, "paper_analysis_http_client", None)
-    return workflow_stream(lambda progress: analyze_paper(req, progress, http_client=http_client))
+    return workflow_stream(lambda progress: analyze_paper(req, progress, http_client=http_client), request)
 
 
 @router.post("/key-findings", response_model=KeyFindingsResponse)
@@ -33,8 +33,8 @@ async def key_findings(req: KeyFindingsRequest) -> KeyFindingsResponse:
 
 
 @router.post("/key-findings/stream")
-async def key_findings_stream(req: KeyFindingsRequest):
-    return workflow_stream(lambda progress: _write_key_findings(req, progress))
+async def key_findings_stream(req: KeyFindingsRequest, request: Request):
+    return workflow_stream(lambda progress: _write_key_findings(req, progress), request)
 
 
 async def _write_key_findings(req: KeyFindingsRequest, progress=None) -> KeyFindingsResponse:

@@ -15,8 +15,9 @@ import type { Paper } from '@/types'
 import { BenchmarkBaselinePanel } from './BenchmarkBaselinePanel'
 import { BenchmarkEvidencePanel } from './BenchmarkEvidencePanel'
 import { PaperPdfUpload } from './pdf/PaperPdfUpload'
+import { AddPaperByTitle } from './AddPaperByTitle'
 import { CitationGraphButton, PaperCitationGraph, type CitationRoot } from './PaperCitationGraph'
-import { CARD, Chips, H3, Toolbar, stagger } from './shared'
+import { CARD, Chips, H3, PaperSourceLink, StepProgress, Toolbar, stagger } from './shared'
 import { BrandBackdrop } from './BrandPattern'
 
 function PastSearches({ rows, activeId, initialId, busy, onChoose }: {
@@ -485,13 +486,16 @@ export function PapersPanel({ onAsk, onCompare = () => onAsk('Compare methods') 
                      <Sparkles aria-hidden size={15} />Benchmark suggestions
                    </button>}
                   <PaperPdfUpload key={projectId} projectId={projectId} onUploaded={refresh} selectionFull={selectionFull} />
+                  <AddPaperByTitle key={`title:${projectId}`} projectId={projectId} papers={b.papers}
+                    disabled={selectionFull || thinking} refresh={refresh} />
                </div>
                  <div id={findId} hidden={!findOpen} className="mt-2 rounded-lg bg-surface p-3 text-ink">
                  {b.profileMeta?.status === 'CLARIFIED' &&
                    <BenchmarkSuggestionsPanel key={`${projectId}:${b.profileMeta.version}`} projectId={projectId}
                      paperSearchBusy={paperSearchBusy} onChooseQuery={chooseBenchmarkQuery} />}
                </div>
-               {paperSearchBusy && <p role="status" className="mt-2 text-sm text-white">Searching OpenAlex…</p>}
+                {paperSearchBusy && <StepProgress label="Paper search progress" steps={['Searching OpenAlex…']} running
+                  className="mt-2 text-sm [&_[role=status]]:text-white [&_[role=status]_span]:bg-white" />}
                {paperSearchError && <p role="alert" className="mt-2 rounded-lg bg-bad-bg p-2 text-sm text-bad">{paperSearchError}</p>}
              </section>
         <Toolbar>
@@ -591,7 +595,6 @@ function PaperCard({ p, i, onSelect, searchCandidate, selectionFull, openCitatio
   const abstractRef = useRef<HTMLParagraphElement>(null)
   const [abstractOpen, setAbstractOpen] = useState(false)
   const [abstractClipped, setAbstractClipped] = useState(false)
-  const source = /^https?:\/\//i.test(p.url) ? p.url : undefined
 
   useEffect(() => {
     const paragraph = abstractRef.current
@@ -653,10 +656,7 @@ function PaperCard({ p, i, onSelect, searchCandidate, selectionFull, openCitatio
           <ChevronDown aria-hidden size={12} className={abstractOpen ? 'rotate-180' : undefined} />
         </button>}
         <div className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1">
-          {source && <a href={source} target="_blank" rel="noreferrer"
-            className="inline-flex min-h-8 items-center gap-1 text-xs font-medium text-brand hover:underline">
-            Open source <ExternalLink aria-hidden size={12} />
-          </a>}
+           <PaperSourceLink url={p.url} />
           <CitationGraphButton paper={{ id: p.id, title: p.title, year: p.year || null,
             citationCount: p.citationsKnown === false ? null : p.citations }} onOpen={openCitationGraph} />
            {p.doi && <span className="break-all font-mono text-xs text-ink-soft">DOI: {p.doi}</span>}

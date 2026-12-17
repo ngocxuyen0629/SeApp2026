@@ -7,9 +7,9 @@ import type { Direction, Evidence, Journey, Paper, ProfileField, ProfileMeta, Pr
 
 const client = vi.hoisted(() => ({
   advanceStage: vi.fn(), setProfileField: vi.fn(), reviewProfile: vi.fn(), confirmProfile: vi.fn(),
-  verifyEvidence: vi.fn(), removePaper: vi.fn(), renameProject: vi.fn(), deleteProject: vi.fn(),
+  verifyEvidence: vi.fn(), reviewGap: vi.fn(), removePaper: vi.fn(), renameProject: vi.fn(), deleteProject: vi.fn(),
   listAgentRuns: vi.fn(), listSearches: vi.fn(), getAgentSteps: vi.fn(),
-  searchOpenAlexPapers: vi.fn(), getSearchStage: vi.fn(),
+  searchOpenAlexPapers: vi.fn(), getSearchStage: vi.fn(), linkSearchPaper: vi.fn(), patchPaper: vi.fn(),
   toSearchPaper: (paper: Paper) => paper,
   listPaperPdfs: vi.fn(), getSearchBenchmarkEvidence: vi.fn(), uploadPaperPdf: vi.fn(), analyzePaper: vi.fn(),
   loadMissingEvidence: vi.fn().mockResolvedValue([]),
@@ -554,7 +554,8 @@ describe('GapsPanel and DirectionsPanel', () => {
     expect(within(filters).getByRole('button', { name: 'Supported 1' })).toBeInTheDocument()
     expect(within(filters).getByRole('button', { name: 'Not supported 1' })).toBeInTheDocument()
     expect(screen.queryByText('Still to review')).toBeNull()
-    expect(screen.getByText('Candidate')).toBeVisible()
+    expect(screen.getByText('Candidate', { selector: 'span' })).toBeVisible()
+    expect(screen.getByRole('combobox', { name: 'Review status for No long-term data' })).toHaveDisplayValue('Candidate')
   })
 
   it('opens the source quote from its inline assessment in the selected gap', async () => {
@@ -575,13 +576,33 @@ describe('GapsPanel and DirectionsPanel', () => {
     expect(within(card).getByText('Follow-up lasted two weeks.')).toBeVisible()
   })
 
-  it('switches gap details without offering manual verdicts', async () => {
-    set(withGaps())
-    renderGaps(true)
-    await userEvent.click(screen.getByRole('button', { name: /Missing populations/ }))
+  it('can mark a gap unverified, supported or not supported without running AI', async () => {
+    const b = withGaps()
+    const onAsk = vi.fn()
+    const panel = <MemoryRouter><GapsPanel compact wide={false} onAsk={onAsk} /></MemoryRouter>
+    set(b)
+    const { rerender } = render(panel)
+    const toggle = screen.getByRole('button', { name: 'Missing populations' })
+    const status = screen.getByRole('combobox', { name: 'Review status for Missing populations' })
+    expect(toggle).not.toContainElement(status)
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    expect(status).toHaveDisplayValue('Supported')
+    await userEvent.selectOptions(status, 'needs_verification')
+    expect(client.reviewGap).toHaveBeenLastCalledWith('p1', 'g2', 'needs_verification')
+    expect(store.refresh).toHaveBeenCalled()
+    b.gaps[1].status = 'needs_verification'
+    rerender(<MemoryRouter><GapsPanel compact wide={false} onAsk={onAsk} /></MemoryRouter>)
+    expect(status).toHaveDisplayValue('Needs verification')
+    await userEvent.selectOptions(status, 'evidence_supported')
+    expect(client.reviewGap).toHaveBeenLastCalledWith('p1', 'g2', 'evidence_supported')
+    await userEvent.selectOptions(status, 'refuted')
+    expect(client.reviewGap).toHaveBeenLastCalledWith('p1', 'g2', 'refuted')
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    await userEvent.click(toggle)
     const detail = screen.getByRole('region', { name: /Details: Missing populations/ })
     expect(within(detail).getByRole('button', { name: 'Validate this gap' })).toBeVisible()
-    expect(within(detail).queryByRole('button', { name: /^(Not )?Supported$/ })).not.toBeInTheDocument()
+    expect(within(detail).queryByRole('combobox')).not.toBeInTheDocument()
+    expect(onAsk).not.toHaveBeenCalled()
   })
 
   it('in the narrow layout the detail sits under the picked gap and collapses on a second click', async () => {
@@ -606,6 +627,23 @@ describe('GapsPanel and DirectionsPanel', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Choose this' }))
     expect(store.setDirection).toHaveBeenCalledWith('d2', 'selected')
     expect(screen.queryByRole('button', { name: /outline/i })).toBeNull()
+  })
+
+  it('shows the source gap status only in the draft line, separately from Chosen', () => {
+    const source = gap('g1', 'No long-term data', 'evidence_supported')
+    const directions = ['Six-month study', 'Replicate abroad'].map((title, index) =>
+      ({ id: `d${index}`, title, gapId: source.id, uncertainties: [],
+        selection: index === 0 ? 'selected' : 'proposed', unverifiedDraft: index === 0 }) as Direction)
+    set(bundle({ gaps: [source], directions }))
+    const view = () => <DirectionsPanel compact />
+    const { rerender } = render(view())
+    expect(screen.getByText('Supported').tagName).toBe('P')
+    expect(screen.getByText('Chosen').nextElementSibling).toBe(screen.getByText('Supported'))
+    source.status = 'refuted'
+    rerender(view())
+    expect(screen.getByText('Chosen').nextElementSibling).toBe(screen.getByText('Not supported'))
+    expect(screen.queryByText('Unverified draft')).not.toBeInTheDocument()
+    expect(screen.queryByRole('combobox')).not.toBeInTheDocument()
   })
 
   it('opens each direction directly under its row and keeps secondary details collapsed', async () => {
@@ -740,7 +778,7 @@ describe('filters and actions on the tabs', () => {
     expect(order()[0]).toContain('Zebra')
   })
 
-  it('filters papers by comparison selection and supports a new search without secondary forms', async () => {
+  it('filters papers by comparison selection and supports a new search', async () => {
     set(bundle({
       papers: [pp('a', 'Tutoring study', 'selected'), pp('b', 'Sleep and memory', 'excluded'), pp('c', 'Pair programming', 'candidate')],
       clarification: { searchQuery: null, keywords: { core: ['pair', 'zzz'], synonyms: [], optional: [] } } as never,
@@ -748,7 +786,7 @@ describe('filters and actions on the tabs', () => {
     const onAsk = view('papers')
     expect(screen.queryByRole('button', { name: /^Exclude/ })).not.toBeInTheDocument()
     expect(screen.queryByText('Profile search context')).toBeNull()
-    expect(screen.queryByText('Add a paper by hand')).toBeNull()
+    expect(screen.queryByRole('textbox', { name: 'Paper title' })).toBeNull()
     await userEvent.click(screen.getByRole('button', { name: 'Not selected' }))
     const list = () => within(screen.getByRole('list', { name: 'Papers' }))
     expect(list().getByText('Sleep and memory')).toBeInTheDocument()
@@ -761,6 +799,39 @@ describe('filters and actions on the tabs', () => {
     await userEvent.clear(search)
     await userEvent.type(search, 'web agent evaluation{Enter}')
     expect(client.searchOpenAlexPapers).toHaveBeenCalledWith(expect.anything(), 'web agent evaluation', undefined)
+  })
+
+  it('adds the exact normalized title to comparison instead of the first search result', async () => {
+    client.searchOpenAlexPapers.mockResolvedValue({
+      id: 'run', results: [
+        { paper: pp('near', 'RT-DeepLabV3 in practice', 'candidate') },
+        { paper: pp('exact', 'RT-DeepLabV3+: A real-time study', 'candidate') },
+      ],
+    })
+    set(bundle())
+    view('papers')
+    await userEvent.click(screen.getByRole('button', { name: 'Add by hand' }))
+    await userEvent.type(screen.getByRole('textbox', { name: 'Paper title' }), 'rt deeplabv3  A REAL TIME study{Enter}')
+    expect(await screen.findByText('“RT-DeepLabV3+: A real-time study” is in comparison.')).toBeVisible()
+    expect(client.linkSearchPaper).toHaveBeenCalledExactlyOnceWith('p1', 'exact')
+    expect(client.patchPaper).toHaveBeenCalledExactlyOnceWith('p1', 'exact', { selection: 'selected' })
+    expect(store.refresh).toHaveBeenCalled()
+  })
+
+  it.each([
+    [['A near title'], /No exact title match/],
+    [['Exact title', 'Exact: title'], /Multiple papers match/],
+  ])('does not add a paper when the lookup returns %j', async (titles, error) => {
+    client.searchOpenAlexPapers.mockResolvedValue({
+      id: 'run', results: titles.map((title, index) => ({ paper: pp(`${index}`, title, 'candidate') })),
+    })
+    set(bundle())
+    view('papers')
+    await userEvent.click(screen.getByRole('button', { name: 'Add by hand' }))
+    await userEvent.type(screen.getByRole('textbox', { name: 'Paper title' }), 'Exact title{Enter}')
+    expect(await screen.findByRole('alert')).toHaveTextContent(error)
+    expect(client.linkSearchPaper).not.toHaveBeenCalled()
+    expect(client.patchPaper).not.toHaveBeenCalled()
   })
 
   it('opens an earlier search without linking its papers or submitting another search', async () => {

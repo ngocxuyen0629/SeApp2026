@@ -17,6 +17,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import jakarta.validation.Valid;
+import jakarta.servlet.http.HttpServletResponse;
 import java.util.List;
 import java.util.UUID;
 
@@ -50,6 +51,18 @@ public class LiteratureSearchController {
     public ResponseEntity<ApiResponse<LiteratureSearchResponse>> automatic(
             @AuthenticationPrincipal CustomUserDetails user, @PathVariable UUID projectId) {
         return ApiResponse.success(service.searchAfterClarification(user.getId(), projectId));
+    }
+
+    @PostMapping("/stream")
+    public void searchStream(@AuthenticationPrincipal CustomUserDetails user, @PathVariable UUID projectId,
+                             @Valid @RequestBody LiteratureSearchRequest req, HttpServletResponse response) {
+        WorkflowStream.run(response, progress -> service.search(user.getId(), projectId, req, progress));
+    }
+
+    @PostMapping("/automatic/stream")
+    public void automaticStream(@AuthenticationPrincipal CustomUserDetails user, @PathVariable UUID projectId,
+                                HttpServletResponse response) {
+        WorkflowStream.run(response, progress -> service.searchAfterClarification(user.getId(), projectId, progress));
     }
 }
 

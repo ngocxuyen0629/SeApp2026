@@ -80,9 +80,13 @@ def test_stores_and_reuses_html_sections_and_pdf_pages(monkeypatch, tmp_path, ca
         assert await ar5iv.fetch_ar5iv(None, f"{source}v2", title) is None
         assert html.sections[0].url.endswith("#S1")
 
-        # Native evidence can reuse a retained parse, but Analyze must refetch if its archive is missing.
-        pdf = await open_access.fetch_full_text(None, source, title=title, retain_pdf=True)
+        # M6 archives the PDF so M4 can cite the same file without downloading it again.
+        pdf = await open_access.fetch_full_text(None, source, title=title, native_pages_only=True)
         assert pdf.archive_sha256
+        assert archived_pdf_path(pdf.archive_sha256).is_file()
+        with psycopg.connect(processed_papers_db) as db:
+            db.execute("UPDATE processed_papers SET parsed_at = now() - interval '30 days'")
+        assert await ar5iv.fetch_ar5iv(None, source, title) == html
         assert await open_access.fetch_full_text(None, source, title=title, retain_pdf=True) == pdf
         assert (await open_access.fetch_full_text(None, source, title=title, native_pages_only=True)).pages == [page]
         assert downloads == [("html", identifier), ("pdf", identifier)]
@@ -109,16 +113,19 @@ def test_stores_and_reuses_html_sections_and_pdf_pages(monkeypatch, tmp_path, ca
     assert sources["pdf"]["pages"] == [page]
 
 
-def test_expired_source_stays_in_store_but_is_not_reused(monkeypatch, processed_papers_db):
-    monkeypatch.setattr(processed_paper_store.settings, "fulltext_cache_ttl_seconds", 60)
+def test_durable_source_is_independent_of_legacy_ttl_and_survives_incomplete_write(monkeypatch, processed_papers_db):
+    monkeypatch.setattr(processed_paper_store.settings, "fulltext_cache_ttl_seconds", 0)
 
     async def exercise():
         payload = {"sections": [{"text": "Results"}]}
         await processed_paper_store.save_source("arxiv:2105.15203", "html", "one", "https://example.org", payload)
         assert await processed_paper_store.load_source("html", "one") == payload
         with psycopg.connect(processed_papers_db) as db:
-            db.execute("UPDATE processed_papers SET parsed_at = now() - interval '61 seconds'")
-        assert await processed_paper_store.load_source("html", "one") is None
+            db.execute("UPDATE processed_papers SET parsed_at = now() - interval '30 days'")
+        await processed_paper_store.save_source(
+            "arxiv:2105.15203", "html", "one", "https://example.org", {"sections": []}, reusable=False,
+        )
+        assert await processed_paper_store.load_source("html", "one") == payload
 
     asyncio.run(exercise())
     with psycopg.connect(processed_papers_db) as db:

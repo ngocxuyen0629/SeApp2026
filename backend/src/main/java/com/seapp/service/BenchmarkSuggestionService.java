@@ -9,6 +9,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.function.Consumer;
 
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -54,6 +55,10 @@ public class BenchmarkSuggestionService {
     }
 
     public BenchmarkSuggestionDto discover(UUID userId, UUID projectId) {
+        return discover(userId, projectId, null);
+    }
+
+    public BenchmarkSuggestionDto discover(UUID userId, UUID projectId, Consumer<String> progress) {
         UUID discoveryId = UUID.randomUUID();
         ProfileSnapshot requestedProfile = tx.execute(status -> {
             lockProject(userId, projectId);
@@ -67,7 +72,8 @@ public class BenchmarkSuggestionService {
         // The network request must complete outside the transaction and project lock.
         List<Candidate> candidates;
         try {
-            candidates = ai.profileBenchmarkSuggestions(requestedProfile.fields());
+            candidates = progress == null ? ai.profileBenchmarkSuggestions(requestedProfile.fields())
+                    : ai.profileBenchmarkSuggestions(requestedProfile.fields(), progress);
         } catch (RestClientException exception) {
             throw new AiServiceException("Không thể tìm gợi ý benchmark từ hồ sơ.", exception);
         }

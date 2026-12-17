@@ -1,7 +1,7 @@
 import type { CSSProperties, ReactNode } from 'react'
 import clsx from 'clsx'
 import { useEffect, useState } from 'react'
-import { AlertTriangle, Loader2, Sparkles, type LucideIcon } from 'lucide-react'
+import { AlertTriangle, Check, ChevronDown, ExternalLink, Loader2, Sparkles, type LucideIcon } from 'lucide-react'
 import type { Paper } from '@/types'
 
 export const stagger = (i: number) => ({ '--i': i }) as CSSProperties
@@ -10,6 +10,35 @@ export const H3 = 'font-sans text-[0.95rem] font-semibold leading-snug tracking-
 export const SUMMARY = 'cursor-pointer text-xs font-medium text-brand transition-colors hover:text-brand-hover'
 /** Small caps label used for the sections inside a detail view. */
 export const SECTION = 'font-mono text-[0.68rem] font-medium uppercase tracking-[0.08em] text-ink-faint'
+
+export function PaperSourceLink({ url }: { url: string }) {
+  if (!/^https?:\/\//i.test(url)) return null
+  return <a href={url} target="_blank" rel="noreferrer"
+    className="inline-flex min-h-8 items-center gap-1 rounded-sm text-xs font-medium text-brand hover:underline focus-visible:outline-2 focus-visible:outline-brand">
+    Open source <ExternalLink aria-hidden size={12} />
+  </a>
+}
+
+export function StepProgress({ steps, running, label, className, error }: {
+  steps: string[]; running: boolean; label: string; className?: string; error?: boolean
+}) {
+  return <section aria-label={label} className={className}>
+    <div role={error ? 'alert' : 'status'} className={clsx('flex items-center gap-2 font-medium', error ? 'text-bad' : 'text-brand')}>
+      {running && <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-brand motion-safe:animate-pulse" />}
+      {steps.at(-1)}
+    </div>
+    {steps.length > 1 && <details className="group/steps mt-1 text-xs text-ink-soft">
+      <summary className="inline-flex cursor-pointer items-center gap-1 rounded py-1">
+        <ChevronDown aria-hidden="true" size={12} className="group-open/steps:rotate-180" />Previous steps
+      </summary>
+      <ol className="mt-1 space-y-1">
+        {steps.slice(0, -1).map((step, index) => (
+          <li key={index} className="flex items-center gap-2"><Check aria-hidden="true" className="size-3 shrink-0" />{step}</li>
+        ))}
+      </ol>
+    </details>}
+  </section>
+}
 
 export function AnimatedCollapse({ open, children }: { open: boolean; children: ReactNode }) {
   const [retained, setRetained] = useState(open)

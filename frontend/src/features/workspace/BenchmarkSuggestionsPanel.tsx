@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { ExternalLink, Loader2, Search } from 'lucide-react'
 import { describeError, discoverBenchmarkSuggestions, getBenchmarkSuggestions, type BenchmarkSuggestions } from '@/api/client'
+import { useFallbackToast } from '@/components/Toast'
 
 interface SuggestionState {
   data?: BenchmarkSuggestions
   searching?: boolean
+  progress?: string
   error?: string
   retryLoad?: boolean
 }
@@ -23,6 +25,7 @@ export function BenchmarkSuggestionsPanel({ projectId, paperSearchBusy, onChoose
   const [state, setState] = useState<SuggestionState>({ searching: true })
   const active = useRef(false)
   const pending = useRef(false)
+  const notifyFallback = useFallbackToast()
 
   const request = useCallback(async (searchAgain = false) => {
     if (pending.current) return
@@ -32,13 +35,22 @@ export function BenchmarkSuggestionsPanel({ projectId, paperSearchBusy, onChoose
     }
     update({ searching: true })
     try {
-      update({ data: searchAgain ? await discoverBenchmarkSuggestions(projectId) : await getBenchmarkSuggestions(projectId) })
+      let fallbackNotified = false
+      const data = searchAgain ? await discoverBenchmarkSuggestions(projectId, (text, phase) => {
+        if (!active.current) return
+        if (phase === 'model_fallback' && !fallbackNotified) {
+          notifyFallback()
+          fallbackNotified = true
+        }
+        update({ searching: true, progress: text })
+      }) : await getBenchmarkSuggestions(projectId)
+      update({ data })
     } catch (error) {
       update({ error: describeError(error), retryLoad: !searchAgain })
     } finally {
       pending.current = false
     }
-  }, [projectId])
+  }, [notifyFallback, projectId])
 
   useEffect(() => {
     active.current = true
@@ -61,7 +73,7 @@ export function BenchmarkSuggestionsPanel({ projectId, paperSearchBusy, onChoose
       {searching && (
         <p role="status" className="mt-2 flex items-center gap-2 text-sm text-ink-soft">
           <Loader2 aria-hidden size={15} className="shrink-0 animate-spin motion-reduce:animate-none" />
-          Looking for benchmarks that match your task…
+          {state.progress ?? 'Looking for benchmarks that match your task…'}
         </p>
       )}
       {data?.searched && !suggestions.length && !searching && !error && (

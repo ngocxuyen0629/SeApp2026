@@ -125,9 +125,14 @@ it('routes replies to clarification when a draft journey was marked done early',
 })
 
 it('starts the automatic search directly and uses its saved status after reload', async () => {
-  vi.mocked(apiRequest).mockResolvedValueOnce({ id: 'search', status: 'COMPLETED' })
-  await searchAfterClarification({ ...bundle, automaticSearchRequested: true }, vi.fn())
-  expect(apiRequest).toHaveBeenCalledExactlyOnceWith('POST', '/projects/p/literature-searches/automatic', {}, 450000)
+  vi.mocked(apiEventStream).mockImplementationOnce(async (_path, _body, onEvent) => {
+    onEvent({ type: 'progress', phase: 'model_fallback' })
+    onEvent({ type: 'result', data: { id: 'search', status: 'COMPLETED' } })
+  })
+  const update = vi.fn()
+  await expect(searchAfterClarification({ ...bundle, automaticSearchRequested: true }, update)).resolves.toMatchObject({ id: 'search' })
+  expect(apiEventStream).toHaveBeenCalledExactlyOnceWith('/projects/p/literature-searches/automatic/stream', {}, expect.any(Function), 450000, true)
+  expect(update).toHaveBeenCalledWith({ type: 'status', scope: 'workflow', text: 'Continuing with the fallback model…', fallback: true })
   vi.mocked(apiRequest).mockImplementation(async (_method, path) => {
     if (path === '/projects/p') return { id: 'p', title: 'Test', currentStage: 'LITERATURE_DISCOVERY',
       originalIdea: 'Idea', automaticSearchRequested: true, stages: [] }
@@ -143,12 +148,15 @@ it('starts the automatic search directly and uses its saved status after reload'
 })
 
 it('uses the confirmed-profile search and links results when Papers was opened too early', async () => {
-  vi.mocked(apiRequest).mockResolvedValueOnce({ results: [{ paper: { id: 'paper-1' } }] }).mockResolvedValueOnce({})
+  vi.mocked(apiEventStream).mockImplementationOnce(async (_path, _body, emit) => {
+    emit({ type: 'result', data: { results: [{ paper: { id: 'paper-1' } }] } })
+  })
+  vi.mocked(apiRequest).mockResolvedValueOnce({})
   const profileMeta = { version: 1, status: 'CLARIFIED', searchReady: true, canReview: true,
     canConfirm: true, blocking: [], lastReviewedVersion: 1 }
   await searchAfterClarification({ ...bundle, profileMeta }, vi.fn())
-  expect(apiRequest).toHaveBeenNthCalledWith(1, 'POST', '/projects/p/literature-searches', {}, 450000)
-  expect(apiRequest).toHaveBeenNthCalledWith(2, 'POST', '/projects/p/papers/paper-1')
+  expect(apiEventStream).toHaveBeenCalledExactlyOnceWith('/projects/p/literature-searches/stream', {}, expect.any(Function), 450000, true)
+  expect(apiRequest).toHaveBeenCalledExactlyOnceWith('POST', '/projects/p/papers/paper-1')
 })
 
 it('analyses selected papers without writing a workspace report', async () => {
@@ -158,6 +166,11 @@ it('analyses selected papers without writing a workspace report', async () => {
     emit({ type: 'progress', paperId: 'selected', phase: 'resolve_source' })
     expect(update).toHaveBeenLastCalledWith({
       type: 'paper-analysis-status', projectId: 'p', paperId: 'selected', text: 'Locating the full text or abstract…',
+    })
+    emit({ type: 'progress', paperId: 'selected', phase: 'model_fallback' })
+    expect(update).toHaveBeenLastCalledWith({
+      type: 'paper-analysis-status', projectId: 'p', paperId: 'selected', fallback: true,
+      text: 'Continuing with the fallback model…',
     })
     emit({ type: 'result', paperId: 'selected', data: { fields: {} } })
   }).mockImplementationOnce(async (_path, _body, emit) => {
@@ -170,9 +183,9 @@ it('analyses selected papers without writing a workspace report', async () => {
   })
   expect(await askAgent(selected, 'Compare methods', undefined, update)).toMatchObject({ tab: 'matrix', reload: true })
   expect(apiEventStream).toHaveBeenCalledWith('/projects/p/paper-analyses/stream',
-    { paperIds: ['selected'] }, expect.any(Function), 330000)
+    { paperIds: ['selected'] }, expect.any(Function), 330000, true)
   expect(apiEventStream).toHaveBeenNthCalledWith(2, '/projects/p/matrix/key-findings/stream',
-    {}, expect.any(Function), 330000)
+    {}, expect.any(Function), 330000, true)
   expect(apiRequest).not.toHaveBeenCalled()
 })
 
@@ -199,7 +212,7 @@ it('streams up to ten analyses, preserves early results and handles legacy selec
   })
   const run = askAgent(selected, 'Compare methods', undefined, update)
   expect(apiEventStream).toHaveBeenCalledExactlyOnceWith('/projects/p/paper-analyses/stream',
-    { paperIds: ids.slice(0, 10) }, expect.any(Function), 330000)
+    { paperIds: ids.slice(0, 10) }, expect.any(Function), 330000, true)
   expect(update).toHaveBeenCalledWith(expect.objectContaining({
     type: 'paper-analysis-saved', analysis: expect.objectContaining({ paperId: 'paper-2' }),
     evidence: [expect.objectContaining({ id: 'paper-2', quote: 'Source quote' })],
@@ -211,9 +224,9 @@ it('streams up to ten analyses, preserves early results and handles legacy selec
     type: 'paper-analysis-status', paperId: 'paper-1', text: expect.stringContaining('Analysis failed'),
   }))
   expect(apiEventStream).toHaveBeenNthCalledWith(2, '/projects/p/paper-analyses/stream',
-    { paperIds: ['paper-11'] }, expect.any(Function), 330000)
+    { paperIds: ['paper-11'] }, expect.any(Function), 330000, true)
   expect(apiEventStream).toHaveBeenNthCalledWith(3, '/projects/p/matrix/key-findings/stream',
-    {}, expect.any(Function), 330000)
+    {}, expect.any(Function), 330000, true)
   expect(apiRequest).not.toHaveBeenCalled()
 })
 
@@ -224,7 +237,7 @@ it('shows discovery milestones without retrying an interrupted mutation', async 
   })
   const result = await askAgent({ ...bundle, analyses: [{ paperId: 'p1' }] } as ProjectBundle,
     'Show research gaps', undefined, update)
-  expect(update).toHaveBeenLastCalledWith({ type: 'status', text: 'Checking candidates against all compared papers…' })
+  expect(update).toHaveBeenLastCalledWith({ type: 'status', scope: 'workflow', text: 'Checking candidates against all compared papers…' })
   expect(result.message.text).toContain('Reload the project')
   expect(apiEventStream).toHaveBeenCalledTimes(1)
   expect(apiRequest).not.toHaveBeenCalled()
@@ -240,11 +253,16 @@ it('shows evidence search progress before receiving the saved verification repor
     expect(update).toHaveBeenLastCalledWith({
       type: 'status', scope: 'workflow', text: 'Checking whether a paper directly contradicts the gap…',
     })
+    emit({ type: 'progress', phase: 'model_fallback' })
+    expect(update).toHaveBeenLastCalledWith({
+      type: 'status', scope: 'workflow', fallback: true,
+      text: 'Continuing with the fallback model…',
+    })
     emit({ type: 'result', data: { gapId: 'g1', gapTitle: 'Gap', status: 'NEEDS_REVIEW',
       knownLimitations: [], papers: [], directions: [] } })
   })
   expect((await askAgent(bundle, 'Verify this gap', 'g1', update)).message.text).toContain('No papers were found')
-  expect(apiEventStream).toHaveBeenCalledWith('/projects/p/gaps/g1/verification/stream', {}, expect.any(Function), 330000)
+  expect(apiEventStream).toHaveBeenCalledWith('/projects/p/gaps/g1/verification/stream', {}, expect.any(Function), 330000, true)
 })
 
 it('does not count an earlier selected M6 direction as a new proposal', async () => {

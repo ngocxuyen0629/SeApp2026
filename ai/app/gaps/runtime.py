@@ -11,6 +11,7 @@ import time
 from openai import APITimeoutError
 
 from ..core.config import settings
+from ..core.llm.fallback import invoke_with_nvidia_fallback
 
 logger = logging.getLogger(__name__)
 logger.setLevel(logging.INFO)
@@ -71,6 +72,22 @@ def retry_delay(headers):
 
 
 async def provider_call(runtime, deadline, node, kwargs):
+    async def invoke_primary(messages):
+        return await _invoke_primary(runtime, deadline, node, kwargs, messages)
+
+    try:
+        async with asyncio.timeout(max(0, deadline - time.monotonic())):
+            return await invoke_with_nvidia_fallback(
+                invoke_primary, kwargs["messages"], tool=kwargs["tools"][0],
+                max_tokens=settings.m5_llm_max_tokens, label=f"M5 {node}",
+            )
+    except (ProviderFailure, TimeoutError):
+        raise
+    except Exception as exc:
+        raise ProviderFailure("GAP_PROVIDER_UNAVAILABLE") from exc
+
+
+async def _invoke_primary(runtime, deadline, node, kwargs, messages):
     while True:
         if runtime.get("providerAttempts", 0) >= 5:
             raise ProviderFailure("GAP_PROVIDER_UNAVAILABLE")
@@ -86,7 +103,7 @@ async def provider_call(runtime, deadline, node, kwargs):
             async with asyncio.timeout(min(settings.m5_llm_timeout_seconds, remaining)):
                 message = await runtime["client"].bind_tools(
                     kwargs["tools"], tool_choice=kwargs["tool_choice"]
-                ).ainvoke(kwargs["messages"])
+                ).ainvoke(messages)
             return message
         except APITimeoutError as exc:
             error = "GAP_AI_TIMEOUT"

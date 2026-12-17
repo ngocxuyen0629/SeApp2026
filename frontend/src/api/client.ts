@@ -66,14 +66,15 @@ export async function getPaperGraph(projectId: string, paper: Omit<CitationPaper
 
 export interface AgentReply { message: ChatMessage; tab?: ResultsTab; reload?: boolean }
 export type AgentUpdate =
-  | { type: 'status'; text: string; scope?: 'clarification' | 'workflow' }
+  | { type: 'status'; text: string; scope?: 'clarification' | 'workflow'; fallback?: boolean }
   | { type: 'text'; delta: string }
   | { type: 'reset' }
-  | { type: 'paper-analysis-status'; projectId: string; paperId: string; text: string; start?: boolean }
+  | { type: 'paper-analysis-status'; projectId: string; paperId: string; text: string; start?: boolean; failed?: boolean; fallback?: boolean }
   | { type: 'paper-analysis-saved'; projectId: string; analysis: PaperAnalysis; evidence: Evidence[] }
 type UpdateAgent = (update: AgentUpdate) => void
 
 const WORKFLOW_PHASE: Record<string, string> = {
+  model_fallback: 'Continuing with the fallback model…',
   resolve_source: 'Locating the full text or abstract…',
   parse_attached_pdf: 'Reading the attached PDF…',
   extract_full_text: 'Extracting findings from the full text…',
@@ -114,19 +115,27 @@ const WORKFLOW_PHASE: Record<string, string> = {
   saving_verification: 'Saving the verification report…',
 }
 
-async function runWorkflow<T>(path: string, onPhase: (text: string) => void): Promise<T> {
+type WorkflowProgress = (text: string, phase?: string) => void
+
+function workflowProgress(update: UpdateAgent): WorkflowProgress {
+  return (text, phase) => update({
+    type: 'status', scope: 'workflow', text, ...(phase === 'model_fallback' ? { fallback: true } : {}),
+  })
+}
+
+async function runWorkflow<T>(path: string, onPhase: WorkflowProgress, timeout = 330000): Promise<T> {
   let result: T | undefined
   try {
     await apiEventStream(`${path}/stream`, {}, (value) => {
       const event = value as { type?: string; phase?: string; data?: T; status?: number; message?: string } | null
       if (event?.type === 'progress' && event.phase && Object.hasOwn(WORKFLOW_PHASE, event.phase)) {
-        onPhase(WORKFLOW_PHASE[event.phase])
+        onPhase(WORKFLOW_PHASE[event.phase], event.phase)
       } else if (event?.type === 'result') {
         result = event.data
       } else if (event?.type === 'error') {
         throw new ApiError(event.message ?? 'The workflow failed.', event.status ?? 502)
       }
-    }, 330000)
+    }, timeout, true)
   } catch (error) {
     if (error instanceof ApiError && error.status !== 200) throw error
     if (result !== undefined) return result
@@ -457,8 +466,11 @@ async function clarify(projectId: string, text: string, update?: UpdateAgent,
 async function clarificationEvents(path: string, body: object, update: UpdateAgent): Promise<ClarificationView> {
   let view: ClarificationView | undefined
   await apiEventStream(`${path}/stream`, body, (raw) => {
-    const event = raw as { type?: string; text?: string; delta?: string; view?: ClarificationView; status?: number; code?: string; message?: string } | null
-    if (event?.type === 'status' && typeof event.text === 'string') update({ type: 'status', scope: 'clarification', text: event.text })
+    const event = raw as { type?: string; phase?: string; text?: string; delta?: string; view?: ClarificationView; status?: number; code?: string; message?: string } | null
+    if (event?.type === 'status' && typeof event.text === 'string') update({
+      type: 'status', scope: 'clarification', text: event.text,
+      ...(event.phase === 'model_fallback' ? { fallback: true } : {}),
+    })
     if (event?.type === 'text' && typeof event.delta === 'string') update({ type: 'text', delta: event.delta })
     if (event?.type === 'reset') update({ type: 'reset' })
     if (event?.type === 'done') view = event.view
@@ -497,15 +509,18 @@ async function findPapers(bundle: ProjectBundle, update?: UpdateAgent, timeout?:
   // The confirmed profile's own search query is better than the raw idea; fall back to the idea when there is none
   let query = bundle.clarification?.searchQuery?.trim() || bundle.project.originalIdea
   const byProfile = bundle.profileMeta?.searchReady
-  update?.({ type: 'status', text: 'Searching Semantic Scholar for papers…' })
-  let res = await apiRequest<SearchDto>('POST', `/projects/${id}/literature-searches`, byProfile ? {} : { query }, timeout)
+  update?.({ type: 'status', scope: 'workflow', text: 'Searching Semantic Scholar for papers…' })
+  const path = `/projects/${id}/literature-searches`
+  let res = byProfile && update
+    ? await runWorkflow<SearchDto>(path, workflowProgress(update), timeout)
+    : await apiRequest<SearchDto>('POST', path, byProfile ? {} : { query }, timeout)
   // A confirmed scope may differ from the original idea after the user edits the brief.
   if (res.results.length === 0 && !byProfile && query !== bundle.project.originalIdea) {
-    update?.({ type: 'status', text: 'Retrying Semantic Scholar with the original idea…' })
+    update?.({ type: 'status', scope: 'workflow', text: 'Retrying Semantic Scholar with the original idea…' })
     query = bundle.project.originalIdea
     res = await apiRequest<SearchDto>('POST', `/projects/${id}/literature-searches`, { query })
   }
-  update?.({ type: 'status', text: res.results.length
+  update?.({ type: 'status', scope: 'workflow', text: res.results.length
     ? `Semantic Scholar returned ${res.results.length} ${res.results.length === 1 ? 'paper' : 'papers'}. Adding candidates…`
     : 'No papers made the ranked list. You can check the pre-filter results in the Papers tab.' })
   return { ...await linkCandidates(bundle, res.results.map((r) => r.paper.id)),
@@ -521,7 +536,7 @@ async function linkCandidates(bundle: ProjectBundle, ids: string[]): Promise<{ a
   return { added, failed: linked.filter((r) => r.status === 'rejected').length }
 }
 
-export function analyzePaper(projectId: string, paperId: string, onPhase?: (text: string) => void): Promise<AnalysisDto> {
+export function analyzePaper(projectId: string, paperId: string, onPhase?: WorkflowProgress): Promise<AnalysisDto> {
   const path = `/projects/${projectId}/papers/${paperId}/analyze`
   return onPhase ? runWorkflow(path, onPhase) : apiRequest('POST', path)
 }
@@ -535,10 +550,9 @@ async function analysePapers(bundle: ProjectBundle, update?: UpdateAgent): Promi
   let done = 0
   const failed: string[] = []
   update?.({ type: 'status', scope: 'workflow', text: 'Analysing included papers…' })
-  const report = (paperId: string, text: string) => update?.({ type: 'paper-analysis-status', projectId, paperId, text })
   const fail = (paperId: string, message: string) => {
     failed.push(message)
-    report(paperId, message)
+    update?.({ type: 'paper-analysis-status', projectId, paperId, text: message, failed: true })
   }
   for (let offset = 0; offset < todo.length; offset += MAX_COMPARISON_PAPERS) {
     const paperIds = todo.slice(offset, offset + MAX_COMPARISON_PAPERS).map((paper) => paper.id)
@@ -555,7 +569,8 @@ async function analysePapers(bundle: ProjectBundle, update?: UpdateAgent): Promi
         }
         if (!paperId || !pending.has(paperId)) return
         if (event.type === 'progress' && event.phase && Object.hasOwn(WORKFLOW_PHASE, event.phase)) {
-          report(paperId, WORKFLOW_PHASE[event.phase])
+          update?.({ type: 'paper-analysis-status', projectId, paperId, text: WORKFLOW_PHASE[event.phase],
+            ...(event.phase === 'model_fallback' ? { fallback: true } : {}) })
         } else if (event.type === 'result' && event.data) {
           if (update) {
             const evidence: Evidence[] = []
@@ -568,7 +583,7 @@ async function analysePapers(bundle: ProjectBundle, update?: UpdateAgent): Promi
           pending.delete(paperId)
           fail(paperId, describeError(new ApiError(event.message ?? 'The analysis failed.', event.status ?? 502)))
         }
-      }, 330000)
+      }, 330000, true)
     } catch (error) {
       if (error instanceof ApiError && error.status !== 200) interrupted = describeError(error)
     }
@@ -578,14 +593,30 @@ async function analysePapers(bundle: ProjectBundle, update?: UpdateAgent): Promi
 }
 
 export function describeError(e: unknown): string {
-  if (!(e instanceof ApiError)) return 'Something went wrong. Please try again.'
+  if (!(e instanceof ApiError)) return 'This step could not be completed. Reload the project to check the result.'
   // The gap engine runs at most a couple of requests at once: say what to do instead of showing the raw code.
   if (/GAP_ENGINE_BUSY/.test(e.message)) return 'The AI is already working on another gap search. Please wait a few minutes until it finishes, then try again; there is no need to resend the request.'
+  if (e.status === 0) return 'Could not reach the server. Check your connection and reload the project before sending the request again.'
   if (e.status === 408) return e.message
-  if (e.status === 503) return `The service is temporarily unavailable: ${e.message}`
-  if (e.status === 504) return `The service took too long to respond: ${e.message}`
-  if (e.status === 502) return `The AI request did not succeed: ${e.message}`
-  if (e.status === 0) return `Could not reach the server: ${e.message}`
+  if (/\bGAP_AI_INVALID_OUTPUT\b/.test(e.message)) {
+    return 'Gap search stopped because the AI response did not pass validation. No new gaps were saved. (GAP_AI_INVALID_OUTPUT)'
+  }
+  if (/\bGAP_AI_TIMEOUT\b/.test(e.message)) {
+    return 'Gap search reached its time limit. No new gaps were saved. (GAP_AI_TIMEOUT)'
+  }
+  if (e.message === 'Gap verification returned invalid structured output; retry is available') {
+    return 'Gap verification stopped because the AI response did not pass validation. No new report was saved.'
+  }
+  if (e.message === 'Gap verification deadline exceeded; retry is available') {
+    return 'Gap verification reached its time limit. No new report was saved.'
+  }
+  if (/\bLLM_ERROR\b/.test(e.message)) {
+    return 'The AI could not complete this clarification turn. Try the turn again or cancel it. (LLM_ERROR)'
+  }
+  if (e.status === 429) return 'Too many requests. Wait a moment before trying again.'
+  if (e.status === 503) return `The service is temporarily unavailable. ${e.message}`
+  if (e.status === 504) return `The service reached its time limit. ${e.message}`
+  if (e.status === 502 && !e.message.trim()) return 'The service could not complete this step.'
   return e.message
 }
 
@@ -662,7 +693,7 @@ async function executeAgent(bundle: ProjectBundle, text: string, requestedGapId?
       try {
         if (update) {
           update({ type: 'status', scope: 'workflow', text: 'Preparing Key findings…' })
-          await runWorkflow(path, (text) => update({ type: 'status', scope: 'workflow', text }))
+          await runWorkflow(path, workflowProgress(update))
         } else {
           await apiRequest('POST', path)
         }
@@ -708,8 +739,7 @@ async function executeAgent(bundle: ProjectBundle, text: string, requestedGapId?
         'gaps', undefined, true)
     } catch (e) {
       if (e instanceof ApiError && e.status === 408) return reply(e.message, 'gaps', undefined, true)
-      const why = e instanceof ApiError && e.message ? ` (${e.message})` : ' because of the AI service or the literature source'
-      return reply(`Gap verification did not succeed${why}. Please try again in a few minutes.`)
+      return reply(describeError(e))
     }
   }
   if (intent === 'gaps') {
@@ -717,10 +747,10 @@ async function executeAgent(bundle: ProjectBundle, text: string, requestedGapId?
       return reply('Research gaps need compared papers first. Compare your included papers now:', undefined, ['Compare methods'])
     }
     try {
-      update?.({ type: 'status', text: 'Cross-checking the analysed papers for gaps…' })
+      update?.({ type: 'status', scope: 'workflow', text: 'Cross-checking the analysed papers for gaps…' })
       const path = `/projects/${bundle.project.id}/gaps/generate`
       const gaps = update
-        ? await runWorkflow<unknown[]>(path, (text) => update({ type: 'status', text }))
+        ? await runWorkflow<unknown[]>(path, workflowProgress(update))
         : await apiRequest<unknown[]>('POST', path, {})
       return reply(
         gaps.length > 0
@@ -773,10 +803,12 @@ export async function confirmProfile(projectId: string, profileVersion: number, 
 }
 
 export async function searchAfterClarification(bundle: ProjectBundle, update: UpdateAgent) {
-  update({ type: 'status', text: 'Searching for papers using the confirmed profile…' })
+  update({ type: 'status', scope: 'workflow', text: 'Searching for papers using the confirmed profile…' })
   if (demoEnabled()) return demo.searchAfterClarification(bundle)
   if (bundle.automaticSearchRequested && !bundle.automaticSearchCompleted) {
-    return apiRequest<Pick<SearchDto, 'id' | 'query'>>('POST', `/projects/${bundle.project.id}/literature-searches/automatic`, {}, 450000)
+    return runWorkflow<Pick<SearchDto, 'id' | 'query'>>(
+      `/projects/${bundle.project.id}/literature-searches/automatic`, workflowProgress(update), 450000,
+    )
   }
   // An initial search cannot be reused for a new search after confirmation.
   return findPapers(bundle, update, 450000)
@@ -1013,12 +1045,13 @@ export async function getBenchmarkSuggestions(projectId: string): Promise<Benchm
   return apiRequest('GET', `/projects/${projectId}/benchmark-suggestions`)
 }
 
-export async function discoverBenchmarkSuggestions(projectId: string): Promise<BenchmarkSuggestions> {
+export async function discoverBenchmarkSuggestions(projectId: string, onPhase?: WorkflowProgress): Promise<BenchmarkSuggestions> {
   if (demoEnabled()) return { suggestions: [], searched: true }
-  return apiRequest('POST', `/projects/${projectId}/benchmark-suggestions/discover`, undefined, 110_000)
+  const path = `/projects/${projectId}/benchmark-suggestions/discover`
+  return onPhase ? runWorkflow(path, onPhase, 110_000) : apiRequest('POST', path, undefined, 110_000)
 }
 
-export async function searchOpenAlexPapers(projectId: string, query: string, benchmarkName?: string): Promise<{ id: string }> {
+export async function searchOpenAlexPapers(projectId: string, query: string, benchmarkName?: string): Promise<Pick<SearchDto, 'id' | 'results'>> {
   if (demoEnabled()) throw new Error('OpenAlex search is available in your own projects.')
   const fromPublicationDate = benchmarkName
     ? new Date(Date.now() - 3 * 365 * 86_400_000).toISOString().slice(0, 10) : undefined
@@ -1089,7 +1122,7 @@ export async function verifyGap(projectId: string, gapId: string, update?: Updat
   update?.({ type: 'status', scope: 'workflow', text: 'Finding sources and checking evidence for the gap…' })
   const path = `/projects/${projectId}/gaps/${gapId}/verification`
   const report = update
-    ? await runWorkflow<VerificationReportDto>(path, (text) => update({ type: 'status', scope: 'workflow', text }))
+    ? await runWorkflow<VerificationReportDto>(path, workflowProgress(update))
     : await apiRequest<VerificationReportDto>('POST', path)
   return { ...mapReport(report), snapshotId: report.snapshotId }
 }

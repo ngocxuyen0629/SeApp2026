@@ -4,6 +4,7 @@ import {
   retryClarification as retryClarificationApi, selectDirection,
   searchAfterClarification, type AgentUpdate, type ResultsTab,
 } from '@/api/client'
+import { useFallbackToast } from '@/components/Toast'
 import { JOURNEY } from '@/lib/progress'
 import type { ChatMessage, Direction, Paper, ProjectBundle, StageId } from '@/types'
 
@@ -32,7 +33,7 @@ interface State {
   bundle: ProjectBundle | null
   thinking: boolean
   liveReply?: LiveReply
-  paperAnalysisSteps?: Record<string, string[]>
+  paperAnalysisProgress?: Record<string, { steps: string[]; running: boolean; error?: boolean }>
 }
 
 function reducer(state: State, a: Action): State {
@@ -47,14 +48,19 @@ function reducer(state: State, a: Action): State {
     if (update.type === 'paper-analysis-status' || update.type === 'paper-analysis-saved') {
       const bundle = state.bundle
       if (!bundle || bundle.project.id !== update.projectId) return state
-      const previous = state.paperAnalysisSteps?.[update.type === 'paper-analysis-status' ? update.paperId : update.analysis.paperId] ?? []
+      const paperId = update.type === 'paper-analysis-status' ? update.paperId : update.analysis.paperId
+      const previous = state.paperAnalysisProgress?.[paperId]?.steps ?? []
       if (update.type === 'paper-analysis-status') {
-        if (!update.start && previous.at(-1) === update.text) return state
+        if (!update.start && !update.failed && previous.at(-1) === update.text) return state
         const steps = update.start ? [update.text] : [...previous, update.text]
-        return { ...state, paperAnalysisSteps: { ...state.paperAnalysisSteps, [update.paperId]: steps } }
+        return { ...state, paperAnalysisProgress: {
+          ...state.paperAnalysisProgress, [paperId]: { steps, running: !update.failed, error: update.failed },
+        } }
       }
       const { analysis, evidence } = update
-      return { ...state, paperAnalysisSteps: { ...state.paperAnalysisSteps, [analysis.paperId]: [...previous, 'Analysis saved'] }, bundle: {
+      return { ...state, paperAnalysisProgress: {
+        ...state.paperAnalysisProgress, [paperId]: { steps: [...previous, 'Analysis saved'], running: false },
+      }, bundle: {
         ...bundle,
         analyses: [...bundle.analyses.filter((item) => item.paperId !== analysis.paperId), analysis],
         evidence: [...bundle.evidence.filter((item) => item.paperId !== analysis.paperId), ...evidence],
@@ -63,8 +69,7 @@ function reducer(state: State, a: Action): State {
     const previous = state.liveReply ?? { status: '', steps: [], text: '' }
     if (update.type === 'status' && previous.status === update.text && previous.scope === update.scope) return state
     const liveReply = update.type === 'status'
-      ? { ...previous, scope: update.scope, status: update.text,
-        steps: [...(update.scope === 'workflow' ? previous.steps : previous.steps.slice(-7)), update.text] }
+      ? { ...previous, scope: update.scope, status: update.text, steps: [...previous.steps, update.text] }
       : { ...previous, text: update.type === 'reset' ? '' : previous.text + update.delta }
     return { ...state, liveReply }
   }
@@ -103,7 +108,7 @@ interface ProjectApi {
   bundle: ProjectBundle | null
   thinking: boolean
   liveReply?: LiveReply
-  paperAnalysisSteps?: State['paperAnalysisSteps']
+  paperAnalysisProgress?: State['paperAnalysisProgress']
   updatePaper: (id: string, patch: Partial<Pick<Paper, 'selection' | 'readStatus'>>) => void
   setDirection: (id: string, selection: Direction['selection']) => Promise<void>
   /** Marks every unfinished step up to `through` done, stopping at the first one the server does not allow. */
@@ -130,7 +135,18 @@ export interface SentReply { message: ChatMessage; tab?: ResultsTab }
 const Ctx = createContext<ProjectApi | null>(null)
 
 export function ProjectProvider({ projectId, children }: { projectId: string; children: ReactNode }) {
+  const notifyFallback = useFallbackToast()
   const [state, dispatch] = useReducer(reducer, { status: 'loading', bundle: null, thinking: false })
+  const agentUpdates = useCallback(() => {
+    let fallbackNotified = false
+    return (update: AgentUpdate) => {
+      if (!fallbackNotified && 'fallback' in update && update.fallback) {
+        notifyFallback()
+        fallbackNotified = true
+      }
+      dispatch({ type: 'agent-update', update })
+    }
+  }, [notifyFallback])
   const bundleRef = useRef<ProjectBundle | null>(null)
   bundleRef.current = state.bundle
   const automaticSearchInProgress = useRef(false)
@@ -175,8 +191,9 @@ export function ProjectProvider({ projectId, children }: { projectId: string; ch
     setProfilePaperSearch({ query })
     dispatch({ type: 'thinking', value: true })
     try {
-      const result = await searchAfterClarification(bundle, (update) => dispatch({ type: 'agent-update', update }))
+      const result = await searchAfterClarification(bundle, agentUpdates())
       if (result?.id) setProfilePaperSearch({ query: result.query ?? query, id: result.id })
+      dispatch({ type: 'agent-update', update: { type: 'status', scope: 'workflow', text: 'Loading search results…' } })
       await refresh()
       dispatch({ type: 'automatic-search-completed' })
     } catch (error) {
@@ -185,7 +202,7 @@ export function ProjectProvider({ projectId, children }: { projectId: string; ch
       automaticSearchInProgress.current = false
       dispatch({ type: 'thinking', value: false })
     }
-  }, [refresh])
+  }, [agentUpdates, refresh])
 
   const confirmProfileAndSearch = useCallback<ProjectApi['confirmProfileAndSearch']>(async (version, onSearchStart) => {
     const before = bundleRef.current
@@ -266,7 +283,7 @@ export function ProjectProvider({ projectId, children }: { projectId: string; ch
     dispatch({ type: 'thinking', value: true })
     try {
       dispatch({ type: 'agent-update', update: { type: 'status', scope: 'clarification', text: 'Resuming the previous clarification turn…' } })
-      await retryClarificationApi(projectId, clientTurnId, undefined, (update) => dispatch({ type: 'agent-update', update }))
+      await retryClarificationApi(projectId, clientTurnId, undefined, agentUpdates())
       await reloadClarification()
     } catch (error) {
       await reloadClarification().catch(() => {})
@@ -274,7 +291,7 @@ export function ProjectProvider({ projectId, children }: { projectId: string; ch
     } finally {
       dispatch({ type: 'thinking', value: false })
     }
-  }, [projectId, reloadClarification])
+  }, [agentUpdates, projectId, reloadClarification])
 
   const cancelClarification = useCallback<ProjectApi['cancelClarification']>(async () => {
     dispatch({ type: 'thinking', value: true })
@@ -294,7 +311,7 @@ export function ProjectProvider({ projectId, children }: { projectId: string; ch
     dispatch({ type: 'message', message: user })
     dispatch({ type: 'thinking', value: true })
     try {
-      const reply = await askAgent(b, text, verificationGapId, (update) => dispatch({ type: 'agent-update', update }), initialIdea)
+      const reply = await askAgent(b, text, verificationGapId, agentUpdates(), initialIdea)
       const clarification = !!reply.message.clarification
       if (clarification) {
         dispatch({ type: 'tag-message', id: user.id, clarification })
@@ -320,11 +337,11 @@ export function ProjectProvider({ projectId, children }: { projectId: string; ch
     } finally {
       dispatch({ type: 'thinking', value: false })
     }
-  }, [projectId, refreshBundle, runAutomaticSearch])
+  }, [agentUpdates, projectId, refreshBundle, runAutomaticSearch])
 
   const api = useMemo<ProjectApi>(
-    () => ({ status, loadError, reload, bundle: state.bundle, thinking: state.thinking, liveReply: state.liveReply, paperAnalysisSteps: state.paperAnalysisSteps, refresh, updatePaper, setDirection, completeSteps, retryClarification, cancelClarification, sendMessage, confirmProfileAndSearch, profilePaperSearch, automaticSearchError: automaticSearchNotice, retryAutomaticSearch }),
-    [status, loadError, reload, state.bundle, state.thinking, state.liveReply, state.paperAnalysisSteps, refresh, updatePaper, setDirection, completeSteps, retryClarification, cancelClarification, sendMessage, confirmProfileAndSearch, profilePaperSearch, automaticSearchNotice, retryAutomaticSearch],
+    () => ({ status, loadError, reload, bundle: state.bundle, thinking: state.thinking, liveReply: state.liveReply, paperAnalysisProgress: state.paperAnalysisProgress, refresh, updatePaper, setDirection, completeSteps, retryClarification, cancelClarification, sendMessage, confirmProfileAndSearch, profilePaperSearch, automaticSearchError: automaticSearchNotice, retryAutomaticSearch }),
+    [status, loadError, reload, state.bundle, state.thinking, state.liveReply, state.paperAnalysisProgress, refresh, updatePaper, setDirection, completeSteps, retryClarification, cancelClarification, sendMessage, confirmProfileAndSearch, profilePaperSearch, automaticSearchNotice, retryAutomaticSearch],
   )
   return <Ctx.Provider value={api}>{children}</Ctx.Provider>
 }

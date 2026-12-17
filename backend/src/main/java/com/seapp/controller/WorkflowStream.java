@@ -1,6 +1,7 @@
 package com.seapp.controller;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
@@ -10,7 +11,11 @@ import java.util.function.Supplier;
 
 import org.springframework.http.MediaType;
 import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.web.context.request.RequestContextHolder;
+import org.springframework.web.context.request.ServletRequestAttributes;
 
+import com.seapp.client.WorkflowCheckpoint;
 import com.seapp.exception.ApiException;
 import com.seapp.exception.AiServiceException;
 import com.seapp.exception.GapVerificationException;
@@ -25,6 +30,7 @@ import tools.jackson.databind.json.JsonMapper;
 final class WorkflowStream implements Consumer<String> {
     private static final JsonMapper JSON = new JsonMapper();
     private final HttpServletResponse response;
+    private final UUID checkpointRun = checkpointRun();
     private boolean disconnected;
 
     private WorkflowStream(HttpServletResponse response) {
@@ -49,7 +55,9 @@ final class WorkflowStream implements Consumer<String> {
     }
 
     private void runWork(UUID paperId, Supplier<?> work) {
-        try {
+        UUID runId = paperId == null || checkpointRun == null ? checkpointRun
+                : UUID.nameUUIDFromBytes((checkpointRun + ":" + paperId).getBytes(StandardCharsets.UTF_8));
+        try (var checkpoint = new WorkflowCheckpoint(runId)) {
             send(paperId, Map.of("type", "result", "data", work.get()));
         } catch (ApiException ex) {
             error(paperId, ex.getStatus().value(), ex.getMessage());
@@ -64,6 +72,21 @@ final class WorkflowStream implements Consumer<String> {
         } catch (RuntimeException ex) {
             log.error("Workflow failed while streaming", ex);
             error(paperId, 500, "The workflow could not be completed.");
+        }
+    }
+
+    private static UUID checkpointRun() {
+        var auth = SecurityContextHolder.getContext().getAuthentication();
+        if (auth == null || !(RequestContextHolder.getRequestAttributes() instanceof ServletRequestAttributes attrs)) return null;
+        var request = attrs.getRequest();
+        String raw = request.getHeader("X-Workflow-Run");
+        if (raw == null || raw.length() != 36) return null;
+        try {
+            UUID runId = UUID.fromString(raw);
+            String scope = auth.getName() + ":" + request.getRequestURI() + ":" + runId;
+            return UUID.nameUUIDFromBytes(scope.getBytes(StandardCharsets.UTF_8));
+        } catch (IllegalArgumentException ex) {
+            return null;
         }
     }
 
