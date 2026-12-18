@@ -259,6 +259,7 @@ export interface Clarification {
   pending: { field: string; reason: string } | null
   pendingTurn: { clientTurnId: string; phase: string } | null
   searchQuery: string | null
+  searchQueries?: string[]
   keywordState?: 'MISSING' | 'CURRENT' | 'STALE'
   keywords: { core: string[]; synonyms: string[]; optional: string[] }
 }

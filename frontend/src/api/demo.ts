@@ -128,7 +128,8 @@ function clarificationOf(b: ProjectBundle): Clarification {
   return {
     pending: meta.status === 'CLARIFIED' || !field ? null : { field, reason },
     pendingTurn: null,
-    searchQuery: core.length ? core.map((t) => `"${t}"`).join(' AND ') : null,
+    searchQuery: core[0] ?? null,
+    searchQueries: core.slice(0, 1),
     keywords: { core, synonyms: core.length ? ['learning support', 'novice programmers'] : [], optional: core.length ? ['retention'] : [] },
   }
 }

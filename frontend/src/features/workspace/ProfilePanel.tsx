@@ -225,7 +225,7 @@ export function ProfilePanel({ onAsk, onAutomaticSearch, onGoTo, compact = false
           {visibleFields.map(renderFieldItem)}
         </ol>
 
-        {(hasTerms || clarification?.searchQuery) && (
+        {(hasTerms || !!clarification?.searchQueries?.length || clarification?.searchQuery) && (
           <details open={!compact || !!meta?.canConfirm} className="border-t border-line px-4">
             <summary className="cursor-pointer py-3 text-sm font-semibold text-ink">Search terms</summary>
             <section aria-label="Search terms" className="space-y-3 pb-4">
@@ -239,10 +239,14 @@ export function ProfilePanel({ onAsk, onAutomaticSearch, onGoTo, compact = false
                     </ul>
                   </div>
                 ))}
-              {clarification?.searchQuery && (
+              {(!!clarification?.searchQueries?.length || clarification?.searchQuery) && (
                 <div>
-                  <p className={SECTION}>Query</p>
-                  <code className="mt-1 block overflow-x-auto rounded-lg bg-canvas px-3 py-2 font-mono text-xs text-ink-soft">{clarification.searchQuery}</code>
+                  <p className={SECTION}>Planned queries</p>
+                  <ul className="mt-1 space-y-1" aria-label="Planned queries">
+                    {(clarification.searchQueries ?? (clarification.searchQuery ? [clarification.searchQuery] : [])).map(query => (
+                      <li key={query}><code className="block break-words rounded-lg bg-canvas px-3 py-2 font-mono text-xs text-ink-soft">{query}</code></li>
+                    ))}
+                  </ul>
                 </div>
               )}
             </section>
@@ -250,7 +254,7 @@ export function ProfilePanel({ onAsk, onAutomaticSearch, onGoTo, compact = false
         )}
         {meta?.canConfirm && (keywordState === 'STALE' || keywordState === 'MISSING') && (
           <div className="border-t border-line px-4 py-3">
-            <p className="text-sm text-ink-soft">{keywordState === 'STALE' ? 'Keywords are out of date.' : 'No keywords yet.'} Search can still run.</p>
+            <p className="text-sm text-ink-soft">{keywordState === 'STALE' ? 'Keywords are out of date.' : 'No keywords yet.'}</p>
             {onAsk && !clarification?.pendingTurn && (
               <button type="button" disabled={thinking} className="mt-2 text-sm font-medium text-brand disabled:opacity-50" onClick={() => onAsk(regenerateKeywordsRequest)}>
                 {keywordState === 'STALE' ? 'Refresh keywords' : 'Generate keywords'}

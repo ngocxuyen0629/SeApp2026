@@ -15,7 +15,8 @@ from ..core.config import settings
 from ..core.llm.factory import create_chat_model
 from ..core.paper_identity import normalize_doi, title_key
 from .openalex_client import OpenAlexClient
-from .schemas import PaperMetadata, ProfileSearchRequest, ScopePlan
+from .query_attempts import AttemptLog, attempt_log
+from .schemas import PaperMetadata, ProfileSearchRequest, QueryAttempt, ScopePlan
 from .semantic_scholar_client import SemanticScholarClient
 from .services import UpstreamFailure, decide
 
@@ -30,10 +31,20 @@ class ProfileSearchState(TypedDict, total=False):
     fallback_query: str | None
     title_lookup: bool
     papers: list[PaperMetadata]
+    attempts: list[QueryAttempt]
+    include_attempts: bool
+
+
+class SearchesFailed(Exception):
+    def __init__(self, attempts: list[QueryAttempt]):
+        super().__init__("The literature sources are unavailable")
+        self.attempts = attempts
 
 
 async def plan_search(state: ProfileSearchState):
     request = state['request']
+    if request.queries:
+        return {'queries': request.queries, 'title_lookup': request.title_lookup and len(request.queries) == 1}
     profile = {'query': request.query, 'originalIdea': request.original_idea, 'fields': request.fields}
     scopes = await search_profiles(profile, for_metadata=True)
     queries = list(dict.fromkeys(scope['query'] for scope in scopes))
@@ -44,20 +55,101 @@ async def plan_search(state: ProfileSearchState):
 
 async def retrieve_papers(state: ProfileSearchState):
     request = state['request']
-    batches = await asyncio.gather(*(
-        _search_query(query, request, original_query=state.get('fallback_query'), title_lookup=state.get('title_lookup', False))
-        for query in state['queries']
-    ), return_exceptions=True)
+    logs = [AttemptLog(index=i) for i in range(len(state['queries']))]
+
+    async def search_one(query, log):
+        token = attempt_log.set(log)
+        try:
+            return await _search_query(
+                query, request, original_query=state.get('fallback_query'),
+                title_lookup=state.get('title_lookup', False),
+            )
+        finally:
+            attempt_log.reset(token)
+
+    batches = await asyncio.gather(*(search_one(query, log)
+                                     for query, log in zip(state['queries'], logs, strict=True)),
+                                   return_exceptions=True)
     successful = [batch for batch in batches if isinstance(batch, list)]
+    attempts = [attempt for log in logs for attempt in log.attempts]
     if not successful:
+        if state.get('include_attempts') and attempts and all(isinstance(batch, httpx.HTTPError) for batch in batches):
+            raise SearchesFailed(attempts) from batches[0]
         raise batches[0]
+    papers = merge_batches(successful, fuse=bool(request.queries) and not request.independent)
+    if request.queries and not request.independent and not state.get('title_lookup'):
+        papers = await rank_papers_by_scope(papers, request.queries)
+    result = {'papers': papers[:request.limit]}
+    if state.get('include_attempts'):
+        result['attempts'] = attempts
+    return result
+
+
+def merge_batches(batches, *, fuse):
+    def identity(paper):
+        return normalize_doi(paper.doi) or (paper.source_provider, paper.external_id)
+
     papers = {}
-    for layer in zip_longest(*successful):
+    for layer in zip_longest(*batches):
         for paper in layer:
             if paper is not None:
-                identity = normalize_doi(paper.doi) or (paper.source_provider, paper.external_id)
-                papers.setdefault(identity, paper)
-    return {'papers': list(papers.values())[:request.limit]}
+                papers.setdefault(identity(paper), paper)
+    if not fuse or len(batches) <= 1:
+        return list(papers.values())
+    ranks = {}
+    for batch in batches:
+        seen = set()
+        for rank, paper in enumerate(batch, start=1):
+            key = identity(paper)
+            if key not in seen:
+                ranks[key] = ranks.get(key, 0) + 1 / (60 + rank)
+                seen.add(key)
+    first_seen = {}
+    for batch in batches:
+        for paper in batch:
+            first_seen.setdefault(identity(paper), len(first_seen))
+    return [papers[key] for key in sorted(papers, key=lambda key: (-ranks[key], first_seen[key]))]
+
+
+async def rank_papers_by_scope(papers: list[PaperMetadata], queries: list[str]) -> list[PaperMetadata]:
+    """Check that papers cover the combined research scope before returning them."""
+    if not papers or not settings.llm_base_url or not settings.llm_api_key:
+        return papers
+    data = await _json(
+        'Screen academic search results using their titles and abstracts. The first query gives the primary '
+        'research scope. Later queries offer alternate terminology or related approaches within that scope. '
+        'Identify the essential concepts and their relationship from the primary query. For every paper assign '
+        'direct if it substantively studies all essential concepts together in the requested relationship; '
+        'related if the title or abstract shows all essential concepts in the same paper but the relationship is less central; '
+        'partial if any essential concept is missing, incidental, or unsupported, or the paper is outside the scope. '
+        'Sharing keywords, using a general-purpose probability score, or mentioning an application as future work '
+        'does not establish the required relationship. Use only the supplied title and abstract as evidence. '
+        'Return {"assessments":[{"index":0,"match":"direct|related|partial"}]}, with each input index exactly once.',
+        {
+            'queries': queries,
+            'papers': [
+                {'index': index, 'title': (paper.title or '')[:350], 'abstract': (paper.abstract_text or '')[:1100]}
+                for index, paper in enumerate(papers)
+            ],
+        },
+        model=settings.m3_llm_model, tokens=2000, timeout=24,
+    )
+    grades = {'direct': 0, 'related': 1, 'partial': 2}
+    assessments = data.get('assessments')
+    if not isinstance(assessments, list):
+        return papers
+    rank = {}
+    for entry in assessments:
+        if not isinstance(entry, dict):
+            return papers
+        index, match = entry.get('index'), entry.get('match')
+        if (type(index) is not int or not 0 <= index < len(papers) or index in rank
+                or not isinstance(match, str) or match not in grades):
+            return papers
+        rank[index] = grades[match]
+    if len(rank) != len(papers):
+        return papers
+    return [papers[index] for index in sorted(range(len(papers)), key=rank.__getitem__) if rank[index] < grades['partial']]
 
 
 async def _search_query(query, request, *, original_query, title_lookup=False):

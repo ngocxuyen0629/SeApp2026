@@ -177,6 +177,7 @@ interface LeaderboardEntry {
   evaluationPaperUrl?: string | null; referencePaperUrl?: string | null; paperFiltered: boolean
 }
 interface SearchDto {
+  queryAttempts?: QueryAttempt[] | null
   id: string
   query?: string
   status?: string
@@ -1027,7 +1028,15 @@ export async function getSearchBenchmarkEvidence(searchId: string): Promise<Benc
   return res?.benchmarkSota ?? []
 }
 
-export interface PastSearch { id: string; provider: string; query: string; status: string; resultCount: number; createdAt: string; error: string | null; benchmarkSearch?: boolean; benchmarks?: string[]; afterClarification?: boolean; pdfScreened?: boolean }
+export interface QueryAttempt {
+  index: number
+  provider: string
+  query: string
+  status: 'results' | 'empty' | 'error' | 'cached'
+  filters: Record<string, string | number>
+}
+
+export interface PastSearch { queryAttempts?: QueryAttempt[] | null; id: string; provider: string; query: string; status: string; resultCount: number; createdAt: string; error: string | null; benchmarkSearch?: boolean; benchmarks?: string[]; afterClarification?: boolean; pdfScreened?: boolean }
 export interface BenchmarkSuggestions {
   suggestions: {
     id: string

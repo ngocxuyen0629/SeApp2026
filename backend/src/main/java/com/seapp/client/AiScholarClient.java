@@ -1,6 +1,7 @@
 package com.seapp.client;
 
 import com.seapp.dto.PaperMetadata;
+import com.seapp.dto.SearchExecution;
 import com.seapp.dto.paper.BenchmarkSuggestionDto.Candidate;
 import com.seapp.dto.paper.CitationNeighborhood;
 import org.springframework.beans.factory.annotation.Value;
@@ -61,39 +62,36 @@ public class AiScholarClient {
                 Map.of("fields", fields), Candidate[].class, progress));
     }
 
-    public List<PaperMetadata> searchProfile(String query, String idea, Map<?, ?> fields, LocalDate cutoff, int limit) {
-        return benchmarkClient.post().uri("/api/v1/papers/profile-search").body(profileSearchBody(query, idea, fields, cutoff, limit))
-                .retrieve().body(new ParameterizedTypeReference<List<PaperMetadata>>() {});
-    }
-
-    public List<PaperMetadata> searchProfile(String query, String idea, Map<?, ?> fields, LocalDate cutoff,
-                                             int limit, Consumer<String> progress) {
-        return List.of(AiWorkflowStream.post(benchmarkClient, "/api/v1/papers/profile-search/stream",
-                profileSearchBody(query, idea, fields, cutoff, limit), PaperMetadata[].class, progress));
-    }
-
-    private Map<String, Object> profileSearchBody(String query, String idea, Map<?, ?> fields, LocalDate cutoff, int limit) {
-        var body = new LinkedHashMap<String, Object>(Map.of("query", query, "original_idea", idea,
-                "fields", fields, "limit", limit));
+    public SearchExecution searchProfile(List<String> queries, boolean titleLookup, boolean independent,
+                                         LocalDate cutoff, int limit, Consumer<String> progress) {
+        var body = new LinkedHashMap<String, Object>(Map.of(
+                "query", queries.getFirst(), "queries", queries, "title_lookup", titleLookup,
+                "independent", independent, "limit", limit));
         if (cutoff != null) body.put("cutoff", cutoff.toString());
-        return body;
+        if (progress != null) {
+            return AiWorkflowStream.post(benchmarkClient, "/api/v1/papers/profile-search/stream?include_attempts=true",
+                    body, SearchExecution.class, progress);
+        }
+        return benchmarkClient.post().uri("/api/v1/papers/profile-search?include_attempts=true")
+                .body(body).retrieve().body(SearchExecution.class);
     }
 
-    public List<PaperMetadata> search(String provider, String query, int perPage, int page) {
+    public SearchExecution search(String provider, String query, int perPage, int page) {
         return search(provider, query, perPage, page, null, false, false, null);
     }
 
-    public List<PaperMetadata> search(String provider, String query, int perPage, int page,
+    public SearchExecution search(String provider, String query, int perPage, int page,
                                      LocalDate fromPublicationDate, boolean newest) {
         return search(provider, query, perPage, page, fromPublicationDate, newest, false, null);
     }
 
-    public List<PaperMetadata> search(String provider, String query, int perPage, int page,
+    public SearchExecution search(String provider, String query, int perPage, int page,
                                      LocalDate fromPublicationDate, boolean newest, boolean mostCited, Integer minCitations) {
-        PaperMetadata[] arr = restClient.get()
+        return restClient.get()
                 .uri(b -> {
                     b.path("/api/v1/papers/search")
-                        .queryParam("q", query)
+                        .queryParam("q", "{query}")
+                        .queryParam("include_attempts", true)
                         .queryParam("provider", normalizeProvider(provider))
                         .queryParam("per_page", perPage > 0 ? perPage : 100)
                         .queryParam("page", page > 0 ? page : 1);
@@ -101,11 +99,10 @@ public class AiScholarClient {
                     if (newest) b.queryParam("newest", true);
                     if (mostCited) b.queryParam("most_cited", true);
                     if (minCitations != null) b.queryParam("min_citations", minCitations);
-                    return b.build();
+                    return b.build(query);
                 })
                 .retrieve()
-                .body(PaperMetadata[].class);
-        return arr == null ? List.of() : List.of(arr);
+                .body(SearchExecution.class);
     }
 
     public PaperMetadata getWork(String provider, String externalId) {

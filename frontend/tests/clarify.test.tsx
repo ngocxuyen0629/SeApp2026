@@ -250,14 +250,15 @@ describe('ProfilePanel (numbered details, search terms)', () => {
     expect(items[1]).toHaveTextContent('2')
   })
 
-  it('lists the search terms and the first search once there are some', () => {
-    set(bundle({ profile: fields, profileMeta: meta(), clarification: { pending: null, searchQuery: '"AI tutoring" AND retention', keywords: { core: ['AI tutoring'], synonyms: ['learning support'], optional: [] } } }))
+  it('lists all planned queries in order alongside the search terms', () => {
+    set(bundle({ profile: fields, profileMeta: meta(), clarification: { pending: null, searchQuery: '"AI tutoring" AND retention', searchQueries: ['"AI tutoring" AND retention', 'educational tutors and retention'], keywords: { core: ['AI tutoring'], synonyms: ['learning support'], optional: [] } } }))
     render(<ProfilePanel />)
     const terms = screen.getByRole('region', { name: 'Search terms' })
     expect(within(terms).getByText('AI tutoring')).toBeInTheDocument()
     expect(within(terms).getByText('learning support')).toBeInTheDocument()
     expect(within(terms).queryByText('Optional')).toBeNull()
     expect(within(terms).getByText('"AI tutoring" AND retention')).toBeInTheDocument()
+    expect(within(terms).getByText('educational tutors and retention')).toBeInTheDocument()
   })
 
   it('has no search-terms section while there are none', () => {

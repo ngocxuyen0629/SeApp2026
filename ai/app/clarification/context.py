@@ -101,13 +101,13 @@ def build_context(
         if session.pending_question
         else None,
         "confirmed_fields": {
-            name: value.value
+            name: confirmed if isinstance(value, list) else confirmed[0]
             for name, value in profile.profile_data.fields.__dict__.items()
-            if not isinstance(value, list)
-            and value.status == "CONFIRMED"
-            and not value.deferred
-            and not value.not_applicable
-            and not value.clarification_needed
+            if (confirmed := [
+                item.value for item in (value if isinstance(value, list) else [value])
+                if item.status == "CONFIRMED" and not item.deferred and not item.not_applicable
+                and not item.clarification_needed
+            ])
         },
     }
     if phase == "compose":

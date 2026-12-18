@@ -80,6 +80,16 @@ def _identifier_parts(value):
     return {part for part in parts if len(part) >= 3}
 
 
+def contains_restricted_term(value, restrictions):
+    normalized = normalize_term(value)
+    parts = _identifier_parts(value)
+    for term in restrictions:
+        phrase = normalize_term(term)
+        if phrase and (phrase in normalized or parts & _identifier_parts(phrase)):
+            return True
+    return False
+
+
 def _valid_term(value):
     if not value or not any(char.isalnum() for char in value):
         return False

@@ -9,6 +9,7 @@ from urllib.parse import quote
 import httpx
 
 from ..core.config import settings
+from .query_attempts import finish_attempt, start_attempt
 from .schemas import PaperMetadata
 from .similarity_graph import build_similarity_graph, citing_index
 from ..core.paper_identity import arxiv_id, normalize_doi, source_identifier
@@ -83,6 +84,7 @@ class OpenAlexClient:
             params["sort"] = "cited_by_count:desc"
         elif newest:
             params["sort"] = "publication_date:desc"
+        attempt = start_attempt("openalex", query, **{key: params[key] for key in ("filter", "sort") if key in params})
         if gateway := settings.scholar_gateway_url.rstrip("/"):
             key = settings.clarification_service_key
             async with httpx.AsyncClient(timeout=self.timeout) as client:
@@ -93,7 +95,8 @@ class OpenAlexClient:
             r = await self.search_upstream(params)
         r.raise_for_status()
         data = r.json()
-        return [self._to_metadata(w) for w in data.get("results", []) or []]
+        papers = [self._to_metadata(w) for w in data.get("results", []) or []]
+        return finish_attempt(attempt, papers)
 
     async def search_upstream(self, params):
         async with self._client() as client:

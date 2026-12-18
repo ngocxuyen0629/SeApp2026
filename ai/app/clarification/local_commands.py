@@ -196,7 +196,7 @@ def apply_command(service, session, command, *, profile_version=None, refreshed_
         candidate = confirm_profile(
             profile, profile_version if profile_version is not None else session.last_reviewed_version
         )
-        if refreshed_keywords and refreshed_keywords.limited().core_terms:
+        if refreshed_keywords and refreshed_keywords.limited().queries:
             candidate.profile_data.search_keywords = refreshed_keywords.limited()
             candidate.profile_data.keyword_state = "CURRENT"
             candidate.profile_data.keyword_version = candidate.version

@@ -23,7 +23,7 @@ from .schemas import (
 from .models import Composition, LocalCommand, Reply
 from .offline import OfflineLlmClient
 from .rules import REQUIRED_FIELDS, evaluate_readiness, issue_fingerprint
-from .search import initial_search_query, keywords_current
+from .search import paper_queries, validate_search_keywords
 from .service import ClarificationService
 from .store import SqliteSessionStore
 from .web_search import WebSearchCache
@@ -103,18 +103,19 @@ class ApiRuntime:
         if notice is not None:
             reply, text, steps = Reply(kind="NOTICE"), notice, []
         question = session.pending_question
+        view = profile_view(profile, tuple(term.quote for term in store.restricted_terms()))
         return SessionView(
             session_id=session.id,
             project_id=session.project_id,
             revision=session.revision,
             run_status=session.run_status,
             offline=self.settings.offline,
-            profile=profile_view(profile),
+            profile=view,
             readiness=evaluate_readiness(profile),
             pending_turn=pending_view(session),
             pending_question=QuestionView(**question.model_dump()) if question else None,
             last_reviewed_version=session.last_reviewed_version,
-            initial_search_query=initial_search_query(profile),
+            initial_search_query=view.profile_data["keywords"] or None,
             suggested_title=session.suggested_title,
             reply=reply,
             display_text=text,
@@ -169,8 +170,9 @@ class ApiRuntime:
             async with asyncio.timeout(min(15, self.settings.timeout_seconds)):
                 raw = await llm.compose(context, None)
             composition = Composition.model_validate(raw)
-            limited = composition.search_keywords.limited()
-            return limited if limited.core_terms else None
+            limited = validate_search_keywords(profile, composition.search_keywords,
+                                               tuple(term.quote for term in service.store.restricted_terms()))
+            return limited if limited.queries else None
         except (ValueError, TimeoutError, ConnectionError, OSError):
             return None
 
@@ -389,7 +391,7 @@ class ApiRuntime:
                 if (
                     request.action == "confirm"
                     and evaluate_readiness(current.current_profile).can_confirm
-                    and not keywords_current(current.current_profile)
+                    and not paper_queries(current.current_profile, tuple(term.quote for term in store.restricted_terms()))
                 ):
                     refreshed_keywords = await self._refresh_keywords_for_confirm(service, current)
                 return service.apply_local_command(
@@ -404,7 +406,7 @@ class ApiRuntime:
                 and not self.settings.offline
                 and (self.llm_factory is not None or self.settings.api_key is not None)
                 and evaluate_readiness(session.current_profile).can_confirm
-                and not keywords_current(session.current_profile)
+                and not paper_queries(session.current_profile, tuple(term.quote for term in store.restricted_terms()))
             )
             result = self.execute(store, session, operation, model=needs_model)
             if request.action == "skip":

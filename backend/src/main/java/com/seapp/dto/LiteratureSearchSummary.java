@@ -26,5 +26,6 @@ public record LiteratureSearchSummary(
         boolean benchmarkSearch,
         boolean afterClarification,
         List<String> benchmarks,
-        boolean pdfScreened
+        boolean pdfScreened,
+        List<QueryAttempt> queryAttempts
 ) {}

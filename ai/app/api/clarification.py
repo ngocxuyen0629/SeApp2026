@@ -140,8 +140,9 @@ def create_router(runtime: ApiRuntime) -> APIRouter:
     ):
         with runtime.locked(project_id, session_id) as (store, _):
             items = store.list_profiles(session_id, after_version=after_version, limit=limit)
+            restrictions = tuple(term.quote for term in store.restricted_terms())
             return ProfilePage(
-                items=[profile_view(p) for p in items],
+                items=[profile_view(p, restrictions) for p in items],
                 next_after_version=items[-1].version if items else after_version,
             )
 

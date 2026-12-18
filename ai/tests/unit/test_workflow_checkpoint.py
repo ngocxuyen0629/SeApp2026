@@ -20,6 +20,38 @@ from app.papers import benchmark_nodes, search_nodes, workflow as papers
 from app.papers.schemas import ProfileSearchRequest
 
 
+def test_failed_query_report_does_not_prevent_explicit_retry(resume, monkeypatch):
+    import httpx
+
+    from app.papers.query_attempts import finish_attempt, start_attempt
+
+    calls = []
+
+    async def scholar(query, *_args, **_kwargs):
+        calls.append(query)
+        attempt = start_attempt("semanticscholar", query)
+        if len(calls) == 1:
+            raise httpx.ConnectError("provider unavailable")
+        paper = search_nodes._scholar._to_metadata({"paperId": "recovered", "title": "Recovered"})
+        return finish_attempt(attempt, [paper])
+
+    async def openalex(query, *_args, **_kwargs):
+        start_attempt("openalex", query)
+        raise httpx.ConnectError("fallback unavailable")
+
+    monkeypatch.setattr(search_nodes._scholar, "search", scholar)
+    monkeypatch.setattr(search_nodes._openalex, "search", openalex)
+    request = ProfileSearchRequest(query="Decision models", queries=["Decision models"])
+    failed = resume(papers.search_profile(request, include_attempts=True))
+    assert failed.failed
+    assert [attempt.status for attempt in failed.attempts] == ["error", "error"]
+
+    recovered = resume(papers.search_profile(request, include_attempts=True))
+    assert not recovered.failed
+    assert [paper.external_id for paper in recovered.papers] == ["recovered"]
+    assert calls == ["Decision models", "Decision models"]
+
+
 class Request(BaseModel):
     text: str
 

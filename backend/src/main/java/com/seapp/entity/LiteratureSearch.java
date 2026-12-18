@@ -3,6 +3,7 @@ package com.seapp.entity;
 import com.seapp.dto.BenchmarkBaseline;
 import com.seapp.dto.BenchmarkSota;
 import com.seapp.dto.LeaderboardEntry;
+import com.seapp.dto.QueryAttempt;
 import com.seapp.enums.SearchPurpose;
 import com.seapp.enums.SearchStatus;
 import jakarta.persistence.*;
@@ -38,6 +39,10 @@ public class LiteratureSearch {
 
     @Column(name = "query_text", nullable = false, columnDefinition = "TEXT")
     private String queryText;
+
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(name = "query_attempts")
+    private List<QueryAttempt> queryAttempts;
 
     @Column(name = "benchmark_name", length = 100)
     private String benchmarkName;

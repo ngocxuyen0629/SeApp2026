@@ -174,11 +174,20 @@ def test_clarification_help_does_not_show_profile_review(monkeypatch, tmp_path, 
 
 
 def test_ready_profile_reply_points_to_confirmation_and_preserves_review(monkeypatch, tmp_path):
+    from unittest.mock import AsyncMock
+
+    from app.clarification.offline import OfflineLlmClient
+
     headers = {"X-Service-Key": "test-key"}
     base = f"/api/v1/clarification/projects/{uuid4()}/sessions"
     session_id = str(uuid4())
     url = f"{base}/{session_id}"
     idea = "topic=AI tutoring; domain=education; research_problem=Students forget key concepts; target=Undergraduates"
+    queries = ["AI tutoring and concept retention", "intelligent tutoring systems and undergraduate retention"]
+    compose = AsyncMock(return_value={
+        "search_keywords": {"core_terms": ["AI tutoring", "concept retention"], "queries": queries},
+    })
+    monkeypatch.setattr(OfflineLlmClient, "compose", compose)
     with _client(monkeypatch, tmp_path) as client:
         created = client.post(base, headers=headers, json={"sessionId": session_id, "originalIdea": idea})
         assert created.status_code == 201
@@ -190,6 +199,8 @@ def test_ready_profile_reply_points_to_confirmation_and_preserves_review(monkeyp
         assert view["readiness"]["can_confirm"]
         assert view["lastReviewedVersion"] == view["profile"]["version"]
         assert view["profile"]["profileData"]["fields"]["topic"]["value"] == "AI tutoring"
+        assert view["initialSearchQuery"] == queries[0]
+        assert view["profile"]["profileData"]["search_keywords"]["queries"] == queries
         assert "**Confirm & find papers**" in view["displayText"]
         assert "**Xác nhận**" in view["displayText"]
         assert "MISSING_KEYWORDS" not in view["displayText"]
@@ -218,6 +229,11 @@ def test_ready_profile_reply_points_to_confirmation_and_preserves_review(monkeyp
         assert "Đã xác nhận" in confirmed["displayText"]
         assert "giải thích thêm" not in (confirmed["reply"]["explanation"] or "")
         assert confirmed["reply"]["options"] == ["Tìm bài báo"]
+        reloaded = client.get(url, headers=headers).json()
+        for snapshot in (confirmed, reloaded):
+            assert snapshot["initialSearchQuery"] == queries[0]
+            assert snapshot["profile"]["profileData"]["search_keywords"]["queries"] == queries
+        compose.assert_awaited_once()
 
 
 def test_router_owns_pools_for_the_app_lifespan(monkeypatch, tmp_path):

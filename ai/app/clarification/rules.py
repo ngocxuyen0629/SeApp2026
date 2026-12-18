@@ -20,6 +20,9 @@ KEYWORD_FIELDS = frozenset({
     "context",
     "phenomenon_or_intervention",
     "expected_outcome",
+    "constraints",
+    "outcome_measure",
+    "comparison",
 })
 
 STUDY_DESIGN_FIELDS = frozenset({

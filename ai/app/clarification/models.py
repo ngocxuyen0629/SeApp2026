@@ -1,5 +1,6 @@
 """Validated domain contracts shared by policy, persistence and adapters."""
 
+import re
 from datetime import UTC, datetime
 from typing import Annotated, Literal
 from urllib.parse import urlsplit
@@ -125,6 +126,9 @@ class KeywordGroups(Model):
     core_terms: list[Text] = Field(default_factory=list, max_length=100)
     synonyms: list[Text] = Field(default_factory=list, max_length=100)
     optional_terms: list[Text] = Field(default_factory=list, max_length=100)
+    queries: list[Text] = Field(default_factory=list, max_length=100)
+    title_lookup: StrictBool = False
+    independent: StrictBool = False
 
     def limited(
         self, limit: int = 5, *, synonym_limit: int = 3, optional_limit: int = 3
@@ -147,7 +151,17 @@ class KeywordGroups(Model):
                     continue
                 selected[group].append(term)
                 seen.add(key)
-        return type(self)(**selected)
+        queries = {}
+        for value in self.queries:
+            query = " ".join(value.split())
+            if query and len(query) <= 500 and not re.search(r"(?:^|\s)cites:", query, re.I):
+                queries.setdefault(query.casefold(), query)
+        planned = list(queries.values())[:3]
+        return type(self)(
+            **selected, queries=planned,
+            title_lookup=self.title_lookup and len(planned) == 1,
+            independent=self.independent and len(planned) > 1,
+        )
 
 
 class UserExcerpt(Model):

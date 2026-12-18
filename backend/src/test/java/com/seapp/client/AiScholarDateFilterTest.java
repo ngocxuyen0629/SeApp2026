@@ -13,7 +13,7 @@ class AiScholarDateFilterTest {
         var server=HttpServer.create(new InetSocketAddress("127.0.0.1",0),0);
         server.createContext("/api/v1/papers/search",exchange->{
             query.set(exchange.getRequestURI().getQuery());
-            var bytes="[]".getBytes();
+            var bytes="{\"papers\":[],\"attempts\":[],\"failed\":false}".getBytes();
             exchange.getResponseHeaders().set("Content-Type","application/json");
             exchange.sendResponseHeaders(200,bytes.length);
             exchange.getResponseBody().write(bytes); exchange.close();
@@ -22,7 +22,7 @@ class AiScholarDateFilterTest {
         try {
             var client=new AiScholarClient("http://127.0.0.1:"+server.getAddress().getPort(),5, "");
             client.search("openalex","AI tutoring",10,1,LocalDate.of(2024,11,15),true);
-            assertThat(query.get()).contains("from_publication_date=2024-11-15","newest=true","per_page=10");
+            assertThat(query.get()).contains("from_publication_date=2024-11-15","newest=true","per_page=10","include_attempts=true");
             client.search("openalex", "AI tutoring", 5, 1, LocalDate.of(2024, 11, 15), false, true, 20);
             assertThat(query.get()).contains("from_publication_date=2024-11-15", "most_cited=true", "min_citations=20", "per_page=5")
                     .doesNotContain("newest=");

@@ -31,7 +31,7 @@ from .rules import (
     REQUIRED_FIELDS, apply_analysis, canonical_payload, confirm_profile, evaluate_readiness,
     issue_fingerprint, resolve_chat_issue,
 )
-from .search import keywords_current
+from .search import keywords_current, paper_queries, validate_search_keywords
 from .web_search import TavilyWebSearch, merge_sources, public_queries, rank_sources
 
 WEB_SEARCH_TIMEOUT_SECONDS = 8
@@ -539,8 +539,12 @@ class TurnEngine:
         explanation = "\n".join(analysis.explanations) if local_turn else ""
         reply_data = local_reply(target, candidate, language=language) if target else Reply(kind="NOTICE")
         outcome = None
-        needs_keywords = not keywords_current(candidate) and ready and (confirm_only or regenerate)
-        should_compose = (not just_confirmed) and (
+        restrictions = tuple(term.quote for term in self.store.restricted_terms()) if ready else ()
+        needs_keywords = ready and (
+            regenerate or (not keywords_current(candidate) and confirm_only
+                           and (not just_confirmed or not paper_queries(candidate, restrictions)))
+        )
+        should_compose = needs_keywords or (not just_confirmed) and (
             not local_turn
             or regenerate
             or (
@@ -552,7 +556,7 @@ class TurnEngine:
             )
             or needs_keywords
         )
-        if just_confirmed:
+        if just_confirmed and not needs_keywords:
             reply_data = Reply(kind="NOTICE", options=["Find papers" if english else "Tìm bài báo"])
             question = render_review(candidate, language=language)
         elif should_compose:
@@ -575,8 +579,12 @@ class TurnEngine:
                     composition = Composition.model_validate(raw)
                 if not allow_question and (composition.question or composition.options):
                     raise ValueError("Compose cannot ask without a target")
-                if needs_keywords and target is None and not composition.search_keywords.limited().core_terms:
-                    raise LlmOutputError("MISSING_KEYWORDS", "LLM returned no core keywords")
+                if needs_keywords:
+                    composition.search_keywords = validate_search_keywords(
+                        candidate, composition.search_keywords, restrictions,
+                    )
+                    if target is None and not composition.search_keywords.queries:
+                        raise LlmOutputError("MISSING_KEYWORDS", "LLM returned no usable paper queries")
                 self.timings["validation_s"] += time.perf_counter() - started
                 return composition
 
@@ -588,9 +596,9 @@ class TurnEngine:
                 )
                 composition, outcome = await self._call("COMPOSE", operation)
                 explanation = composition.explanation or explanation
-                if needs_keywords and composition.search_keywords.limited().core_terms:
+                if needs_keywords and composition.search_keywords.queries:
                     candidate = candidate.model_copy(deep=True)
-                    candidate.profile_data.search_keywords = composition.search_keywords.limited()
+                    candidate.profile_data.search_keywords = composition.search_keywords
                     candidate.profile_data.keyword_state = "CURRENT"
                     candidate.profile_data.keyword_version = candidate.version
                 question = (

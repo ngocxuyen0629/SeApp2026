@@ -7,7 +7,7 @@ from langsmith import tracing_context
 from ..core.config import settings
 from ..core.workflow_checkpoint import invoke_workflow
 from . import benchmark_nodes, search_nodes
-from .schemas import PaperMetadata, ProfileBenchmarkSuggestion, ProfileSearchRequest
+from .schemas import PaperMetadata, ProfileBenchmarkSuggestion, ProfileSearchRequest, QueryAttempt, SearchExecution
 
 _profile_search_graph = (
     StateGraph(search_nodes.ProfileSearchState)
@@ -32,10 +32,19 @@ _benchmark_graph = (
 )
 
 
-async def search_profile(request: ProfileSearchRequest) -> list[PaperMetadata]:
-    with tracing_context(enabled=False):
-        result = await invoke_workflow(_profile_search_graph, "m3-search-v1", request, {"request": request},
-                                       checkpoint_types=(PaperMetadata,))
+async def search_profile(request: ProfileSearchRequest, *, include_attempts: bool = False):
+    try:
+        with tracing_context(enabled=False):
+            result = await invoke_workflow(
+                _profile_search_graph, "m3-search-v3" if include_attempts else "m3-search-v3-papers",
+                request, {"request": request, "include_attempts": include_attempts},
+                checkpoint_types=(PaperMetadata, QueryAttempt),
+            )
+    except search_nodes.SearchesFailed as exc:
+        # Leave retrieval unfinished in the checkpoint so an explicit retry contacts the sources again.
+        return SearchExecution(papers=[], attempts=exc.attempts, failed=True)
+    if include_attempts:
+        return SearchExecution(papers=result['papers'], attempts=result['attempts'])
     return result['papers']
 
 
