@@ -11,7 +11,8 @@ from pydantic import BaseModel, Field
 
 from ..core.config import settings
 from ..papers.openalex_client import OpenAlexClient
-from ..papers.schemas import PaperMetadata, ProfileBenchmarkRequest, ProfileBenchmarkSuggestion, ProfileSearchRequest
+from ..papers.query_attempts import AttemptLog, attempt_log
+from ..papers.schemas import PaperMetadata, ProfileBenchmarkRequest, ProfileBenchmarkSuggestion, ProfileSearchRequest, SearchExecution
 from ..papers.semantic_scholar_client import SemanticScholarBusy, SemanticScholarClient
 from ..papers.services import UpstreamFailure
 from ..papers.workflow import benchmarks_configured, search_profile, suggest_benchmarks
@@ -34,7 +35,7 @@ def pick_client(provider: str):
     return _openalex
 
 
-@router.get("/api/v1/papers/search", response_model=list[PaperMetadata])
+@router.get("/api/v1/papers/search", response_model=list[PaperMetadata] | SearchExecution)
 async def papers_search(
     q: str = Query(min_length=1),
     provider: str = Query("openalex"),
@@ -44,30 +45,41 @@ async def papers_search(
     newest: bool = False,
     most_cited: bool = False,
     min_citations: int | None = Query(None, ge=0),
+    include_attempts: bool = False,
 ):
     """Search papers and return normalized metadata."""
+    log_capture = AttemptLog() if include_attempts else None
+    token = attempt_log.set(log_capture)
     try:
         client = pick_client(provider)
         if from_publication_date is not None or newest or most_cited or min_citations is not None:
             if from_publication_date is not None and from_publication_date > date.today():
                 raise HTTPException(422, "Ngày bắt đầu không được nằm trong tương lai.")
-            return await client.search(q, per_page, page, from_publication_date=from_publication_date,
-                                       newest=newest, most_cited=most_cited, min_citations=min_citations)
-        return await client.search(q, per_page, page)
-    except SemanticScholarBusy as exc:
+            papers = await client.search(q, per_page, page, from_publication_date=from_publication_date,
+                                         newest=newest, most_cited=most_cited, min_citations=min_citations)
+        else:
+            papers = await client.search(q, per_page, page)
+        return SearchExecution(papers=papers, attempts=log_capture.attempts) if log_capture else papers
+    except httpx.HTTPError as exc:
+        if log_capture and log_capture.attempts:
+            return SearchExecution(papers=[], attempts=log_capture.attempts, failed=True)
+        if not isinstance(exc, SemanticScholarBusy):
+            raise HTTPException(status_code=502, detail="Scholarly search unavailable") from exc
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     except HTTPException:
         raise
     except Exception as exc:  # upstream/network failure
         raise HTTPException(status_code=502, detail=f"scholarly search failed: {exc}") from exc
+    finally:
+        attempt_log.reset(token)
 
 
-@router.post("/api/v1/papers/profile-search", response_model=list[PaperMetadata])
+@router.post("/api/v1/papers/profile-search", response_model=list[PaperMetadata] | SearchExecution)
 async def papers_profile_search(request: ProfileSearchRequest,
-                                x_service_key: str = Header(default='')):
+                                x_service_key: str = Header(default=''), include_attempts: bool = False):
     _require_service_key(x_service_key)
     try:
-        return await search_profile(request)
+        return await search_profile(request, include_attempts=True) if include_attempts else await search_profile(request)
     except SemanticScholarBusy as exc:
         raise HTTPException(503, 'Semantic Scholar is rate limited') from exc
     except httpx.HTTPError as exc:
@@ -76,9 +88,10 @@ async def papers_profile_search(request: ProfileSearchRequest,
 
 
 @router.post("/api/v1/papers/profile-search/stream")
-async def papers_profile_search_stream(request: ProfileSearchRequest, http_request: Request, x_service_key: str = Header(default='')):
+async def papers_profile_search_stream(request: ProfileSearchRequest, http_request: Request,
+                                       x_service_key: str = Header(default=''), include_attempts: bool = False):
     _require_service_key(x_service_key)
-    return workflow_stream(lambda _: papers_profile_search(request, x_service_key), http_request)
+    return workflow_stream(lambda _: papers_profile_search(request, x_service_key, include_attempts), http_request)
 
 
 def _require_service_key(x_service_key: str):

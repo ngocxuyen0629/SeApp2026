@@ -1,63 +1,82 @@
 import json
-import re
-from urllib.parse import urlsplit
-
-from .models import FieldValue, Issue, Profile, QuestionTarget, Reply, WebSource
-from .profile_guidance import QUESTIONS, clarification_reason, open_questions
+from .models import Composition, FieldValue, GroundedComposition, Issue, Profile, QuestionTarget, Reply
+from .profile_guidance import QUESTIONS, is_descriptive_study, open_questions
 from .rules import REQUIRED_FIELDS, evaluate_readiness, issue_values
+from .web_search import canonicalize_url
 
-_WEB_CITATION = re.compile(r"\[\[([1-9][0-9]{0,3})\|([^\[\]\\\r\n]+)\]\]")
 
+def plain_markdown(text):
+    """Render plain text from grounded blocks without accepting model-authored links."""
+    punctuation = frozenset("\\" + chr(96) + "*_[]<>!#~|")
+    def escape_word(word):
+        # Escape GFM autolink prefixes without encoding ordinary sentence punctuation.
+        for char in ":@.":
+            if (char == "@" and "@" in word) or (
+                char == ":" and "://" in word
+            ) or (char == "." and word.casefold().lstrip("<(").startswith("www.")):
+                word = word.replace(char, f"&#{ord(char)};")
+        return word
 
-def render_web_citations(
-    question: str, sources: dict[int, WebSource], lookup_term: str = "",
-) -> tuple[str, list[WebSource]]:
-    linked: set[int] = set()
-    pattern = _WEB_CITATION
-    term_source_id = None
-    if lookup_term and not any(char in lookup_term for char in "[]\\`$"):
-        term_pattern = rf"(?<!\w){re.escape(lookup_term)}(?!\w)"
-        already_linked = any(
-            match[2].casefold() == lookup_term.casefold() and int(match[1]) in sources
-            for match in _WEB_CITATION.finditer(question)
-        )
-        if not already_linked:
-            term_source_id = next((
-                source_id for source_id, source in sources.items()
-                if re.search(term_pattern, source.title, re.IGNORECASE)
-            ), None)
-        if term_source_id is not None:
-            pattern = re.compile(rf"{_WEB_CITATION.pattern}|(?P<term>(?i:{term_pattern}))")
-
-    def replace(match: re.Match[str]) -> str:
-        nonlocal term_source_id
-        if match.lastgroup == "term":
-            source_id, label = term_source_id, match[0]
-            term_source_id = None
+    escaped = "".join(
+        "&amp;" if char == "&" else "\\" + char if char in punctuation else char
+        for char in text
+    )
+    # Preserve original whitespace for both paragraphs and inline text.
+    result = []
+    word = []
+    for char in escaped:
+        if char.isspace():
+            if word:
+                result.append(escape_word("".join(word)))
+                word.clear()
+            result.append(char)
         else:
-            source_id, label = int(match[1]), match[2]
-        source = sources.get(source_id)
-        if source is None or not label.strip():
-            return label
-        linked.add(source_id)
-        return f"[{label}](<{source.url}>)"
-
-    question = pattern.sub(replace, question)
-    return question, [source for source_id, source in sources.items() if source_id not in linked]
+            word.append(char)
+    if word:
+        result.append(escape_word("".join(word)))
+    return "".join(result)
 
 
-def render_source_links(sources, *, prefix: str) -> str:
-    if not sources:
-        return ""
-    links = []
-    for index, source in enumerate(sources, 1):
-        try:
-            host = (urlsplit(source.url).hostname or "").lower().removeprefix("www.")
-        except ValueError:
-            host = ""
-        label = f"{index} · {host}" if host else str(index)
-        links.append(f"[{label}](<{source.url}>)")
-    return f"{prefix}: " + ", ".join(links)
+def supported_sources(block, visible_sources):
+    """Resolve only citations with a verbatim excerpt from the supplied source."""
+    matches = {}
+    for source_id, quote in zip(block.source_ids, block.source_quotes):
+        source = visible_sources.get(source_id)
+        clean_quote = " ".join(quote.split())
+        if source and len(clean_quote) >= 12 and clean_quote in " ".join(source.snippet.split()):
+            matches[source_id] = source
+    return matches
+
+
+def render_grounded_answer(answer: GroundedComposition, visible_sources, *, english):
+    blocks = []
+    for block in answer.answer_blocks:
+        references = [
+            f"[{source_id}](<{canonicalize_url(source.url)}>)"
+            for source_id, source in supported_sources(block, visible_sources).items()
+        ]
+        if block.source_ids and not references:
+            blocks.append("I could not verify this detail." if english else "Mình chưa xác minh được chi tiết này.")
+            continue
+        text = plain_markdown(block.text)
+        blocks.append(f"{text} {' '.join(references)}" if references else text)
+    if sum(map(len, blocks)) + 2 * (len(blocks) - 1) > 8000:
+        last = blocks.pop()
+        kept = []
+        length = len(last)
+        for block in blocks:
+            if length + len(block) + 2 > 8000:
+                break
+            kept.append(block)
+            length += len(block) + 2
+        blocks = [*kept, last] if len(last) <= 8000 else []
+    return Composition(
+        question="\n\n".join(blocks) or None,
+        options=[plain_markdown(option) for option in answer.options],
+        explanation=plain_markdown(answer.explanation),
+        search_keywords=answer.search_keywords,
+    )
+
 
 GUIDANCE = {
     "research_problem": (
@@ -197,8 +216,11 @@ def question_text(
         return "\n".join([*descriptions, "Bạn muốn giữ hay điều chỉnh phạm vi nào?"])
     if target.reason == "REFINE" and profile:
         value = getattr(profile.profile_data.fields, target.field)
+        detail = getattr(value, "clarification_needed", None)
+        prefix = f"Đã ghi nhận “{value.value}”. " if getattr(value, "value", None) else ""
         return (
-            f"Đã ghi nhận “{value.value}”. {clarification_reason(target.field, value)}\n"
+            prefix
+            + (f"{detail}\n" if detail else "")
             + QUESTIONS[target.field]
             + "\n\n"
             + render_suggestions(list(GUIDANCE.get(target.field, ()))[:option_limit])
@@ -359,7 +381,8 @@ def render_problem_profile(profile: Profile, *, language=None) -> str:
             pending = [value.value for value in values if value.value and not value.not_applicable]
             if pending:
                 lines.append(f"- **{label}** — {', '.join(pending)} {unconfirmed_text}")
-    if not fields.outcome_measure.value and not fields.outcome_measure.deferred and not fields.outcome_measure.not_applicable:
+    measure = fields.outcome_measure
+    if not (is_descriptive_study(profile) or measure.value or measure.deferred or measure.not_applicable):
         lines.append(measure_line)
     return "\n".join(lines)
 

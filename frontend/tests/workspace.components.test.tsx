@@ -837,7 +837,11 @@ describe('filters and actions on the tabs', () => {
   it('opens an earlier search without linking its papers or submitting another search', async () => {
     const run = { provider: 'openalex', status: 'COMPLETED', resultCount: 1, error: null }
     client.listSearches.mockResolvedValue([
-      { ...run, id: 's2', query: 'ehr rag', createdAt: '2026-11-05T10:00:00Z' },
+      { ...run, id: 's2', query: 'ehr rag', createdAt: '2026-11-05T10:00:00Z', queryAttempts: [
+        { index: 0, query: 'ehr rag', provider: 'semanticscholar', status: 'empty', filters: {} },
+        { index: 0, query: 'ehr rag', provider: 'openalex', status: 'results', filters: {} },
+        { index: 1, query: 'clinical retrieval, a;b', provider: 'openalex', status: 'cached', filters: {} },
+      ] },
       { ...run, id: 's1', query: 'tutoring', createdAt: '2026-11-04T10:00:00Z' },
     ])
     client.getSearchStage.mockImplementation(async (id: string) => ({
@@ -848,7 +852,14 @@ describe('filters and actions on the tabs', () => {
     await userEvent.click(await screen.findByText(/Earlier searches/))
     await userEvent.click(screen.getByRole('button', { name: /ehr rag/ }))
     expect(await screen.findByText('Archived paper')).toBeVisible()
-    expect(screen.getByRole('searchbox', { name: 'Search papers' })).toHaveValue('ehr rag')
+    const input = screen.getByRole('searchbox', { name: 'Search papers' })
+    expect(input).toHaveValue('ehr rag')
+    const queries = screen.getByRole('list', { name: 'Queries used' })
+    expect(within(queries).getByText('ehr rag')).toBeVisible()
+    expect(within(queries).getByText('clinical retrieval, a;b')).toBeVisible()
+    expect(queries).toHaveTextContent('OpenAlex · Cached')
+    await userEvent.type(input, ' draft')
+    expect(queries).not.toHaveTextContent('draft')
     expect(client.getSearchStage).toHaveBeenCalledWith('s2', 'RANKED')
     expect(client.searchOpenAlexPapers).not.toHaveBeenCalled()
   })

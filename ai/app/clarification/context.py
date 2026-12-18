@@ -1,14 +1,16 @@
 """Bound serialized model input, retaining mandatory facts and exact source quotes."""
 
 import json
+from urllib.parse import urlsplit
 import re
 from collections import defaultdict
 from importlib.resources import files
 from itertools import chain
 from typing import Literal
 
+from .web_search import MAX_GROUNDING_SOURCES
 from .models import LlmContext, Profile, QuestionTarget, Session
-from .profile_guidance import clarification_reason, open_questions
+from .profile_guidance import open_questions
 from .rules import evaluate_readiness, source_ids, unresolved_required_fields
 from .search import keywords_current
 
@@ -23,10 +25,11 @@ M2_CHAT_MARKDOWN = (
 PROMPTS = {
     phase: files(f"{__package__}.prompts").joinpath(f"{phase}.txt").read_text(encoding="utf-8")
     .replace("{chat_markdown}", M2_CHAT_MARKDOWN)
-    for phase in ("analyze", "refine", "compose")
+    for phase in ("analyze", "compose")
 }
 
 
+WEB_ANALYZE_PROMPT = files(f"{__package__}.prompts").joinpath("web_analyze.txt").read_text(encoding="utf-8")
 MAX_CONTEXT_CHARS = 24000
 
 
@@ -76,9 +79,9 @@ def explored_perspectives(messages, *, limit: int = 9, max_item_chars: int = 160
 
 
 def build_context(
-    session: Session, *, phase: Literal["analyze", "refine", "compose"], candidate: Profile | None = None,
-    target: QuestionTarget | None = None, history=(), focus=None, web_history=(),
-    generate_keywords: bool | None = None, allow_reply: bool = False, grounding=(),
+    session: Session, *, phase: Literal["analyze", "compose"], candidate: Profile | None = None,
+    target: QuestionTarget | None = None, history=(), source_catalog=None, restricted_terms=(),
+    generate_keywords: bool | None = None, allow_reply: bool = False, grounding=(), ambiguity=None,
 ) -> LlmContext:
     profile = candidate or session.current_profile
     current = session.recent_messages[-1:]
@@ -98,16 +101,18 @@ def build_context(
         if session.pending_question
         else None,
         "confirmed_fields": {
-            name: value.value
+            name: confirmed if isinstance(value, list) else confirmed[0]
             for name, value in profile.profile_data.fields.__dict__.items()
-            if not isinstance(value, list)
-            and value.status == "CONFIRMED"
-            and not value.deferred
-            and not value.not_applicable
-            and not clarification_reason(name, value)
+            if (confirmed := [
+                item.value for item in (value if isinstance(value, list) else [value])
+                if item.status == "CONFIRMED" and not item.deferred and not item.not_applicable
+                and not item.clarification_needed
+            ])
         },
     }
     if phase == "compose":
+        if ambiguity and target:
+            mandatory["ambiguity"] = ambiguity
         mandatory["generate_keywords"] = (
             (not keywords_current(profile) and evaluate_readiness(profile).can_confirm)
             if generate_keywords is None
@@ -117,27 +122,26 @@ def build_context(
             mandatory["allow_reply"] = True
         if grounding:
             mandatory["web_grounding"] = [
-                {"id": index, "title": source.title, "snippet": source.snippet}
-                for index, source in enumerate(grounding[:3], 1)
+                {
+                    "id": index,
+                    "title": source.title,
+                    "publisher_host": urlsplit(source.url).hostname,
+                    "document_path": urlsplit(source.url).path[:200],
+                    "snippet": source.snippet,
+                }
+                for index, source in enumerate(grounding[:MAX_GROUNDING_SOURCES], 1)
             ]
         if angles := explored_perspectives(chain(history, session.recent_messages[:-1])):
             mandatory["explored_perspectives"] = angles
-    elif phase == "refine":
-        analysis = session.pending_turn.analysis
-        mandatory["clarification_focus"] = focus.question
-        exchanges = []
-        first_args = analysis.model_dump(mode="json", exclude={"web_lookup", "web_call_id", "web_refinement"})
-        source_id = 1
-        for call_id, lookup, status, web_sources in web_history:
-            args = ({} if exchanges else first_args) | {"lookup": lookup}
-            exchanges.append((
-                {"id": call_id, "name": "web_search", "args": args},
-                {"status": status, "sources": [
-                    {"id": index, **source.model_dump()} for index, source in enumerate(web_sources, source_id)
-                ]},
-            ))
-            source_id += len(web_sources)
-        mandatory["web_tool_exchanges"] = exchanges
+    elif source_catalog is not None:
+        mandatory["web_search_available"] = True
+        if restricted_terms:
+            mandatory["restricted_terms"] = list(restricted_terms)
+        if source_catalog:
+            mandatory["prior_web_sources"] = [
+                {"id": source_id, "title": source.title, "excerpt": source.snippet[:180]}
+                for source_id, source in source_catalog.items()
+            ]
 
     # Keep the meaning of an ordinal reply even when the long suggestion turn drops out.
     if current and len(session.recent_messages) >= 2:
@@ -197,14 +201,31 @@ def build_context(
         f"{PROMPTS[phase]}\n{language_instruction}{title_instruction}"
         " Preserve exact source quotes, user-provided values, and schema keys."
     )
+    if source_catalog is not None:
+        prompt += "\n" + WEB_ANALYZE_PROMPT
     budget = MAX_CONTEXT_CHARS - len(prompt) - len(target_suffix(phase, target))
     payload = encode(selected)
     if len(payload) > budget:
         # Compress only the model payload; validators still receive the original messages.
         wire_sources = _compact_sources(profile, sources)
         payload = encode(selected)
-        if len(payload) > budget and "web_grounding" in mandatory:
-            mandatory.pop("web_grounding", None)
+        while len(payload) > budget and "web_grounding" in mandatory:
+            # The evidence order covers distinct queries before adding alternatives.
+            mandatory["web_grounding"].pop()
+            if not mandatory["web_grounding"]:
+                mandatory.pop("web_grounding")
+            payload = encode(selected)
+        while len(payload) > budget and "prior_web_sources" in mandatory:
+            mandatory["prior_web_sources"].pop()
+            if not mandatory["prior_web_sources"]:
+                mandatory.pop("prior_web_sources")
+            payload = encode(selected)
+        if len(payload) > budget and "restricted_terms" in mandatory:
+            # An incomplete privacy context cannot authorize retrieval.
+            mandatory.pop("restricted_terms")
+            mandatory["web_search_available"] = False
+            prompt = prompt.removesuffix("\n" + WEB_ANALYZE_PROMPT)
+            budget = MAX_CONTEXT_CHARS - len(prompt) - len(target_suffix(phase, target))
             payload = encode(selected)
         if len(payload) > budget and "explored_perspectives" in mandatory:
             mandatory.pop("explored_perspectives", None)
@@ -242,6 +263,15 @@ def build_context(
         trial_payload = encode(trial)
         if len(trial_payload) <= budget:
             selected, payload = trial, trial_payload
+    # Spend remaining space on complete excerpts without evicting the conversation.
+    for entry in mandatory.get("prior_web_sources", []):
+        preview = entry["excerpt"]
+        entry["excerpt"] = source_catalog[entry["id"]].snippet
+        trial_payload = encode(selected)
+        if len(trial_payload) <= budget:
+            payload = trial_payload
+        else:
+            entry["excerpt"] = preview
     sources.update({message.id: message for message in selected})
     sources.update({message.id: message for _, _, message in memory})
     return LlmContext(
@@ -249,6 +279,10 @@ def build_context(
         source_index=sources,
         system_prompt=prompt,
         payload=payload,
+        visible_sources={
+            entry["id"]: grounding[entry["id"] - 1]
+            for entry in mandatory.get("web_grounding", [])
+        },
         phase=phase,
         profile=profile,
         pending_question=session.pending_question,

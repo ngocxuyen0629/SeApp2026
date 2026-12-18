@@ -15,6 +15,7 @@ from uuid import UUID, uuid4
 from filelock import FileLock
 
 from .models import (
+    UserExcerpt,
     Analysis,
     Attempt,
     Issue,
@@ -26,13 +27,14 @@ from .models import (
     Session,
     TurnResult,
     WebSource,
-    WebSearchCall,
     now,
 )
 from .intents import decision_answer, is_regenerate_keywords
 from .rendering import decision_question
-from .rules import _validate_source, canonical_payload, chat_budget_exhausted, issue_fingerprint, source_ids
-from .web_search import meaningful_tokens
+from .rules import (
+    _validate_source, canonical_payload, chat_budget_exhausted, issue_fingerprint, source_ids, validate_study_design,
+)
+from .web_search import normalize_term, source_id
 
 SCHEMA = """
 CREATE TABLE sessions(id TEXT PRIMARY KEY, revision INTEGER NOT NULL, metadata TEXT NOT NULL,
@@ -425,29 +427,6 @@ class SqliteSessionStore:
         status = "interrupted" if row["status"] == "started" else row["status"]
         return status, [WebSource.model_validate(source) for source in json.loads(row["sources"] or "[]")]
 
-    def reserve_web_call(self, session, call: WebSearchCall):
-        with self._transaction():
-            self.connection.execute(
-                "CREATE TABLE IF NOT EXISTS web_tool_calls("
-                "turn_id TEXT NOT NULL REFERENCES turns(id), call_id TEXT NOT NULL, "
-                "lookup TEXT NOT NULL, status TEXT NOT NULL, sources TEXT, elapsed_ms REAL, "
-                "PRIMARY KEY(turn_id,call_id))"
-            )
-            return bool(self._write(
-                "INSERT INTO web_tool_calls(turn_id,call_id,lookup,status) VALUES(?,?,?,'started') "
-                "ON CONFLICT(turn_id,call_id) DO NOTHING",
-                (str(session.pending_turn.client_turn_id), call.id, call.lookup.model_dump_json()),
-            ).rowcount)
-
-    def finish_web_call(self, session, call_id, sources, *, status, elapsed_ms):
-        with self._transaction():
-            self._write(
-                "UPDATE web_tool_calls SET status=?,sources=?,elapsed_ms=? "
-                "WHERE turn_id=? AND call_id=? AND status='started'",
-                (status, json.dumps([source.model_dump() for source in sources], ensure_ascii=False),
-                 elapsed_ms, str(session.pending_turn.client_turn_id), call_id),
-            )
-
     def web_call_history(self, session):
         if not self.connection.execute(
             "SELECT 1 FROM sqlite_master WHERE type='table' AND name='web_tool_calls'"
@@ -476,69 +455,95 @@ class SqliteSessionStore:
             return None
         return row["status"], [WebSource.model_validate(source) for source in json.loads(row["sources"] or "[]")]
 
-    def save_topic_grounding(self, session, query: str, status: str, sources: list[WebSource], elapsed_ms: float) -> None:
+    def remember_restrictions(self, excerpts):
+        if not excerpts:
+            return
         with self._transaction():
             self.connection.execute(
-                "CREATE TABLE IF NOT EXISTS topic_groundings("
-                "turn_id TEXT PRIMARY KEY REFERENCES turns(id), "
-                "query TEXT NOT NULL, status TEXT NOT NULL, sources TEXT NOT NULL, elapsed_ms REAL)"
+                "CREATE TABLE IF NOT EXISTS web_restrictions ("
+                "message_id TEXT NOT NULL, quote TEXT NOT NULL, PRIMARY KEY(message_id, quote))"
             )
+            for excerpt in excerpts:
+                self._write(
+                    "INSERT OR IGNORE INTO web_restrictions(message_id, quote) VALUES(?, ?)",
+                    (str(excerpt.message_id), excerpt.quote),
+                )
+
+    def restricted_terms(self):
+        if not self._has_table("web_restrictions"):
+            return []
+        return [
+            UserExcerpt(message_id=row["message_id"], quote=row["quote"])
+            for row in self.connection.execute("SELECT message_id, quote FROM web_restrictions")
+        ]
+
+    def _has_table(self, name):
+        return self.connection.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (name,)
+        ).fetchone() is not None
+
+    def web_query_result(self, session, query):
+        if not self._has_table("web_search_attempts"):
+            return None
+        row = self.connection.execute(
+            "SELECT status, sources FROM web_search_attempts "
+            "WHERE turn_id=? AND query=? ORDER BY id DESC LIMIT 1",
+            (str(session.pending_turn.client_turn_id), normalize_term(query)),
+        ).fetchone()
+        if row is None:
+            return None
+        return row["status"], [WebSource.model_validate(item) for item in json.loads(row["sources"])]
+
+    def reserve_web_query(self, session, query, limit, *, from_cache=False):
+        with self._transaction():
+            self.connection.execute(
+                "CREATE TABLE IF NOT EXISTS web_search_attempts("
+                "id INTEGER PRIMARY KEY, turn_id TEXT NOT NULL REFERENCES turns(id), "
+                "query TEXT NOT NULL, status TEXT NOT NULL, sources TEXT NOT NULL DEFAULT '[]', "
+                "request_count INTEGER NOT NULL)"
+            )
+            count = self.connection.execute(
+                "SELECT COALESCE(SUM(request_count), 0) FROM web_search_attempts"
+            ).fetchone()[0]
+            if not from_cache and count >= limit:
+                return None
+            return self._write(
+                "INSERT INTO web_search_attempts(turn_id, query, status, request_count) VALUES(?, ?, 'started', ?)",
+                (str(session.pending_turn.client_turn_id), normalize_term(query), int(not from_cache)),
+            ).lastrowid
+
+    def finish_web_query(self, attempt_id, status, sources):
+        with self._transaction():
             self._write(
-                "INSERT INTO topic_groundings(turn_id, query, status, sources, elapsed_ms) "
-                "VALUES(?, ?, ?, ?, ?) ON CONFLICT(turn_id) DO NOTHING",
-                (
-                    str(session.pending_turn.client_turn_id),
-                    query,
-                    status,
-                    json.dumps([source.model_dump() for source in sources], ensure_ascii=False),
-                    elapsed_ms,
-                ),
+                "UPDATE web_search_attempts SET status=?, sources=? WHERE id=?",
+                (status, json.dumps([source.model_dump() for source in sources], ensure_ascii=False), attempt_id),
             )
 
-    def topic_grounding_count(self) -> int:
-        if not self.connection.execute(
-            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='topic_groundings'"
-        ).fetchone():
-            return 0
-        row = self.connection.execute("SELECT COUNT(*) FROM topic_groundings WHERE status='found'").fetchone()
-        return int(row[0]) if row else 0
-
-    def recent_web_sources(self, *, limit: int = 3, query_hint: str | None = None) -> list[WebSource]:
-        rows: list[tuple[int, int, str]] = []
-        for table in ("web_tool_calls", "topic_groundings"):
-            if not self.connection.execute(
-                "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,)
-            ).fetchone():
+    def web_source_catalog(self, *, limit=16):
+        rows = []
+        for table in ("web_search_attempts", "web_tool_calls", "topic_groundings", "web_lookups"):
+            if not self._has_table(table):
                 continue
-            for row in self.connection.execute(
+            rows.extend(self.connection.execute(
                 f"SELECT t.rowid AS turn_order, w.rowid AS row_order, w.sources "
                 f"FROM {table} w JOIN turns t ON t.id = w.turn_id "
-                f"WHERE w.status = 'found' ORDER BY t.rowid DESC, w.rowid DESC LIMIT 5"
-            ):
-                rows.append((row["turn_order"], row["row_order"], row["sources"]))
-        rows.sort(key=lambda item: (item[0], item[1]), reverse=True)
-        hint_tokens = {token.casefold() for token in meaningful_tokens(query_hint)} if query_hint else set()
-        selected: list[WebSource] = []
-        seen_urls: set[str] = set()
-        for _, _, raw_sources in rows:
-            for raw in json.loads(raw_sources or "[]"):
+                f"WHERE w.status='found' AND t.status='COMPLETED' "
+                f"ORDER BY t.rowid DESC, w.rowid DESC LIMIT ?", (limit,),
+            ).fetchall())
+        rows.sort(key=lambda row: (row["turn_order"], row["row_order"]), reverse=True)
+        catalog = {}
+        for row in rows:
+            for raw in json.loads(row["sources"]):
                 source = WebSource.model_validate(raw)
-                if source.url in seen_urls:
-                    continue
-                seen_urls.add(source.url)
-                if hint_tokens:
-                    source_tokens = {
-                        token.casefold() for token in meaningful_tokens(f"{source.title} {source.snippet}")
-                    }
-                    if not (hint_tokens & source_tokens):
-                        continue
-                selected.append(source)
-                if len(selected) >= limit:
-                    return selected
-        return selected
+                catalog.setdefault(source_id(source), source)
+                if len(catalog) == limit:
+                    return catalog
+        return catalog
 
     def validate_profile(self, profile, extra_messages=()):
         sources = {m.id: m for m in self.get_messages(source_ids(profile)) + list(extra_messages)}
+        if design := profile.profile_data.study_design:
+            validate_study_design(design, sources)
         for value in profile.profile_data.fields.__dict__.values():
             for field in value if isinstance(value, list) else [value]:
                 _validate_source(field, sources)

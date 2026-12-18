@@ -18,6 +18,7 @@ import httpx
 
 from ..core.config import settings
 from ..core.paper_identity import arxiv_id
+from .query_attempts import finish_attempt, start_attempt
 from .schemas import PaperMetadata
 
 DEFAULT_BASE_URL = "https://api.semanticscholar.org"
@@ -132,20 +133,24 @@ class SemanticScholarClient:
         offset = max(0, (pg - 1) * pp)
 
         cache_key = (query, pp, pg, from_publication_date, newest, most_cited, min_citations)
-        if cache_key in self._cache:
-            return list(self._cache[cache_key])
-
         params = {"query": query, "limit": pp, "offset": offset, "fields": FIELDS}
         if from_publication_date:
             params["publicationDateOrYear"] = f"{from_publication_date.isoformat()}:"
         if min_citations is not None:
             params["minCitationCount"] = min_citations
 
+        if newest or most_cited:
+            params["sort"] = "publicationDate:desc" if newest else "citationCount:desc"
+        attempt = start_attempt("semanticscholar", query, **{
+            key: params[key] for key in ("publicationDateOrYear", "minCitationCount", "sort") if key in params
+        })
+        if cache_key in self._cache:
+            return finish_attempt(attempt, list(self._cache[cache_key]), cached=True)
+
         async with httpx.AsyncClient(timeout=self.timeout) as client:
             if newest or most_cited:
                 params.pop("limit")
                 params.pop("offset")
-                params["sort"] = "publicationDate:desc" if newest else "citationCount:desc"
                 rows = []
                 while len(rows) < offset + pp:
                     r = await self.request(client, "/graph/v1/paper/search/bulk", params=params)
@@ -165,7 +170,7 @@ class SemanticScholarClient:
         if len(self._cache) >= 128:
             self._cache.pop(next(iter(self._cache)))
         self._cache[cache_key] = list(out)
-        return out
+        return finish_attempt(attempt, out)
 
     async def get(self, external_id: str) -> PaperMetadata | None:
         async with httpx.AsyncClient(timeout=self.timeout) as client:

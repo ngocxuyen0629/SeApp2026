@@ -1,8 +1,6 @@
 """Shared clarification priorities and open questions for the literature handoff."""
 
-import re
-
-from .models import FieldValue, Profile
+from .models import Profile
 
 EXPLORATION_FIELDS = (
     "target",
@@ -41,59 +39,15 @@ ENGLISH_OPEN_QUESTIONS = {
     "comparison": "Which group or condition should it be compared with, or is no comparison needed?",
     "constraints": "Which constraints directly affect the scope of the study?",
 }
-_OBSERVATION_CHOSEN = "Đã chọn hướng quan sát; cần làm rõ sẽ ghi nhận điều gì trong nhiệm vụ cụ thể."
-_OUTCOME_TOO_BROAD = "Cần nêu kết quả cụ thể và dấu hiệu hoặc tiêu chí để quan sát kết quả đó."
-_ENGLISH_REASONS = {
-    _OBSERVATION_CHOSEN: "An observation approach is chosen; clarify what will be recorded in the specific task.",
-    _OUTCOME_TOO_BROAD: "State a specific outcome and the signs or criteria for observing it.",
-}
-
-
-def clarification_reason(name: str, value: FieldValue) -> str | None:
-    """A confirmed preference may still be too broad to operationalize."""
-    if value.clarification_needed:
-        return value.clarification_needed
-    text = (value.value or "").strip().casefold().rstrip(".!?")
-    if name == "outcome_measure" and text in {
-        "độ chính xác hoặc chất lượng kết quả",
-        "thời gian, số lần thử hoặc mức độ hoàn thành",
-        "giải thích, quan sát hoặc phỏng vấn để hiểu cách thực hiện",
-    }:
-        return _OBSERVATION_CHOSEN
-    if name in {"expected_outcome", "outcome_measure"} and text in {
-        "hiệu quả",
-        "hiệu quả thực hiện",
-        "hiệu suất",
-        "performance",
-        "effectiveness",
-    }:
-        return _OUTCOME_TOO_BROAD
-    return None
-
-
-_SURVEY_OR_DESCRIPTIVE = re.compile(
-    r"\b(?:survey|overview|landscape|taxonomy|review|benchmark(?:s)?\s+(?:evaluat|catalog|survey)|"
-    r"khảo sát|tổng quan|phân loại|mô tả)\b",
-    re.IGNORECASE,
-)
-
-
-def is_survey_or_descriptive(profile: Profile) -> bool:
-    """Return True when the profile describes a survey, overview, or descriptive study."""
-    fields = profile.profile_data.fields
-    if fields.comparison.not_applicable:
-        return True
-    return any(
-        _SURVEY_OR_DESCRIPTIVE.search(field.value)
-        for field in (fields.research_objective, fields.research_problem)
-        if field.value and not field.deferred and not field.not_applicable
-    )
+def is_descriptive_study(profile: Profile) -> bool:
+    design = profile.profile_data.study_design
+    return design is not None and design.kind == "DESCRIPTIVE"
 
 
 def open_questions(profile: Profile) -> list[str]:
     """Refresh field-derived questions while retaining pre-existing free-text notes."""
     prefixes = tuple(f"[{name}]" for name in QUESTIONS)
-    skip_empty = {"comparison", "outcome_measure"} if is_survey_or_descriptive(profile) else set()
+    skip_empty = {"comparison", "outcome_measure"} if is_descriptive_study(profile) else set()
     questions = []
     for name, question in ENGLISH_OPEN_QUESTIONS.items():
         value = getattr(profile.profile_data.fields, name)
@@ -101,8 +55,8 @@ def open_questions(profile: Profile) -> list[str]:
             continue
         if value.deferred:
             questions.append(f"[{name}] Deferred: {question}")
-        elif reason := clarification_reason(name, value):
-            questions.append(f"[{name}] {_ENGLISH_REASONS.get(reason, reason)}")
+        elif value.clarification_needed:
+            questions.append(f"[{name}] {value.clarification_needed}")
         elif value.status != "CONFIRMED":
             if name in skip_empty and not value.value:
                 continue

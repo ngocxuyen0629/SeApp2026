@@ -11,7 +11,7 @@ from pydantic.alias_generators import to_camel
 from .models import FieldName, Message, Profile, Readiness, Reply, Session
 from .rendering import render_export
 from .rules import issue_fingerprint
-from .search import initial_search_query
+from .search import keywords_current, paper_queries, validate_search_keywords
 
 Revision = Annotated[StrictInt, Field(ge=0)]
 ProfileVersion = Annotated[StrictInt, Field(ge=1)]
@@ -155,11 +155,17 @@ class ErrorView(Contract):
     details: list[dict] | None = None
 
 
-def profile_view(profile: Profile) -> ProfileView:
+def profile_view(profile: Profile, restrictions=()) -> ProfileView:
     payload = json.loads(render_export(profile))
     data = payload["profile_data"]
     # Compatibility projection for LiteratureSearchService, not a second core schema.
-    data["keywords"] = initial_search_query(profile) or ""
+    queries = paper_queries(profile, restrictions)
+    data["keywords"] = next(iter(queries), "")
+    data["search_keywords"]["queries"] = queries
+    groups = validate_search_keywords(profile, profile.profile_data.search_keywords, restrictions)
+    current = keywords_current(profile) and queries == groups.queries
+    data["search_keywords"]["title_lookup"] = current and groups.title_lookup
+    data["search_keywords"]["independent"] = current and groups.independent
     topic = profile.profile_data.fields.topic
     data["topic"] = (
         topic.value

@@ -49,7 +49,7 @@ export interface ClarificationView {
   displayText?: string | null
   steps?: string[]
 }
-export interface KeywordsDto { core_terms?: unknown[]; synonyms?: unknown[]; optional_terms?: unknown[] }
+export interface KeywordsDto { queries?: string[]; core_terms?: unknown[]; synonyms?: unknown[]; optional_terms?: unknown[] }
 export interface ProfileFieldDto { value: unknown; status?: string; origin?: string; deferred?: boolean; not_applicable?: boolean }
 export interface ClarificationMessageDto {
   id: string; sequence: number; role: string; text: string | null; reply?: ClarificationReply | null; steps?: string[]; timestamp: string
@@ -317,7 +317,8 @@ export function toClarification(view: ClarificationView | null): Clarification |
     revision: view.revision,
     pending: view.pendingQuestion ? { field: view.pendingQuestion.field, reason: view.pendingQuestion.reason } : null,
     pendingTurn: view.pendingTurn ?? null,
-    searchQuery: view.initialSearchQuery ?? null,
+    searchQuery: data?.search_keywords?.queries?.[0] ?? (keywordState === 'STALE' ? null : view.initialSearchQuery ?? null),
+    ...(data?.search_keywords?.queries ? { searchQueries: data.search_keywords.queries } : {}),
     keywordState,
     keywords: { core: terms(k?.core_terms), synonyms: terms(k?.synonyms), optional: terms(k?.optional_terms) },
   }

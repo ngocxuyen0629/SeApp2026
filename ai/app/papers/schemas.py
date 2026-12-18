@@ -2,7 +2,7 @@
 from datetime import date
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StrictBool
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, model_validator
 from pydantic.alias_generators import to_camel
 
 
@@ -28,12 +28,39 @@ class PaperMetadata(BaseModel):
     metadata_json: str | None = None
 
 
+class QueryAttempt(BaseModel):
+    index: int
+    provider: Literal["semanticscholar", "openalex"]
+    query: str
+    status: Literal["results", "empty", "error", "cached"]
+    filters: dict[str, str | int] = Field(default_factory=dict)
+
+
+class SearchExecution(BaseModel):
+    papers: list[PaperMetadata]
+    attempts: list[QueryAttempt]
+    failed: bool = False
+
+
 class ProfileSearchRequest(BaseModel):
     query: str = Field(min_length=1, max_length=8000)
     original_idea: str = Field(default='', max_length=8000)
     fields: dict = Field(default_factory=dict, max_length=40)
     cutoff: date | None = None
     limit: int = Field(default=20, ge=1, le=20)
+    queries: list[str] = Field(default_factory=list, max_length=3)
+    title_lookup: StrictBool = False
+    independent: StrictBool = False
+
+    @model_validator(mode="after")
+    def validate_queries(self):
+        if self.queries and (
+            self.query != self.queries[0]
+            or any(not value.strip() or len(value) > 8000 for value in self.queries)
+            or len({value.casefold() for value in self.queries}) != len(self.queries)
+        ):
+            raise ValueError("Expected a unique query list beginning with query")
+        return self
 
 
 class SearchScope(BaseModel):

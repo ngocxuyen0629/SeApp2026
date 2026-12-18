@@ -9,18 +9,23 @@ from typing import Protocol, TypeVar
 from urllib.parse import urlparse
 
 import httpx
-from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
+from langchain_core.messages import HumanMessage, SystemMessage
+from pydantic import ValidationError
 from pydantic_core import from_json
 
 from ..core.llm.factory import create_chat_model
 from ..core.llm.fallback import invoke_with_nvidia_fallback, nvidia_fallback_enabled, primary_unavailable
 from ..core.llm.structured import decode_tool_containers
 from .context import MAX_CONTEXT_CHARS, target_suffix
-from .models import Analysis, Composition, LlmContext, QuestionTarget, WebLookupRequest, WebRefinement, WebSearchCall
+from .rendering import plain_markdown, supported_sources
+from .models import Analysis, AnswerBlock, Composition, GroundedComposition, LlmContext, QuestionTarget
 
 T = TypeVar("T")
 _last_primary_attempt = ContextVar("clarification_last_primary_attempt", default=False)
-ANALYSIS_INTERNAL_FIELDS = {"web_lookup", "web_call_id", "web_refinement"}
+ANALYSIS_INTERNAL_FIELDS = {
+    "web_lookup", "web_call_id", "web_refinement", "grounding_query", "clarification_focus",
+}
+SEARCH_FIELDS = {"information_needs", "restricted_terms", "reuse_source_ids"}
 
 
 class PermanentLlmError(ValueError):
@@ -48,21 +53,18 @@ def generation_schema(model, *, allow_question=True, include_grounding=False):
         return value
 
     schema = simplify(model.model_json_schema())
-    if model is Composition:
+    if model in {Composition, GroundedComposition}:
         # One shallow bound prevents adding the UI's fourth "unknown" choice.
         schema["properties"]["options"]["maxItems"] = 3
-        if not allow_question:
+        if model is Composition and not allow_question:
             schema["properties"]["question"] = {"type": "null"}
             schema["properties"]["options"]["maxItems"] = 0
     schema["required"] = list(model.model_fields)
     if model is Analysis:
-        for name in ANALYSIS_INTERNAL_FIELDS:
+        hidden = ANALYSIS_INTERNAL_FIELDS if include_grounding else ANALYSIS_INTERNAL_FIELDS | SEARCH_FIELDS
+        for name in hidden:
             schema["properties"].pop(name)
             schema["required"].remove(name)
-        if not include_grounding:
-            schema["properties"].pop("grounding_query", None)
-            if "grounding_query" in schema["required"]:
-                schema["required"].remove("grounding_query")
     return schema
 
 
@@ -82,7 +84,7 @@ def _json_from_text(content: object) -> dict | None:
     return value if isinstance(value, dict) else None
 
 
-def preview_text(source: str, phase: str) -> str:
+def preview_text(source: str, phase: str, *, visible_sources=None) -> str:
     """Project only user-facing strings from incomplete tool arguments."""
     source = source.lstrip()
     if source.startswith("```"):
@@ -93,19 +95,30 @@ def preview_text(source: str, phase: str) -> str:
         return ""
     if not isinstance(data, dict):
         return ""
-    if phase == "compose":
-        question = data.get("question")
-        return question if isinstance(question, str) else ""
-    if data.get("acts") != ["ASK_EXPLANATION"]:
+    if phase != "compose":
         return ""
-    explanations = data.get("explanations")
-    return "\n\n".join(text for text in explanations if isinstance(text, str)) if isinstance(explanations, list) else ""
+    question = data.get("question")
+    if visible_sources is None:
+        return question if isinstance(question, str) else ""
+    blocks = data.get("answer_blocks")
+    if isinstance(blocks, list):
+        # The last block may still be partial. The final response renders its validated citations.
+        preview = []
+        for raw in blocks[:-1]:
+            try:
+                block = AnswerBlock.model_validate(raw)
+            except ValidationError:
+                continue
+            if not block.source_ids or supported_sources(block, visible_sources):
+                preview.append(plain_markdown(block.text))
+        return "\n\n".join(preview)
+    return ""
 
 
 def validate_analysis(raw: object, context: LlmContext) -> Analysis:
     from .rules import apply_analysis
 
-    optional = ANALYSIS_INTERNAL_FIELDS | {"clarification_focus", "suggested_title", "grounding_query"}
+    optional = ANALYSIS_INTERNAL_FIELDS | SEARCH_FIELDS | {"clarification_need", "suggested_title", "study_design"}
     if (not isinstance(raw, dict) or not (set(Analysis.model_fields) - optional).issubset(raw)
             or any(raw.get(name) is not None for name in ANALYSIS_INTERNAL_FIELDS)):
         raise LlmOutputError("SCHEMA", "Analysis must contain every schema field")
@@ -121,6 +134,8 @@ def validate_analysis(raw: object, context: LlmContext) -> Analysis:
             patches.append(patch)
         raw = {**raw, "patches": patches}
     analysis = Analysis.model_validate(raw)
+    if analysis.acts and set(analysis.acts) <= {"ASK_EXPLANATION", "ASK_SUGGESTIONS"}:
+        analysis = analysis.model_copy(update={"patches": [], "conflicts": [], "scope_issues": [], "study_design": None})
     try:
         apply_analysis(context.profile, analysis, list(context.source_index.values()))
     except ValueError as error:
@@ -149,10 +164,6 @@ def _fallback_tool_data(data, tool, phase):
         explanation = data["explanations"]
         if isinstance(explanation, str):
             data["explanations"] = [explanation] if explanation.strip() else []
-        if "grounding_query" in data:
-            gq = data["grounding_query"]
-            if not isinstance(gq, str) or not gq.strip() or gq.strip().lower() in {"null", "none"}:
-                data["grounding_query"] = None
     return data
 
 
@@ -187,7 +198,7 @@ class GatewayLlmClient:
             "function": {"name": name, "description": description, "parameters": schema},
         }
 
-    async def _stream(self, runnable, messages, phase):
+    async def _stream(self, runnable, messages, phase, *, visible_sources=None):
         full, shown = None, ""
         async for chunk in runnable.astream(messages):
             full = chunk if full is None else full + chunk
@@ -195,7 +206,7 @@ class GatewayLlmClient:
             source = (calls[0].get("args") or "") if calls else full.content
             if isinstance(source, list):
                 source = "".join(part if isinstance(part, str) else part.get("text", "") for part in source)
-            text = preview_text(source, phase)
+            text = preview_text(source, phase, visible_sources=visible_sources)
             if text != shown:
                 if not text.startswith(shown):
                     self.on_event({"type": "reset"})
@@ -218,53 +229,29 @@ class GatewayLlmClient:
             raise PermanentLlmError("Mandatory context exceeds 24000 characters")
         prompt_data = json.loads(context.payload)
         allow_question = target is not None or bool(prompt_data.get("allow_reply"))
+        can_search = context.phase == "analyze" and (
+            self.settings.web_search_enabled and not self.settings.offline
+            and prompt_data.get("web_search_available", True)
+        )
+        grounded = context.phase == "compose" and bool(context.visible_sources) and allow_question
         if context.phase == "compose":
             output_tokens = self.settings.compose_output_tokens
-            schema = generation_schema(Composition, allow_question=allow_question)
+            schema = generation_schema(GroundedComposition if grounded else Composition, allow_question=allow_question)
             tool = self._structured_tool("compose_clarification", "Return the next clarification reply.", schema)
-        elif context.phase == "refine":
-            output_tokens = self.settings.compose_output_tokens
-            tool = self._structured_tool(
-                "refine_clarification", "Analyze the search evidence and select the next clarification question.",
-                generation_schema(WebRefinement),
-            )
-        can_search = context.phase in {"analyze", "refine"} and self.settings.web_search_enabled and not self.settings.offline
-        if context.phase == "analyze":
+        else:
             output_tokens = self.settings.analyze_output_tokens
-            tool = self._structured_tool(
-                "analyze_clarification",
-                "Analyze the clarification context.",
-                generation_schema(Analysis, include_grounding=can_search),
-            )
-        tools = [tool]
-        if can_search:
-            prompt_data["web_search_available"] = True
-            schema = generation_schema(Analysis, include_grounding=True) if context.phase == "analyze" else {
-                "type": "object", "properties": {}, "required": [], "additionalProperties": False,
-            }
-            schema["properties"]["lookup"] = generation_schema(WebLookupRequest)
-            schema["required"].append("lookup")
-            tools.append(self._structured_tool(
-                "web_search", "Analyze the user's message and search for one unresolved public entity in Tavily.", schema,
-            ))
-        web_exchanges = prompt_data.pop("web_tool_exchanges", [])
+            schema = generation_schema(Analysis, include_grounding=can_search)
+            tool = self._structured_tool("analyze_clarification", "Analyze the clarification context.", schema)
+            if can_search:
+                prompt_data["web_search_available"] = True
         payload = json.dumps(prompt_data, ensure_ascii=False, separators=(",", ":")) + suffix
         try:
-            tool_choice = "required" if can_search else {"type": "function", "function": {"name": tool["function"]["name"]}}
-            options = {"parallel_tool_calls": False} if can_search else {}
-            runnable = self.model.bind(max_tokens=output_tokens).bind_tools(tools, tool_choice=tool_choice, **options)
-            streaming = self.on_event and not can_search and (context.phase == "analyze" or allow_question)
+            tool_choice = {"type": "function", "function": {"name": tool["function"]["name"]}}
+            runnable = self.model.bind(max_tokens=output_tokens).bind_tools([tool], tool_choice=tool_choice)
+            streaming = self.on_event and (context.phase == "analyze" or allow_question)
             with tracing_context(enabled=False):
                 async with asyncio.timeout(self.settings.timeout_seconds):
                     messages = [SystemMessage(context.system_prompt), HumanMessage(payload)]
-                    for web_call, web_result in web_exchanges:
-                        messages.extend([
-                            AIMessage(content="", tool_calls=[web_call]),
-                            ToolMessage(
-                                content=json.dumps(web_result, ensure_ascii=False), tool_call_id=web_call["id"],
-                                name=web_call["name"], status="success" if web_result["status"] in {"found", "empty"} else "error",
-                            ),
-                        ])
                     switched = False
                     can_fallback = (_last_primary_attempt.get() and not self.settings.offline
                                     and nvidia_fallback_enabled())
@@ -293,7 +280,7 @@ class GatewayLlmClient:
 
                     async def invoke_primary(messages):
                         try:
-                            return await (self._stream(runnable, messages, context.phase)
+                            return await (self._stream(runnable, messages, context.phase, visible_sources=context.visible_sources if grounded else None)
                                           if streaming else runnable.ainvoke(messages))
                         except Exception as error:
                             response = getattr(error, "response", None)
@@ -309,7 +296,7 @@ class GatewayLlmClient:
 
                     invocation = invoke_with_nvidia_fallback(
                         invoke_primary, messages, max_tokens=output_tokens, label="M2 clarification",
-                        tool=None if can_search else tool, tools=tools if can_search else None,
+                        tool=tool,
                         tool_choice=tool_choice, on_switch=switch, backup_messages=backup_messages,
                         can_fallback=can_fallback,
                     )
@@ -380,21 +367,6 @@ class GatewayLlmClient:
                 raise LlmOutputError("SCHEMA", "Expected one clarification tool call")
             call = calls[0]
             data = call["args"]
-            if can_search and call["name"] == "web_search":
-                if switched:
-                    data = _fallback_tool_data(data, tools[-1], context.phase)
-                    lookup = data.get("lookup")
-                    if isinstance(lookup, dict) and isinstance(lookup.get("public_disambiguators"), list):
-                        lookup["public_disambiguators"] = lookup["public_disambiguators"][:2]
-                request = WebSearchCall(id=call.get("id"), lookup=data.get("lookup"))
-                if context.phase == "refine":
-                    return request
-                analysis = validate_analysis({key: value for key, value in data.items() if key != "lookup"}, context)
-                if analysis.clarification_focus is None:
-                    raise LlmOutputError("SCHEMA", "Web search requires a question focus")
-                analysis.web_lookup = request.lookup
-                analysis.web_call_id = request.id
-                return analysis
             if call["name"] != tool["function"]["name"]:
                 raise LlmOutputError("SCHEMA", "Unexpected clarification tool")
         else:
@@ -405,9 +377,11 @@ class GatewayLlmClient:
         if switched:
             data = _fallback_tool_data(data, tool, context.phase)
         if context.phase == "analyze":
+            if not can_search and isinstance(data, dict):
+                data = {name: value for name, value in data.items() if name not in SEARCH_FIELDS}
             return validate_analysis(data, context)
-        if context.phase == "refine":
-            return WebRefinement.model_validate(data)
+        if grounded:
+            return GroundedComposition.model_validate(data)
         return validate_composition(data, target, allow_question=allow_question)
 
     async def analyze(self, context):
@@ -423,8 +397,8 @@ class GatewayLlmClient:
 
 
 class LlmClient(Protocol):
-    async def analyze(self, context: LlmContext) -> Analysis | WebRefinement | WebSearchCall: ...
-    async def compose(self, context: LlmContext, target: QuestionTarget | None) -> Composition: ...
+    async def analyze(self, context: LlmContext) -> Analysis: ...
+    async def compose(self, context: LlmContext, target: QuestionTarget | None) -> Composition | GroundedComposition: ...
 
 
 async def call_with_retry[T](

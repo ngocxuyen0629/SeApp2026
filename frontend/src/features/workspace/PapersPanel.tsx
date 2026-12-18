@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from 'react'
 import clsx from 'clsx'
 import { Check, ChevronDown, Download, ExternalLink, History, Loader2, Plus, Sparkles, Table2, Trash2, X } from 'lucide-react'
-import { describeError, getSearchBenchmarkEvidence, getSearchStage, linkSearchPaper, listSearches, patchPaper, removePaper, searchOpenAlexPapers, toSearchPaper, type BenchmarkEvidence, type PaperSearchView, type PastSearch } from '@/api/client'
+import { describeError, getSearchBenchmarkEvidence, getSearchStage, linkSearchPaper, listSearches, patchPaper, removePaper, searchOpenAlexPapers, toSearchPaper, type BenchmarkEvidence, type PaperSearchView, type PastSearch, type QueryAttempt } from '@/api/client'
 import { Badge } from '@/components/ui'
 import { ConfirmDialog } from '@/components/ConfirmDialog'
 import { LevelBadge } from '@/components/badges'
@@ -84,6 +84,41 @@ const PDF_FAILURE_LABELS: Record<string, string> = {
 
 const isLeaderboardSearch = (search: PastSearch) =>
   search.provider === 'benchmark_leaderboard' || search.provider === 'webarena_leaderboard'
+
+function SearchQueries({ search }: { search: PastSearch }) {
+  const attempts = search.queryAttempts
+  if (!attempts) {
+    return <p className="mb-3 break-words text-xs text-ink-soft">Saved query <code>{search.query}</code></p>
+  }
+  if (!attempts.length) return <p className="mb-3 text-xs text-ink-soft">No queries ran.</p>
+
+  const groups = new Map<string, QueryAttempt[]>()
+  for (const attempt of attempts) {
+    const group = groups.get(attempt.query) ?? []
+    group.push(attempt)
+    groups.set(attempt.query, group)
+  }
+  const statuses = { results: '', empty: ' · No results', error: ' · Failed', cached: ' · Cached' }
+
+  return (
+    <details className="mb-3 rounded-lg border border-line px-3 py-2" open>
+      <summary className="cursor-pointer text-sm font-medium text-ink">Queries used</summary>
+      <ul aria-label="Queries used" className="mt-2 space-y-2">
+        {[...groups].map(([query, sources]) => (
+          <li key={query} className="min-w-0">
+            <code className="block whitespace-pre-wrap break-words text-xs text-ink">{query || 'Filter only'}</code>
+            {sources.map((attempt, i) => (
+              <p key={i} className="break-words text-xs text-ink-soft">
+                {attempt.provider === 'semanticscholar' ? 'Semantic Scholar' : 'OpenAlex'}{statuses[attempt.status]}
+                {Object.values(attempt.filters).length > 0 && ` · ${Object.values(attempt.filters).join(' · ')}`}
+              </p>
+            ))}
+          </li>
+        ))}
+      </ul>
+    </details>
+  )
+}
 
 function SearchStages({ search, projectPapers, includeNew, sortBy, openCitationGraph }: {
   search: PastSearch
@@ -520,6 +555,7 @@ export function PapersPanel({ onAsk, onCompare = () => onAsk('Compare methods') 
              <PastSearches rows={searches} activeId={activeRun?.id} initialId={initialRun?.id}
                busy={paperSearchBusy} onChoose={chooseEarlierSearch} />
            </div>
+           {activeRun && <SearchQueries key={activeRun.id} search={activeRun} />}
            {activeRun && <SearchStages key={`search-${preferredSearchId ?? projectId}`} search={activeRun}
              projectPapers={papers} includeNew={which !== 'included'} sortBy={sortBy}
              openCitationGraph={setCitationRoot} />}

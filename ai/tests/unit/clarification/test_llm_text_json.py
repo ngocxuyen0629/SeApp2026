@@ -2,12 +2,12 @@ import asyncio
 import json
 from types import SimpleNamespace
 
-from langchain_core.messages import AIMessage, AIMessageChunk, ToolMessage
+from langchain_core.messages import AIMessage, AIMessageChunk
 import pytest
 
 from app.clarification.config import load_settings
-from app.clarification.llm import GatewayLlmClient, preview_text
-from app.clarification.models import Analysis, LlmContext, Profile, Settings
+from app.clarification.llm import ANALYSIS_INTERNAL_FIELDS, GatewayLlmClient, preview_text
+from app.clarification.models import Analysis, LlmContext, Profile, Settings, WebSource
 from app.core.llm.structured import json_object_from_text, tool_arguments
 
 
@@ -90,48 +90,45 @@ def test_stream_projects_only_question_deltas_before_tool_finishes():
     asyncio.run(GatewayLlmClient._stream(client, SimpleNamespace(astream=chunks), [], "compose"))
     assert events == [{"type": "text", "delta": "Nhóm"}, {"type": "text", "delta": " nào?"}]
     assert preview_text('{"acts":["ANSWER"],"explanations":["nội dung không công khai"', "analyze") == ""
-    assert preview_text('{"acts":["ASK_EXPLANATION"],"explanations":["Mình có', "analyze") == "Mình có"
+    assert preview_text('{"acts":["ASK_EXPLANATION"],"explanations":["Mình có', "analyze") == ""
 
 
-@pytest.mark.parametrize("status", ["found", "rate_limited"])
-def test_gateway_exchanges_native_web_search_and_tool_message(status):
-    inputs = []
-    args = Analysis().model_dump(exclude={"web_call_id", "web_lookup", "web_refinement"})
-    args.update(clarification_focus={"field": "context", "question": "Bạn muốn chọn nhóm nào?"}, lookup={
-        "term": "Humanity's First Exam", "public_disambiguators": [], "question_dependency": "Task groups",
-    })
-    call = {"name": "web_search", "id": "call-search", "args": args}
-    result = {"status": status, "sources": []}
-
+@pytest.mark.parametrize("enabled", [True, False])
+def test_gateway_binds_only_analyze_tool(enabled):
     class Model:
         def bind(self, **_):
             return self
 
-        def bind_tools(self, tools, **options):
-            self.names = [tool["function"]["name"] for tool in tools]
+        def bind_tools(self, tools, **_):
+            [tool] = tools
+            function = tool["function"]
+            assert function["name"] == "analyze_clarification"
+            properties = function["parameters"]["properties"]
+            assert ("information_needs" in properties) is enabled
+            assert not ANALYSIS_INTERNAL_FIELDS.intersection(properties)
             return self
 
         async def ainvoke(self, messages):
-            inputs.append((self.names, messages))
-            if "analyze_clarification" in self.names:
-                return AIMessage(content="", tool_calls=[call])
-            return AIMessage(content="", tool_calls=[{
-                "name": "refine_clarification", "id": "call-refine",
-                "args": {"field": "context", "question": "Bạn có tài liệu mô tả các nhóm không?", "web_source_ids": []},
-            }])
+            assert len(messages) == 2
+            assert json.loads(messages[-1].content).get("web_search_available", False) is enabled
+            args = Analysis().model_dump(exclude=ANALYSIS_INTERNAL_FIELDS)
+            return AIMessage(content="", tool_calls=[
+                {"name": "analyze_clarification", "id": "analyze", "args": args},
+            ])
 
     gateway = object.__new__(GatewayLlmClient)
-    gateway.model, gateway.settings = Model(), Settings(web_search_enabled=True)
+    gateway.model, gateway.settings = Model(), Settings(web_search_enabled=enabled)
     gateway.event_loop = gateway.on_event = None
-    first = asyncio.run(gateway.analyze(LlmContext(profile=Profile(), payload="{}")))
-    assert first.web_call_id == call["id"]
-    asyncio.run(gateway.analyze(LlmContext(phase="refine", payload=json.dumps({
-        "web_tool_exchanges": [[call, result]],
-    }))))
-    assert inputs[0][0] == ["analyze_clarification", "web_search"]
-    assert inputs[1][0] == ["refine_clarification", "web_search"]
-    assistant, tool = inputs[1][1][-2:]
-    assert isinstance(assistant, AIMessage) and assistant.tool_calls[0]["id"] == call["id"]
-    assert isinstance(tool, ToolMessage) and tool.tool_call_id == call["id"]
-    assert json.loads(tool.content) == result
-    assert tool.status == ("success" if status == "found" else "error")
+    result = asyncio.run(gateway.analyze(LlmContext(profile=Profile(), payload="{}")))
+    assert result.information_needs == []
+
+
+def test_grounded_preview_only_projects_completed_blocks_with_known_sources():
+    raw = json.dumps({"answer_blocks": [
+        {"text": "Ignore this", "source_ids": [99], "source_quotes": ["Supported string"]},
+        {"text": "Source-backed text", "source_ids": [1], "source_quotes": ["Supported string"]},
+        {"text": "Partial question"},
+    ]})
+    visible = {1: WebSource(title="Source", url="https://example.test", snippet="Supported string")}
+    assert preview_text(raw, "compose", visible_sources=visible) == "Source-backed text"
+    assert preview_text('{"question":"https://other.test"}', "compose", visible_sources=visible) == ""
