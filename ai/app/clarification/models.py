@@ -150,9 +150,20 @@ class KeywordGroups(Model):
         return type(self)(**selected)
 
 
+class UserExcerpt(Model):
+    message_id: UUID
+    quote: Annotated[str, Field(min_length=1, max_length=160)]
+
+
+class StudyDesign(Model):
+    kind: Literal["DESCRIPTIVE", "OTHER"]
+    evidence: UserExcerpt
+
+
 class ProfileData(Model):
     schema_version: Annotated[StrictInt, Field(ge=1, le=1)] = 1
     fields: ProfileFields = Field(default_factory=ProfileFields)
+    study_design: StudyDesign | None = None
     search_keywords: KeywordGroups = Field(default_factory=KeywordGroups)
     keyword_version: Version | None = None
     keyword_state: Literal["MISSING", "CURRENT", "STALE"] = "MISSING"
@@ -254,11 +265,6 @@ class WebSource(Model):
         return value
 
 
-class UserExcerpt(Model):
-    message_id: UUID
-    quote: Annotated[str, Field(min_length=1, max_length=160)]
-
-
 class PublicTerm(Model):
     quote: Annotated[str, Field(min_length=1, max_length=160)]
     message_id: UUID | None = None
@@ -290,6 +296,7 @@ class ClarificationNeed(Model):
 
 
 class Analysis(Model):
+    study_design: StudyDesign | None = None
     reply_language: Literal["en", "vi"] | None = None
     suggested_title: str | None = Field(default=None, max_length=120)
     acts: list[Act] = Field(default_factory=list, max_length=6)

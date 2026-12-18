@@ -31,7 +31,9 @@ from .models import (
 )
 from .intents import decision_answer, is_regenerate_keywords
 from .rendering import decision_question
-from .rules import _validate_source, canonical_payload, chat_budget_exhausted, issue_fingerprint, source_ids
+from .rules import (
+    _validate_source, canonical_payload, chat_budget_exhausted, issue_fingerprint, source_ids, validate_study_design,
+)
 from .web_search import normalize_term, source_id
 
 SCHEMA = """
@@ -540,6 +542,8 @@ class SqliteSessionStore:
 
     def validate_profile(self, profile, extra_messages=()):
         sources = {m.id: m for m in self.get_messages(source_ids(profile)) + list(extra_messages)}
+        if design := profile.profile_data.study_design:
+            validate_study_design(design, sources)
         for value in profile.profile_data.fields.__dict__.values():
             for field in value if isinstance(value, list) else [value]:
                 _validate_source(field, sources)

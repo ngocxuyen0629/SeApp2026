@@ -2,13 +2,12 @@
 
 import hashlib
 import json
-import re
 
 from .intents import (
     AFFIRMATIONS, EXPLAIN_DECISION, is_regenerate_keywords, normalized_answer, session_decision_answer,
 )
-from .models import Analysis, FieldName, FieldValue, Issue, Message, Profile, Readiness
-from .profile_guidance import clarification_reason, open_questions
+from .models import Analysis, FieldName, FieldValue, Issue, Message, Profile, Readiness, StudyDesign
+from .profile_guidance import open_questions
 
 REQUIRED_FIELDS = ("research_problem", "topic", "domain")
 REQUIRED_GROUPS = tuple((name,) for name in REQUIRED_FIELDS) + (("target", "context"),)
@@ -21,6 +20,11 @@ KEYWORD_FIELDS = frozenset({
     "context",
     "phenomenon_or_intervention",
     "expected_outcome",
+})
+
+STUDY_DESIGN_FIELDS = frozenset({
+    "topic", "domain", "research_problem", "research_objective", "target", "context",
+    "phenomenon_or_intervention", "comparison",
 })
 
 
@@ -62,7 +66,7 @@ def unresolved_required_fields(profile: Profile) -> tuple[str, ...]:
         or not (value.value or "").strip()
         or value.deferred
         or value.not_applicable
-        or clarification_reason(name, value)
+        or value.clarification_needed
     )
 
 
@@ -102,7 +106,7 @@ def evaluate_readiness(profile: Profile) -> Readiness:
             getattr(fields, name) in usable
             and getattr(fields, name).status == "CONFIRMED"
             and (
-                name not in REQUIRED_FIELDS or not clarification_reason(name, getattr(fields, name))
+                name not in REQUIRED_FIELDS or not getattr(fields, name).clarification_needed
             )
             for name in group
         ):
@@ -131,6 +135,14 @@ def _validate_source(value: FieldValue, messages: dict) -> None:
             raise ValueError("Source ID or quote does not exist")
         if message.kind == "CANCEL" or (user_claim and message.role != "USER"):
             raise ValueError("Assistant/cancel messages cannot establish user intent")
+
+
+def validate_study_design(design: StudyDesign, messages: dict) -> None:
+    evidence = design.evidence
+    message = messages.get(evidence.message_id)
+    if (message is None or message.role != "USER" or message.kind == "CANCEL"
+            or not evidence.quote.strip() or evidence.quote not in message.text):
+        raise ValueError("Study design requires a verbatim user quote")
 
 
 def _merge_issue(profile: Profile, incoming: Issue) -> None:
@@ -193,6 +205,8 @@ def resolve_chat_issue(
         field = issue.affected_fields[0]
         setattr(candidate.profile_data.fields, field, issue.proposed_value)
         invalidate_issues(candidate, {field})
+        if field in STUDY_DESIGN_FIELDS:
+            candidate.profile_data.study_design = None
         if candidate.profile_data.keyword_state == "CURRENT":
             candidate.profile_data.keyword_state = "STALE"
     values = issue_values(candidate, issue)
@@ -232,40 +246,6 @@ def invalidate_issues(profile: Profile, changed_fields: set) -> None:
                     "resolved_by": None,
                     "proposed_value": None,
                 })
-
-
-def _restore_explicit_topic(profile: Profile, sources: dict) -> bool:
-    fields = profile.profile_data.fields
-    if any(v.value or v.deferred or v.not_applicable for v in (fields.topic, fields.domain)):
-        return False
-    intervention = fields.phenomenon_or_intervention
-    if (
-        intervention.status != "CONFIRMED"
-        or intervention.origin != "USER"
-        or intervention.deferred
-        or intervention.not_applicable
-    ):
-        return False
-    for source_id in intervention.source_message_ids:
-        message = sources.get(source_id)
-        if not message or message.role != "USER" or message.kind != "CHAT":
-            continue
-        match = re.fullmatch(
-            r"(?:Tôi|Mình|Em|Chúng tôi)\s+(?:muốn|đang|sẽ)\s+nghiên cứu\s+"
-            r"(?:về\s+)?([^.!?\n]+)[.!]?\s*",
-            message.text.strip(),
-            re.IGNORECASE,
-        )
-        if match and match[1] == intervention.value:
-            fields.topic = FieldValue(
-                value=intervention.value,
-                status="CONFIRMED",
-                origin="USER",
-                source_message_ids=[source_id],
-                source_quotes=[intervention.value],
-            )
-            return True
-    return False
 
 
 def apply_analysis(current: Profile, result: Analysis, messages: list[Message]) -> Profile:
@@ -360,12 +340,13 @@ def apply_analysis(current: Profile, result: Analysis, messages: list[Message]) 
         )
         changed_fields.add(patch.field)
 
-    if (
-        {"ANSWER", "CORRECT"}.intersection(result.acts)
-        and not any(patch.field in {"topic", "domain"} for patch in result.patches)
-        and _restore_explicit_topic(candidate, sources)
-    ):
-        changed_fields.add("topic")
+    if changed_fields & STUDY_DESIGN_FIELDS:
+        candidate.profile_data.study_design = None
+    if result.study_design and {"ANSWER", "CORRECT"}.intersection(result.acts):
+        validate_study_design(result.study_design, sources)
+        previous_design = candidate.profile_data.study_design
+        if previous_design is None or previous_design.kind != result.study_design.kind:
+            candidate.profile_data.study_design = result.study_design.model_copy(deep=True)
 
     invalidate_issues(candidate, changed_fields)
     for issue in result.conflicts + result.scope_issues:
@@ -400,7 +381,8 @@ def apply_analysis(current: Profile, result: Analysis, messages: list[Message]) 
 
 def source_ids(profile):
     """All source messages needed to interpret fields and issue resolutions."""
-    ids = set()
+    design = profile.profile_data.study_design
+    ids = {design.evidence.message_id} if design else set()
     for value in profile.profile_data.fields.__dict__.values():
         for field in value if isinstance(value, list) else [value]:
             ids.update(field.source_message_ids)

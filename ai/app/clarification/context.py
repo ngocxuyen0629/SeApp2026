@@ -10,7 +10,7 @@ from typing import Literal
 
 from .web_search import MAX_GROUNDING_SOURCES
 from .models import LlmContext, Profile, QuestionTarget, Session
-from .profile_guidance import clarification_reason, open_questions
+from .profile_guidance import open_questions
 from .rules import evaluate_readiness, source_ids, unresolved_required_fields
 from .search import keywords_current
 
@@ -107,7 +107,7 @@ def build_context(
             and value.status == "CONFIRMED"
             and not value.deferred
             and not value.not_applicable
-            and not clarification_reason(name, value)
+            and not value.clarification_needed
         },
     }
     if phase == "compose":

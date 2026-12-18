@@ -118,7 +118,7 @@ def preview_text(source: str, phase: str, *, visible_sources=None) -> str:
 def validate_analysis(raw: object, context: LlmContext) -> Analysis:
     from .rules import apply_analysis
 
-    optional = ANALYSIS_INTERNAL_FIELDS | SEARCH_FIELDS | {"clarification_need", "suggested_title"}
+    optional = ANALYSIS_INTERNAL_FIELDS | SEARCH_FIELDS | {"clarification_need", "suggested_title", "study_design"}
     if (not isinstance(raw, dict) or not (set(Analysis.model_fields) - optional).issubset(raw)
             or any(raw.get(name) is not None for name in ANALYSIS_INTERNAL_FIELDS)):
         raise LlmOutputError("SCHEMA", "Analysis must contain every schema field")
@@ -135,7 +135,7 @@ def validate_analysis(raw: object, context: LlmContext) -> Analysis:
         raw = {**raw, "patches": patches}
     analysis = Analysis.model_validate(raw)
     if analysis.acts and set(analysis.acts) <= {"ASK_EXPLANATION", "ASK_SUGGESTIONS"}:
-        analysis = analysis.model_copy(update={"patches": [], "conflicts": [], "scope_issues": []})
+        analysis = analysis.model_copy(update={"patches": [], "conflicts": [], "scope_issues": [], "study_design": None})
     try:
         apply_analysis(context.profile, analysis, list(context.source_index.values()))
     except ValueError as error:

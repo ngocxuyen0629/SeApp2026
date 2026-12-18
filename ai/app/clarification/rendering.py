@@ -1,6 +1,6 @@
 import json
 from .models import Composition, FieldValue, GroundedComposition, Issue, Profile, QuestionTarget, Reply
-from .profile_guidance import QUESTIONS, clarification_reason, open_questions
+from .profile_guidance import QUESTIONS, is_descriptive_study, open_questions
 from .rules import REQUIRED_FIELDS, evaluate_readiness, issue_values
 from .web_search import canonicalize_url
 
@@ -216,8 +216,11 @@ def question_text(
         return "\n".join([*descriptions, "Bạn muốn giữ hay điều chỉnh phạm vi nào?"])
     if target.reason == "REFINE" and profile:
         value = getattr(profile.profile_data.fields, target.field)
+        detail = getattr(value, "clarification_needed", None)
+        prefix = f"Đã ghi nhận “{value.value}”. " if getattr(value, "value", None) else ""
         return (
-            f"Đã ghi nhận “{value.value}”. {clarification_reason(target.field, value)}\n"
+            prefix
+            + (f"{detail}\n" if detail else "")
             + QUESTIONS[target.field]
             + "\n\n"
             + render_suggestions(list(GUIDANCE.get(target.field, ()))[:option_limit])
@@ -378,7 +381,8 @@ def render_problem_profile(profile: Profile, *, language=None) -> str:
             pending = [value.value for value in values if value.value and not value.not_applicable]
             if pending:
                 lines.append(f"- **{label}** — {', '.join(pending)} {unconfirmed_text}")
-    if not fields.outcome_measure.value and not fields.outcome_measure.deferred and not fields.outcome_measure.not_applicable:
+    measure = fields.outcome_measure
+    if not (is_descriptive_study(profile) or measure.value or measure.deferred or measure.not_applicable):
         lines.append(measure_line)
     return "\n".join(lines)
 

@@ -3,7 +3,7 @@
 import hashlib
 
 from .models import FieldValue, Profile, QuestionTarget, Session
-from .profile_guidance import EXPLORATION_FIELDS, clarification_reason
+from .profile_guidance import EXPLORATION_FIELDS
 from .rules import (
     REQUIRED_GROUPS,
     evaluate_readiness,
@@ -81,7 +81,7 @@ def choose_question(
         value = getattr(fields, name)
         reason = (
             "REFINE"
-            if clarification_reason(name, value)
+            if value.clarification_needed
             else "UNCERTAIN"
             if (value.value or "").strip() and not value.deferred and not value.not_applicable
             else "EXPLORE"
@@ -92,7 +92,7 @@ def choose_question(
     # Ask for enough scope to search. Keep other details open in the review.
     for name in EXPLORATION_FIELDS[:2] if needs_scope else ():
         value = getattr(fields, name)
-        refine = clarification_reason(name, value)
+        refine = value.clarification_needed
         if value.deferred or value.not_applicable or (value.status == "CONFIRMED" and not refine):
             continue
         context = _question_context(value)
