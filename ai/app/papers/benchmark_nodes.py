@@ -11,8 +11,9 @@ from processed_pdf.open_access import public_web_url
 
 from ..core.config import settings
 from ..core.llm.factory import create_chat_model
-from ..core.paper_identity import arxiv_id, benchmark_pattern, normalize_doi, title_key
-from .openalex_client import OpenAlexClient
+from ..core.paper_identity import arxiv_id, normalize_doi, title_key
+from .openalex_client import OpenAlexClient, reconstruct_abstract
+from .origin_evidence import choose_origins
 from .schemas import BenchmarkOrigin, ProfileBenchmarkEvidence, ProfileBenchmarkQuote, ProfileBenchmarkSuggestion
 from .semantic_scholar_client import SemanticScholarClient
 from .services import UpstreamFailure, decide as _decide, search as _search
@@ -21,9 +22,9 @@ from .services import UpstreamFailure, decide as _decide, search as _search
 log = logging.getLogger(__name__)
 _openalex = OpenAlexClient(timeout=5)
 _scholar = SemanticScholarClient(timeout=6)
-_ORIGIN_FALLBACK_MODEL = 'cx/gpt-6.2-sol'
 _PAPER_DOMAINS = ('arxiv.org', 'openreview.net', 'aclanthology.org', 'openaccess.thecvf.com',
-                  'proceedings.mlr.press', 'proceedings.neurips.cc', 'dl.acm.org', 'ieeexplore.ieee.org')
+                  'proceedings.mlr.press', 'proceedings.neurips.cc', 'dl.acm.org', 'ieeexplore.ieee.org',
+                  'link.springer.com', 'isca-archive.org', 'papers.nips.cc', 'jmlr.org')
 
 
 def flatten(text):
@@ -65,7 +66,11 @@ async def select_benchmarks(state: BenchmarkSuggestionState, runtime: Runtime[fl
             'Exclude tools, training-only data, and unrelated tasks. Prefer original or official sources when '
             'available, but a relevant credible source is enough. Return {benchmarks: [{name, source, quote, '
             'reason}]}, using the zero-based source index and a verbatim quote from its title or snippet that '
-            'supports the benchmark and task. Explain the fit briefly in English.',
+            'supports the benchmark and task. Explain the fit briefly in English. '
+            'Copy each name verbatim as a single contiguous span from the cited title or snippet. '
+            'Use the shortest unambiguous benchmark name as written there, preserving spelling, punctuation and version. '
+            'Do not expand abbreviations, append aliases in parentheses or add task descriptions. '
+            'Keep the quote verbatim from the same source.',
             {'profile': state['profile'], 'results': results}, retry=True,
         )
     entries = result.get('benchmarks')
@@ -98,7 +103,8 @@ async def verify_origins(state: BenchmarkSuggestionState, runtime: Runtime[float
     try:
         async with asyncio.timeout(min(42, remaining)):
             await _find_origins(items)
-            await asyncio.gather(*(_attach_openalex_id(item.origin) for item in items if item.origin))
+            await asyncio.gather(*(_attach_openalex_id(item.origin) for item in items
+                                   if item.origin and not item.origin.openalexId))
     except (TimeoutError, UpstreamFailure) as exc:
         log.info('Benchmark origin lookup incomplete: %s', type(exc).__name__)
     return {'items': items}
@@ -137,73 +143,62 @@ async def _attach_openalex_id(origin: BenchmarkOrigin):
         return
 
 
-async def _find_origins(items):
-    async def find(item):
-        name = benchmark_pattern(item.name)
-        introducing = re.compile(
-            rf'\b(?:we|this (?:paper|work))\s+(?:introduce|present|propose)\b[^.!?]{{0,75}}'
-            rf'{name.pattern}(?!\s+(?:v?\d+(?:\.\d+)?|plus)\b)',
-            re.I,
+async def _predict_title(item):
+    try:
+        result = await _decide(
+            create_chat_model(model=settings.m3_llm_model, max_tokens=450, timeout=25),
+            'Suggest a search lead for the original scholarly paper introducing the exact dataset or benchmark, '
+            'not a variant or a paper using it. Use the context only for disambiguation. Return {title} with the '
+            'exact original paper title if known, otherwise an empty string. This is only a search hint.',
+            {'name': item.name, 'context': item.reason}, can_fallback=False,
         )
-        sources = {}
-        for query in (f'"{item.name}" benchmark original paper', f'"we introduce {item.name}" benchmark'):
-            try:
-                hits = await _search(query, domains=_PAPER_DOMAINS)
-            except UpstreamFailure:
+    except UpstreamFailure:
+        return ''
+    title = result.get('title')
+    return flatten(title.replace('"', '')) if isinstance(title, str) and len(title) <= 450 else ''
+
+
+async def _openalex_candidates(item):
+    title = await _predict_title(item)
+    hits = []
+    if not title:
+        return title, hits
+    try:
+        response = await OpenAlexClient(timeout=15).search_upstream({
+            'search': title, 'per_page': 5, 'select': 'id,display_name,abstract_inverted_index',
+        })
+        response.raise_for_status()
+        for work in response.json()['results'][:5]:
+            url = work.get('id') or ''
+            if not isinstance(url, str) or not re.fullmatch(r'https://openalex\.org/W[0-9]+', url):
                 continue
-            matches = {}
-            for hit in hits:
-                if not public_web_url(hit['url']):
-                    continue
-                sources[hit['url']] = hit
-                if introducing.search(flatten(hit['content'])):
-                    title = re.sub(r'^\[[^\]]+\]\s*', '', flatten(hit['title'])).split(' | ', 1)[0][:450]
-                    if len(title) >= 2 and not title.endswith('...'):
-                        matches.setdefault(title.casefold(), BenchmarkOrigin(title=title, url=hit['url']))
-            if len(matches) == 1:
-                item.origin = next(iter(matches.values()))
-                break
-        return list(sources.values())
-
-    sources = await asyncio.gather(*(find(item) for item in items))
-    pending = [(item, batch) for item, batch in zip(items, sources, strict=True) if batch and not item.origin]
-    models = tuple(dict.fromkeys((settings.m3_llm_model or settings.llm_model, _ORIGIN_FALLBACK_MODEL)))
-    for model in models:
-        if not pending:
-            break
-        try:
-            await _infer_origins(pending, model, can_fallback=model == models[-1])
-        except UpstreamFailure as exc:
-            log.info('Benchmark origin inference failed for %s: %s', model, type(exc).__name__)
-        pending = [(item, batch) for item, batch in pending if not item.origin]
+            abstract = reconstruct_abstract(work.get('abstract_inverted_index')) or ''
+            if isinstance(work.get('display_name'), str):
+                hits.append({'url': url, 'openalexId': url.rsplit('/', 1)[1],
+                             'title': work['display_name'][:1600], 'content': abstract[:1600]})
+    except (httpx.HTTPError, KeyError, ValueError, TypeError, AttributeError) as exc:
+        log.info('Origin search unavailable: %s', type(exc).__name__)
+    return title, hits
 
 
-async def _infer_origins(pending, model, *, can_fallback):
-    decision = await _decide(
-        create_chat_model(model=model, max_tokens=1500, timeout=18),
-        'Identify the original scholarly publication that introduced each exact benchmark. A leaderboard, '
-        'official website, survey, or paper that merely uses or cites it is not the original publication. '
-        'Use only sources in the corresponding group. Return {origins: [{benchmark, source, title, quote}]}, '
-        'where the integers are zero-based group and source indices. Copy the scholarly paper title from the '
-        'source title and a verbatim snippet establishing that this paper introduces the benchmark. Omit unsure matches.',
-        [{'name': item.name, 'sources': batch} for item, batch in pending], can_fallback=can_fallback,
-    )
-    origins = decision.get('origins')
-    if not isinstance(origins, list):
+async def _fallback_hits(term):
+    try:
+        hits = await _search(f'"{term}"', domains=_PAPER_DOMAINS)
+    except UpstreamFailure:
+        return []
+    return [hit for hit in hits if isinstance(hit.get('url'), str) and len(hit['url']) <= 1000
+            and public_web_url(hit['url']) and isinstance(hit.get('title'), str)
+            and isinstance(hit.get('content'), str)]
+
+
+async def _find_origins(items):
+    if not settings.cloudflare_account_id or not settings.cloudflare_api_token:
+        log.warning('Skipping benchmark origin verification because Clef is not configured')
         return
-    for origin in origins:
-        if not isinstance(origin, dict):
-            continue
-        index, source = origin.get('benchmark'), origin.get('source')
-        if type(index) is int and 0 <= index < len(pending) and type(source) is int:
-            item, sources = pending[index]
-            if item.origin or not 0 <= source < len(sources):
-                continue
-            hit = sources[source]
-            title, quote = origin.get('title'), origin.get('quote')
-            if not isinstance(title, str) or not isinstance(quote, str):
-                continue
-            title, quote = flatten(title), flatten(quote)
-            if (2 <= len(title) <= 450 and title.casefold() in flatten(hit['title']).casefold()
-                    and len(quote) >= 8 and quote in flatten(hit['content'])):
-                item.origin = BenchmarkOrigin(title=title, url=hit['url'])
+    candidates = await asyncio.gather(*(_openalex_candidates(item) for item in items))
+    await choose_origins([(item, hits) for item, (_, hits) in zip(items, candidates, strict=True)])
+    missing = [(item, title or item.name) for item, (title, _) in zip(items, candidates, strict=True)
+               if not item.origin]
+    if missing:
+        batches = await asyncio.gather(*(_fallback_hits(term) for _, term in missing))
+        await choose_origins([(item, hits) for (item, _), hits in zip(missing, batches, strict=True)])
