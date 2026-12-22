@@ -309,8 +309,8 @@ async def fetch_full_text(doi: str | None, source_url: str | None, *, title: str
                 break
             if document := await read_download(await fetch_once(client, url, timeout=min(remaining, _PDF_ATTEMPT_SECONDS))):
                 return document
-        if cached_pdf and expected_title and (key := settings.openalex_api_key):
-            result = await fetch_once(client, cached_pdf, headers={"Authorization": f"Bearer {key.get_secret_value()}"})
+        if cached_pdf and expected_title and (api_key := settings.openalex_api_key):
+            result = await fetch_once(client, cached_pdf, headers={"Authorization": f"Bearer {api_key.get_secret_value()}"})
             if document := await read_download(result, verify_title=True):
                 return document
 
