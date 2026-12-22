@@ -346,9 +346,17 @@ class GatewayLlmClient:
                     raise PermanentLlmError("Invalid Retry-After; retry manually") from None
             raise transient from None
         self.last_usage = dict(raw.usage_metadata or {})
-        if streaming and not switched and not raw.response_metadata.get("finish_reason"):
+        metadata = raw.response_metadata
+        finish = str(metadata.get("finish_reason") or "").lower()
+        # Responses reports status on its terminal event instead of a Chat finish_reason.
+        status = metadata.get("status")
+        if status == "incomplete":
+            reason = (metadata.get("incomplete_details") or {}).get("reason")
+            finish = "content_filter" if reason == "content_filter" else "length"
+        elif status and status != "completed":
+            raise ValueError("Model response did not complete")
+        elif streaming and not switched and not finish and status != "completed":
             raise ValueError("Model stream ended without a finish reason")
-        finish = str(raw.response_metadata.get("finish_reason", "stop")).lower()
         if finish in {"content_filter", "safety"}:
             raise PermanentLlmError("LLM gateway refused this request")
         if finish in {"length", "max_tokens"}:

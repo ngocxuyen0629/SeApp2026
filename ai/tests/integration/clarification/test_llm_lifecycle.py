@@ -8,9 +8,41 @@ from pydantic import SecretStr
 import pytest
 
 from app.core.errors import ApiProblem
-from app.clarification.llm import GatewayLlmClient
+from app.clarification.llm import GatewayLlmClient, LlmOutputError, PermanentLlmError
 from app.clarification.models import Settings
 from app.clarification.runtime import ApiRuntime
+
+
+@pytest.mark.parametrize("metadata,error", [
+    ({"status": "completed"}, None),
+    ({"finish_reason": "tool_calls"}, None),
+    ({}, ValueError),
+    ({"status": "in_progress"}, ValueError),
+    ({"status": "incomplete", "incomplete_details": {"reason": "max_output_tokens"}}, LlmOutputError),
+    ({"status": "incomplete", "incomplete_details": {"reason": "content_filter"}}, PermanentLlmError),
+])
+def test_stream_requires_terminal_event_even_when_arguments_are_valid(monkeypatch, metadata, error):
+    from langchain_core.messages import AIMessageChunk
+    from unittest.mock import Mock
+
+    async def stream(messages):
+        yield AIMessageChunk(content="", tool_call_chunks=[
+            {"name": "analyze_clarification", "args": "{}", "index": 0, "id": "call_1"}])
+        yield AIMessageChunk(content="", response_metadata=metadata)
+
+    model = Mock()
+    model.bind.return_value.bind_tools.return_value.astream = stream
+    monkeypatch.setattr("app.clarification.llm.create_chat_model", lambda **kwargs: model)
+    monkeypatch.setattr("app.clarification.llm.validate_analysis", lambda data, _: data)
+    client = GatewayLlmClient(Settings(api_key=SecretStr("test"), model="test"),
+                              _test_base_url="http://127.0.0.1:1/v1",
+                              http_client=Mock(), http_async_client=Mock(), on_event=lambda _: None)
+    context = SimpleNamespace(phase="analyze", payload="{}", system_prompt="Test")
+    if error:
+        with pytest.raises(error):
+            asyncio.run(client.analyze(context))
+    else:
+        assert asyncio.run(client.analyze(context)) == {}
 
 
 def test_live_client_owns_and_closes_one_http_pool_per_event_loop(monkeypatch):
