@@ -12,6 +12,7 @@ from openai import APITimeoutError
 
 from ..core.config import settings
 from ..core.llm.fallback import invoke_with_nvidia_fallback
+from ..core.llm.usage import token_usage
 
 logger = logging.getLogger(__name__)
 logger.setLevel(logging.INFO)
@@ -78,7 +79,8 @@ async def provider_call(runtime, deadline, node, kwargs):
     try:
         async with asyncio.timeout(max(0, deadline - time.monotonic())):
             return await invoke_with_nvidia_fallback(
-                invoke_primary, kwargs["messages"], tool=kwargs["tools"][0],
+                invoke_primary, kwargs["messages"],
+                tool=next(t for t in kwargs["tools"] if t["function"]["name"] == kwargs["tool_choice"]),
                 max_tokens=settings.m5_llm_max_tokens, label=f"M5 {node}",
             )
     except (ProviderFailure, TimeoutError):
@@ -131,11 +133,10 @@ async def _invoke_primary(runtime, deadline, node, kwargs, messages):
                 error = "AI_SERVICE_ERROR"
             raise ProviderFailure(error) from exc
         finally:
-            usage = getattr(message, "usage", None)
-            fields = {k: getattr(usage, k, None) for k in
-                      ("input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")}
-            metrics = {"runId": runtime.get("runId"), "invocationId": runtime.get("invocationId"),
-                       "node": node, "attempt": runtime["providerAttempts"], "model": runtime["model"],
+            fields = token_usage(message)
+            metrics = {"event": "m5_attempt", "runId": runtime.get("runId"), "invocationId": runtime.get("invocationId"),
+                       "node": node, "attempt": runtime["providerAttempts"],
+                       "model": runtime.get("activeModel", runtime["model"]),
                        "promptVersion": runtime.get("promptVersion"), "graphVersion": runtime.get("graphVersion"),
                        "providerRequestId": getattr(message, "_request_id", None) or request_id,
                        "elapsedMs": round((time.monotonic() - started) * 1000),

@@ -17,6 +17,8 @@ class Settings(BaseSettings):
     m3_llm_model: str = "cx/gpt-6.1-terra"
     m4_llm_model: str = "cx/gpt-6.2-sol"
     m4_llm_http2: bool = True
+    llm_responses_streaming: bool = True
+    m4_prompt_cache_breakpoint: bool = True
     m4_key_findings_llm_model: str = "cx/gpt-6.1-terra"
     m4_key_findings_supplement_llm_model: str = "cx/gpt-6.2-sol"
     m4_arxiv_fallback: bool = False
@@ -27,6 +29,11 @@ class Settings(BaseSettings):
     m5_llm_max_tokens: int = 8192
     m5_prompt_version: str = "m5-gap-v4"
     m5_llm_model: str = "cx/gpt-6.1-terra"
+    m5_extended_prompt_prefix: bool = True
+    m5_brief_llm_model: str = ""
+    m5_repair_llm_model: str = ""
+    m5_normalize_evidence_links: bool = False
+    m5_constrain_evidence_links: bool = True
     m5_max_concurrent_runs: int = 2
     m6_llm_model: str = "cx/gpt-6.1-terra"
     m6_clef_classification_enabled: bool = False

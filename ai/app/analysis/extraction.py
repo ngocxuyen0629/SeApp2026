@@ -12,7 +12,7 @@ from openai import APIConnectionError, APITimeoutError, APIStatusError
 
 from ..core.config import settings
 from ..core.llm.fallback import invoke_with_nvidia_fallback
-from ..core.llm.factory import create_chat_model
+from ..core.llm.factory import create_chat_model, use_responses_streaming
 from ..core.llm.structured import decode_tool_containers, tool_arguments
 from .prompts import SYSTEM_PROMPT
 from .schemas import FIELDS, AnalyzeRequest, AnalyzeResponse, FieldResult
@@ -118,17 +118,28 @@ async def _call_tool(system: str, prompt: str, *, http_client: httpx.AsyncClient
         },
     }
     try:
-        model = create_chat_model(model=settings.m4_llm_model, max_tokens=settings.llm_max_tokens,
-                                  http_async_client=http_client).bind_tools(
-            [tool],
-            tool_choice={"type": "function", "function": {"name": "record_analysis"}},
-        )
-        messages = [SystemMessage(content=system), HumanMessage(content=prompt)]
+        client = create_chat_model(model=settings.m4_llm_model, max_tokens=settings.llm_max_tokens,
+                                   http_async_client=http_client)
+        choice = {"type": "function", "function": {"name": "record_analysis"}}
+        plain = [SystemMessage(content=system), HumanMessage(content=prompt)]
+        messages = plain
+        options = {}
+        if (settings.m4_prompt_cache_breakpoint and not use_responses_streaming(settings.m4_llm_model)
+                and settings.m4_llm_model.split("/")[-1] == "gpt-6.2-sol"):
+            # Only the fixed tools and instructions precede this boundary. No PDF in the cache write.
+            options["prompt_cache_options"] = {"mode": "explicit"}
+            messages = [SystemMessage(content=[{"type": "text", "text": system,
+                                                "prompt_cache_breakpoint": {"mode": "explicit"}}]), plain[1]]
+        model = client.bind_tools([tool], tool_choice=choice, **options)
 
         async def invoke_primary(input_messages):
             try:
                 return await model.ainvoke(input_messages)
             except (APIConnectionError, APIStatusError) as error:
+                if (options and isinstance(error, APIStatusError) and error.status_code in (400, 422)
+                        and "prompt_cache" in str(error).lower()):
+                    log.warning("M4 gateway rejected prompt cache options, retrying without them")
+                    return await client.bind_tools([tool], tool_choice=choice).ainvoke(plain)
                 if isinstance(error, APITimeoutError) or (isinstance(error, APIStatusError) and error.status_code != 503):
                     raise
                 log.warning("M4 model call encountered a transient gateway error, retrying once")
@@ -137,7 +148,7 @@ async def _call_tool(system: str, prompt: str, *, http_client: httpx.AsyncClient
 
         message = await invoke_with_nvidia_fallback(
             invoke_primary, messages, tool=tool, max_tokens=settings.llm_max_tokens,
-            fallback_timeout=65, label="M4 extraction",
+            fallback_timeout=65, label="M4 extraction", backup_messages=plain,
         )
     except ValueError as error:
         raise HTTPException(503, str(error)) from error

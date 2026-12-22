@@ -3,6 +3,10 @@
 from ..config import Settings, settings
 
 
+def use_responses_streaming(model: str, config: Settings = settings) -> bool:
+    return model.startswith("cx/") and config.llm_responses_streaming
+
+
 def create_chat_model(
     *,
     max_tokens: int | None = None,
@@ -20,6 +24,7 @@ def create_chat_model(
     integration. All production LLM calls still go through LangChain.
     """
     from langchain_openai import ChatOpenAI
+    from .usage import UsageLogger
 
     base_url = base_url or config.llm_base_url
     api_key = api_key or (config.llm_api_key.get_secret_value() if config.llm_api_key else None)
@@ -34,10 +39,16 @@ def create_chat_model(
         if http_client is not None or http_async_client is not None
         else {}
     )
+    if use_responses_streaming(model, config):
+        # 9Router preserves cache counters in response.completed. Keep existing message consumers.
+        client_options.update(use_responses_api=True, streaming=True, store=False, output_version="v0")
+    else:
+        client_options.update(stream_usage=True)
     return ChatOpenAI(
         base_url=base_url,
         api_key=api_key,
         model=model,
+        callbacks=[UsageLogger(model)],
         timeout=timeout,
         max_retries=0,
         max_tokens=max_tokens or config.llm_max_tokens,

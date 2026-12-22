@@ -260,6 +260,46 @@ class BriefAnnotationsOutput(Contract):
     gaps: list[BriefAnnotations]
 
 
+class LinkAssessment(Contract):
+    slot: Text
+    relation: Literal["SUPPORTING", "CONTRADICTING", "CONTEXTUAL"]
+    explanation: Text
+
+
+class PlannedBrief(Contract):
+    candidate_id: Text
+    assessments: list[LinkAssessment]
+    reasoning_summary: Text
+    inference_summary: Text
+    questions: list[ResearchQuestion]
+    potential_directions: list[PotentialDirection]
+    verification_questions: list[VerificationQuestion] = Field(min_length=1)
+    refutation_criteria: list[RefutationCriterion] = Field(min_length=1)
+    unresolved_issues: list[str] = Field(default_factory=list)
+    citation_anchors: list[CitationAnchor] = Field(default_factory=list)
+
+
+class PlannedBriefOutput(Contract):
+    gaps: list[PlannedBrief]
+
+
+class BriefPatch(Contract):
+    candidate_id: Text
+    assessments: list[LinkAssessment] | None = None
+    citation_anchors: list[CitationAnchor] | None = None
+    potential_directions: list[PotentialDirection] | None = None
+    verification_questions: list[VerificationQuestion] | None = None
+    refutation_criteria: list[RefutationCriterion] | None = None
+    questions: list[ResearchQuestion] | None = None
+    reasoning_summary: Text | None = None
+    inference_summary: Text | None = None
+    unresolved_issues: list[str] | None = None
+
+
+class BriefPatchOutput(Contract):
+    gaps: list[BriefPatch] = Field(min_length=1)
+
+
 class WorkflowTraceEntry(Contract):
     order: int
     node: str

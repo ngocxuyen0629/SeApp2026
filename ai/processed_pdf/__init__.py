@@ -22,7 +22,8 @@ def open_pdf(pdf: bytes) -> pymupdf.Document:
 
 def clean_pdf_text(text: str) -> str:
     text = re.sub(r"-\n(?=[a-z])", "", text)
-    text = re.sub(r"[ \t]+", " ", text)
+    # Extractors can emit NUL glyphs, which PostgreSQL text and JSONB reject.
+    text = re.sub(r"[ \t\x00]+", " ", text)
     matches = list(_REFERENCES.finditer(text))
     if matches and matches[-1].start() > len(text) * 0.4:
         text = text[: matches[-1].start()]

@@ -7,12 +7,16 @@ import pymupdf
 import pytest
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
-from processed_pdf import PdfText, open_access
+from processed_pdf import PdfText, clean_pdf_text, open_access
 from pydantic import SecretStr
 
 from app.analysis import workflow
 from app.analysis.schemas import AnalyzeRequest
 from app.main import app
+
+
+def test_pdf_text_replaces_nul_glyphs_without_joining_words():
+    assert clean_pdf_text("pixel\x00accuracy \x00\t score\nnext") == "pixel accuracy score\nnext"
 
 
 def mock_downloads(monkeypatch, handler):
@@ -121,6 +125,14 @@ def test_landing_pdf_gets_its_own_budget_after_cached_download_times_out(monkeyp
     "available", "quota", "wrong_title", "wrong_doi", "untrusted_url", "no_key", "slow_publisher", "slow_links",
 ])
 def test_cached_openalex_pdf_is_attempted_before_landing_page(monkeypatch, cached_result):
+    from unittest.mock import AsyncMock
+
+    load = AsyncMock(return_value=None)
+    save = AsyncMock()
+    monkeypatch.setattr(open_access, "load_source", load)
+    monkeypatch.setattr(open_access, "save_source", save)
+    monkeypatch.setattr(open_access, "archive_pdf", lambda _: "a" * 64)
+    monkeypatch.setattr(open_access.settings, "processed_papers_db_dsn", SecretStr("test"))
     requested = []
     key = None if cached_result == "no_key" else SecretStr("test-key")
     monkeypatch.setattr(open_access.settings, "openalex_api_key", key)
@@ -171,6 +183,8 @@ def test_cached_openalex_pdf_is_attempted_before_landing_page(monkeypatch, cache
     source = "https://publisher.test/slow.pdf" if cached_result == "slow_publisher" else None
     result = asyncio.run(open_access.fetch_full_text("10.1234/example", source, title="Example title"))
     assert result and result.pages == ["Example title"]
+    save.assert_awaited_once()
+    assert save.await_args.args[2] == load.await_args.args[1]
     expected = {
         "available": ["content.openalex.org", "files.test"],
         "quota": ["content.openalex.org", "publisher.test"],
