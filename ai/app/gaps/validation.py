@@ -12,11 +12,13 @@ from .schemas import (BriefAnnotationsOutput, Candidate, ComparisonOutput, Draft
 
 
 class GapValidationError(ValueError):
-    def __init__(self, code: str, *, fatal: bool = False, details: list[dict] | None = None):
+    def __init__(self, code: str, *, fatal: bool = False, details: list[dict] | None = None,
+                 candidate_id: str | None = None):
         super().__init__(code)
         self.code = code
         self.fatal = fatal
         self.details = details
+        self.candidate_id = candidate_id
 
 
 def source_index(request: GenerateGapsRequest):
@@ -178,22 +180,22 @@ def validate_draft(raw: dict, request: GenerateGapsRequest, candidates: list[Can
         questions = {q.id: q for q in brief.verification_questions}
         local_ids = [p.id for p in brief.premises] + [a.id for a in brief.assumptions] + [q.id for q in brief.verification_questions]
         if len(local_ids) != len(set(local_ids)):
-            raise GapValidationError("DUPLICATE_LOCAL_ID")
+            raise GapValidationError("DUPLICATE_LOCAL_ID", candidate_id=gap.candidate_id)
         if not any(q.target_kind == "CLAIM" for q in questions.values()):
-            raise GapValidationError("CLAIM_QUESTION_REQUIRED")
+            raise GapValidationError("CLAIM_QUESTION_REQUIRED", candidate_id=gap.candidate_id)
         for question in questions.values():
             if question.target_kind == "CLAIM" and question.target_id is not None:
-                raise GapValidationError("CLAIM_QUESTION_TARGET_MUST_BE_NULL")
+                raise GapValidationError("CLAIM_QUESTION_TARGET_MUST_BE_NULL", candidate_id=gap.candidate_id)
             if question.target_kind == "PREMISE" and question.target_id not in premises:
-                raise GapValidationError("UNKNOWN_PREMISE_TARGET")
+                raise GapValidationError("UNKNOWN_PREMISE_TARGET", candidate_id=gap.candidate_id)
             if question.target_kind == "ASSUMPTION" and question.target_id not in assumptions:
-                raise GapValidationError("UNKNOWN_ASSUMPTION_TARGET")
+                raise GapValidationError("UNKNOWN_ASSUMPTION_TARGET", candidate_id=gap.candidate_id)
         assumption_targets = {q.target_id for q in questions.values() if q.target_kind == "ASSUMPTION"}
         if not set(assumptions) <= assumption_targets:
-            raise GapValidationError("ASSUMPTION_QUESTION_REQUIRED")
+            raise GapValidationError("ASSUMPTION_QUESTION_REQUIRED", candidate_id=gap.candidate_id)
         criterion_targets = {c.question_id for c in brief.refutation_criteria}
         if criterion_targets != set(questions):
-            raise GapValidationError("EVERY_QUESTION_REQUIRES_CRITERION")
+            raise GapValidationError("EVERY_QUESTION_REQUIRES_CRITERION", candidate_id=gap.candidate_id)
         premise_ids = {e for p in premises.values() for e in p.evidence_ids}
         retained_premise_ids = {e for p in candidate.premises for e in p.evidence_ids}
         if premise_ids != retained_premise_ids:
@@ -226,7 +228,7 @@ def validate_draft(raw: dict, request: GenerateGapsRequest, candidates: list[Can
         if any(link.relation == "CONTRADICTING" and link.evidence_id not in counters for link in gap.evidence_links):
             raise GapValidationError("CONTRADICTING_LINK_REQUIRES_COUNTEREVIDENCE")
         if any(d.question_index is not None and d.question_index >= len(gap.questions) for d in gap.potential_directions):
-            raise GapValidationError("INVALID_QUESTION_INDEX")
+            raise GapValidationError("INVALID_QUESTION_INDEX", candidate_id=gap.candidate_id)
         if set(brief.provenance.compared_paper_ids) != all_papers:
             raise GapValidationError("COMPARISON_MUST_COVER_INPUT_PAPERS")
         source_papers = {index[e][0].paper_id for e in premise_ids}

@@ -13,12 +13,13 @@ from langgraph.runtime import Runtime
 from pydantic import ValidationError
 
 from . import nodes as gap_nodes
+from .evidence_plan import resolve_annotations
 from ..core.config import settings
 from ..core.workflow_checkpoint import invoke_workflow
 from .schemas import (BriefAnnotationsOutput, Candidate, ComparisonResult, GenerateGapsRequest, GenerateGapsResponse, WorkflowTraceEntry)
 from .validation import GapValidationError, assemble_draft, input_warnings, validate_draft
 
-GRAPH_VERSION = "m5-langgraph-v3"
+GRAPH_VERSION = "m5-langgraph-v4"
 TRACE_MAX_BYTES = 256000
 log = logging.getLogger(__name__)
 
@@ -169,8 +170,11 @@ def _tracked(node, func):
 
 def validate_output(state: GapWorkflowState) -> dict:
     try:
+        raw = state["draftAnnotations"]
+        if gap_nodes.planned_links():
+            raw = resolve_annotations(raw, state["comparison"].candidates)
         draft = assemble_draft(state["request"], state["comparison"].candidates,
-                               BriefAnnotationsOutput.model_validate(state["draftAnnotations"]))
+                               BriefAnnotationsOutput.model_validate(raw))
         result = validate_draft(draft.model_dump(mode="json", by_alias=True), state["request"], state["comparison"].candidates,
                                 model=state["runtime"]["model"], prompt_version=state["runtime"]["promptVersion"],
                                 graph_version=GRAPH_VERSION)
@@ -178,6 +182,8 @@ def validate_output(state: GapWorkflowState) -> dict:
     except GapValidationError as exc:
         if exc.fatal or state["repairCount"] >= 1:
             raise
+        if gap_nodes.planned_links() and exc.candidate_id:
+            return {"validationErrors": [{"code": exc.code, "candidateId": exc.candidate_id}]}
         return {"validationErrors": exc.details or [{"code": exc.code}]}
     except ValidationError as exc:
         if state["repairCount"] >= 1:
@@ -185,8 +191,37 @@ def validate_output(state: GapWorkflowState) -> dict:
         return {"validationErrors": [{"code": e["type"], "path": list(e["loc"])} for e in exc.errors()]}
 
 
+def _normalize_links(annotations: BriefAnnotationsOutput, errors: list[dict]) -> int:
+    """Only prune unrelated links. Never infer a stance or drop a citation or objection."""
+    extras = {e["candidateId"]: set(e["unexpectedEvidenceIds"]) for e in errors
+              if e["code"] == "EVIDENCE_LINK_PREMISE_COVERAGE_MISMATCH" and e.get("unexpectedEvidenceIds")}
+    removed = 0
+    for gap in annotations.gaps:
+        unexpected = extras.get(gap.candidate_id)
+        if not unexpected:
+            continue
+        anchors = gap.citation_anchors + [a for d in gap.potential_directions for a in d.citation_anchors]
+        cited = {str(e) for a in anchors for e in a.evidence_ids}
+        keep = [link for link in gap.evidence_links
+                if link.relation == "CONTRADICTING" or str(link.evidence_id) not in unexpected - cited]
+        if keep:
+            removed += len(gap.evidence_links) - len(keep)
+            gap.evidence_links = keep
+    return removed
+
+
 async def _validate_node(state):
-    return validate_output(state)
+    output = validate_output(state)
+    errors = output["validationErrors"]
+    if not settings.m5_normalize_evidence_links or not any(e.get("unexpectedEvidenceIds") for e in errors):
+        return output
+    annotations = BriefAnnotationsOutput.model_validate(state["draftAnnotations"]).model_copy(deep=True)
+    removed = _normalize_links(annotations, errors)
+    if not removed:
+        return output
+    normalized = annotations.model_dump(mode="json", by_alias=True)
+    checked = validate_output({**state, "draftAnnotations": normalized})
+    return {**checked, "draftAnnotations": normalized, "removedLinks": removed, "initialErrors": errors}
 
 
 async def _empty_result(state, runtime: Runtime[dict[str, Any]]):
@@ -229,7 +264,8 @@ async def run_gap_workflow(request: GenerateGapsRequest, progress: Callable[[str
                                  "trace": []}
     try:
         async with asyncio.timeout(settings.m5_graph_timeout_seconds):
-            final = await invoke_workflow(_build_graph(), GRAPH_VERSION, request.model_dump(mode="json", exclude={"run_id"}),
+            checkpoint_version = GRAPH_VERSION + ("-planned-links" if gap_nodes.planned_links() else "")
+            final = await invoke_workflow(_build_graph(), checkpoint_version, request.model_dump(mode="json", exclude={"run_id"}),
                                           initial, config={"recursion_limit": 12}, context=runtime,
                                           checkpoint_types=(Candidate, ComparisonResult, GenerateGapsResponse, WorkflowTraceEntry),
                                           discard_on_error=lambda error: _error_code(error) == "GAP_AI_INVALID_OUTPUT")
@@ -240,8 +276,9 @@ async def run_gap_workflow(request: GenerateGapsRequest, progress: Callable[[str
         _cap_trace(trace)
         raise GapWorkflowFailure(request.run_id, _error_code(exc), trace) from exc
     finally:
-        client = runtime.get("client")
-        if client is not None and hasattr(client, "close"):
+        for client in runtime.get("clients", {}).values():
+            if not hasattr(client, "close"):
+                continue
             # Cleanup must not replace a safe workflow response or extend its deadline.
             with suppress(Exception):
                 async with asyncio.timeout(1):

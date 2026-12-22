@@ -13,10 +13,88 @@ from langchain_core.messages import AIMessage
 
 from app.api import gaps
 from app.gaps import nodes
+from app.core.config import settings
+from app.gaps.prompt_context import PromptContext, translate_refs
 from app.gaps.workflow import GapWorkflowFailure, run_gap_workflow
 from app.gaps.runtime import GapRunLimiter, M5BodyLimit, provider_call
 from app.gaps.schemas import Candidate, GenerateGapsRequest
 from evals import m5_evidence_link_repair as repair_eval
+
+
+@pytest.fixture(autouse=True)
+def compact_gateway(monkeypatch):
+    # These fixtures return the original evidenceLinks contract.
+    monkeypatch.setattr(settings, "m5_extended_prompt_prefix", False)
+
+
+def test_matrix_uses_local_typed_ids_without_rewriting_text():
+    request, _ = repair_eval.fixture()
+    paper = request.papers[0]
+    paper.paper_id = paper.evidence[0].evidence_id
+    source = str(paper.paper_id)
+    paper.evidence[0].text = f"E1 and {source}"
+    context = PromptContext(request)
+    row = json.loads(context.matrix)["snapshot"]["papers"][0]
+    assert row["paperId"] == "P1" and row["evidence"][0]["evidenceId"] == "E1"
+    assert row["evidence"][0]["text"] == paper.evidence[0].text
+    assert str(request.run_id) not in context.matrix
+    data = {"candidateId": "E1", "citationAnchors": [{"text": "E1", "evidenceIds": ["E1"]}],
+            "counter_evidence_ids": ["E1", "P1", "E999"], "comparedPaperIds": ["P1"]}
+    decoded = translate_refs(data, context.originals)
+    assert decoded["citationAnchors"] == [{"text": "E1", "evidenceIds": [source]}]
+    assert decoded["counter_evidence_ids"] == [source, "P1", "E999"]
+    assert decoded["comparedPaperIds"] == [source]
+    assert decoded["candidateId"] == "E1"
+    assert translate_refs(decoded, context.aliases) == data
+
+
+def test_shared_prefix_and_short_ids_preserve_validated_gap_output(monkeypatch):
+    request, outputs = repair_eval.fixture(link_error="missing")
+    request.context.profile_missing = False
+    request.context.profile_id = uuid4()
+    outputs["build_verification_brief"]["gaps"][0]["evidenceLinks"].append({
+        "evidenceId": repair_eval.CONTEXT, "relation": "CONTEXTUAL", "explanation": "Study participants."})
+    calls = []
+    context = PromptContext(request)
+
+    async def invoke(runtime, deadline, node, kwargs):
+        calls.append(kwargs)
+        args = outputs[node] if len(calls) <= 3 else translate_refs(outputs[node], context.aliases)
+        return AIMessage(content="", tool_calls=[{"name": node, "args": args, "id": node}])
+
+    monkeypatch.setattr(nodes, "_get_client", lambda: object())
+    monkeypatch.setattr(nodes, "provider_call", invoke)
+    reference = asyncio.run(run_gap_workflow(request))
+    request.run_id = uuid4()
+    result = asyncio.run(run_gap_workflow(request))
+    assert len(calls) == 6  # Both runs must execute all three model steps, even for the same profile.
+    assert result.gaps == reference.gaps and result.gaps
+    generate, compare, brief = calls[3:]
+    assert generate["messages"] == compare["messages"][:-1]
+    assert generate["messages"][1]["content"] == context.matrix
+    assert generate["tools"] == compare["tools"]
+    assert generate["tool_choice"] != compare["tool_choice"]
+    assert '"format": "uuid"' not in json.dumps(generate["tools"])
+    assert repair_eval.CONTEXT not in json.dumps(brief["messages"])
+    assert "papers" not in json.loads(brief["messages"][-1]["content"])["snapshot"]
+
+
+def test_colliding_local_ids_are_disambiguated_before_brief_without_changing_evidence():
+    _, outputs = repair_eval.fixture()
+    draft = outputs["generate_candidates"]["candidates"][0]
+    draft["premises"][1]["id"] = "p1"
+    draft["assumptions"] = [{"id": "p1", "statement": "Not established."},
+                            {"id": "premise2", "statement": "Additional assumption."}]
+    candidate = Candidate.model_validate({**draft, "candidateId": "k1"})
+    sources = [p.evidence_ids for p in candidate.premises]
+    nodes._deduplicate_local_ids(candidate)
+    ids = [x.id for x in (*candidate.premises, *candidate.assumptions)]
+    assert len(set(ids)) == 4
+    assert ids[0] == "p1" and ids[-1] == "premise2"
+    assert [p.evidence_ids for p in candidate.premises] == sources
+    saved = candidate.model_dump()
+    nodes._deduplicate_local_ids(candidate)
+    assert candidate.model_dump() == saved
 
 
 def test_generate_caps_papers_and_retains_the_http_body_limit(monkeypatch):

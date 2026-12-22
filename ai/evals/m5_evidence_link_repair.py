@@ -6,11 +6,13 @@ import argparse
 import asyncio
 import json
 from unittest.mock import patch
+from contextlib import nullcontext
 from uuid import UUID, uuid4
 
 from langchain_core.messages import AIMessage
 
 from app.gaps import nodes
+from app.gaps.prompt_context import PromptContext, translate_refs
 from app.gaps.schemas import GenerateGapsRequest
 from app.gaps.workflow import GapWorkflowFailure, run_gap_workflow
 
@@ -100,13 +102,16 @@ async def run_case(counter_link=None, *, link_error="both", generate_brief=False
 
     async def provider(runtime, deadline, node, kwargs):
         if node == "repair_output":
-            repair_errors.extend(json.loads(kwargs["messages"][-1]["content"])["validationErrors"])
+            errors = json.loads(kwargs["messages"][-1]["content"])["validationErrors"]
+            repair_errors.extend(translate_refs(errors, PromptContext(request).originals))
             return await live_call(runtime, deadline, node, kwargs)
         if node == "build_verification_brief" and generate_brief:
             return await live_call(runtime, deadline, node, kwargs)
         return AIMessage(content="", tool_calls=[{"name": node, "args": frozen[node], "id": node}])
 
-    with patch.object(nodes, "provider_call", provider):
+    # Frozen errors use the compact evidenceLinks contract. Live briefs follow the configured mode.
+    mode = nullcontext() if generate_brief else patch.object(nodes.settings, "m5_extended_prompt_prefix", False)
+    with mode, patch.object(nodes, "provider_call", provider):
         try:
             result = await run_gap_workflow(request)
         except GapWorkflowFailure as exc:

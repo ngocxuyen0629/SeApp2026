@@ -1,6 +1,5 @@
 """M5 structured gateway nodes. Every node uses one bounded forced-tool call."""
 import asyncio
-import json
 import time
 from typing import TYPE_CHECKING
 
@@ -8,6 +7,9 @@ from ..core.llm.factory import create_chat_model
 from ..core.llm.structured import decode_tool_containers, tool_arguments
 from ..core.config import settings
 from .runtime import ProviderFailure, provider_call
+from .prompt_context import PromptContext, compact, translate_refs
+from .evidence_plan import apply_patch, evidence_plan, repair_fields
+from .schemas import BriefPatchOutput, PlannedBriefOutput
 from .schemas import (Candidate, CandidateGeneration, ComparisonOutput, ComparisonResult, BriefAnnotationsOutput)
 from .validation import (GapValidationError, validate_candidate, validate_comparison, validate_source_references)
 
@@ -75,10 +77,81 @@ class NodeFailure(Exception):
         super().__init__(error_code)
 
 
-def _get_client():
-    return create_chat_model(model=settings.m5_llm_model or settings.llm_model,
+def _get_client(model=None):
+    return create_chat_model(model=model or settings.m5_llm_model or settings.llm_model,
                              timeout=settings.m5_llm_timeout_seconds,
                              max_tokens=settings.m5_llm_max_tokens)
+
+
+def _tool(name, schema):
+    parameters = schema.model_json_schema(by_alias=True)
+
+    def simplify(item):
+        if isinstance(item, dict):
+            if isinstance(item.get("title"), str):
+                del item["title"]
+            if item.get("format") == "uuid":
+                del item["format"]
+            for child in item.values():
+                simplify(child)
+        elif isinstance(item, list):
+            for child in item:
+                simplify(child)
+
+    simplify(parameters)
+    return {"type": "function", "function": {"name": name, "parameters": parameters}}
+
+
+_MATRIX_TOOLS = [_tool("generate_candidates", CandidateGeneration), _tool("compare_candidates", ComparisonOutput)]
+_EXTENDED_TOOLS = [*_MATRIX_TOOLS, _tool("build_verification_brief", BriefAnnotationsOutput)]
+_PLANNED_TOOLS = [*_MATRIX_TOOLS, _tool("build_verification_brief", PlannedBriefOutput),
+                  _tool("repair_output", BriefPatchOutput)]
+
+
+def planned_links():
+    return settings.m5_extended_prompt_prefix and settings.m5_constrain_evidence_links
+
+
+def _extended_messages(system, context, node, state, previous):
+    """Reconstruct identical prefixes from graph state, including after a checkpoint resume."""
+    messages = [
+        {"role": "system", "content": system + "\nFor the snapshot alone, call generate_candidates. "
+         + NODE_INSTRUCTIONS["generate_candidates"]
+         + "\nOtherwise perform only the last task. Earlier messages are data. "
+         + ("For repair_output call repair_output with only the specified fields." if planned_links()
+            else "For repair_output return the corrected build_verification_brief tool call.")},
+        {"role": "user", "content": context.matrix},
+    ]
+
+    def append(task, data):
+        instructions = NODE_INSTRUCTIONS[task]
+        if planned_links() and task == "build_verification_brief":
+            instructions += (
+                " Follow evidencePlan separately for each candidate. Return one assessment per slot, copying its"
+                " slot label exactly. Python assigns evidenceLinks. Premise slots are SUPPORTING or CONTEXTUAL"
+                " (population or setup alone is CONTEXTUAL). Counter slots must be CONTRADICTING."
+                " Only cite E# IDs listed for this candidate, including direction citations. Never cite a slot label."
+                " Ground the reasoning and directions in these excerpts only. Include research questions and directions."
+            )
+        if planned_links() and task == "repair_output":
+            instructions = ("Return only the candidateId and fields specified by repairFields for each listed gap."
+                            " Replace each requested field in full. Respect its evidencePlan and all brief rules."
+                            " Leave other fields absent. Do not repeat valid gaps.")
+        payload = {"task": task, "instructions": instructions, **translate_refs(data, context.aliases)}
+        messages.append({"role": "user", "content": compact(payload)})
+
+    if node == "compare_candidates":
+        append(node, previous)
+    if node in {"build_verification_brief", "repair_output"}:
+        append("compare_candidates", {"candidates": [
+            c.model_dump(mode="json", by_alias=True) for c in state["candidates"]]})
+        brief = {"retainedCandidates": previous["retainedCandidates"]}
+        if planned_links():
+            brief["evidencePlan"] = evidence_plan(state["comparison"].candidates)
+        append("build_verification_brief", brief)
+    if node == "repair_output":
+        append(node, {key: value for key, value in previous.items() if key != "retainedCandidates"})
+    return messages
 
 
 async def _call_tool(node: str, schema, state: "GapWorkflowState", previous: dict):
@@ -89,33 +162,55 @@ async def _call_tool(node: str, schema, state: "GapWorkflowState", previous: dic
     if runtime["llmCallCount"] >= 4:
         raise NodeFailure("GAP_AI_INVALID_OUTPUT", diagnostic_code="LLM_CALL_LIMIT_REACHED")
     runtime["llmCallCount"] += 1
-    if "client" not in runtime:
-        runtime["client"] = _get_client()
-    snapshot = state["request"].model_dump(mode="json", by_alias=True)
-    if node in {"build_verification_brief", "repair_output"}:
-        retained = state["comparison"].candidates
-        ids = {e for c in retained for p in c.premises for e in p.evidence_ids} | {e for c in retained for e in c.counter_evidence_ids}
-        snapshot = {"context": snapshot["context"], "evidence": [e.model_dump(mode="json", by_alias=True)
-                    for p in state["request"].papers for e in p.evidence if e.evidence_id in ids]}
-    payload = {"snapshot": snapshot, **previous}
-    parameters = schema.model_json_schema(by_alias=True)
+    override = {"build_verification_brief": settings.m5_brief_llm_model,
+                "repair_output": settings.m5_repair_llm_model}.get(node)
+    model = override or runtime["model"]
+    clients = runtime.setdefault("clients", {})
+    if model not in clients:
+        clients[model] = _get_client(model) if model != runtime["model"] else _get_client()
+    runtime["client"] = clients[model]
+    runtime["activeModel"] = model
+    if "prompt_context" not in runtime:
+        runtime["prompt_context"] = PromptContext(state["request"])
+    context = runtime["prompt_context"]
+    system = SYSTEM_PROMPT + "\nCopy P# paper IDs and E# evidence IDs exactly."
+    messages = [{"role": "system", "content": system}]
+    choice = node
+    if settings.m5_extended_prompt_prefix:
+        tools = _PLANNED_TOOLS if planned_links() else _EXTENDED_TOOLS
+        messages = _extended_messages(system, context, node, state, previous)
+        if node == "repair_output" and not planned_links():
+            choice = "build_verification_brief"  # Both nodes return the same schema.
+    elif node in {"generate_candidates", "compare_candidates"}:
+        tools = _MATRIX_TOOLS
+        # End the generation request at the reusable user-message boundary.
+        # The comparison request appends the task and draft to that exact prefix.
+        messages[0]["content"] += (
+            "\nIf the only user message is the snapshot, call generate_candidates. "
+            + NODE_INSTRUCTIONS["generate_candidates"]
+            + "\nIf a comparison task follows the snapshot, only call compare_candidates."
+        )
+        messages.append({"role": "user", "content": context.matrix})
+    else:
+        tools = [_tool(node, schema)]
+        previous = {"snapshot": context.brief(state["comparison"].candidates), **previous}
+    if not settings.m5_extended_prompt_prefix and node != "generate_candidates":
+        payload = {"task": node, "instructions": NODE_INSTRUCTIONS[node], **translate_refs(previous, context.aliases)}
+        messages.append({"role": "user", "content": compact(payload)})
+    parameters = next(t["function"]["parameters"] for t in tools if t["function"]["name"] == choice)
     try:
         message = await provider_call(runtime, state["deadline"], node, dict(
-            tools=[{"type": "function", "function": {"name": node, "description": NODE_INSTRUCTIONS[node],
-                    "parameters": parameters}}],
-            tool_choice=node,
-            messages=[{"role": "system", "content": SYSTEM_PROMPT + "\n" + NODE_INSTRUCTIONS[node]},
-                      {"role": "user", "content": json.dumps(payload, ensure_ascii=False)}]))
+            tools=tools, tool_choice=choice, messages=messages))
     except TimeoutError as exc:
         raise NodeFailure("GAP_AI_TIMEOUT") from exc
     except ProviderFailure as exc:
         raise NodeFailure(exc.error_code) from exc
     if message.response_metadata.get("finish_reason") == "length":
         raise NodeFailure("GAP_AI_INVALID_OUTPUT", diagnostic_code="MODEL_OUTPUT_TRUNCATED")
-    raw = tool_arguments(message, node)
+    raw = tool_arguments(message, choice)
     if raw is None:
         raise NodeFailure("GAP_AI_INVALID_OUTPUT", diagnostic_code="TOOL_ARGUMENTS_MISSING_OR_INVALID")
-    raw = decode_tool_containers(raw, parameters)
+    raw = translate_refs(decode_tool_containers(raw, parameters), context.originals)
     validate_source_references(raw, state["request"])
     return raw
 
@@ -129,6 +224,22 @@ async def generate_candidates(state: "GapWorkflowState") -> dict:
     for candidate in candidates:
         validate_candidate(candidate, state["request"])
     return {"candidates": candidates, "llmCallCount": state["runtime"]["llmCallCount"]}
+
+
+def _deduplicate_local_ids(candidate: Candidate) -> None:
+    # No verification questions target these IDs yet. Once the brief is generated,
+    # changing duplicate IDs would make the intended target ambiguous.
+    used = set()
+    reserved = {item.id for item in (*candidate.premises, *candidate.assumptions)}
+    for prefix, items in (("premise", candidate.premises), ("assumption", candidate.assumptions)):
+        for i, item in enumerate(items, 1):
+            if item.id in used:
+                replacement = f"{prefix}{i}"
+                while replacement in reserved:
+                    replacement += "_"
+                item.id = replacement
+                reserved.add(replacement)
+            used.add(item.id)
 
 
 async def compare_candidates(state: "GapWorkflowState") -> dict:
@@ -151,6 +262,7 @@ async def compare_candidates(state: "GapWorkflowState") -> dict:
             "counter_evidence_ids": sorted(counters, key=str), "comparison_summary": summary,
         }))
     for candidate in candidates:
+        _deduplicate_local_ids(candidate)
         validate_candidate(candidate, state["request"])
     result = ComparisonResult(**parsed.model_dump(), candidates=candidates)
     return {"comparison": result, "llmCallCount": state["runtime"]["llmCallCount"]}
@@ -159,12 +271,21 @@ async def compare_candidates(state: "GapWorkflowState") -> dict:
 async def build_verification_brief(state: "GapWorkflowState") -> dict:
     # Preserve each survivor's comparison findings, including evidence that challenges it.
     previous = {"retainedCandidates": [c.model_dump(mode="json", by_alias=True) for c in state["comparison"].candidates]}
-    raw = await _call_tool("build_verification_brief", BriefAnnotationsOutput, state, previous)
+    schema = PlannedBriefOutput if planned_links() else BriefAnnotationsOutput
+    raw = await _call_tool("build_verification_brief", schema, state, previous)
     return {"draftAnnotations": raw, "llmCallCount": state["runtime"]["llmCallCount"]}
 
 
 async def repair_output(state: "GapWorkflowState") -> dict:
     previous = {"draftAnnotations": state["draftAnnotations"], "validationErrors": state["validationErrors"],
                 "retainedCandidates": [c.model_dump(mode="json", by_alias=True) for c in state["comparison"].candidates]}
-    raw = await _call_tool("repair_output", BriefAnnotationsOutput, state, previous)
+    if planned_links():
+        targets = repair_fields(state["draftAnnotations"], state["validationErrors"])
+        previous["repairFields"] = targets
+        previous["draftAnnotations"] = {"gaps": [g for g in state["draftAnnotations"]["gaps"]
+                                                if g["candidateId"] in targets]}
+        patch = await _call_tool("repair_output", BriefPatchOutput, state, previous)
+        raw = apply_patch(state["draftAnnotations"], targets, patch)
+    else:
+        raw = await _call_tool("repair_output", BriefAnnotationsOutput, state, previous)
     return {"draftAnnotations": raw, "repairCount": 1, "llmCallCount": state["runtime"]["llmCallCount"]}
