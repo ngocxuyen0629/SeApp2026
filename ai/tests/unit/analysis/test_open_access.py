@@ -7,12 +7,16 @@ import pymupdf
 import pytest
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
-from processed_pdf import PdfText, open_access
+from processed_pdf import PdfText, clean_pdf_text, open_access
 from pydantic import SecretStr
 
 from app.analysis import workflow
 from app.analysis.schemas import AnalyzeRequest
 from app.main import app
+
+
+def test_pdf_text_replaces_nul_glyphs_without_joining_words():
+    assert clean_pdf_text("pixel\x00accuracy \x00\t score\nnext") == "pixel accuracy score\nnext"
 
 
 def mock_downloads(monkeypatch, handler):
