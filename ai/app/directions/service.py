@@ -801,18 +801,6 @@ class VerificationEngine:
                 if key in unchecked and paper.stance == "CONTRADICTING" and paper.quote}
 
     async def finalize_verdict(self, state: GraphState) -> dict:
-        if state.get("citation_repair"):
-            previous = state["synthesis"].get("citation_anchors", [])
-            result = await self.synthesize(state)
-            repaired = result["synthesis"].get("citation_anchors", [])
-            previous_basis = [(anchor.text, tuple(anchor.evidence_ids)) for anchor in previous]
-            repaired_basis = [(anchor.text, tuple(anchor.evidence_ids)) for anchor in repaired]
-            if (result["verdict"], result["insufficient"], result["reasoning"], repaired_basis) != (
-                state["verdict"], state["insufficient"], state["reasoning"], previous_basis,
-            ):
-                result.update(direction_candidates=None, direction_repaired=False)
-            return result
-
         if assessment := state.get("assessment"):
             return {**assessment, "assessment_pending": False}
         candidates = self.counterexample_keys(state)
@@ -1048,7 +1036,18 @@ class VerificationEngine:
                 "needs_more_search": needs_more_search, "reasoning": reasoning, "scope_check": scope}
 
     async def prepare_assessment(self, state: GraphState) -> dict:
-        result = await self.synthesize(state)
+        if state.get("citation_repair"):
+            previous = state["synthesis"].get("citation_anchors", [])
+            result = await self._assess(state)
+            repaired = result["synthesis"].get("citation_anchors", [])
+            previous_basis = [(anchor.text, tuple(anchor.evidence_ids)) for anchor in previous]
+            repaired_basis = [(anchor.text, tuple(anchor.evidence_ids)) for anchor in repaired]
+            if (result["verdict"], result["insufficient"], result["reasoning"], repaired_basis) != (
+                state["verdict"], state["insufficient"], state["reasoning"], previous_basis,
+            ):
+                result.update(direction_candidates=None, direction_repaired=False)
+        else:
+            result = await self.synthesize(state)
         assessment = {key: result.pop(key) for key in ("verdict", "reasoning", "synthesis")}
         return {**result, "assessment": assessment}
 
@@ -1089,7 +1088,7 @@ class VerificationEngine:
 
     def route_after_citations(self, state: GraphState):
         if state.get("citation_repair"):
-            return "finalize_verdict"
+            return "synthesize"
         if state.get("direction_repair"):
             return "directions"
         return END
@@ -1161,7 +1160,7 @@ class VerificationEngine:
         graph.add_conditional_edges("finalize_verdict", self.route_after_finalize,
                                     ["synthesize", "guard_citations", "directions"])
         graph.add_conditional_edges("guard_citations", self.route_after_citations,
-                                    ["finalize_verdict", "directions", END])
+                                    ["synthesize", "directions", END])
         graph.add_edge("directions", "guard_citations")
         return graph.compile() if compile_graph else graph
 

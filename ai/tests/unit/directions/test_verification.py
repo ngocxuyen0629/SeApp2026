@@ -1145,3 +1145,26 @@ def test_all_candidates_filtered_preserves_unverified_result_and_skips_classify(
     assert result.reasoning_summary == svc.NO_RELEVANCE_REASON
     assert not result.papers and not result.directions
     assert "classifying" not in phases
+
+
+def test_citation_repair_routes_through_synthesize_without_fulltext(monkeypatch):
+    engine = svc.VerificationEngine(None, None)
+    old_anchor = svc.CitationAnchor(text="Old sentence.", evidence_ids=["E1"])
+    new_anchor = svc.CitationAnchor(text="New sentence.", evidence_ids=["E1"])
+    async def assess(state):
+        return {"verdict": "NEEDS_REVIEW", "insufficient": True, "reasoning": "Changed",
+                "synthesis": {"citation_anchors": [new_anchor]}, "scope_check": None}
+    async def synthesize(state):
+        raise AssertionError("Citation-only repair must not retry full-text acquisition")
+    monkeypatch.setattr(engine, "_assess", assess)
+    monkeypatch.setattr(engine, "synthesize", synthesize)
+    state = {"citation_repair": True, "verdict": "NEEDS_REVIEW", "insufficient": True,
+             "reasoning": "Previous", "synthesis": {"citation_anchors": [old_anchor]},
+             "direction_candidates": {0: "stale"}, "direction_repaired": True}
+    assert engine.route_after_citations(state) == "synthesize"
+    update = asyncio.run(engine.prepare_assessment(state))
+    assert update["assessment"]["synthesis"]["citation_anchors"] == [new_anchor]
+    assert update["direction_candidates"] is None and update["direction_repaired"] is False
+    assert engine.route_after_synthesize({**state, **update}) == "finalize_verdict"
+    final = asyncio.run(engine.finalize_verdict({**state, **update}))
+    assert final["synthesis"]["citation_anchors"] == [new_anchor]

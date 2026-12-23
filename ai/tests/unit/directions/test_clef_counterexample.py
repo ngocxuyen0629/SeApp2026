@@ -139,7 +139,7 @@ def test_final_guard_rejects_a_counterexample_citation_missing_from_the_report()
 
     first = asyncio.run(engine.guard_citations(state))
     assert first == {"citation_repair": True, "counterexample_confirmed": False}
-    assert engine.route_after_citations(first) == "finalize_verdict"
+    assert engine.route_after_citations(first) == "synthesize"
     with pytest.raises(svc.VerificationError) as exc:
         asyncio.run(engine.guard_citations({**state, **first}))
     assert exc.value.code == "M6_CITATION_REQUIRED"
