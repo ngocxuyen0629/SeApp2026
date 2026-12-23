@@ -617,6 +617,9 @@ class GraphState(TypedDict, total=False):
     direction_list: list
     limitations: list[str]
     citation_repair: bool
+    report_guard_pending: bool
+    report_validated: bool
+    guard_resume_finalize: bool
     assessment_pending: bool
     direction_repair: bool
     direction_repaired: bool
@@ -802,7 +805,7 @@ class VerificationEngine:
 
     async def finalize_verdict(self, state: GraphState) -> dict:
         if assessment := state.get("assessment"):
-            return {**assessment, "assessment_pending": False}
+            return {**assessment, "assessment_pending": False, "guard_resume_finalize": False}
         candidates = self.counterexample_keys(state)
         update = {"checked_counterexamples": [*state.get("checked_counterexamples", []), *sorted(candidates)]}
         checked = await self._confirm_counterexample(state, candidates)
@@ -811,10 +814,11 @@ class VerificationEngine:
     def route_after_finalize(self, state: GraphState):
         if state.get("assessment_pending"):
             return "synthesize"
-        # Repair an ungrounded report before spending a model call on directions.
-        if (state.get("counterexample_confirmed") or (state.get("clef_keys") and state.get("verdict") == "CONTRADICTED")
-                or (self._report_has_sources(state) and not state["synthesis"].get("citation_anchors"))
-                or state.get("direction_candidates") is not None):
+        if not state.get("report_validated"):
+            return "guard_citations"
+        if state.get("counterexample_confirmed") or (state.get("clef_keys") and state.get("verdict") == "CONTRADICTED"):
+            return END
+        if state.get("direction_candidates") is not None:
             return "guard_citations"
         return "directions"
 
@@ -1037,19 +1041,21 @@ class VerificationEngine:
 
     async def prepare_assessment(self, state: GraphState) -> dict:
         if state.get("citation_repair"):
-            previous = state["synthesis"].get("citation_anchors", [])
-            result = await self._assess(state)
+            prior = state.get("assessment") if state.get("report_guard_pending") else None
+            previous_state = {**state, **prior} if prior else state
+            previous = previous_state["synthesis"].get("citation_anchors", [])
+            result = await self._assess(previous_state)
             repaired = result["synthesis"].get("citation_anchors", [])
             previous_basis = [(anchor.text, tuple(anchor.evidence_ids)) for anchor in previous]
             repaired_basis = [(anchor.text, tuple(anchor.evidence_ids)) for anchor in repaired]
             if (result["verdict"], result["insufficient"], result["reasoning"], repaired_basis) != (
-                state["verdict"], state["insufficient"], state["reasoning"], previous_basis,
+                previous_state["verdict"], state["insufficient"], previous_state["reasoning"], previous_basis,
             ):
                 result.update(direction_candidates=None, direction_repaired=False)
         else:
             result = await self.synthesize(state)
         assessment = {key: result.pop(key) for key in ("verdict", "reasoning", "synthesis")}
-        return {**result, "assessment": assessment}
+        return {**result, "assessment": assessment, "report_guard_pending": True, "report_validated": False}
 
     def route_after_synthesize(self, state: GraphState):
         contradicted = state.get("clef_keys") and state["assessment"]["verdict"] == "CONTRADICTED"
@@ -1057,7 +1063,7 @@ class VerificationEngine:
         if (not state.get("citation_repair") and not contradicted and not _named_doi(state["req"])
                 and state.get("needs_more_search") and state.get("rounds", 0) < MAX_SEARCH_ROUNDS):
             return "plan"  # fresh queries for a second, differently-targeted round
-        return "finalize_verdict"
+        return "guard_citations"
 
     def _report_has_sources(self, state: GraphState) -> bool:
         return any(item.evidence_id and item.text.strip() for item in state["req"].gap_evidence) or any(
@@ -1065,14 +1071,18 @@ class VerificationEngine:
 
     async def guard_citations(self, state: GraphState) -> dict:
         update = {"citation_repair": False}
-        if (report := state.get("synthesis")) is not None:
+        pending = state.get("report_guard_pending", False)
+        assessment = state.get("assessment") if pending else None
+        report = assessment.get("synthesis") if assessment else state.get("synthesis")
+        reasoning = assessment.get("reasoning", "") if assessment else state.get("reasoning", "")
+        if report is not None and (pending or not state.get("report_validated")):
             if self.progress:
                 self.progress("guard_verification_citations")
             papers = self.ordered_papers(state)
             raw = {**report, "citation_anchors": [
                 anchor.model_dump() for anchor in report.get("citation_anchors", [])
             ]}
-            anchors = _citation_anchors(raw, state["reasoning"], state["req"], [paper.quote for paper in papers], papers)
+            anchors = _citation_anchors(raw, reasoning, state["req"], [paper.quote for paper in papers], papers)
             if self._report_has_sources(state) and not anchors:
                 logger.warning("M6 stage=guard_citations code=M6_CITATION_REQUIRED attempt=%s",
                                2 if state.get("citation_repair") else 1)
@@ -1080,7 +1090,12 @@ class VerificationEngine:
                     raise VerificationError(502, "M6_CITATION_REQUIRED",
                                             "The verification report had no valid source citation after repair.")
                 return {"citation_repair": True, "counterexample_confirmed": False}
+            if pending:
+                update["assessment"] = {**assessment, "synthesis": {**report, "citation_anchors": anchors}}
+                update.update(report_guard_pending=False, report_validated=True, guard_resume_finalize=True)
+                return update
             update["synthesis"] = {**report, "citation_anchors": anchors}
+            update["report_validated"] = True
 
         if not state.get("counterexample_confirmed"):
             update.update(self._guard_directions(state))
@@ -1091,6 +1106,8 @@ class VerificationEngine:
             return "synthesize"
         if state.get("direction_repair"):
             return "directions"
+        if state.get("guard_resume_finalize"):
+            return "finalize_verdict"
         return END
 
     async def propose_directions(self, state: GraphState, *, repair: DirectionCandidates | None = None) -> DirectionCandidates:
@@ -1156,11 +1173,11 @@ class VerificationEngine:
         graph.add_conditional_edges("search", self.route_after_search, ["classify", "finish_search", "directions"])
         graph.add_conditional_edges("classify", self.route_after_classify, ["finalize_verdict", "synthesize"])
         graph.add_edge("finish_search", END)
-        graph.add_conditional_edges("synthesize", self.route_after_synthesize, ["plan", "finalize_verdict"])
+        graph.add_conditional_edges("synthesize", self.route_after_synthesize, ["plan", "guard_citations"])
         graph.add_conditional_edges("finalize_verdict", self.route_after_finalize,
-                                    ["synthesize", "guard_citations", "directions"])
+                                    ["synthesize", "guard_citations", "directions", END])
         graph.add_conditional_edges("guard_citations", self.route_after_citations,
-                                    ["synthesize", "directions", END])
+                                    ["synthesize", "finalize_verdict", "directions", END])
         graph.add_edge("directions", "guard_citations")
         return graph.compile() if compile_graph else graph
 
@@ -1179,7 +1196,7 @@ async def verify_gap(
     deadline = clock() + timeout_seconds
     try:
         async with asyncio.timeout(timeout_seconds):
-            state = await invoke_workflow(engine.build_graph(compile_graph=False), "m6-verification-v3", req, {"req": req},
+            state = await invoke_workflow(engine.build_graph(compile_graph=False), "m6-verification-v4", req, {"req": req},
                                           checkpoint_types=(QueryItem, PaperMetadata, FoundPaper, DirectionItem, CitationAnchor),
                                           discard_on_error=lambda error: isinstance(error, VerificationError)
                                           and error.code == "M6_CITATION_REQUIRED")

@@ -115,6 +115,9 @@ def test_verification_graph_retries_missing_citation_once(repair_succeeds, caplo
             asyncio.run(run)
         assert exc.value.code == "M6_CITATION_REQUIRED"
     assert phases.count("guard_verification_citations") == 2
+    if repair_succeeds:
+        assert phases.index("guard_verification_citations") < phases.index("repair_verification_citations")
+        assert phases.index("repair_verification_citations") < phases.index("directions")
     assert "code=M6_CITATION_REQUIRED attempt=1" in caplog.text
 
 
@@ -1165,6 +1168,6 @@ def test_citation_repair_routes_through_synthesize_without_fulltext(monkeypatch)
     update = asyncio.run(engine.prepare_assessment(state))
     assert update["assessment"]["synthesis"]["citation_anchors"] == [new_anchor]
     assert update["direction_candidates"] is None and update["direction_repaired"] is False
-    assert engine.route_after_synthesize({**state, **update}) == "finalize_verdict"
+    assert engine.route_after_synthesize({**state, **update}) == "guard_citations"
     final = asyncio.run(engine.finalize_verdict({**state, **update}))
     assert final["synthesis"]["citation_anchors"] == [new_anchor]

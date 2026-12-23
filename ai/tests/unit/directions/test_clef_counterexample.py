@@ -87,10 +87,10 @@ def test_contextual_paper_gets_targeted_read_and_can_remain_in_review(monkeypatc
     expected = "CONTRADICTED" if found_counterexample else "NEEDS_REVIEW"
     assert "verdict" not in result
     assert result["assessment"]["verdict"] == expected
-    assert engine.route_after_synthesize({**state, **result}) == "finalize_verdict"
+    assert engine.route_after_synthesize({**state, **result}) == "guard_citations"
     finalized = asyncio.run(engine.finalize_verdict({**state, **result}))
     assert finalized["verdict"] == expected
-    assert engine.route_after_finalize({**state, **result, **finalized}) == ("guard_citations" if found_counterexample else "directions")
+    assert engine.route_after_finalize({**state, **result, **finalized}) == "guard_citations"
 
 
 def test_confirmed_counterexample_bypasses_direction_nodes(monkeypatch):
