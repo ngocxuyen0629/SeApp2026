@@ -872,29 +872,81 @@ class VerificationEngine:
         candidate = scope.get("source_id") or result["synthesis"].get("pdf_candidate_id")
         classified_keys = [key for key, _, _ in state["matches"] if key in state["classified"]]
         keys = {f"P{i}": key for i, key in enumerate(classified_keys, 1)}
-        if candidate not in keys and clef_review:
-            focus_terms = set(re.findall(r"\w{3,}", _norm(f'{state["req"].gap.title} {state["req"].gap.description}')))
-            ranked = []
-            for source_id, key in keys.items():
-                paper = state["classified"][key]
-                if (paper.stance != "CONTEXTUAL" or not (paper.doi or paper.url)
-                        or (named_doi and normalize_doi(paper.doi) != named_doi)):
-                    continue
-                shared = focus_terms & set(re.findall(r"\w{3,}", _norm(f"{paper.title} {paper.quote or ''}")))
-                if shared or named_doi:
-                    ranked.append((source_id, len(shared)))
-            if ranked:
-                candidate = max(ranked, key=lambda item: item[1])[0]
-        if candidate not in keys:
-            return result
-        key = keys[candidate]
-        paper = state["classified"][key]
-        if named_doi and normalize_doi(paper.doi) != named_doi:
-            return result
-        if not (paper.doi or paper.url):
+        candidates = []
+        for source_id, key in keys.items():
+            paper = state["classified"][key]
+            if (source_id != candidate and paper.stance != "CONTEXTUAL") or not (paper.doi or paper.url):
+                continue
+            if named_doi and normalize_doi(paper.doi) != named_doi:
+                continue
+            candidates.append((source_id, key, paper))
+        candidates.sort(key=lambda item: item[0] != candidate)
+        if not candidates:
             return result
         focus = "; ".join(item["condition"] for item in conditions if item["status"] == "UNKNOWN")
-        return await self.review_full_text(state, result, candidate, key, paper, focus)
+        semaphore = asyncio.Semaphore(3)
+        limitations = list(state.get("limitations", []))
+
+        async def read(source_id, key, paper, *, pdf):
+            async with semaphore:
+                try:
+                    async with asyncio.timeout(PDF_CHECK_SECONDS if pdf else HTML_CHECK_SECONDS):
+                        if pdf:
+                            evidence = await _check_pdf(self.model_factory, state["req"], paper, focus,
+                                                        progress=self.progress)
+                        else:
+                            if self.progress:
+                                self.progress("finding_html")
+                            html = await _resolve_html(state["req"], paper)
+                            evidence = (await _check_html(self.model_factory, state["req"], paper, focus, html,
+                                                          progress=self.progress)) if html else None
+                        if evidence is None and pdf:
+                            limitations.append("The targeted PDF check did not provide enough evidence to resolve the gap.")
+                        return source_id, key, evidence
+                except PdfFetchTimeout:
+                    limitations.append("PDF retrieval timed out before a readable copy was available.")
+                    return source_id, key, None
+                except Exception as error:
+                    logger.warning("M6 full-text %s unavailable: %s", "PDF" if pdf else "HTML",
+                                   type(error).__name__)
+                    limitations.append("The targeted PDF evidence check could not complete." if pdf
+                                       else "The ar5iv HTML evidence check could not complete.")
+                    return source_id, key, None
+
+        async def assess_evidence(reads):
+            found = [(source_id, key, evidence) for source_id, key, evidence in reads if evidence is not None]
+            if not found:
+                return None
+            classified = {key: paper.model_copy(deep=True) for key, paper in state["classified"].items()}
+            passages = dict(state.get("full_text_evidence", {}))
+            for _, key, (paper, passage) in found:
+                classified[key] = paper
+                passages[key] = passage
+            updated = {**state, "scope_check": None, "classified": classified, "full_text_evidence": passages}
+            counterexamples = {key for _, key, (paper, _) in found if paper.stance == "CONTRADICTING"}
+            if state.get("clef_keys") and counterexamples:
+                confirmed = await self._confirm_counterexample(updated, counterexamples)
+                if confirmed is not None:
+                    return {**confirmed, "full_text_evidence": passages, "full_text_attempted": True}
+            checked = await self._assess(updated)
+            selected_sources = {source_id for source_id, _, _ in found}
+            if checked["insufficient"] or (checked["scope_check"] or {}).get("source_id") not in selected_sources:
+                return None
+            return {**checked, "classified": updated["classified"], "full_text_evidence": passages,
+                    "full_text_attempted": True}
+
+        html_reads = await asyncio.gather(*(read(*item, pdf=False) for item in candidates))
+        checked = await assess_evidence(html_reads)
+        if checked is not None:
+            return checked
+        if any(evidence is not None for _, _, evidence in html_reads):
+            limitations.append("The ar5iv HTML did not provide enough verified evidence to resolve the gap.")
+        pdf_reads = await asyncio.gather(*(read(*item, pdf=True) for item in candidates))
+        checked = await assess_evidence(pdf_reads)
+        if checked is not None:
+            return checked
+        limitations.append("The targeted full-text checks did not provide enough verified evidence to resolve the gap.")
+        return {**result, "full_text_attempted": True, "limitations": limitations}
 
     async def _recheck_named_abstract(self, state, result, named_doi):
         result = {**result, "named_abstract_rechecked": True}
@@ -914,53 +966,6 @@ class VerificationEngine:
                 pass
             break
         return result
-
-    async def review_full_text(self, state, result, candidate, key, paper, focus):
-        limitations = list(state.get("limitations", []))
-        try:
-            async with asyncio.timeout(PDF_CHECK_SECONDS):
-                try:
-                    async with asyncio.timeout(HTML_CHECK_SECONDS):
-                        if self.progress:
-                            self.progress("finding_html")
-                        html = await _resolve_html(state["req"], paper)
-                        if html:
-                            evidence = await _check_html(self.model_factory, state["req"], paper, focus, html,
-                                                         progress=self.progress)
-                            checked = await self._assess_review_evidence(state, candidate, key, evidence)
-                            if checked is not None:
-                                return checked
-                            limitations.append("The ar5iv HTML did not provide enough verified evidence to resolve the gap.")
-                except (httpx.HTTPError, TimeoutError, VerificationError):
-                    limitations.append("The ar5iv HTML evidence check could not complete.")
-                evidence = await _check_pdf(self.model_factory, state["req"], paper, focus, progress=self.progress)
-                checked = await self._assess_review_evidence(state, candidate, key, evidence)
-                if checked is not None:
-                    return checked
-                limitations.append("The targeted PDF check did not provide enough evidence to resolve the gap.")
-        except PdfFetchTimeout:
-            limitations.append("PDF retrieval timed out before a readable copy was available.")
-        except (httpx.HTTPError, TimeoutError, VerificationError):
-            limitations.append("The targeted PDF evidence check could not complete.")
-        return {**result, "full_text_attempted": True, "limitations": limitations}
-
-    async def _assess_review_evidence(self, state, candidate, key, evidence):
-        if evidence is None:
-            return None
-        if self.progress:
-            self.progress("validating")
-        checked_paper, passage = evidence
-        updated = {**state, "scope_check": None, "classified": {**state["classified"], key: checked_paper},
-                   "full_text_evidence": {**state.get("full_text_evidence", {}), key: passage}}
-        if state.get("clef_keys") and checked_paper.stance == "CONTRADICTING":
-            confirmed = await self._confirm_counterexample(updated, {key})
-            if confirmed is not None:
-                return {**confirmed, "full_text_evidence": updated["full_text_evidence"], "full_text_attempted": True}
-        checked = await self._assess(updated)
-        if checked["insufficient"] or (checked["scope_check"] or {}).get("source_id") != candidate:
-            return None
-        return {**checked, "classified": updated["classified"], "full_text_evidence": updated["full_text_evidence"],
-                "full_text_attempted": True}
 
     def _source_contexts(self, state: GraphState):
         passages = state.get("full_text_evidence", {})
@@ -1196,7 +1201,7 @@ async def verify_gap(
     deadline = clock() + timeout_seconds
     try:
         async with asyncio.timeout(timeout_seconds):
-            state = await invoke_workflow(engine.build_graph(compile_graph=False), "m6-verification-v4", req, {"req": req},
+            state = await invoke_workflow(engine.build_graph(compile_graph=False), "m6-verification-v5", req, {"req": req},
                                           checkpoint_types=(QueryItem, PaperMetadata, FoundPaper, DirectionItem, CitationAnchor),
                                           discard_on_error=lambda error: isinstance(error, VerificationError)
                                           and error.code == "M6_CITATION_REQUIRED")
