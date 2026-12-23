@@ -29,7 +29,7 @@ from ..core.paper_identity import arxiv_id, is_arxiv, normalize_doi, source_iden
 from ..papers.openalex_client import OpenAlexClient
 from ..papers.schemas import PaperMetadata
 from .clef import remove_duplicate_directions
-from .clef_classification import classify_papers_with_clef
+from .clef_classification import classify_papers_with_clef, filter_papers_with_clef
 from .prompts import (
     GAP_VERIFY_SYSTEM,
     classification_prompt,
@@ -519,6 +519,7 @@ async def _check_pdf(model_factory, req: VerifyGapRequest, paper: FoundPaper,
 
 
 NO_SEARCH_REASON = "No papers were found for the verification queries, so the gap stays unverified."
+NO_RELEVANCE_REASON = "Papers were found, but the relevance filter retained none suitable for verifying this gap. The gap stays unverified."
 
 
 DirectionCandidates = dict[int, tuple[DirectionItem, list[str]]]
@@ -597,6 +598,7 @@ class GraphState(TypedDict, total=False):
     round_queries: list[QueryItem]  # the ones to search in the current round
     matches: list[tuple]            # (key, query, paper)
     match_keys: set
+    no_matches_reason: str
     classified: dict                # match key -> FoundPaper
     clef_keys: list[str]
     counterexample_confirmed: bool
@@ -670,11 +672,16 @@ class VerificationEngine:
             round_queries = await _generate_queries(self.model_factory, req, f"Find the exact DOI {doi}.")
             history = history + round_queries
 
+        # Exact-paper verification needs the named source even when the abstract is incomplete.
+        use_relevance = bool(not doi and settings.m6_clef_classification_enabled
+                             and settings.cloudflare_account_id and settings.cloudflare_api_token)
+        depth = 20 if use_relevance else 6
+
         async def fetch_query(q):
             try:
                 for attempt in range(2):
                     try:
-                        results = await self.searcher.search(q.query, per_page=6)
+                        results = await self.searcher.search(q.query, per_page=depth)
                         break
                     except Exception as error:
                         if attempt == 1 or not _is_transient_provider_error(error):
@@ -709,27 +716,48 @@ class VerificationEngine:
         # Leave room for a second search when the first synthesis finds thin evidence.
         reserved = req.max_papers // 4 if state["rounds"] < MAX_SEARCH_ROUNDS else 0
         remaining = req.max_papers - reserved - len(matches)
-        sources = {}
-        for match in chain.from_iterable(zip_longest(*batches)):
-            if match is None:
-                continue
-            _, _, paper = match
-            key = _source_key(paper)
-            if not key:
-                continue
-            existing = sources.get(key)
-            priority = source_priority(paper.abstract_text, paper.source_url, paper.doi)
-            if existing is None or priority > existing[0]:
-                sources[key] = (priority, match)
-        new = []
-        for source_key, (_, match) in sources.items():
-            if len(new) >= remaining:
-                break
-            keys = {source_key, match[0]}
-            if not seen.intersection(keys):
-                seen.update(keys)
-                new.append(match)
-        return {"matches": matches + new, "match_keys": seen, "queries": history, "limitations": limitations}
+        def deduplicate(query_batches):
+            sources = {}
+            for match in chain.from_iterable(zip_longest(*query_batches)):
+                if match is None:
+                    continue
+                _, _, paper = match
+                key = _source_key(paper)
+                if not key or seen.intersection({key, match[0]}):
+                    continue
+                priority = source_priority(paper.abstract_text, paper.source_url, paper.doi)
+                if key not in sources or priority > sources[key][0]:
+                    sources[key] = (priority, match)
+            candidates = []
+            candidate_keys = set(seen)
+            for source_key, (_, match) in sources.items():
+                keys = {source_key, match[0]}
+                if not candidate_keys.intersection(keys):
+                    candidate_keys.update(keys)
+                    candidates.append(match)
+            return candidates
+
+        candidates = deduplicate(batches)
+        relevance_empty = False
+        if use_relevance and candidates and remaining > 0:
+            labels = await filter_papers_with_clef(req, [(key, paper) for key, _, paper in candidates])
+            if labels is None:
+                # Recreate the pre-filter top-six pool if Clef is unavailable or incomplete.
+                limitations.append("The relevance filter was unavailable; used the original search ordering")
+                candidates = deduplicate([batch[:6] for batch in batches])
+            else:
+                # Stable sort preserves the OpenAlex round-robin order within each relevance tier.
+                eligible = [match for match in candidates if labels[match[0]] in ("DIRECT", "RELATED")]
+                candidates = sorted(eligible, key=lambda match: labels[match[0]] != "DIRECT")
+                relevance_empty = not candidates
+                if relevance_empty:
+                    limitations.append("Search candidates did not pass the relevance filter")
+        new = candidates[:max(remaining, 0)]
+        for match in new:
+            seen.update({match[0], _source_key(match[2])})
+        return {"matches": matches + new, "match_keys": seen, "queries": history, "limitations": limitations,
+                "no_matches_reason": NO_RELEVANCE_REASON if relevance_empty else NO_SEARCH_REASON}
+
 
     async def classify(self, state: GraphState) -> dict:
         if self.progress:
@@ -1072,7 +1100,7 @@ class VerificationEngine:
         no_matches = not state.get("matches")
         return await _directions(
             self.model_factory, state["req"], state.get("verdict", "NEEDS_REVIEW"),
-            NO_SEARCH_REASON if no_matches else state.get("reasoning", ""),
+            state.get("no_matches_reason", NO_SEARCH_REASON) if no_matches else state.get("reasoning", ""),
             draft=no_matches or state.get("insufficient", False), papers=self.ordered_papers(state),
             repair=repair,
         )
@@ -1152,7 +1180,7 @@ async def verify_gap(
     deadline = clock() + timeout_seconds
     try:
         async with asyncio.timeout(timeout_seconds):
-            state = await invoke_workflow(engine.build_graph(compile_graph=False), "m6-verification-v2", req, {"req": req},
+            state = await invoke_workflow(engine.build_graph(compile_graph=False), "m6-verification-v3", req, {"req": req},
                                           checkpoint_types=(QueryItem, PaperMetadata, FoundPaper, DirectionItem, CitationAnchor),
                                           discard_on_error=lambda error: isinstance(error, VerificationError)
                                           and error.code == "M6_CITATION_REQUIRED")
@@ -1166,8 +1194,8 @@ async def verify_gap(
     if not papers:
         return VerifyGapResponse(
             queries=queries, verdict="NEEDS_REVIEW", insufficient_evidence=True,
-            reasoning_summary=NO_SEARCH_REASON,
-            known_limitations=["No counter-evidence search results"] + state.get("limitations", []),
+            reasoning_summary=state.get("no_matches_reason", NO_SEARCH_REASON),
+            known_limitations=["No retained counter-evidence search results"] + state.get("limitations", []),
             directions=directions,
             iterations=state.get("rounds", 1), stop_reason="NO_SEARCH_RESULTS",
         )

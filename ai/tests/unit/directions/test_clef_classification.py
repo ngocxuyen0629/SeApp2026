@@ -121,3 +121,31 @@ def test_clef_replaces_only_new_paper_calls_or_falls_back(monkeypatch, clef_succ
     }))
     assert result["classified"] == {"saved": previous, "new": current}
     assert outcomes == (["clef"] if clef_succeeds else ["clef", "terra"])
+
+@pytest.mark.parametrize("invalid", [False, True])
+def test_relevance_filter_uses_one_choice_per_paper_and_rejects_partial_batches(monkeypatch, invalid):
+    monkeypatch.setattr(clef_classification.settings, "cloudflare_account_id", "test-account")
+    monkeypatch.setattr(clef_classification.settings, "cloudflare_api_token", SecretStr("test-token"))
+    calls = []
+
+    def handle(call):
+        payload = json.loads(call.content)
+        assert call.url.path.endswith("/clef-flash")
+        assert payload["model"] == "clef-flash"
+        papers = json.loads(payload["state"])["papers"]
+        assert set(papers) == set(payload["questions"])
+        assert set(payload["questions"]["P1"]["criteria"]) == {"DIRECT", "RELATED", "OFF_TOPIC", "UNKNOWN"}
+        calls.append(len(papers))
+        answers = {key: {"choice": "DIRECT"} for key in papers}
+        if invalid and len(calls) == 2:
+            answers.pop("P1")
+        return httpx.Response(200, json={"result": {"answers": answers}})
+
+    real_client = httpx.AsyncClient
+    monkeypatch.setattr(clef_classification.httpx, "AsyncClient",
+                        lambda: real_client(transport=httpx.MockTransport(handle)))
+    candidates = [(str(i), paper(str(i))) for i in range(17)]
+    labels = asyncio.run(clef_classification.filter_papers_with_clef(request(), candidates))
+
+    assert calls == [16, 1]
+    assert labels == (None if invalid else {key: "DIRECT" for key, _ in candidates})

@@ -1079,3 +1079,69 @@ def test_search_recovery_is_bounded_and_permanent_http_errors_are_not_retried():
         assert exc.value.code == 'M6_PROVIDER_UNAVAILABLE'
         assert len(calls) == expected
         assert 'private' not in str(exc.value.detail)
+
+@pytest.mark.parametrize("mode", ["rank", "fallback", "empty"])
+def test_search_filters_top20_before_budget_and_respects_second_round(monkeypatch, mode):
+    from pydantic import SecretStr
+    monkeypatch.setattr(svc.settings, "m6_clef_classification_enabled", True)
+    monkeypatch.setattr(svc.settings, "cloudflare_account_id", "test-account")
+    monkeypatch.setattr(svc.settings, "cloudflare_api_token", SecretStr("test-token"))
+    requested_depths = []
+    filtered_ids = []
+
+    class Searcher:
+        async def search(self, query, per_page):
+            requested_depths.append(per_page)
+            return [paper(external_id=f"{query}{i}", doi=None, title=f"{query} {i}") for i in range(per_page)]
+
+    async def relevance(req, candidates):
+        filtered_ids.append([p.external_id for _, p in candidates])
+        if mode == "fallback":
+            return None
+        return {key: ("OFF_TOPIC" if mode == "empty" else
+                      "DIRECT" if p.external_id.endswith("19") else
+                      "RELATED" if p.external_id.endswith("18") else "UNKNOWN")
+                for key, p in candidates}
+
+    monkeypatch.setattr(svc, "filter_papers_with_clef", relevance)
+    engine = svc.VerificationEngine(None, Searcher())
+    queries = [QueryItem(query="A"), QueryItem(query="B")]
+    result = asyncio.run(engine.search({"req": gap_req(), "rounds": 1, "round_queries": queries}))
+    assert requested_depths == [20, 20]
+    assert len(filtered_ids[0]) == 40
+    selected = [p.external_id for _, _, p in result["matches"]]
+    if mode == "fallback":
+        assert selected == ["A0", "B0", "A1", "B1", "A2", "B2"]
+        assert any("filter was unavailable" in text for text in result["limitations"])
+    elif mode == "empty":
+        assert not selected
+        assert result["no_matches_reason"] == svc.NO_RELEVANCE_REASON
+        assert "Search candidates did not pass" in result["limitations"][0]
+    else:
+        assert selected == ["A19", "B19", "A18", "B18"]
+        result2 = asyncio.run(engine.search({"req": gap_req(), **result, "rounds": 2, "round_queries": queries}))
+        assert not set(selected).intersection(filtered_ids[1])
+        assert [p.external_id for _, _, p in result2["matches"]] == selected
+
+
+def test_all_candidates_filtered_preserves_unverified_result_and_skips_classify(monkeypatch):
+    from pydantic import SecretStr
+    monkeypatch.setattr(svc.settings, "m6_clef_classification_enabled", True)
+    monkeypatch.setattr(svc.settings, "cloudflare_account_id", "test-account")
+    monkeypatch.setattr(svc.settings, "cloudflare_api_token", SecretStr("test-token"))
+
+    async def relevance(req, candidates):
+        return {key: "OFF_TOPIC" for key, _ in candidates}
+
+    monkeypatch.setattr(svc, "filter_papers_with_clef", relevance)
+    req = gap_req().model_copy(update={"has_direction_drafts": True})
+    phases = []
+    responses = iter([{"queries": [{"query": "gap"}]}])
+    result = asyncio.run(svc.verify_gap(req, model_factory=lambda **_: SeqModel(responses),
+                                        searcher=FakeOpenAlex([paper()]), progress=phases.append))
+
+    assert result.verdict == "NEEDS_REVIEW" and result.insufficient_evidence
+    assert result.stop_reason == "NO_SEARCH_RESULTS"  # preserve the caller's draft-reuse handling
+    assert result.reasoning_summary == svc.NO_RELEVANCE_REASON
+    assert not result.papers and not result.directions
+    assert "classifying" not in phases
