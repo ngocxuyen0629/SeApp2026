@@ -18,9 +18,7 @@ from .services import UpstreamFailure, decide as _decide, search as _search
 
 
 log = logging.getLogger(__name__)
-_PAPER_DOMAINS = ('arxiv.org', 'openreview.net', 'aclanthology.org', 'openaccess.thecvf.com',
-                  'proceedings.mlr.press', 'proceedings.neurips.cc', 'dl.acm.org', 'ieeexplore.ieee.org',
-                  'link.springer.com', 'isca-archive.org', 'papers.nips.cc', 'jmlr.org')
+
 
 
 def flatten(text):
@@ -148,17 +146,7 @@ async def _openalex_candidates(item):
                              'title': work['display_name'][:1600], 'content': abstract[:1600]})
     except (httpx.HTTPError, KeyError, ValueError, TypeError, AttributeError) as exc:
         log.info('Origin search unavailable: %s', type(exc).__name__)
-    return title, hits
-
-
-async def _fallback_hits(term):
-    try:
-        hits = await _search(f'"{term}"', domains=_PAPER_DOMAINS)
-    except UpstreamFailure:
-        return []
-    return [hit for hit in hits if isinstance(hit.get('url'), str) and len(hit['url']) <= 1000
-            and public_web_url(hit['url']) and isinstance(hit.get('title'), str)
-            and isinstance(hit.get('content'), str)]
+    return hits
 
 
 async def _find_origins(items):
@@ -166,13 +154,5 @@ async def _find_origins(items):
         log.warning('Skipping benchmark origin verification because Clef is not configured')
         return
     candidates = await asyncio.gather(*(_openalex_candidates(item) for item in items))
-    await choose_origins([(item, hits[:5]) for item, (_, hits) in zip(items, candidates, strict=True)])
-    additional = [(item, hits[5:]) for item, (_, hits) in zip(items, candidates, strict=True)
-                  if not item.origin and len(hits) > 5]
-    if additional:
-        await choose_origins(additional)
-    missing = [(item, title or item.name) for item, (title, _) in zip(items, candidates, strict=True)
-               if not item.origin]
-    if missing:
-        batches = await asyncio.gather(*(_fallback_hits(term) for _, term in missing))
-        await choose_origins([(item, hits) for (item, _), hits in zip(missing, batches, strict=True)])
+    await asyncio.gather(*(choose_origins([(item, hits)])
+                           for item, hits in zip(items, candidates, strict=True)))

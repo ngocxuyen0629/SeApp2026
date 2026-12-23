@@ -63,7 +63,7 @@ def benchmarks_configured() -> bool:
 async def suggest_benchmarks(profile: dict[str, str], search_query: str | None = None) -> list[ProfileBenchmarkSuggestion]:
     initial = {"profile": profile, "search_query": search_query}
     with tracing_context(enabled=False):
-        state = await invoke_workflow(_benchmark_graph, "m3-benchmarks-v3", initial, initial,
+        state = await invoke_workflow(_benchmark_graph, "m3-benchmarks-v4", initial, initial,
                                       context=asyncio.get_running_loop().time() + 85,
                                       checkpoint_types=(ProfileBenchmarkSuggestion,))
     return state.get('items', [])

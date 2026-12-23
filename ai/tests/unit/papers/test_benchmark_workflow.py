@@ -44,11 +44,8 @@ def test_suggestions_ground_benchmark_in_tavily_without_opening_documents(monkey
 
     async def search(query, *, domains=()):
         calls.append(query)
-        if len(calls) == 1:
-            return [{'url': 'https://benchmark.example/', 'title': 'SampleBench', 'content': evidence}]
-        assert 'arxiv.org' in domains
-        return [{'url': 'https://arxiv.org/abs/2601.00001', 'title': 'SampleBench: A new task suite',
-                 'content': 'We introduce SampleBench as a benchmark for synthetic samples.'}]
+        return [{'url': 'https://benchmark.example/', 'title': 'SampleBench', 'content': evidence}]
+
 
     async def decide(model, prompt, data, **kwargs):
         if not calls:
@@ -75,11 +72,11 @@ def test_suggestions_ground_benchmark_in_tavily_without_opening_documents(monkey
     monkeypatch.setattr(suggestions.OpenAlexClient, 'search_upstream', no_openalex_hits)
     profile = ProfileBenchmarkRequest(fields=FIELDS).confirmed_profile()
     result = asyncio.run(workflow.suggest_benchmarks(profile))
-    assert calls == ['benchmark synthetic sample classification', '"SampleBench"']
+    assert calls == ['benchmark synthetic sample classification']
     assert [item.name for item in result] == ['SampleBench']
     assert result[0].evidence.task.quote == evidence
-    assert result[0].origin.url == 'https://arxiv.org/abs/2601.00001'
-    assert result[0].origin.openalexId is None
+    assert result[0].origin is None
+    clef.assert_not_awaited()
 
 
 def test_suggestion_workflow_stops_if_tavily_returns_no_sources(monkeypatch):
@@ -151,7 +148,7 @@ def benchmark(name):
     )
 
 
-def test_only_unresolved_benchmark_uses_tavily(monkeypatch, clef):
+def test_unresolved_benchmark_is_kept_without_tavily(monkeypatch, clef):
     async def decide(model, _, data, **kwargs):
         assert kwargs['can_fallback'] is False
         return {'title': data['name'] + ' Paper'}
@@ -162,9 +159,8 @@ def test_only_unresolved_benchmark_uses_tavily(monkeypatch, clef):
             'results': [{'id': 'https://openalex.org/W123', 'display_name': params['search'],
                          'abstract_inverted_index': {'We': [0], 'introduce': [1], 'Alpha.': [2]}}]})
 
-    clef.side_effect = [{'G0': {'choice': 'P0S0'}, 'G1': {'choice': 'UNKNOWN'}}, {'G0': {'choice': 'P0S0'}}]
-    search = AsyncMock(return_value=[{'url': 'https://arxiv.org/abs/2601.00001', 'title': 'Beta Paper',
-                                      'content': 'We introduce Beta.'}])
+    clef.side_effect = [{'G0': {'choice': 'P0S0'}}, {'G0': {'choice': 'UNKNOWN'}}]
+    search = AsyncMock()
     monkeypatch.setattr(suggestions, 'create_chat_model', lambda **_: object())
     monkeypatch.setattr(suggestions, '_decide', decide)
     monkeypatch.setattr(suggestions.OpenAlexClient, 'search_upstream', lookup)
@@ -178,13 +174,12 @@ def test_only_unresolved_benchmark_uses_tavily(monkeypatch, clef):
     alpha, beta = asyncio.run(run())['items']
     assert alpha.origin.openalexId == 'W123'
     assert alpha.origin.title == 'Alpha Paper'
-    assert beta.origin.title == 'Beta Paper'
-    search.assert_awaited_once_with('"Beta Paper"', domains=suggestions._PAPER_DOMAINS)
-    assert beta.origin.openalexId is None
+    assert beta.origin is None
+    search.assert_not_awaited()
     assert clef.await_args.args[0]['G0']['benchmark'] == 'Beta'
 
 
-def test_missing_title_searches_openalex_by_benchmark_before_tavily(monkeypatch, clef):
+def test_missing_title_searches_openalex_by_benchmark(monkeypatch, clef):
     async def lookup(self, params):
         assert params['search'] == 'SampleBench'
         return httpx.Response(200, request=httpx.Request('GET', 'https://api.openalex.org'), json={
@@ -205,13 +200,15 @@ def test_missing_title_searches_openalex_by_benchmark_before_tavily(monkeypatch,
 def test_unverified_title_is_never_an_origin(monkeypatch, clef, choice):
     item = benchmark('Alpha')
     monkeypatch.setattr(suggestions, '_predict_title', AsyncMock(return_value='Alpha Paper'))
-    monkeypatch.setattr(suggestions.OpenAlexClient, 'search_upstream', AsyncMock(side_effect=httpx.ConnectError('offline')))
-    search = AsyncMock(return_value=[{'title': 'Alpha Paper', 'url': 'https://arxiv.org/abs/2601.00001',
-                                      'content': 'We use a variant of Alpha.'}])
+    hits = [{'title': 'Alpha Paper', 'url': 'https://openalex.org/W123', 'openalexId': 'W123',
+             'content': 'We use a variant of Alpha.'}]
+    monkeypatch.setattr(suggestions, '_openalex_candidates', AsyncMock(return_value=hits))
+    search = AsyncMock()
     monkeypatch.setattr(suggestions, '_search', search)
     clef.return_value = {'G0': {'choice': choice}}
     asyncio.run(suggestions._find_origins([item]))
     clef.assert_awaited_once()
+    search.assert_not_awaited()
     assert item.origin is None
 
 
@@ -237,15 +234,16 @@ def test_retries_transient_llm_connection_error_once():
     assert invoke.await_count == 2
 
 
-def test_second_batch_openalex_resolves_before_tavily(monkeypatch, clef):
+def test_all_ten_openalex_candidates_are_compared_once(monkeypatch, clef):
     hits = [{'title': f'Candidate {i}', 'url': f'https://openalex.org/W{i+1}',
              'openalexId': f'W{i+1}', 'content': 'We introduce SampleBench.'} for i in range(10)]
-    monkeypatch.setattr(suggestions, '_openalex_candidates', AsyncMock(return_value=('SampleBench', hits)))
+    monkeypatch.setattr(suggestions, '_openalex_candidates', AsyncMock(return_value=hits))
     fallback = AsyncMock()
-    monkeypatch.setattr(suggestions, '_fallback_hits', fallback)
-    clef.side_effect = [{'G0': {'choice': 'UNKNOWN'}}, {'G0': {'choice': 'P0S0'}}]
+    monkeypatch.setattr(suggestions, '_search', fallback)
+    clef.return_value = {'G0': {'choice': 'P5S0'}}
     item = benchmark('SampleBench')
     asyncio.run(suggestions._find_origins([item]))
     assert item.origin.openalexId == 'W6'
-    assert clef.await_count == 2
+    clef.assert_awaited_once()
+    assert len(clef.await_args.args[0]['G0']['papers']) == 10
     fallback.assert_not_awaited()
