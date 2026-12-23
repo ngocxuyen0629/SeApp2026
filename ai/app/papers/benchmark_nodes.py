@@ -11,17 +11,13 @@ from processed_pdf.open_access import public_web_url
 
 from ..core.config import settings
 from ..core.llm.factory import create_chat_model
-from ..core.paper_identity import arxiv_id, normalize_doi, title_key
 from .openalex_client import OpenAlexClient, reconstruct_abstract
 from .origin_evidence import choose_origins
-from .schemas import BenchmarkOrigin, ProfileBenchmarkEvidence, ProfileBenchmarkQuote, ProfileBenchmarkSuggestion
-from .semantic_scholar_client import SemanticScholarClient
+from .schemas import ProfileBenchmarkEvidence, ProfileBenchmarkQuote, ProfileBenchmarkSuggestion
 from .services import UpstreamFailure, decide as _decide, search as _search
 
 
 log = logging.getLogger(__name__)
-_openalex = OpenAlexClient(timeout=5)
-_scholar = SemanticScholarClient(timeout=6)
 _PAPER_DOMAINS = ('arxiv.org', 'openreview.net', 'aclanthology.org', 'openaccess.thecvf.com',
                   'proceedings.mlr.press', 'proceedings.neurips.cc', 'dl.acm.org', 'ieeexplore.ieee.org',
                   'link.springer.com', 'isca-archive.org', 'papers.nips.cc', 'jmlr.org')
@@ -114,44 +110,9 @@ async def verify_origins(state: BenchmarkSuggestionState, runtime: Runtime[float
     try:
         async with asyncio.timeout(min(42, remaining)):
             await _find_origins(items)
-            await asyncio.gather(*(_attach_openalex_id(item.origin) for item in items
-                                   if item.origin and not item.origin.openalexId))
     except (TimeoutError, UpstreamFailure) as exc:
         log.info('Benchmark origin lookup incomplete: %s', type(exc).__name__)
     return {'items': items}
-
-
-async def _attach_openalex_id(origin: BenchmarkOrigin):
-    identifier = arxiv_id(origin.url)
-    parsed = public_web_url(origin.url)
-    doi = normalize_doi(origin.url) if parsed and parsed.host == 'doi.org' else None
-    try:
-        if identifier and not doi:
-            doi = '10.48550/arXiv.' + re.sub(r'v\d+$', '', identifier, flags=re.I)
-        paper = await _openalex.get(f'doi:{doi}') if doi else None
-        if paper is None or title_key(paper.title or '') != title_key(origin.title):
-            path = f'/graph/v1/paper/ARXIV:{identifier}' if identifier else '/graph/v1/paper/search/match'
-            params = {'fields': 'title,externalIds'}
-            if not identifier:
-                params['query'] = origin.title
-            async with httpx.AsyncClient(timeout=6, trust_env=False) as client:
-                response = await _scholar.request(client, path, params=params)
-                response.raise_for_status()
-                match = response.json()
-            if not identifier:
-                matches = match.get('data') or []
-                if len(matches) != 1:
-                    return
-                match = matches[0]
-            if title_key(match.get('title') or '') != title_key(origin.title):
-                return
-            fallback = (match.get('externalIds') or {}).get('DOI')
-            if fallback and fallback.casefold() != (doi or '').casefold():
-                paper = await _openalex.get(f'doi:{fallback}')
-        if paper and title_key(paper.title or '') == title_key(origin.title):
-            origin.openalexId = paper.external_id
-    except (httpx.HTTPError, ValueError):
-        return
 
 
 async def _predict_title(item):
@@ -174,10 +135,10 @@ async def _openalex_candidates(item):
     hits = []
     try:
         response = await OpenAlexClient(timeout=15).search_upstream({
-            'search': title or item.name, 'per_page': 5, 'select': 'id,display_name,abstract_inverted_index',
+            'search': title or item.name, 'per_page': 10, 'select': 'id,display_name,abstract_inverted_index',
         })
         response.raise_for_status()
-        for work in response.json()['results'][:5]:
+        for work in response.json()['results'][:10]:
             url = work.get('id') or ''
             if not isinstance(url, str) or not re.fullmatch(r'https://openalex\.org/W[0-9]+', url):
                 continue
@@ -205,7 +166,11 @@ async def _find_origins(items):
         log.warning('Skipping benchmark origin verification because Clef is not configured')
         return
     candidates = await asyncio.gather(*(_openalex_candidates(item) for item in items))
-    await choose_origins([(item, hits) for item, (_, hits) in zip(items, candidates, strict=True)])
+    await choose_origins([(item, hits[:5]) for item, (_, hits) in zip(items, candidates, strict=True)])
+    additional = [(item, hits[5:]) for item, (_, hits) in zip(items, candidates, strict=True)
+                  if not item.origin and len(hits) > 5]
+    if additional:
+        await choose_origins(additional)
     missing = [(item, title or item.name) for item, (title, _) in zip(items, candidates, strict=True)
                if not item.origin]
     if missing:

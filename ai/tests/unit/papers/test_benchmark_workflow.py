@@ -12,7 +12,7 @@ from app.api import papers
 from app.main import app
 from app.papers import benchmark_nodes as suggestions, origin_evidence, workflow
 from app.papers.schemas import (
-    BenchmarkOrigin, PaperMetadata, ProfileBenchmarkEvidence, ProfileBenchmarkQuote,
+    ProfileBenchmarkEvidence, ProfileBenchmarkQuote,
     ProfileBenchmarkRequest, ProfileBenchmarkSuggestion,
 )
 
@@ -64,10 +64,6 @@ def test_suggestions_ground_benchmark_in_tavily_without_opening_documents(monkey
             {'name': 'InventedBench', 'source': 0, 'quote': 'InventedBench verifies every task.', 'reason': 'Invalid'},
         ]}
 
-    async def lookup(identifier):
-        assert identifier == 'doi:10.48550/arXiv.2601.00001'
-        return PaperMetadata(source_provider='openalex', external_id='W123', title='SampleBench: A new task suite')
-
     monkeypatch.setattr(suggestions, 'create_chat_model', lambda **_: object())
     monkeypatch.setattr(suggestions, '_search', search)
     monkeypatch.setattr(suggestions, '_decide', decide)
@@ -77,14 +73,13 @@ def test_suggestions_ground_benchmark_in_tavily_without_opening_documents(monkey
                               json={'results': []})
 
     monkeypatch.setattr(suggestions.OpenAlexClient, 'search_upstream', no_openalex_hits)
-    monkeypatch.setattr(suggestions._openalex, 'get', lookup)
     profile = ProfileBenchmarkRequest(fields=FIELDS).confirmed_profile()
     result = asyncio.run(workflow.suggest_benchmarks(profile))
     assert calls == ['benchmark synthetic sample classification', '"SampleBench"']
     assert [item.name for item in result] == ['SampleBench']
     assert result[0].evidence.task.quote == evidence
     assert result[0].origin.url == 'https://arxiv.org/abs/2601.00001'
-    assert result[0].origin.openalexId == 'W123'
+    assert result[0].origin.openalexId is None
 
 
 def test_suggestion_workflow_stops_if_tavily_returns_no_sources(monkeypatch):
@@ -162,7 +157,7 @@ def test_only_unresolved_benchmark_uses_tavily(monkeypatch, clef):
         return {'title': data['name'] + ' Paper'}
 
     async def lookup(self, params):
-        assert params['per_page'] == 5
+        assert params['per_page'] == 10
         return httpx.Response(200, request=httpx.Request('GET', 'https://api.openalex.org'), json={
             'results': [{'id': 'https://openalex.org/W123', 'display_name': params['search'],
                          'abstract_inverted_index': {'We': [0], 'introduce': [1], 'Alpha.': [2]}}]})
@@ -174,8 +169,6 @@ def test_only_unresolved_benchmark_uses_tavily(monkeypatch, clef):
     monkeypatch.setattr(suggestions, '_decide', decide)
     monkeypatch.setattr(suggestions.OpenAlexClient, 'search_upstream', lookup)
     monkeypatch.setattr(suggestions, '_search', search)
-    attach = AsyncMock()
-    monkeypatch.setattr(suggestions, '_attach_openalex_id', attach)
 
     async def run():
         from langgraph.runtime import Runtime
@@ -187,7 +180,7 @@ def test_only_unresolved_benchmark_uses_tavily(monkeypatch, clef):
     assert alpha.origin.title == 'Alpha Paper'
     assert beta.origin.title == 'Beta Paper'
     search.assert_awaited_once_with('"Beta Paper"', domains=suggestions._PAPER_DOMAINS)
-    attach.assert_awaited_once_with(beta.origin)
+    assert beta.origin.openalexId is None
     assert clef.await_args.args[0]['G0']['benchmark'] == 'Beta'
 
 
@@ -244,20 +237,15 @@ def test_retries_transient_llm_connection_error_once():
     assert invoke.await_count == 2
 
 
-def test_origin_with_no_doi_uses_semantic_scholar_title_match(monkeypatch):
-    origin = BenchmarkOrigin(title='SampleBench: A new task suite', url='https://example.org/paper')
-
-    async def request(_client, path, *, params):
-        assert (path, params['query']) == ('/graph/v1/paper/search/match', origin.title)
-        return httpx.Response(200, request=httpx.Request('GET', 'https://api.semanticscholar.org'), json={
-            'data': [{'title': origin.title, 'externalIds': {'DOI': '10.1234/samplebench'}}],
-        })
-
-    async def lookup(identifier):
-        assert identifier == 'doi:10.1234/samplebench'
-        return PaperMetadata(source_provider='openalex', external_id='W456', title=origin.title)
-
-    monkeypatch.setattr(suggestions._scholar, 'request', request)
-    monkeypatch.setattr(suggestions._openalex, 'get', lookup)
-    asyncio.run(suggestions._attach_openalex_id(origin))
-    assert origin.openalexId == 'W456'
+def test_second_batch_openalex_resolves_before_tavily(monkeypatch, clef):
+    hits = [{'title': f'Candidate {i}', 'url': f'https://openalex.org/W{i+1}',
+             'openalexId': f'W{i+1}', 'content': 'We introduce SampleBench.'} for i in range(10)]
+    monkeypatch.setattr(suggestions, '_openalex_candidates', AsyncMock(return_value=('SampleBench', hits)))
+    fallback = AsyncMock()
+    monkeypatch.setattr(suggestions, '_fallback_hits', fallback)
+    clef.side_effect = [{'G0': {'choice': 'UNKNOWN'}}, {'G0': {'choice': 'P0S0'}}]
+    item = benchmark('SampleBench')
+    asyncio.run(suggestions._find_origins([item]))
+    assert item.origin.openalexId == 'W6'
+    assert clef.await_count == 2
+    fallback.assert_not_awaited()

@@ -27,11 +27,9 @@ public record BenchmarkSuggestionDto(List<Item> suggestions, boolean searched) {
 
     public static String paperQuery(String name, Origin origin) {
         String term = "\"" + name.replace("\\", "\\\\").replace("\"", "\\\"") + "\"";
-        String search = List.of("evaluate", "evaluation", "results", "success rate", "accuracy", "outperform").stream()
+        return List.of("evaluate", "evaluation", "results", "success rate", "accuracy", "outperform").stream()
                 .map(cue -> term + "~14~\"" + cue + "\"")
                 .collect(Collectors.joining(" OR "));
-        String id = origin == null ? null : origin.openalexId();
-        return id != null && id.matches("W[0-9]+") ? search + " cites:" + id : search;
     }
     public record Evidence(Quote task, Quote data, Quote metric) {}
     public record Quote(String url, String quote) {}
@@ -40,7 +38,7 @@ public record BenchmarkSuggestionDto(List<Item> suggestions, boolean searched) {
             var evidence = candidate.evidence();
             return new Item(id, candidate.name(), candidate.originalPaperUrl(), candidate.reason(), added,
                     evidence.data() != null, evidence.metric() != null, candidate.origin(),
-                    candidate.paperQuery() == null ? paperQuery(candidate.name(), candidate.origin()) : candidate.paperQuery());
+                    paperQuery(candidate.name(), candidate.origin()));
         }
     }
 }
