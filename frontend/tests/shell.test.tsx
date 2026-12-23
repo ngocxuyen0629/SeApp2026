@@ -347,10 +347,10 @@ describe('workspace frame', () => {
     before.profileMeta = { version: 3, canConfirm: true, status: 'IN_PROGRESS', blocking: [] } as ProjectBundle['profileMeta']
     const after = { ...before, automaticSearchRequested: false,
       profileMeta: { ...before.profileMeta!, status: 'CLARIFIED' as const, searchReady: true },
-      clarification: { pending: null, pendingTurn: null, searchQuery: 'sleep AND memory', keywords: { core: [], synonyms: [], optional: [] } },
+      clarification: { pending: null, pendingTurn: null, searchQuery: 'sleep AND memory', searchQueries: ['sleep AND memory', 'memory consolidation during sleep'], keywords: { core: [], synonyms: [], optional: [] } },
     }
     const older = { id: 'old', query: 'previous query', status: 'COMPLETED', provider: 'openalex', resultCount: 0, createdAt: '2026-11-01' }
-    const latest = { ...older, id: 'latest', query: after.clarification.searchQuery, createdAt: '2026-11-02' }
+    const latest = { ...older, id: 'latest', query: 'Q1 "sleep AND memory"\nQ2 "memory consolidation during sleep"', createdAt: '2026-11-02' }
     client.getProject.mockResolvedValue(before)
     client.listSearches.mockResolvedValue([older])
     client.getSearchStage.mockResolvedValue({ papers: [] })
@@ -364,9 +364,9 @@ describe('workspace frame', () => {
     await waitFor(() => expect(client.searchAfterClarification).toHaveBeenCalledExactlyOnceWith(after, expect.any(Function)))
     expect(client.confirmProfile).toHaveBeenCalledExactlyOnceWith('p1', 3, true)
     expect(screen.getByRole('region', { name: 'Papers', exact: true })).toBeVisible()
-    expect(screen.getByRole('searchbox', { name: 'Search papers' })).toHaveValue('sleep AND memory')
+    expect(screen.getByRole('searchbox', { name: 'Search papers' })).toHaveValue(latest.query)
     await userEvent.click(await screen.findByText('Earlier searches · 2'))
-    expect(screen.getByRole('button', { name: 'View search: sleep AND memory' })).toHaveAttribute('aria-current', 'true')
+    expect(screen.getByRole('button', { name: /View search: Q1.*sleep AND memory/ })).toHaveAttribute('aria-current', 'true')
     await userEvent.click(screen.getByRole('button', { name: 'View search: previous query' }))
     expect(screen.getByRole('searchbox', { name: 'Search papers' })).toHaveValue('previous query')
   }, 10000)

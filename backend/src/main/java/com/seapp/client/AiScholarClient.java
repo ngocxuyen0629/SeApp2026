@@ -50,16 +50,18 @@ public class AiScholarClient {
         return factory;
     }
 
-    public List<Candidate> profileBenchmarkSuggestions(Map<?, ?> fields) {
+    public List<Candidate> profileBenchmarkSuggestions(Map<?, ?> fields, String searchQuery, Consumer<String> progress) {
+        var body = new LinkedHashMap<String, Object>();
+        body.put("fields", fields);
+        if (searchQuery != null) body.put("search_query", searchQuery);
+        if (progress != null) {
+            return List.of(AiWorkflowStream.post(profileSuggestionsClient,
+                    "/api/v1/papers/profile-benchmark-suggestions/stream", body, Candidate[].class, progress));
+        }
         return profileSuggestionsClient.post()
                 .uri("/api/v1/papers/profile-benchmark-suggestions")
-                .body(Map.of("fields", fields))
+                .body(body)
                 .retrieve().body(new ParameterizedTypeReference<List<Candidate>>() {});
-    }
-
-    public List<Candidate> profileBenchmarkSuggestions(Map<?, ?> fields, Consumer<String> progress) {
-        return List.of(AiWorkflowStream.post(profileSuggestionsClient, "/api/v1/papers/profile-benchmark-suggestions/stream",
-                Map.of("fields", fields), Candidate[].class, progress));
     }
 
     public SearchExecution searchProfile(List<String> queries, boolean titleLookup, boolean independent,

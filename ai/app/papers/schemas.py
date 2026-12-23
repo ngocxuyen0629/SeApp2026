@@ -79,6 +79,7 @@ class ScopePlan(BaseModel):
 
 class ProfileBenchmarkRequest(BaseModel):
     fields: dict[str, object] = Field(max_length=40)
+    search_query: str | None = Field(default=None, max_length=500)
 
     def confirmed_profile(self):
         profile = {}

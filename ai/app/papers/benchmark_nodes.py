@@ -34,8 +34,19 @@ def flatten(text):
 class BenchmarkSuggestionState(TypedDict, total=False):
     profile: dict[str, str]
     query: str
+    search_query: str | None
+    planned: bool
     results: list[dict]
     items: list[ProfileBenchmarkSuggestion]
+
+
+def prepare_query(state: BenchmarkSuggestionState):
+    query = flatten(state.get('search_query') or '')
+    if query and not re.search(r'\bbenchmarks?\b', query, re.I):
+        query += ' benchmarks'
+    if not 5 <= len(query) <= 300 or '://' in query:
+        query = ''
+    return {'query': query, 'planned': False}
 
 
 async def plan_query(state: BenchmarkSuggestionState, runtime: Runtime[float]):
@@ -48,7 +59,7 @@ async def plan_query(state: BenchmarkSuggestionState, runtime: Runtime[float]):
     query = plan.get('query')
     if not isinstance(query, str) or not 5 <= len(query.strip()) <= 300 or '://' in query:
         raise UpstreamFailure('Benchmark model produced an invalid query')
-    return {'query': query.strip()}
+    return {'query': query.strip(), 'planned': True}
 
 
 async def find_sources(state: BenchmarkSuggestionState, runtime: Runtime[float]):
@@ -161,11 +172,9 @@ async def _predict_title(item):
 async def _openalex_candidates(item):
     title = await _predict_title(item)
     hits = []
-    if not title:
-        return title, hits
     try:
         response = await OpenAlexClient(timeout=15).search_upstream({
-            'search': title, 'per_page': 5, 'select': 'id,display_name,abstract_inverted_index',
+            'search': title or item.name, 'per_page': 5, 'select': 'id,display_name,abstract_inverted_index',
         })
         response.raise_for_status()
         for work in response.json()['results'][:5]:

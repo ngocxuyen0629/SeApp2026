@@ -111,7 +111,7 @@ public class LiteratureSearchService {
     }
 
     private record SearchPlan(ResearchProject project, LiteratureSearchRequest request, String provider, String query,
-                              ProblemProfile profile, boolean scopeSearch) { }
+                              ProblemProfile profile, boolean scopeSearch, ProfileQueries plannedQueries) { }
 
     private record Lookup(SearchExecution execution, LocalDate cutoff) {}
 
@@ -125,6 +125,8 @@ public class LiteratureSearchService {
 
         String query = (req.query() != null && !req.query().isBlank()) ? req.query().trim() : null;
         boolean profileSearch = query == null;
+        List<String> explicitQueries = parseQuerySet(query);
+        if (!explicitQueries.isEmpty()) provider = SEMANTIC_SCHOLAR;
         ProblemProfile profile = req.problemProfileId() == null
                 ? profileRepository.findFirstByProjectIdAndClarificationStatusOrderByVersionDesc(
                         projectId, ClarificationStatus.CLARIFIED).orElse(null)
@@ -140,13 +142,20 @@ public class LiteratureSearchService {
             }
             if (profile == null) profile = queryProfile;
         }
-        boolean scopeSearch = profileSearch && SEMANTIC_SCHOLAR.equals(provider)
+        boolean scopeSearch = (profileSearch || !explicitQueries.isEmpty()) && SEMANTIC_SCHOLAR.equals(provider)
                 && !Boolean.TRUE.equals(req.newest()) && !Boolean.TRUE.equals(req.mostCited())
                 && req.minCitations() == null && (req.page() == null || req.page() == 1);
         if (profileSearch && !scopeSearch && profileQueries(profile).queries().size() > 1) {
             throw new IllegalArgumentException("Choose one query to use a specific source, page or search order.");
         }
-        return new SearchPlan(project, req, provider, query, profile, scopeSearch);
+        if (!explicitQueries.isEmpty() && (!scopeSearch || req.benchmarkName() != null)) {
+            throw new IllegalArgumentException("A query set supports the default literature search only.");
+        }
+        ProfileQueries profilePlan = profileQueries(profile);
+        ProfileQueries planned = explicitQueries.isEmpty() || explicitQueries.equals(profilePlan.queries())
+                ? profilePlan : new ProfileQueries(explicitQueries, false, false);
+        if (scopeSearch && planned.queries().size() > 1) query = formatQuerySet(planned.queries());
+        return new SearchPlan(project, req, provider, query, profile, scopeSearch, planned);
     }
 
     public LiteratureSearchResponse searchAfterClarification(UUID userId, UUID projectId) {
@@ -199,7 +208,7 @@ public class LiteratureSearchService {
                 completeSearch(search, loaded);
                 return response(search);
             }).orElseGet(() -> persist(new SearchPlan(project, plan.request(), plan.provider(), plan.query(),
-                    plan.profile(), true), loaded, true));
+                    plan.profile(), true, plan.plannedQueries()), loaded, true));
             for (var item : result.results()) paperService.linkPaper(userId, projectId, item.paper().id());
             return result;
         });
@@ -218,8 +227,10 @@ public class LiteratureSearchService {
         if (query == null) {
             throw new ApiException(ErrorCode.CONFLICT, "Hồ sơ chưa có câu tìm bài hợp lệ.", HttpStatus.CONFLICT);
         }
+        var planned = profileQueries(profile);
+        if (planned.queries().size() > 1) query = formatQuerySet(planned.queries());
         var request = new LiteratureSearchRequest(query, null, 20, null, SEMANTIC_SCHOLAR);
-        return new SearchPlan(project, request, SEMANTIC_SCHOLAR, query, profile, true);
+        return new SearchPlan(project, request, SEMANTIC_SCHOLAR, query, profile, true, planned);
     }
 
     private Lookup fetch(SearchPlan plan, Consumer<String> progress) {
@@ -237,10 +248,11 @@ public class LiteratureSearchService {
         }
         try {
             SearchExecution execution;
-            if (plan.scopeSearch() && plan.profile() != null && plan.profile().getProfileData() != null
-                    && plan.profile().getProfileData().get("fields") instanceof Map<?, ?>) {
+            if (plan.scopeSearch() && (!plan.plannedQueries().queries().isEmpty()
+                    || (plan.profile() != null && plan.profile().getProfileData() != null
+                    && plan.profile().getProfileData().get("fields") instanceof Map<?, ?>))) {
                 int limit = perPage > 0 ? Math.min(20, perPage) : 20;
-                var planned = profileQueries(plan.profile());
+                var planned = plan.plannedQueries();
                 var queries = planned.queries().isEmpty() ? List.of(plan.query()) : planned.queries();
                 execution = aiScholarClient.searchProfile(queries, planned.titleLookup(),
                         planned.independent(), cutoff, limit, progress);
@@ -472,6 +484,43 @@ public class LiteratureSearchService {
         }
         return new SearchResultItem(paperService.toDto(row.getPaper()), row.getRelevanceScore(),
                 position(row, view), row.getCitationCount(), fullTextSource, pdfEvidence, pdfFailure, leaderboardEvidence);
+    }
+
+    private static final Pattern QUERY_SET_START = Pattern.compile("^Q\\d+\\s*\"", Pattern.CASE_INSENSITIVE);
+    private static final Pattern QUERY_SET_ENTRY = Pattern.compile(
+            "\\G\\s*Q([1-3])\\s*(\"(?:[^\"\\\\]|\\\\.)*\")\\s*", Pattern.CASE_INSENSITIVE);
+
+    private List<String> parseQuerySet(String text) {
+        if (text == null || !QUERY_SET_START.matcher(text).find()) return List.of();
+        var queries = new ArrayList<String>();
+        var matcher = QUERY_SET_ENTRY.matcher(text);
+        int consumed = 0;
+        while (matcher.find()) {
+            if (Integer.parseInt(matcher.group(1)) != queries.size() + 1) break;
+            String query;
+            try {
+                query = json.readValue(matcher.group(2), String.class).strip();
+            } catch (JacksonException invalid) {
+                throw new IllegalArgumentException("Invalid quoted search query.", invalid);
+            }
+            if (query.isBlank() || query.length() > 500
+                    || queries.stream().anyMatch(query::equalsIgnoreCase)) break;
+            queries.add(query);
+            consumed = matcher.end();
+        }
+        if (queries.isEmpty() || consumed != text.length()) {
+            throw new IllegalArgumentException("Use unique quoted queries numbered Q1, Q2, Q3 (up to 500 characters each).");
+        }
+        return queries;
+    }
+
+    private String formatQuerySet(List<String> queries) {
+        var text = new StringBuilder();
+        for (int i = 0; i < queries.size(); i++) {
+            if (i > 0) text.append("\n");
+            text.append("Q").append(i + 1).append(" ").append(json.writeValueAsString(queries.get(i)));
+        }
+        return text.toString();
     }
 
     private String buildQueryFromProfile(ProblemProfile profile) {

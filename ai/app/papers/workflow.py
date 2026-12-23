@@ -20,14 +20,21 @@ _profile_search_graph = (
 
 _benchmark_graph = (
     StateGraph(benchmark_nodes.BenchmarkSuggestionState)
+    .add_node('prepare_query', benchmark_nodes.prepare_query)
     .add_node('plan_query', benchmark_nodes.plan_query)
     .add_node('find_sources', benchmark_nodes.find_sources)
     .add_node('select_benchmarks', benchmark_nodes.select_benchmarks)
     .add_node('verify_origins', benchmark_nodes.verify_origins)
-    .add_edge(START, 'plan_query')
+    .add_edge(START, 'prepare_query')
+    .add_conditional_edges('prepare_query', lambda state: bool(state['query']),
+                           {True: 'find_sources', False: 'plan_query'})
     .add_edge('plan_query', 'find_sources')
-    .add_conditional_edges('find_sources', lambda state: bool(state['results']), {True: 'select_benchmarks', False: END})
-    .add_conditional_edges('select_benchmarks', lambda state: bool(state['items']), {True: 'verify_origins', False: END})
+    .add_conditional_edges('find_sources',
+                           lambda state: 'select' if state['results'] else 'end' if state['planned'] else 'retry',
+                           {'select': 'select_benchmarks', 'retry': 'plan_query', 'end': END})
+    .add_conditional_edges('select_benchmarks',
+                           lambda state: 'verify' if state['items'] else 'end' if state['planned'] else 'retry',
+                           {'verify': 'verify_origins', 'retry': 'plan_query', 'end': END})
     .add_edge('verify_origins', END)
 )
 
@@ -53,9 +60,10 @@ def benchmarks_configured() -> bool:
                 and settings.llm_base_url and settings.llm_api_key and settings.llm_api_key.get_secret_value())
 
 
-async def suggest_benchmarks(profile: dict[str, str]) -> list[ProfileBenchmarkSuggestion]:
+async def suggest_benchmarks(profile: dict[str, str], search_query: str | None = None) -> list[ProfileBenchmarkSuggestion]:
+    initial = {"profile": profile, "search_query": search_query}
     with tracing_context(enabled=False):
-        state = await invoke_workflow(_benchmark_graph, "m3-benchmarks-v1", profile, {"profile": profile},
+        state = await invoke_workflow(_benchmark_graph, "m3-benchmarks-v2", initial, initial,
                                       context=asyncio.get_running_loop().time() + 85,
                                       checkpoint_types=(ProfileBenchmarkSuggestion,))
     return state.get('items', [])

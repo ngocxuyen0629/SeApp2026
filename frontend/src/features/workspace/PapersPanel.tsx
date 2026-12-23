@@ -7,6 +7,7 @@ import { ConfirmDialog } from '@/components/ConfirmDialog'
 import { LevelBadge } from '@/components/badges'
 import { authorsShort, formatDateTime } from '@/lib/labels'
 import { MAX_COMPARISON_PAPERS } from '@/lib/comparison'
+import { formatSearchQueries, isQuerySet } from '@/lib/searchQueries'
 import { downloadText, toBibTeX } from '@/lib/evidence'
 import { Search } from 'lucide-react'
 import { useProject } from '@/store/project'
@@ -353,6 +354,18 @@ type SortBy = 'rank' | 'year' | 'citations'
 const paperOrder = (sortBy: Exclude<SortBy, 'rank'>) =>
   sortBy === 'year' ? (a: Paper, b: Paper) => b.year - a.year
     : (a: Paper, b: Paper) => b.citations - a.citations
+function savedSearchText(search: PastSearch): string {
+  if (isQuerySet(search.query)) return search.query
+  const byIndex = new Map<number, string>()
+  for (const attempt of search.queryAttempts ?? []) {
+    if (attempt.query.trim() && (!byIndex.has(attempt.index) || attempt.status === 'results' || attempt.status === 'cached')) {
+      byIndex.set(attempt.index, attempt.query)
+    }
+  }
+  const queries = [...byIndex.entries()].sort(([a], [b]) => a - b).map(([, query]) => query)
+  return queries.length > 1 ? formatSearchQueries(queries) : search.query
+}
+
 const paperTitleKey = (title: string) => title.normalize('NFKC').trim().replace(/\s+/g, ' ').toLowerCase()
 
 export function PapersPanel({ onAsk, onCompare = () => onAsk('Compare methods') }: {
@@ -367,7 +380,7 @@ export function PapersPanel({ onAsk, onCompare = () => onAsk('Compare methods') 
   const [paperSearchBusy, setPaperSearchBusy] = useState(false)
   const [paperSearchError, setPaperSearchError] = useState('')
   const paperSearchRequest = useRef<symbol | null>(null)
-  const paperSearchInput = useRef<HTMLInputElement>(null)
+  const paperSearchInput = useRef<HTMLTextAreaElement>(null)
   const [sortBy, setSortBy] = useState<SortBy>('rank')
   const [history, setHistory] = useState<{ projectId: string; rows: PastSearch[] } | null>(null)
   const [preferredSearchId, setPreferredSearchId] = useState<string>()
@@ -406,7 +419,10 @@ export function PapersPanel({ onAsk, onCompare = () => onAsk('Compare methods') 
   )
   const activeRun = staged.find((search) => search.id === preferredSearchId)
     ?? initialRun ?? staged[0]
-  const paperQuery = draftQuery ?? activeRun?.query ?? (b.profileMeta?.searchReady ? b.clarification?.searchQuery : '') ?? ''
+  const profileQueries = b.clarification?.keywordState !== 'STALE' && b.clarification?.keywordState !== 'MISSING'
+    ? b.clarification?.searchQueries : undefined
+  const profileText = profileQueries?.length ? formatSearchQueries(profileQueries) : b.clarification?.searchQuery
+  const paperQuery = draftQuery ?? (activeRun ? savedSearchText(activeRun) : b.profileMeta?.searchReady ? profileText : '') ?? ''
   const searchBusy = paperSearchBusy || thinking
   useEffect(() => {
     if (!profilePaperSearch) return
@@ -427,7 +443,7 @@ export function PapersPanel({ onAsk, onCompare = () => onAsk('Compare methods') 
     paperSearchInput.current?.focus()
   }
   const chooseEarlierSearch = (search: PastSearch) => {
-    setPaperQuery(search.query)
+    setPaperQuery(savedSearchText(search))
     setSearchBenchmark(search.provider === 'openalex' && search.benchmarks?.length === 1 ? search.benchmarks[0] : undefined)
     setPaperSearchError('')
     setPreferredSearchId(search.id)
@@ -500,15 +516,22 @@ export function PapersPanel({ onAsk, onCompare = () => onAsk('Compare methods') 
                <BrandBackdrop variant="papers" />
                <h2 className="mb-2 font-sans text-base font-semibold tracking-normal text-white">Search papers</h2>
                <form onSubmit={(event) => void submitPaperSearch(event)} className="flex min-w-0 items-center gap-2">
-           <input ref={paperSearchInput} type="search" aria-label="Search papers" value={paperQuery}
+           <textarea ref={paperSearchInput} role="searchbox" aria-label="Search papers" value={paperQuery}
+             rows={Math.min(4, Math.max(isQuerySet(paperQuery) ? 2 : 1, paperQuery.split('\n').length))}
+             onKeyDown={(event) => {
+               if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+                 event.preventDefault()
+                 event.currentTarget.form?.requestSubmit()
+               }
+             }}
              onChange={(event) => {
                const value = event.target.value
                setPaperQuery(value)
-               if (searchBenchmark && !value.toLowerCase().includes(searchBenchmark.toLowerCase())) setSearchBenchmark(undefined)
+               if (searchBenchmark && (isQuerySet(value) || !value.toLowerCase().includes(searchBenchmark.toLowerCase()))) setSearchBenchmark(undefined)
                setPaperSearchError('')
-                }} placeholder="Title, keywords or benchmark" maxLength={2000} readOnly={searchBusy}
-              className="h-11 min-w-0 flex-1 rounded-lg border border-line bg-surface px-3 text-sm text-ink outline-none focus:border-brand focus:ring-1 focus:ring-brand" />
-             <button type="submit" aria-label="Search OpenAlex" disabled={searchBusy || !paperQuery.trim()}
+                }} placeholder='Title, keywords or Q1 "..." Q2 "..."' maxLength={2000} readOnly={searchBusy}
+              className="min-h-11 max-h-48 min-w-0 flex-1 resize-y [field-sizing:content] rounded-lg border border-line bg-surface px-3 py-2.5 text-sm leading-5 text-ink outline-none focus:border-brand focus:ring-1 focus:ring-brand" />
+             <button type="submit" aria-label={isQuerySet(paperQuery) ? "Search queries" : "Search OpenAlex"} disabled={searchBusy || !paperQuery.trim()}
               className="inline-flex h-11 shrink-0 items-center gap-1.5 rounded-lg bg-surface px-3 text-sm font-semibold text-brand hover:bg-brand-soft focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white disabled:opacity-50 sm:px-4">
                {searchBusy ? <Loader2 aria-hidden size={15} className="animate-spin" /> : <Search aria-hidden size={15} />}
               Search

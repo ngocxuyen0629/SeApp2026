@@ -71,6 +71,14 @@ it('distinguishes an empty baseline outcome from a historical search stage', asy
   expect((await getSearchStage('historical', 'RANKED')).benchmarkBaselines).toBeUndefined()
 })
 
+it('submits numbered query text to the shared literature-search endpoint', async () => {
+  const query = 'Q1 "urban scene segmentation" Q2 "road scene parsing"'
+  vi.mocked(apiRequest).mockClear().mockResolvedValueOnce({ id: 'multi' })
+  expect(await searchOpenAlexPapers('project', query)).toEqual({ id: 'multi' })
+  expect(apiRequest).toHaveBeenCalledWith('POST', '/projects/project/literature-searches',
+    expect.objectContaining({ query, provider: 'semanticscholar', perPage: 20 }), 450000)
+})
+
 it('discovers profile suggestions separately and starts the requested OpenAlex search', async () => {
   const suggestions = { searched: true, suggestions: [{ id: 'web', name: 'WebArena', paperQuery: 'web agents' }] }
   vi.mocked(apiRequest).mockResolvedValueOnce(suggestions).mockResolvedValueOnce({ id: 'run' })

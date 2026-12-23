@@ -6,6 +6,7 @@ import {
 } from '@/api/client'
 import { useFallbackToast } from '@/components/Toast'
 import { JOURNEY } from '@/lib/progress'
+import { formatSearchQueries } from '@/lib/searchQueries'
 import type { ChatMessage, Direction, Paper, ProjectBundle, StageId } from '@/types'
 
 /** Window event (detail: project id) sent after a project is renamed outside its own page. */
@@ -187,7 +188,10 @@ export function ProjectProvider({ projectId, children }: { projectId: string; ch
     if (automaticSearchInProgress.current) return
     automaticSearchInProgress.current = true
     setAutomaticSearchError(undefined)
-    const query = bundle.clarification?.searchQuery?.trim() || bundle.project.originalIdea
+    const clarification = bundle.clarification
+    const planned = clarification?.keywordState !== 'STALE' && clarification?.keywordState !== 'MISSING'
+      ? clarification?.searchQueries : undefined
+    const query = (planned?.length ? formatSearchQueries(planned) : clarification?.searchQuery?.trim()) || bundle.project.originalIdea
     setProfilePaperSearch({ query })
     dispatch({ type: 'thinking', value: true })
     try {

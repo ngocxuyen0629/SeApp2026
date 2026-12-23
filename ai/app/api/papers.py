@@ -114,7 +114,7 @@ async def papers_profile_benchmark_suggestions(
     if not benchmarks_configured():
         raise HTTPException(503, 'Profile benchmark suggestions are not configured')
     try:
-        return await suggest_benchmarks(profile)
+        return await suggest_benchmarks(profile, request.search_query)
     except TimeoutError as exc:
         raise HTTPException(504, 'Profile benchmark suggestion timed out') from exc
     except UpstreamFailure as exc:

@@ -1,3 +1,4 @@
+import { isQuerySet } from '@/lib/searchQueries'
 /**
  * Data access for the UI. Everything goes to the backend (`/api/projects/**`): projects, papers, analyses,
  * literature search, the clarifying conversation (M2), gaps and directions (M5) and the journey history.
@@ -1064,8 +1065,10 @@ export async function searchOpenAlexPapers(projectId: string, query: string, ben
   if (demoEnabled()) throw new Error('OpenAlex search is available in your own projects.')
   const fromPublicationDate = benchmarkName
     ? new Date(Date.now() - 3 * 365 * 86_400_000).toISOString().slice(0, 10) : undefined
-  return apiRequest('POST', `/projects/${projectId}/literature-searches`,
-    { query, benchmarkName, provider: 'openalex', perPage: 20, fromPublicationDate })
+  const path = `/projects/${projectId}/literature-searches`
+  const querySet = isQuerySet(query)
+  const body = { query, benchmarkName, provider: querySet ? 'semanticscholar' : 'openalex', perPage: 20, fromPublicationDate }
+  return querySet ? apiRequest('POST', path, body, 450000) : apiRequest('POST', path, body)
 }
 
 interface PastSearchDto extends Omit<PastSearch, 'error'> { errorMessage: string | null }

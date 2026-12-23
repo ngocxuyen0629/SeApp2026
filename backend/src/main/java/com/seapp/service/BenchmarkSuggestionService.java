@@ -72,8 +72,7 @@ public class BenchmarkSuggestionService {
         // The network request must complete outside the transaction and project lock.
         List<Candidate> candidates;
         try {
-            candidates = progress == null ? ai.profileBenchmarkSuggestions(requestedProfile.fields())
-                    : ai.profileBenchmarkSuggestions(requestedProfile.fields(), progress);
+            candidates = ai.profileBenchmarkSuggestions(requestedProfile.fields(), requestedProfile.searchQuery(), progress);
         } catch (RestClientException exception) {
             throw new AiServiceException("Không thể tìm gợi ý benchmark từ hồ sơ.", exception);
         }
@@ -136,7 +135,7 @@ public class BenchmarkSuggestionService {
         entityManager.lock(projectAccess.requireOwned(userId, projectId), LockModeType.PESSIMISTIC_WRITE);
     }
 
-    private record ProfileSnapshot(UUID id, Instant updatedAt, Map<?, ?> fields) {}
+    private record ProfileSnapshot(UUID id, Instant updatedAt, Map<?, ?> fields, String searchQuery) {}
 
     private ProfileSnapshot confirmedProfile(UUID projectId) {
         var profile = profiles.findFirstByProjectIdOrderByVersionDesc(projectId).orElse(null);
@@ -145,7 +144,20 @@ public class BenchmarkSuggestionService {
                 || !(profile.getProfileData().get("fields") instanceof Map<?, ?> fields) || fields.isEmpty()) {
             return null;
         }
-        return new ProfileSnapshot(profile.getId(), profile.getUpdatedAt(), fields);
+        var data = profile.getProfileData();
+        String searchQuery = null;
+        if ("CURRENT".equals(data.get("keyword_state"))
+                && data.get("keyword_version") instanceof Number version
+                && version.intValue() == profile.getVersion()
+                && data.get("search_keywords") instanceof Map<?, ?> groups
+                && !Boolean.TRUE.equals(groups.get("title_lookup"))
+                && !Boolean.TRUE.equals(groups.get("independent"))
+                && groups.get("queries") instanceof List<?> queries
+                && !queries.isEmpty() && queries.getFirst() instanceof String query
+                && !query.isBlank() && query.length() <= 500) {
+            searchQuery = query.strip();
+        }
+        return new ProfileSnapshot(profile.getId(), profile.getUpdatedAt(), fields, searchQuery);
     }
 
     private ProfileSnapshot requireProfile(UUID projectId) {

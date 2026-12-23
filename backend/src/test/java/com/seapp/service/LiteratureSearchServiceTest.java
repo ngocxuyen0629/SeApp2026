@@ -203,11 +203,27 @@ class LiteratureSearchServiceTest {
         entityManager.flush();
         entityManager.clear();
 
-        assertThat(automatic.query()).isEqualTo(queries.getFirst());
+        assertThat(automatic.query()).isEqualTo("Q1 \"C++ retrieval, a;b & tiếng Việt\"\nQ2 \"probabilistic decisions in RAG\"");
         assertThat(byProfile.queryAttempts()).isEqualTo(attempts);
         assertThat(literatureSearchService.getById(owner.getId(), automatic.id()).queryAttempts()).isEqualTo(attempts);
         assertThat(literatureSearchService.listByProject(owner.getId(), project.getId()))
                 .allSatisfy(row -> assertThat(row.queryAttempts()).isEqualTo(attempts));
+    }
+
+    @Test
+    void explicitNumberedQueriesUseTheSameProfileSearchWorkflow() {
+        var queries = List.of("urban street segmentation", "road scene parsing");
+        var attempts = List.of(new QueryAttempt(0, "semanticscholar", queries.getFirst(), "empty", Map.of()),
+                new QueryAttempt(1, "semanticscholar", queries.getLast(), "empty", Map.of()));
+        when(aiScholarClient.searchProfile(queries, false, false, null, 20, null))
+                .thenReturn(new SearchExecution(List.of(), attempts, false));
+
+        var input = "Q1 \"urban street segmentation\" Q2 \"road scene parsing\"";
+        var result = literatureSearchService.search(owner.getId(), project.getId(),
+                new LiteratureSearchRequest(input, null, 20, 1, "openalex"));
+        assertThat(result.query()).isEqualTo("Q1 \"urban street segmentation\"\nQ2 \"road scene parsing\"");
+        assertThat(result.queryAttempts()).isEqualTo(attempts);
+        verify(aiScholarClient).searchProfile(queries, false, false, null, 20, null);
     }
 
     @Test

@@ -10,6 +10,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -130,6 +131,23 @@ class BenchmarkSuggestionControllerTest {
                 .andExpect(jsonPath("$.data.searched").value(false))
                 .andExpect(jsonPath("$.data.suggestions[0].id").value(id))
                 .andExpect(jsonPath("$.data.suggestions[0].added").value(true));
+    }
+
+    @Test
+    void forwards_only_current_academic_query_from_confirmed_profile() throws Exception {
+        for (int version = 1; version <= 2; version++) {
+            profiles.save(ProblemProfile.builder().project(projectRows.getReferenceById(projectId)).version(version)
+                    .clarificationStatus(ClarificationStatus.CLARIFIED)
+                    .profileData(Map.of("fields", Map.of("task", Map.of("value", "NLI")),
+                            "keyword_state", version == 1 ? "CURRENT" : "STALE",
+                            "keyword_version", 1,
+                            "search_keywords", Map.of("queries", List.of("natural language inference")))).build());
+            mvc.perform(post(API + "/discover", projectId).header("Authorization", owner))
+                    .andExpect(status().isOk());
+            var query = json.readTree(aiRequest.get()).path("search_query");
+            if (version == 1) assertThat(query.asString()).isEqualTo("natural language inference");
+            else assertThat(query.isMissingNode()).isTrue();
+        }
     }
 
     @Test

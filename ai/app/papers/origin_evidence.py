@@ -42,12 +42,12 @@ async def choose_origins(pairs):
             code = f'P{j}'
             sentences = {}
             for k, sentence in enumerate(re.split(r'(?<=[.!?])\s+(?=[A-Z0-9])', hit['content'].strip())):
-                if len(sentence.strip()) < 8:
+                if len(' '.join(sentence.split())) < 8:
                     continue
                 tag = f'{code}S{k}'
                 sentences[tag] = sentence
                 choices[tag] = f'Evidence from {tag} in {code}'
-                evidence[group, tag] = item, hit, sentence
+                evidence[group, tag] = item, hit
             papers[code] = {'title': hit['title'], 'sentences': sentences}
         if len(choices) == 1:
             continue
@@ -68,9 +68,8 @@ async def choose_origins(pairs):
         tag = answer.get('choice') if isinstance(answer, dict) else None
         if not isinstance(tag, str) or (group, tag) not in evidence:
             continue
-        # Bind the title and quote to the selected source, never to generated text.
-        item, hit, sentence = evidence[group, tag]
+        # The sentence ID already resolves to its source; Clef never generates the quote.
+        item, hit = evidence[group, tag]
         title = ' '.join(hit['title'].split())
-        quote = ' '.join(sentence.split())
-        if 2 <= len(title) <= 450 and len(quote) >= 8 and quote in ' '.join(hit['content'].split()):
+        if 2 <= len(title) <= 450:
             item.origin = BenchmarkOrigin(title=title, url=hit['url'], openalexId=hit.get('openalexId'))

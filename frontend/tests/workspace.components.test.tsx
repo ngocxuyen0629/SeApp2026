@@ -853,7 +853,7 @@ describe('filters and actions on the tabs', () => {
     await userEvent.click(screen.getByRole('button', { name: /ehr rag/ }))
     expect(await screen.findByText('Archived paper')).toBeVisible()
     const input = screen.getByRole('searchbox', { name: 'Search papers' })
-    expect(input).toHaveValue('ehr rag')
+    expect(input).toHaveValue('Q1 "ehr rag"\nQ2 "clinical retrieval, a;b"')
     const queries = screen.getByRole('list', { name: 'Queries used' })
     expect(within(queries).getByText('ehr rag')).toBeVisible()
     expect(within(queries).getByText('clinical retrieval, a;b')).toBeVisible()
@@ -862,6 +862,17 @@ describe('filters and actions on the tabs', () => {
     expect(queries).not.toHaveTextContent('draft')
     expect(client.getSearchStage).toHaveBeenCalledWith('s2', 'RANKED')
     expect(client.searchOpenAlexPapers).not.toHaveBeenCalled()
+  })
+
+  it('submits numbered queries together in the search field', async () => {
+    client.searchOpenAlexPapers.mockResolvedValue({ id: 'multi', results: [] })
+    const query = 'Q1 "urban street segmentation" Q2 "road scene parsing"'
+    set(bundle())
+    view('papers')
+    const input = screen.getByRole('searchbox', { name: 'Search papers' })
+    await userEvent.type(input, query)
+    await userEvent.click(screen.getByRole('button', { name: 'Search queries' }))
+    expect(client.searchOpenAlexPapers).toHaveBeenCalledWith('p1', query, undefined)
   })
 
   it('submits the profile seed to the Papers search without asking the assistant', async () => {

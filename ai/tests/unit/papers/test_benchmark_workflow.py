@@ -71,6 +71,12 @@ def test_suggestions_ground_benchmark_in_tavily_without_opening_documents(monkey
     monkeypatch.setattr(suggestions, 'create_chat_model', lambda **_: object())
     monkeypatch.setattr(suggestions, '_search', search)
     monkeypatch.setattr(suggestions, '_decide', decide)
+    async def no_openalex_hits(self, params):
+        assert params['search'] == 'SampleBench'
+        return httpx.Response(200, request=httpx.Request('GET', 'https://api.openalex.org'),
+                              json={'results': []})
+
+    monkeypatch.setattr(suggestions.OpenAlexClient, 'search_upstream', no_openalex_hits)
     monkeypatch.setattr(suggestions._openalex, 'get', lookup)
     profile = ProfileBenchmarkRequest(fields=FIELDS).confirmed_profile()
     result = asyncio.run(workflow.suggest_benchmarks(profile))
@@ -91,6 +97,56 @@ def test_suggestion_workflow_stops_if_tavily_returns_no_sources(monkeypatch):
     assert asyncio.run(workflow.suggest_benchmarks({'research_problem': 'Classify synthetic samples'})) == []
     search.assert_awaited_once_with('synthetic benchmark')
     decide.assert_awaited_once()
+
+
+@pytest.mark.parametrize("first_sources,first_accepted,expected_queries", [
+    (True, True, ["synthetic classification benchmarks"]),
+    (False, False, ["synthetic classification benchmarks", "planned benchmark"]),
+    (True, False, ["synthetic classification benchmarks", "planned benchmark"]),
+])
+def test_reuses_query_then_plans_only_when_empty(monkeypatch, first_sources, first_accepted, expected_queries):
+    hits = [{'url': 'https://example.org/paper', 'title': 'SampleBench',
+             'content': 'SampleBench evaluates synthetic classification.'}]
+    queries = []
+
+    async def search(query, **kwargs):
+        queries.append(query)
+        return hits if first_sources or len(queries) > 1 else []
+
+    async def decide(model, prompt, payload, **kwargs):
+        if 'Write a concise English web query' in prompt:
+            return {'query': 'planned benchmark'}
+        if len(queries) == 1 and not first_accepted:
+            return {'benchmarks': []}
+        return {'benchmarks': [{'name': 'SampleBench', 'source': 0, 'quote': hits[0]['content'],
+                                'reason': 'Matches the task'}]}
+
+    monkeypatch.setattr(suggestions, 'create_chat_model', lambda **_: object())
+    monkeypatch.setattr(suggestions, '_search', search)
+    monkeypatch.setattr(suggestions, '_decide', decide)
+    monkeypatch.setattr(suggestions, '_find_origins', AsyncMock())
+    result = asyncio.run(workflow.suggest_benchmarks({'research_problem': 'Synthetic classification'},
+                                                      'synthetic classification'))
+    assert [item.name for item in result] == ['SampleBench']
+    assert queries == expected_queries
+
+
+def test_reuse_fallback_stops_after_one_empty_retry(monkeypatch):
+    search = AsyncMock(return_value=[])
+    decide = AsyncMock(return_value={'query': 'planned benchmark'})
+    monkeypatch.setattr(suggestions, '_search', search)
+    monkeypatch.setattr(suggestions, '_decide', decide)
+    monkeypatch.setattr(suggestions, 'create_chat_model', lambda **_: object())
+    assert asyncio.run(workflow.suggest_benchmarks({'research_problem': 'Synthetic classification'},
+                                                   'synthetic classification')) == []
+    assert search.await_count == 2
+    decide.assert_awaited_once()
+
+
+@pytest.mark.parametrize('query,expected', [('image classification benchmark', 'image classification benchmark'),
+                                            ('https://example.org', ''), ('', '')])
+def test_prepare_query(query, expected):
+    assert suggestions.prepare_query({'search_query': query})['query'] == expected
 
 
 def benchmark(name):
@@ -133,6 +189,23 @@ def test_only_unresolved_benchmark_uses_tavily(monkeypatch, clef):
     search.assert_awaited_once_with('"Beta Paper"', domains=suggestions._PAPER_DOMAINS)
     attach.assert_awaited_once_with(beta.origin)
     assert clef.await_args.args[0]['G0']['benchmark'] == 'Beta'
+
+
+def test_missing_title_searches_openalex_by_benchmark_before_tavily(monkeypatch, clef):
+    async def lookup(self, params):
+        assert params['search'] == 'SampleBench'
+        return httpx.Response(200, request=httpx.Request('GET', 'https://api.openalex.org'), json={
+            'results': [{'id': 'https://openalex.org/W123', 'display_name': 'SampleBench: An evaluation suite',
+                         'abstract_inverted_index': {'We': [0], 'introduce': [1], 'SampleBench.': [2]}}]})
+
+    monkeypatch.setattr(suggestions, '_predict_title', AsyncMock(return_value=''))
+    monkeypatch.setattr(suggestions.OpenAlexClient, 'search_upstream', lookup)
+    fallback = AsyncMock()
+    monkeypatch.setattr(suggestions, '_search', fallback)
+    item = benchmark('SampleBench')
+    asyncio.run(suggestions._find_origins([item]))
+    assert item.origin.openalexId == 'W123'
+    fallback.assert_not_awaited()
 
 
 @pytest.mark.parametrize('choice', ['UNKNOWN', 'P9S0', [], None])
