@@ -178,7 +178,7 @@ def test_m4_resume_reads_saved_html_with_a_new_progress_callback(resume, monkeyp
             raise ConnectionError
         return {}
 
-    def validate(raw, text, *, html):
+    def validate(raw, text, *, html, **kwargs):
         assert html.sections[0].text == text == "Exact result."
         return AnalyzeResponse(fields={}, confidence=0, scope="METADATA")
 

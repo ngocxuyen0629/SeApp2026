@@ -3,6 +3,7 @@
 import asyncio
 import base64
 import logging
+from time import time
 from dataclasses import dataclass
 from typing import Callable, TypedDict
 
@@ -11,6 +12,7 @@ from fastapi import HTTPException
 from langgraph.graph import END, START, StateGraph
 from langgraph.runtime import Runtime
 from langsmith import tracing_context
+from pydantic import ValidationError
 from processed_pdf import PdfText, read_pdf
 from processed_pdf.ar5iv import HtmlDocument, HtmlSection, fetch_ar5iv
 from processed_pdf.open_access import fetch_full_text
@@ -46,6 +48,9 @@ class _AnalysisState(TypedDict, total=False):
     scope: str
     raw: dict
     response: AnalyzeResponse
+    repair_feedback: dict
+    repair_attempted: bool
+    analysis_deadline: float
 
 
 @dataclass
@@ -105,22 +110,24 @@ def _source_route(state: _AnalysisState) -> str:
 
 async def _analyze_full_text(state: _AnalysisState, runtime: Runtime[_AnalysisContext]) -> dict:
     _report(runtime, "extract_full_text")
-    html = state.get("html")
+    feedback = state.get("repair_feedback")
+    deadline = state.get("analysis_deadline") or (time() + settings.fulltext_analysis_timeout_seconds)
     try:
+        remaining = deadline - time()
+        if remaining <= 0:
+            raise asyncio.TimeoutError()
         raw = await asyncio.wait_for(
             extraction.extract_source(state["header"], state["full_text"], source_label="Full text",
-                                      http_client=runtime.context.http_client if runtime.context else None),
-            settings.fulltext_analysis_timeout_seconds,
+                                      http_client=runtime.context.http_client if runtime.context else None,
+                                      repair_feedback=feedback),
+            remaining,
         )
-        if html:
-            _report(runtime, "validate_evidence")
-            response = extraction.validate_evidence(raw, html.text, html=html)
-            if any(field.evidence for field in response.fields.values()):
-                response.scope = "FULL_TEXT"
-                return {"response": response}
-            return {"scope": "ABSTRACT"} if state["abstract"] else _metadata(state, runtime)
-        return {"raw": raw, "scope": "FULL_TEXT"}
+        return {"raw": raw, "scope": "FULL_TEXT", "analysis_deadline": deadline,
+                "repair_attempted": bool(feedback)}
     except (asyncio.TimeoutError, HTTPException) as error:
+        if feedback:
+            log.warning("Full-text evidence repair failed for %r: %s", state["request"].title, error)
+            return {"repair_attempted": True}
         if isinstance(error, HTTPException) and error.status_code == 413:
             raise
         if not state["abstract"]:
@@ -147,12 +154,39 @@ def _validate_evidence(state: _AnalysisState) -> dict:
     abstract_only = state["scope"] == "ABSTRACT"
     source = state["abstract"] if abstract_only else state["full_text"]
     pdf_pages = [] if abstract_only else state["pdf_pages"]
-    response = extraction.validate_evidence(state["raw"], source, abstract_only=abstract_only, pdf_pages=pdf_pages,
-                                            require_pdf_page=bool(pdf_pages and state["request"].read_pdf_tables))
+    html = None if abstract_only else state.get("html")
+    try:
+        response = extraction.validate_evidence(state["raw"], source, abstract_only=abstract_only, pdf_pages=pdf_pages,
+                                                require_pdf_page=bool(pdf_pages and state["request"].read_pdf_tables),
+                                                html=html)
+    except ValidationError:
+        if not abstract_only and state.get("repair_attempted"):
+            log.warning("Full-text evidence repair returned invalid structured fields")
+            return {"repair_feedback": {}}
+        raise
     response.scope = state["scope"]
     if not abstract_only:
         response.pdf_sha256 = state.get("pdf_sha256")
-    return {"response": response}
+    if abstract_only:
+        return {"response": response, "repair_feedback": {}}
+    if state.get("repair_attempted"):
+        baseline = state["response"].model_copy(deep=True)
+        for key in state["repair_feedback"]:
+            if response.fields[key].evidence:
+                baseline.fields[key] = response.fields[key]
+        return {"response": baseline, "repair_feedback": {}}
+    feedback = extraction.rejected_fields(state["raw"], response)
+    return {"response": response, "repair_feedback": feedback}
+
+
+def _validation_route(state: _AnalysisState) -> str:
+    if (state.get("repair_feedback") and not state.get("repair_attempted")
+            and state.get("analysis_deadline", 0) > time()):
+        return "extract_full_text"
+    if state["scope"] == "FULL_TEXT" and state.get("html") and not any(
+            field.evidence for field in state["response"].fields.values()):
+        return "extract_abstract" if state["abstract"] else "metadata"
+    return END
 
 
 async def _validate_node(state: _AnalysisState, runtime: Runtime[_AnalysisContext]) -> dict:
@@ -170,12 +204,11 @@ def _build_analysis_graph():
     graph.add_edge(START, "resolve_source")
     graph.add_conditional_edges("resolve_source", _source_route, ["extract_full_text", "extract_abstract", "metadata"])
     graph.add_conditional_edges(
-        "extract_full_text", lambda state: END if state.get("response") else (
-            "extract_abstract" if state["scope"] == "ABSTRACT" else "validate_evidence"
-        ), ["extract_abstract", "validate_evidence", END],
+        "extract_full_text", lambda state: "extract_abstract" if state["scope"] == "ABSTRACT" else "validate_evidence",
+        ["extract_abstract", "validate_evidence"],
     )
     graph.add_edge("extract_abstract", "validate_evidence")
-    graph.add_edge("validate_evidence", END)
+    graph.add_conditional_edges("validate_evidence", _validation_route, ["extract_full_text", "extract_abstract", "metadata", END])
     graph.add_edge("metadata", END)
     return graph
 
@@ -186,7 +219,7 @@ _analysis_graph = _build_analysis_graph()
 async def analyze_paper(req: AnalyzeRequest, progress: Callable[[str], None] | None = None, *,
                         http_client: httpx.AsyncClient | None = None) -> AnalyzeResponse:
     with tracing_context(enabled=False):
-        result = await invoke_workflow(_analysis_graph, "m4-analysis-v1", req, {"request": req},
+        result = await invoke_workflow(_analysis_graph, "m4-analysis-v2", req, {"request": req},
                                        context=_AnalysisContext(progress, http_client),
                                        checkpoint_types=(AnalyzeResponse, HtmlDocument, HtmlSection))
     return result["response"]

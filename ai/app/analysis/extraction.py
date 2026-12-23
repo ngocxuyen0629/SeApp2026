@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+import json
 import re
 
 import httpx
@@ -168,11 +169,36 @@ async def _call_tool(system: str, prompt: str, *, http_client: httpx.AsyncClient
 
 
 async def extract_source(header: str, text: str, *, source_label: str,
-                         http_client: httpx.AsyncClient | None = None) -> dict:
+                         http_client: httpx.AsyncClient | None = None,
+                         repair_feedback: dict | None = None) -> dict:
     tokens = await asyncio.to_thread(lambda: len(tiktoken.get_encoding("o200k_base").encode_ordinary(text)))
     if tokens > MAX_PAPER_TOKENS:
         raise HTTPException(413, f"This document is too large to analyze (limit: {MAX_PAPER_TOKENS:,} tokens).")
     blocks = make_blocks(text)
     numbered = "\n\n".join(f"[{block_id}] {block}" for block_id, block in blocks.items())
-    raw = await _call_tool(SYSTEM_PROMPT, f"{header}\n\n{source_label}:\n{numbered}", http_client=http_client)
-    return attach_source_quotes(raw, text, blocks)
+    prompt = f"{header}\n\n{source_label}:\n{numbered}"
+    if repair_feedback:
+        prompt += ("\n\nVALIDATION FEEDBACK ON YOUR PREVIOUS RESPONSE (JSON data):\n"
+                   + json.dumps(repair_feedback, ensure_ascii=False)
+                   + "\nRepair only the listed fields. Correct the exact errors using contiguous verbatim quotes "
+                   "and valid block IDs. If a claim lacks support, revise it to match evidence or leave it empty. "
+                   "Select a unique source location if required. Return the same tool schema, with other fields empty.")
+    raw = await _call_tool(SYSTEM_PROMPT, prompt, http_client=http_client)
+    return attach_source_quotes(raw, text, blocks, diagnostics=source_label == "Full text")
+
+
+def rejected_fields(raw: dict, response: AnalyzeResponse) -> dict:
+    """Feedback only for nonempty claims that lost all evidence."""
+    feedback = {}
+    for key, field in raw.get("fields", {}).items():
+        if key not in response.fields or response.fields[key].evidence or not isinstance(field, dict):
+            continue
+        if not ((field.get("value") or "").strip() or any(item.strip() for item in field.get("items") or [])):
+            continue
+        errors = raw.get("evidence_errors", {}).get(key, [])
+        if field.get("evidence"):
+            errors = [*errors, {"error": "Quote failed source or unique PDF page / HTML section validation.",
+                                "quotes": field["evidence"]}]
+        feedback[key] = {"value": field.get("value"), "items": field.get("items"),
+                         "errors": errors or [{"error": "No valid evidence span supplied."}]}
+    return feedback

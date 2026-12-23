@@ -55,7 +55,22 @@ def _match_span(text: str, span: dict, positions: dict[str, tuple[int, int, int]
     return match.group() if match else None
 
 
-def attach_source_quotes(raw: dict, text: str, blocks: dict[str, str]) -> dict:
+def _span_error(span: dict, positions: dict[str, tuple[int, int, int]]) -> str:
+    if not isinstance(span, dict):
+        return "Evidence span is not an object."
+    first, last = span.get("start_block"), span.get("end_block")
+    last = first if last is None else last
+    if not isinstance(first, str) or not isinstance(last, str) or first not in positions or last not in positions:
+        return "Unknown or invalid block ID."
+    if positions[last][0] - positions[first][0] not in (0, 1):
+        return "End block must be the start block or immediately following block."
+    quote = span.get("text")
+    if not isinstance(quote, str) or not 0 < len(quote.strip()) <= _MAX_QUOTE_CHARS:
+        return "Quote must be between 1 and 640 characters."
+    return "Quote is not a contiguous verbatim excerpt in the specified blocks, including word and numeric boundaries."
+
+
+def attach_source_quotes(raw: dict, text: str, blocks: dict[str, str], *, diagnostics: bool = False) -> dict:
     positions = {}
     cursor = 0
     for index, (block_id, block) in enumerate(blocks.items()):
@@ -63,14 +78,22 @@ def attach_source_quotes(raw: dict, text: str, blocks: dict[str, str]) -> dict:
         cursor = start + len(block)
         positions[block_id] = (index, start, cursor)
 
-    for field in (raw.get("fields") or {}).values():
+    errors = {}
+    for key, field in (raw.get("fields") or {}).items():
         if not isinstance(field, dict):
             continue
         spans = field.pop("evidence_spans", [])
         quotes = {}
+        rejected = []
         if isinstance(spans, list):
             for span in spans:
                 if isinstance(span, dict) and (quote := _match_span(text, span, positions)):
                     quotes.setdefault(quote, None)
+                elif diagnostics:
+                    rejected.append({"span": span, "error": _span_error(span, positions)})
+        if diagnostics:
+            errors[key] = rejected or ([] if quotes else [{"error": "No evidence span supplied."}])
         field["evidence"] = [{"text": quote} for quote in list(quotes)[:MAX_FIELD_QUOTES]]
+    if diagnostics:
+        raw["evidence_errors"] = errors
     return raw

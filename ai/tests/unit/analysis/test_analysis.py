@@ -211,7 +211,12 @@ def test_gateway_503_retry_can_succeed(monkeypatch):
 
 def test_fulltext_at_token_limit_is_extracted_once_without_truncation(monkeypatch):
     calls = []
-    monkeypatch.setattr(extraction, "_call_tool", _fake_tool(calls))
+    async def valid_tool(system, prompt, *, http_client=None):
+        calls.append(prompt)
+        return {"fields": {"methodology": {"value": "a", "evidence_spans": [
+            {"start_block": "B0001", "end_block": None, "text": "a"}]}}, "confidence": 0.8}
+
+    monkeypatch.setattr(extraction, "_call_tool", valid_tool)
     text = "a" + " a" * 63_999
     req = AnalyzeRequest(title="T", full_text=text)
     out = asyncio.run(workflow.analyze_paper(req))
@@ -360,3 +365,54 @@ def test_graph_returns_504_on_full_text_timeout_without_abstract(monkeypatch):
         asyncio.run(workflow.analyze_paper(AnalyzeRequest(title="T", full_text="Short full text.")))
 
     assert failure.value.status_code == 504
+
+
+@pytest.mark.parametrize("repair_result", ["valid", "invalid", "malformed", "error", "timeout"])
+def test_fulltext_graph_reuses_extract_once_with_feedback(monkeypatch, repair_result):
+    calls = []
+    phases = []
+    if repair_result == "timeout":
+        monkeypatch.setattr(settings, "fulltext_analysis_timeout_seconds", 0.5)
+
+    async def tool(system, prompt, *, http_client=None):
+        calls.append((system, prompt))
+        if len(calls) == 1:
+            return {"fields": {
+                "methodology": {"value": "BERT", "evidence_spans": [
+                    {"start_block": "B0001", "end_block": None, "text": "Sentence about SQuAD."}]},
+                "dataset_or_sample": {"value": "SQuAD", "evidence_spans": [
+                    {"start_block": "B9999", "end_block": None, "text": "Sentence about SQuAD."}]},
+                "main_findings": {"value": "unsupported", "evidence_spans": [
+                    {"start_block": "B0001", "end_block": None, "text": "invented quote"}]},
+            }, "confidence": 0.8}
+        assert len(calls) == 2
+        assert system == calls[0][0]
+        assert prompt.startswith(calls[0][1])
+        assert 'Unknown or invalid block ID' in prompt
+        assert 'not a contiguous verbatim excerpt' in prompt
+        if repair_result == "error":
+            raise HTTPException(502, "provider error")
+        if repair_result == "timeout":
+            await asyncio.sleep(2)
+        if repair_result == "malformed":
+            return {"fields": {"dataset_or_sample": {"value": ["invalid type"]}}, "confidence": 0.3}
+        return {"fields": {
+            "methodology": {"value": "changed", "evidence_spans": [
+                {"start_block": "B0001", "end_block": None, "text": "Sentence about SQuAD."}]},
+            "dataset_or_sample": {"value": "SQuAD", "evidence_spans": [
+                {"start_block": "B0001" if repair_result == "valid" else "B9999",
+                 "end_block": None, "text": "Sentence about SQuAD."}]},
+        }, "confidence": 0.3}
+
+    monkeypatch.setattr(extraction, "_call_tool", tool)
+    result = asyncio.run(workflow.analyze_paper(
+        AnalyzeRequest(title="T", full_text="Sentence about SQuAD.", abstract_text="Fallback abstract."),
+        phases.append,
+    ))
+    assert phases == ["resolve_source", "extract_full_text", "validate_evidence", "extract_full_text", "validate_evidence"]
+    assert len(calls) == 2
+    assert result.scope == "FULL_TEXT"
+    assert result.confidence == 0.8
+    assert result.fields["methodology"].value == "BERT"
+    assert result.fields["main_findings"].value is None
+    assert bool(result.fields["dataset_or_sample"].evidence) == (repair_result == "valid")
