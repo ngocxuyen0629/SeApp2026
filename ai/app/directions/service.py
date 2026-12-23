@@ -758,13 +758,14 @@ class VerificationEngine:
             limitations.append("Some paper classifications failed; evidence coverage is incomplete")
         return {"classified": cmap, "limitations": limitations}
 
-    def route_after_classify(self, state: GraphState):
-        if self.counterexample_keys(state):
-            return "finalize_verdict"
+    def route_after_search(self, state: GraphState):
         if state.get("matches"):
-            return "synthesize"
+            return "classify"
         req = state["req"]
         return "finish_search" if req.has_direction_drafts or req.existing_directions else "directions"
+
+    def route_after_classify(self, state: GraphState):
+        return "finalize_verdict" if self.counterexample_keys(state) else "synthesize"
 
     def counterexample_keys(self, state: GraphState) -> set[str]:
         unchecked = set(state.get("clef_keys", ())) - set(state.get("checked_counterexamples", ()))
@@ -1125,9 +1126,8 @@ class VerificationEngine:
         graph.add_node("directions", self.directions)
         graph.add_edge(START, "plan")
         graph.add_edge("plan", "search")
-        graph.add_edge("search", "classify")
-        graph.add_conditional_edges("classify", self.route_after_classify,
-                                    ["finalize_verdict", "synthesize", "finish_search", "directions"])
+        graph.add_conditional_edges("search", self.route_after_search, ["classify", "finish_search", "directions"])
+        graph.add_conditional_edges("classify", self.route_after_classify, ["finalize_verdict", "synthesize"])
         graph.add_edge("finish_search", END)
         graph.add_conditional_edges("synthesize", self.route_after_synthesize, ["plan", "finalize_verdict"])
         graph.add_conditional_edges("finalize_verdict", self.route_after_finalize,
@@ -1152,7 +1152,7 @@ async def verify_gap(
     deadline = clock() + timeout_seconds
     try:
         async with asyncio.timeout(timeout_seconds):
-            state = await invoke_workflow(engine.build_graph(compile_graph=False), "m6-verification-v1", req, {"req": req},
+            state = await invoke_workflow(engine.build_graph(compile_graph=False), "m6-verification-v2", req, {"req": req},
                                           checkpoint_types=(QueryItem, PaperMetadata, FoundPaper, DirectionItem, CitationAnchor),
                                           discard_on_error=lambda error: isinstance(error, VerificationError)
                                           and error.code == "M6_CITATION_REQUIRED")

@@ -434,11 +434,16 @@ def test_metadata_only_paper_cannot_take_a_stance():
 
 
 def test_no_search_results_proposes_unverified_drafts_without_novelty():
-    res = run([
+    phases = []
+    responses = iter([
         {"queries": [{"query": "q"}]},
         {"directions": [{"title": "Replication", "research_question": "Does it replicate?",
                          "novelty": {"value": 5}, "feasibility": {"value": 4}}]},
-    ], [])
+    ])
+    res = asyncio.run(svc.verify_gap(gap_req(), model_factory=lambda **kw: SeqModel(responses),
+                                    searcher=FakeOpenAlex([]), progress=phases.append))
+    assert "classifying" not in phases
+    assert "directions" in phases
     assert res.insufficient_evidence and res.stop_reason == "NO_SEARCH_RESULTS"
     assert res.verdict == "NEEDS_REVIEW"
     assert res.papers == []
@@ -449,7 +454,11 @@ def test_no_search_results_proposes_unverified_drafts_without_novelty():
 def test_no_search_results_with_existing_drafts_skips_direction_generation():
     req = gap_req().model_copy(update={"has_direction_drafts": True})
     responses = iter([{"queries": [{"query": "q"}]}])
-    res = asyncio.run(svc.verify_gap(req, model_factory=lambda **kw: SeqModel(responses), searcher=FakeOpenAlex([])))
+    phases = []
+    res = asyncio.run(svc.verify_gap(req, model_factory=lambda **kw: SeqModel(responses),
+                                    searcher=FakeOpenAlex([]), progress=phases.append))
+    assert "classifying" not in phases
+    assert "directions" not in phases
     assert res.stop_reason == "NO_SEARCH_RESULTS"
     assert res.directions == []
 
