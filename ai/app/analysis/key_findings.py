@@ -5,7 +5,7 @@ import re
 from itertools import groupby
 from typing import TypedDict
 
-from langchain_core.messages import HumanMessage, SystemMessage
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from langgraph.graph import END, START, StateGraph
 from ..core.workflow_checkpoint import invoke_workflow
 from langsmith import tracing_context
@@ -72,10 +72,19 @@ Use inline LaTeX ($...$) for formulas when useful. Do not include raw HTML, link
 If no finding can be supported, write exactly: {NO_FINDINGS}
 Return only the Markdown summary, without JSON, front matter, or code fences."""
 
-SUPPLEMENT_PROMPT = """
-This is a supplement to a comparison. Write only one cited paragraph per supplied paper with a supported
-main finding. Keep key values, qualifiers and disagreements within the supplied evidence. Do not compare
-with papers outside these excerpts or try to write the whole comparison again."""
+REPAIR_PROMPT = (
+    "Validation error COMPARE_CITATION_REQUIRED: the accepted draft immediately above did not cite every paper with usable evidence. "
+    "The accepted draft will remain unchanged. Return ONLY the additional Markdown needed to cover the missing papers. "
+    "Write a cited paragraph for each missing paper with its principal supported finding. Where available, retain key numeric values, "
+    "metrics, scope, datasets, splits, conditions and qualifiers; do not merely mention a method or title when actual results are present. "
+    "Write each principal result on its own Markdown source line with the exact numeric tokens, statistic type, unit and cited conditions. "
+    "Put interpretive statements and comparison limits on separate cited lines, never introducing derived numbers or numerical explanations not written verbatim in cited excerpts. "
+    "If the missing paper's excerpts conflict, explicitly state the disagreement. When the added finding concerns a shared benchmark or comparison "
+    "with an already covered paper, add a concise concrete limitation or matched-condition statement supported by citations if needed. "
+    "Do not repeat already covered content. Every factual line must cite at least one missing paper; existing source labels may also support "
+    "a necessary cross-paper comparison. If study conditions are absent in an abstract, distinguish that absence in the excerpt from a paper-wide omission. "
+    "Use only the evidence in the original request. Missing papers and allowed evidence labels:\n"
+)
 
 
 class Source(BaseModel):
@@ -107,9 +116,10 @@ def _line_kind(line: str) -> str:
     return "claim"
 
 
-def _supported_claim(line: str, quotes: dict[str, str]) -> bool:
+def _supported_claim(line: str, quotes: dict[str, str], required_labels: set[str] | None = None) -> bool:
     labels = _CITATION.findall(line)
-    if not labels or any(label not in quotes for label in labels):
+    if (not labels or any(label not in quotes for label in labels)
+            or (required_labels is not None and not required_labels.intersection(labels))):
         return False
     claim = _LIST_NUMBER.sub("", _CITATION.sub("", line)).replace(r"\%", "%")
     cited_text = " ".join(quotes[label] for label in labels)
@@ -117,7 +127,7 @@ def _supported_claim(line: str, quotes: dict[str, str]) -> bool:
     return set(_NUMBER.findall(claim)) <= set(_NUMBER.findall(cited_text))
 
 
-def cited_summary(text: str, quotes: dict[str, str]) -> str:
+def cited_summary(text: str, quotes: dict[str, str], *, required_labels: set[str] | None = None) -> str:
     if text.strip() == NO_FINDINGS:
         return NO_FINDINGS
     if ("://" in text or "](" in text or "```" in text
@@ -136,10 +146,10 @@ def cited_summary(text: str, quotes: dict[str, str]) -> str:
         if kind == "table":
             if len(lines) < 3 or not _TABLE_SEPARATOR.fullmatch(lines[1]) or _NUMBER.search(lines[0]):
                 continue
-            rows = [line for line in lines[2:] if _supported_claim(line, quotes)]
+            rows = [line for line in lines[2:] if _supported_claim(line, quotes, required_labels)]
             supported = [*lines[:2], *rows] if rows else []
         else:
-            supported = [line for line in lines if _supported_claim(line, quotes)]
+            supported = [line for line in lines if _supported_claim(line, quotes, required_labels)]
         if supported:
             if heading:
                 sections.append(heading)
@@ -154,16 +164,31 @@ def _missing_sources(sources: list[Source], analysis: str) -> list[Source]:
     return [source for source in sources if source.quote.strip() and (source.paper_id or source.title) not in cited_papers]
 
 
-async def _summarize(model, prompt: str, request: KeyFindingsRequest) -> str:
+def _repair_feedback(missing_sources: list[Source]) -> str:
+    papers = sorted({source.paper_id or source.title for source in missing_sources})
+    return REPAIR_PROMPT + "\n".join(
+        f"- {paper}: " + ", ".join(f"[{source.label}]" for source in missing_sources
+                                  if (source.paper_id or source.title) == paper)
+        for paper in papers
+    )
+
+
+async def _summarize(model, prompt: str, request: KeyFindingsRequest, *,
+                     draft: str | None = None, missing_sources: list[Source] | None = None) -> str:
+    messages = [SystemMessage(prompt), HumanMessage(request.model_dump_json(include={"sources"}))]
+    if missing_sources:
+        messages.extend([AIMessage(draft or NO_FINDINGS), HumanMessage(_repair_feedback(missing_sources))])
     reply = await invoke_with_nvidia_fallback(
-        model.ainvoke, [SystemMessage(prompt), HumanMessage(request.model_dump_json(include={"sources"}))],
-        max_tokens=2400, fallback_timeout=25, label="M4 Key findings",
+        model.ainvoke, messages, max_tokens=2400, fallback_timeout=25, label="M4 Key findings",
     )
     if reply.response_metadata.get("finish_reason") in {"length", "content_filter"}:
         raise ValueError("Incomplete comparison summary")
     response = KeyFindingsResponse(analysis=reply.text)
     quotes = {source.label: source.quote for source in request.sources if source.quote.strip()}
-    return cited_summary(response.analysis, quotes)
+    # Only append findings that address a previously missing paper; other known labels can
+    # support a cross-paper comparison alongside that missing paper.
+    required = {source.label for source in missing_sources} if missing_sources else None
+    return cited_summary(response.analysis, quotes, required_labels=required)
 
 
 class _SummaryState(TypedDict, total=False):
@@ -173,11 +198,22 @@ class _SummaryState(TypedDict, total=False):
 
 
 async def _require_cited_summary(prompt: str, request: KeyFindingsRequest, progress=None) -> str:
-    async def write(_state):
+    async def write(state):
+        missing = state.get("missing_sources")
         if progress:
-            progress("write_key_findings")
+            progress("repair_key_findings" if missing else "write_key_findings")
         model = create_chat_model(model=settings.m4_key_findings_llm_model, max_tokens=2400)
-        return {"analysis": await _summarize(model, prompt, request)}
+        if not missing:
+            return {"analysis": await _summarize(model, prompt, request)}
+        # Keep the original request prefix and accepted draft, then append concrete feedback.
+        analysis = state["analysis"]
+        try:
+            supplement = await _summarize(model, prompt, request, draft=analysis, missing_sources=missing)
+        except (TimeoutError, ValueError):
+            supplement = NO_FINDINGS
+        if supplement != NO_FINDINGS:
+            analysis = supplement if analysis == NO_FINDINGS else f"{analysis}\n\n{supplement}"
+        return {"analysis": analysis, "repaired": True}
 
     async def guard(state):
         if progress:
@@ -190,34 +226,14 @@ async def _require_cited_summary(prompt: str, request: KeyFindingsRequest, progr
                 raise MissingComparisonCitation("Key findings did not cite every paper with usable evidence after repair.")
         return {"missing_sources": missing}
 
-    async def repair(state):
-        if progress:
-            progress("repair_key_findings")
-        model = create_chat_model(model=settings.m4_key_findings_supplement_llm_model, max_tokens=2400)
-        repair_prompt = prompt + SUPPLEMENT_PROMPT + (
-            "\nValidation error COMPARE_CITATION_REQUIRED: papers in these excerpts were not cited. "
-            "For each supplied paper, write at least one factual sentence with its exact [E#] label."
-        )
-        request_subset = request.model_copy(update={"sources": state["missing_sources"]})
-        try:
-            supplement = await _summarize(model, repair_prompt, request_subset)
-        except (TimeoutError, ValueError):
-            supplement = NO_FINDINGS
-        analysis = state["analysis"]
-        if supplement != NO_FINDINGS:
-            analysis = supplement if analysis == NO_FINDINGS else f"{analysis}\n\n{supplement}"
-        return {"analysis": analysis, "repaired": True}
-
     graph = StateGraph(_SummaryState)
     graph.add_node("write_summary", write)
     graph.add_node("guard_paper_coverage", guard)
-    graph.add_node("repair_missing_papers", repair)
     graph.add_edge(START, "write_summary")
     graph.add_edge("write_summary", "guard_paper_coverage")
     graph.add_conditional_edges("guard_paper_coverage",
-                                lambda state: "repair_missing_papers" if state["missing_sources"] else END)
-    graph.add_edge("repair_missing_papers", "guard_paper_coverage")
-    result = await invoke_workflow(graph, "m4-findings-v1", request, {}, checkpoint_types=(Source,),
+                                lambda state: "write_summary" if state["missing_sources"] else END)
+    result = await invoke_workflow(graph, "m4-findings-v2", request, {}, checkpoint_types=(Source,),
                                    discard_on_error=lambda error: isinstance(error, MissingComparisonCitation))
     return result["analysis"]
 

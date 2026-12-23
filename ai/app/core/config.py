@@ -20,6 +20,7 @@ class Settings(BaseSettings):
     llm_responses_streaming: bool = True
     m4_prompt_cache_breakpoint: bool = True
     m4_key_findings_llm_model: str = "cx/gpt-6.1-terra"
+    # Legacy compatibility; Key findings retries with the writer model.
     m4_key_findings_supplement_llm_model: str = "cx/gpt-6.2-sol"
     m4_arxiv_fallback: bool = False
     llm_max_tokens: int = 4096

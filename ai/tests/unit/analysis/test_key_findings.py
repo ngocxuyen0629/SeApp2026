@@ -71,7 +71,7 @@ def test_benchmark_mode_drops_scores_without_a_matching_quote(monkeypatch):
     async def invoke(messages):
         assert "relevant evaluation conditions" in messages[0].content
         assert "Do not guess a value from ambiguous benchmark table formatting." in messages[0].content
-        text = ("- Cityscapes test mIoU was 85.14. [E2]" if "This is a supplement" in messages[0].content
+        text = ("- Cityscapes test mIoU was 85.14. [E2]" if len(messages) == 4
                 else "- Test mIoU was 83.58. [E1]\n- Test mIoU was -85.14. [E2]")
         return SimpleNamespace(text=text,
                                response_metadata={})
@@ -88,20 +88,27 @@ def test_benchmark_mode_drops_scores_without_a_matching_quote(monkeypatch):
 
 
 @pytest.mark.parametrize("outcome", ["completed", "timeout", "already covered"])
-def test_summary_supplements_an_omitted_paper_with_only_its_evidence(monkeypatch, outcome):
+def test_summary_reenters_writer_with_accepted_draft_and_missing_citation_feedback(monkeypatch, outcome):
     first = "The abstract reports that the intervention was acceptable. [E1]"
     result = "The second study reports higher retention after a week. [E2]"
     # A partial comparison must not replace the saved one after a failed repair.
     initial = f"{first}\n\n{result}" if outcome == "already covered" else first
     calls = []
     models = []
+    prefix = []
 
     async def invoke(messages):
         labels = [source["label"] for source in json.loads(messages[1].content)["sources"]]
         calls.append(labels)
         if len(calls) == 1:
+            prefix.extend((message.type, message.content) for message in messages)
             return SimpleNamespace(text=initial, response_metadata={})
-        assert "This is a supplement" in messages[0].content
+        assert [(message.type, message.content) for message in messages[:2]] == prefix
+        assert messages[2].type == "ai" and messages[2].content == initial
+        assert "COMPARE_CITATION_REQUIRED" in messages[3].content
+        assert "- B: [E2], [E3]" in messages[3].content
+        assert "- A: [E1]" not in messages[3].content
+        assert "exact numeric tokens" in messages[3].content
         if outcome == "timeout":
             raise TimeoutError
         return SimpleNamespace(text=f"{result}\n\nThe first paper found no effect. [E1]", response_metadata={})
@@ -111,7 +118,7 @@ def test_summary_supplements_an_omitted_paper_with_only_its_evidence(monkeypatch
         return SimpleNamespace(ainvoke=invoke)
 
     monkeypatch.setattr(key_findings.settings, "m4_key_findings_llm_model", "first-writer")
-    monkeypatch.setattr(key_findings.settings, "m4_key_findings_supplement_llm_model", "supplement-writer")
+    monkeypatch.setattr(key_findings.settings, "m4_key_findings_supplement_llm_model", "legacy-supplement-writer")
     monkeypatch.setattr(key_findings, "create_chat_model", factory)
     request = key_findings.KeyFindingsRequest(sources=[
         key_findings.Source(label="E1", title="A", scope="ABSTRACT", field="main_findings",
@@ -129,8 +136,8 @@ def test_summary_supplements_an_omitted_paper_with_only_its_evidence(monkeypatch
         assert asyncio.run(key_findings.write_key_findings(request, phases.append)).analysis == f"{first}\n\n{result}"
     assert phases == ["write_key_findings", "check_key_findings_citations"] + (
         [] if outcome == "already covered" else ["repair_key_findings", "check_key_findings_citations"])
-    assert calls == ([["E1", "E2", "E3"]] if outcome == "already covered" else [["E1", "E2", "E3"], ["E2", "E3"]])
-    assert models == (["first-writer"] if outcome == "already covered" else ["first-writer", "supplement-writer"])
+    assert calls == [["E1", "E2", "E3"]] * (1 if outcome == "already covered" else 2)
+    assert models == ["first-writer"] * (1 if outcome == "already covered" else 2)
 
 
 def test_citation_coverage_distinguishes_two_papers_with_identical_titles():
@@ -138,3 +145,19 @@ def test_citation_coverage_distinguishes_two_papers_with_identical_titles():
     sources = [key_findings.Source(label="E1", paperId="first", **source),
                key_findings.Source(label="E2", paperId="second", **source)]
     assert [s.label for s in key_findings._missing_sources(sources, "The intervention lasted two weeks. [E1]")] == ["E2"]
+
+
+
+def test_repair_allows_cross_paper_context_but_drops_unrelated_old_claims_and_unknown_labels():
+    quotes = {"E1": "The mean was 70 points.", "E2": "The 90th percentile was 78 points."}
+    text = (
+        "The mean was 70 points. [E1]\n\n"
+        "The 90th percentile was 78 points and 90% achieved it. [E2]\n\n"
+        "The 90th percentile was 78 points. [E2]\n\n"
+        "The mean and percentile are different statistics. [E1] [E2]\n\n"
+        "Invented citation [E2] [E9]."
+    )
+    assert cited_summary(text, quotes, required_labels={"E2"}) == (
+        "The 90th percentile was 78 points. [E2]\n\n"
+        "The mean and percentile are different statistics. [E1] [E2]"
+    )
