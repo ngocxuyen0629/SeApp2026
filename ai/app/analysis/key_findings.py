@@ -5,7 +5,7 @@ import re
 from itertools import groupby
 from typing import TypedDict
 
-from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
+from langchain_core.messages import HumanMessage, SystemMessage
 from langgraph.graph import END, START, StateGraph
 from ..core.workflow_checkpoint import invoke_workflow
 from langsmith import tracing_context
@@ -73,8 +73,8 @@ If no finding can be supported, write exactly: {NO_FINDINGS}
 Return only the Markdown summary, without JSON, front matter, or code fences."""
 
 REPAIR_PROMPT = (
-    "Validation error COMPARE_CITATION_REQUIRED: the accepted draft immediately above did not cite every paper with usable evidence. "
-    "The accepted draft will remain unchanged. Return ONLY the additional Markdown needed to cover the missing papers. "
+    "Validation error COMPARE_CITATION_REQUIRED: the accepted draft did not cite every paper with usable evidence. "
+    "The application retains the accepted draft and merges only validated additions. Return ONLY new Markdown needed to cover the missing papers. "
     "Write a cited paragraph for each missing paper with its principal supported finding. Where available, retain key numeric values, "
     "metrics, scope, datasets, splits, conditions and qualifiers; do not merely mention a method or title when actual results are present. "
     "Write each principal result on its own Markdown source line with the exact numeric tokens, statistic type, unit and cited conditions. "
@@ -164,9 +164,15 @@ def _missing_sources(sources: list[Source], analysis: str) -> list[Source]:
     return [source for source in sources if source.quote.strip() and (source.paper_id or source.title) not in cited_papers]
 
 
-def _repair_feedback(missing_sources: list[Source]) -> str:
+def _repair_feedback(missing_sources: list[Source], covered_labels: set[str]) -> str:
     papers = sorted({source.paper_id or source.title for source in missing_sources})
-    return REPAIR_PROMPT + "\n".join(
+    feedback = (
+        "The accepted draft is retained by the application but omitted from this model request. It already covers "
+        + (", ".join(f"[{label}]" for label in sorted(covered_labels)) if covered_labels else "no finding")
+        + ". Do not restate those findings. When the missing paper and an already-covered paper differ in metric, statistic, population, "
+        "split, scope, conditions, or coverage, state the concrete comparison limitation and cite both sources. Do not infer significance or causation.\n"
+    )
+    return REPAIR_PROMPT + feedback + "\n".join(
         f"- {paper}: " + ", ".join(f"[{source.label}]" for source in missing_sources
                                   if (source.paper_id or source.title) == paper)
         for paper in papers
@@ -174,10 +180,11 @@ def _repair_feedback(missing_sources: list[Source]) -> str:
 
 
 async def _summarize(model, prompt: str, request: KeyFindingsRequest, *,
-                     draft: str | None = None, missing_sources: list[Source] | None = None) -> str:
+                     missing_sources: list[Source] | None = None,
+                     covered_labels: set[str] | None = None) -> str:
     messages = [SystemMessage(prompt), HumanMessage(request.model_dump_json(include={"sources"}))]
     if missing_sources:
-        messages.extend([AIMessage(draft or NO_FINDINGS), HumanMessage(_repair_feedback(missing_sources))])
+        messages.append(HumanMessage(_repair_feedback(missing_sources, covered_labels or set())))
     reply = await invoke_with_nvidia_fallback(
         model.ainvoke, messages, max_tokens=2400, fallback_timeout=25, label="M4 Key findings",
     )
@@ -205,10 +212,12 @@ async def _require_cited_summary(prompt: str, request: KeyFindingsRequest, progr
         model = create_chat_model(model=settings.m4_key_findings_llm_model, max_tokens=2400)
         if not missing:
             return {"analysis": await _summarize(model, prompt, request)}
-        # Keep the original request prefix and accepted draft, then append concrete feedback.
+        # Reuse the original request prefix and send only actionable validation feedback.
         analysis = state["analysis"]
         try:
-            supplement = await _summarize(model, prompt, request, draft=analysis, missing_sources=missing)
+            covered_labels = set(_CITATION.findall(analysis))
+            supplement = await _summarize(model, prompt, request, missing_sources=missing,
+                                          covered_labels=covered_labels)
         except (TimeoutError, ValueError):
             supplement = NO_FINDINGS
         if supplement != NO_FINDINGS:

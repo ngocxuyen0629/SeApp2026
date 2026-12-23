@@ -202,10 +202,11 @@ def test_m4_resume_repairs_only_the_missing_key_findings_citation(resume, monkey
                for i in (1, 2)]
     request = key_findings.KeyFindingsRequest(sources=sources)
 
-    async def summarize(_model, _prompt, request, *, draft=None, missing_sources=None):
-        calls.append(([source.label for source in request.sources], draft,
-                      [source.label for source in missing_sources] if missing_sources else []))
-        if draft is None:
+    async def summarize(_model, _prompt, request, *, missing_sources=None, covered_labels=None):
+        calls.append(([source.label for source in request.sources],
+                      [source.label for source in missing_sources] if missing_sources else [],
+                      sorted(covered_labels) if covered_labels else []))
+        if not missing_sources:
             return "Study one reports result 1 [E1]."
         if len(calls) == 2:
             raise ConnectionError
@@ -218,9 +219,9 @@ def test_m4_resume_repairs_only_the_missing_key_findings_citation(resume, monkey
     summary = resume(key_findings.write_key_findings(request))
     assert "[E1]" in summary.analysis and "[E2]" in summary.analysis
     assert calls == [
-        (["E1", "E2"], None, []),
-        (["E1", "E2"], "Study one reports result 1 [E1].", ["E2"]),
-        (["E1", "E2"], "Study one reports result 1 [E1].", ["E2"]),
+        (["E1", "E2"], [], []),
+        (["E1", "E2"], ["E2"], ["E1"]),
+        (["E1", "E2"], ["E2"], ["E1"]),
     ]
 
 

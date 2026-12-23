@@ -71,7 +71,7 @@ def test_benchmark_mode_drops_scores_without_a_matching_quote(monkeypatch):
     async def invoke(messages):
         assert "relevant evaluation conditions" in messages[0].content
         assert "Do not guess a value from ambiguous benchmark table formatting." in messages[0].content
-        text = ("- Cityscapes test mIoU was 85.14. [E2]" if len(messages) == 4
+        text = ("- Cityscapes test mIoU was 85.14. [E2]" if len(messages) == 3
                 else "- Test mIoU was 83.58. [E1]\n- Test mIoU was -85.14. [E2]")
         return SimpleNamespace(text=text,
                                response_metadata={})
@@ -88,7 +88,7 @@ def test_benchmark_mode_drops_scores_without_a_matching_quote(monkeypatch):
 
 
 @pytest.mark.parametrize("outcome", ["completed", "timeout", "already covered"])
-def test_summary_reenters_writer_with_accepted_draft_and_missing_citation_feedback(monkeypatch, outcome):
+def test_summary_reenters_writer_with_feedback_without_resending_accepted_draft(monkeypatch, outcome):
     first = "The abstract reports that the intervention was acceptable. [E1]"
     result = "The second study reports higher retention after a week. [E2]"
     # A partial comparison must not replace the saved one after a failed repair.
@@ -104,11 +104,15 @@ def test_summary_reenters_writer_with_accepted_draft_and_missing_citation_feedba
             prefix.extend((message.type, message.content) for message in messages)
             return SimpleNamespace(text=initial, response_metadata={})
         assert [(message.type, message.content) for message in messages[:2]] == prefix
-        assert messages[2].type == "ai" and messages[2].content == initial
-        assert "COMPARE_CITATION_REQUIRED" in messages[3].content
-        assert "- B: [E2], [E3]" in messages[3].content
-        assert "- A: [E1]" not in messages[3].content
-        assert "exact numeric tokens" in messages[3].content
+        assert len(messages) == 3
+        assert messages[2].type == "human"
+        assert "COMPARE_CITATION_REQUIRED" in messages[2].content
+        assert "- B: [E2], [E3]" in messages[2].content
+        assert "- A: [E1]" not in messages[2].content
+        assert "exact numeric tokens" in messages[2].content
+        assert "retained by the application but omitted" in messages[2].content
+        assert "already covers [E1]" in messages[2].content
+        assert initial not in messages[2].content
         if outcome == "timeout":
             raise TimeoutError
         return SimpleNamespace(text=f"{result}\n\nThe first paper found no effect. [E1]", response_metadata={})
