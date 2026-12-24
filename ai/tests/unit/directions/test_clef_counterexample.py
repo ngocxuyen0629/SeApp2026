@@ -36,15 +36,16 @@ def test_early_counterexample_requires_grounded_scope(monkeypatch, verified):
     monkeypatch.setattr(svc, "_check_scope", scope)
     engine = svc.VerificationEngine(None, None)
     state = source_state()
-    assert engine.route_after_classify(state) == "finalize_verdict"
-    verdict = asyncio.run(engine.finalize_verdict(state))
+    assert engine.route_after_classify(state) == "verify_counterexample"
+    verdict = asyncio.run(engine.verify_counterexample(state))
     if verified:
         assert verdict["counterexample_confirmed"] and verdict["verdict"] == "CONTRADICTED"
+        assert engine.route_after_counterexample({**state, **verdict}) == "guard_citations"
         assert verdict["synthesis"]["citation_anchors"][0].evidence_ids == ["P1"]
         assert QUOTE in verdict["reasoning"]
     else:
         assert "verdict" not in verdict
-        assert engine.route_after_finalize({**state, **verdict}) == "synthesize"
+        assert engine.route_after_counterexample({**state, **verdict}) == "synthesize"
 
 
 @pytest.mark.parametrize("found_counterexample", [True, False])
@@ -122,7 +123,7 @@ def test_confirmed_counterexample_bypasses_direction_nodes(monkeypatch):
     monkeypatch.setattr(engine, "synthesize", unexpected)
     monkeypatch.setattr(engine, "directions", unexpected)
     graph = engine.build_graph()
-    assert "verify_counterexample" not in graph.get_graph().nodes
+    assert "verify_counterexample" in graph.get_graph().nodes
     assert "finalize_verdict" in graph.get_graph().nodes
     assert "guard_direction_citations" not in graph.get_graph().nodes
     result = asyncio.run(graph.ainvoke({"req": REQUEST}))
@@ -143,6 +144,46 @@ def test_final_guard_rejects_a_counterexample_citation_missing_from_the_report()
     with pytest.raises(svc.VerificationError) as exc:
         asyncio.run(engine.guard_citations({**state, **first}))
     assert exc.value.code == "M6_CITATION_REQUIRED"
+
+
+@pytest.mark.parametrize("repair_succeeds", [True, False])
+def test_early_counterexample_repairs_citations_with_the_same_prompt(monkeypatch, repair_succeeds):
+    prompts = []
+
+    async def tool(factory, name, schema, prompt):
+        assert name == "check_verification_scope"
+        prompts.append((schema, prompt))
+        return {"source_id": "P1", "searchable": False, "reasoning_quote": QUOTE,
+                "conditions": [{"condition": "p95 under load on CPU", "status": "MATCH",
+                                "evidence": QUOTE, "evidence_kind": "PASSAGE"}]}
+
+    monkeypatch.setattr(svc, "_tool_call", tool)
+    engine = svc.VerificationEngine(None, None)
+    state = source_state()
+    state.update(asyncio.run(engine.verify_counterexample(state)))
+    state["synthesis"]["citation_anchors"] = [svc.CitationAnchor(text="Wrong citation.", evidence_ids=["P1"])]
+    state.update(asyncio.run(engine.guard_citations(state)))
+    assert engine.route_after_citations(state) == "verify_counterexample"
+    assert engine.counterexample_keys(state) == set()
+
+    state.update(asyncio.run(engine.verify_counterexample(state)))
+    assert engine.route_after_counterexample(state) == "guard_citations"
+    (first_schema, first_prompt), (retry_schema, retry_prompt) = prompts
+    assert first_schema == retry_schema
+    assert retry_prompt.startswith(first_prompt + "\n\nValidation error M6_CITATION_REQUIRED:")
+    assert "P1" in retry_prompt[len(first_prompt):]
+    assert "Wrong citation." not in retry_prompt
+
+    if repair_succeeds:
+        state.update(asyncio.run(engine.guard_citations(state)))
+        assert state["verdict"] == "CONTRADICTED"
+        assert state["counterexample_retry"] is None
+        assert engine.route_after_citations(state) == svc.END
+    else:
+        state["synthesis"]["citation_anchors"] = [svc.CitationAnchor(text="Wrong again.", evidence_ids=["P1"])]
+        with pytest.raises(svc.VerificationError) as exc:
+            asyncio.run(engine.guard_citations(state))
+        assert exc.value.code == "M6_CITATION_REQUIRED"
 
 
 def test_uncertain_llm_verdict_leads_to_unverified_direction_drafts(monkeypatch):
