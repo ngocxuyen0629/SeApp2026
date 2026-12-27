@@ -149,7 +149,11 @@ def benchmark(name):
 
 
 def test_unresolved_benchmark_is_kept_without_tavily(monkeypatch, clef):
-    async def decide(model, _, data, **kwargs):
+    async def decide(model, instruction, data, **kwargs):
+        assert model == 'cx/gpt-6-luna'
+        assert data['context'] == 'Matches the task'
+        assert data['source_excerpt'] == 'Source excerpt'
+        assert 'original release' in instruction
         assert kwargs['can_fallback'] is False
         return {'title': data['name'] + ' Paper'}
 
@@ -161,14 +165,18 @@ def test_unresolved_benchmark_is_kept_without_tavily(monkeypatch, clef):
 
     clef.side_effect = [{'G0': {'choice': 'P0S0'}}, {'G0': {'choice': 'UNKNOWN'}}]
     search = AsyncMock()
-    monkeypatch.setattr(suggestions, 'create_chat_model', lambda **_: object())
+    monkeypatch.setattr(suggestions.settings, 'm3_benchmark_title_model', 'cx/gpt-6-luna')
+    monkeypatch.setattr(suggestions, 'create_chat_model', lambda model, **_: model)
     monkeypatch.setattr(suggestions, '_decide', decide)
     monkeypatch.setattr(suggestions.OpenAlexClient, 'search_upstream', lookup)
     monkeypatch.setattr(suggestions, '_search', search)
 
     async def run():
         from langgraph.runtime import Runtime
-        return await suggestions.verify_origins({'items': [benchmark('Alpha'), benchmark('Beta')]},
+        items = [benchmark('Alpha'), benchmark('Beta')]
+        for item in items:
+            item.evidence.task.quote = 'Source excerpt'
+        return await suggestions.verify_origins({'items': items},
                                                 Runtime(context=asyncio.get_running_loop().time() + 45))
 
     alpha, beta = asyncio.run(run())['items']
@@ -177,6 +185,7 @@ def test_unresolved_benchmark_is_kept_without_tavily(monkeypatch, clef):
     assert beta.origin is None
     search.assert_not_awaited()
     assert clef.await_args.args[0]['G0']['benchmark'] == 'Beta'
+    assert 'derived dataset' in clef.await_args.args[1]['G0']['instructions']
 
 
 def test_missing_title_searches_openalex_by_benchmark(monkeypatch, clef):

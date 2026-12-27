@@ -116,11 +116,16 @@ async def verify_origins(state: BenchmarkSuggestionState, runtime: Runtime[float
 async def _predict_title(item):
     try:
         result = await _decide(
-            create_chat_model(model=settings.m3_llm_model, max_tokens=450, timeout=25),
-            'Suggest a search lead for the original scholarly paper introducing the exact dataset or benchmark, '
-            'not a variant or a paper using it. Use the context only for disambiguation. Return {title} with the '
-            'exact original paper title if known, otherwise an empty string. This is only a search hint.',
-            {'name': item.name, 'context': item.reason}, can_fallback=False,
+            create_chat_model(model=settings.m3_benchmark_title_model, max_tokens=450, timeout=25),
+            'Identify the first scholarly paper that introduced the exact named benchmark or dataset. Use '
+            'the context only to disambiguate the name. Distinguish the original release from follow-up '
+            'variants, added annotations, subsets and extensions. A later suite that includes the task as '
+            'one component is not its origin. If the name explicitly specifies a version or a suite, find '
+            'the paper introducing that exact version or suite. Use the actual publication title, even if it '
+            'does not contain the benchmark name. Never invent a title by expanding an acronym. If unsure, '
+            'return an empty string. Return only {title}.',
+            {'name': item.name, 'context': item.reason, 'source_excerpt': item.evidence.task.quote},
+            can_fallback=False,
         )
     except UpstreamFailure:
         return ''
