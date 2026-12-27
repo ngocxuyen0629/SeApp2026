@@ -15,6 +15,7 @@ class Settings(BaseSettings):
     nvidia_base_url: str = "https://integrate.api.nvidia.com/v1"
     nvidia_model: str = "nvidia/nemotron-3.5-super-vl-120b-a12b"
     m3_llm_model: str = "cx/gpt-6.1-terra"
+    m3_benchmark_origin_model: str = "clef-2"
     m4_llm_model: str = "cx/gpt-6.2-sol"
     m4_llm_http2: bool = True
     llm_responses_streaming: bool = True

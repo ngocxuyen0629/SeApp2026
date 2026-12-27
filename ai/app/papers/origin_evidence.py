@@ -22,11 +22,12 @@ _INSTRUCTION = (
 
 
 async def _ask_clef(groups, questions):
+    model = settings.m3_benchmark_origin_model
     async with httpx.AsyncClient(timeout=18) as client:
         response = await client.post(
-            f'https://api.cloudflare.com/client/v4/accounts/{settings.cloudflare_account_id}/ai/run/@cf/cloudflare/clef',
+            f'https://api.cloudflare.com/client/v4/accounts/{settings.cloudflare_account_id}/ai/run/@cf/cloudflare/{model}',
             headers={'Authorization': 'Bearer ' + settings.cloudflare_api_token.get_secret_value()},
-            json={'model': 'clef', 'state': json.dumps(groups, ensure_ascii=False), 'questions': questions},
+            json={'model': model, 'state': json.dumps(groups, ensure_ascii=False), 'questions': questions},
         )
         response.raise_for_status()
         return response.json()['result']['answers']
