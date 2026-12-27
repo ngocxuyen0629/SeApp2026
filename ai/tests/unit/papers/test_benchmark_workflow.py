@@ -33,7 +33,7 @@ def test_endpoint_requires_service_key_and_config(monkeypatch):
 def clef(monkeypatch):
     monkeypatch.setattr(suggestions.settings, 'cloudflare_account_id', 'account')
     monkeypatch.setattr(suggestions.settings, 'cloudflare_api_token', SecretStr('test'))
-    ask = AsyncMock(return_value={'G0': {'choice': 'P0S0'}})
+    ask = AsyncMock(return_value={'G0': {'choice': 'P0'}})
     monkeypatch.setattr(origin_evidence, '_ask_clef', ask)
     return ask
 
@@ -163,7 +163,7 @@ def test_unresolved_benchmark_is_kept_without_tavily(monkeypatch, clef):
             'results': [{'id': 'https://openalex.org/W123', 'display_name': params['search'],
                          'abstract_inverted_index': {'We': [0], 'introduce': [1], 'Alpha.': [2]}}]})
 
-    clef.side_effect = [{'G0': {'choice': 'P0S0'}}, {'G0': {'choice': 'UNKNOWN'}}]
+    clef.side_effect = [{'G0': {'choice': 'P0'}}, {'G0': {'choice': 'UNKNOWN'}}]
     search = AsyncMock()
     monkeypatch.setattr(suggestions.settings, 'm3_benchmark_title_model', 'cx/gpt-6-luna')
     monkeypatch.setattr(suggestions, 'create_chat_model', lambda model, **_: model)
@@ -205,7 +205,7 @@ def test_missing_title_searches_openalex_by_benchmark(monkeypatch, clef):
     fallback.assert_not_awaited()
 
 
-@pytest.mark.parametrize('choice', ['UNKNOWN', 'P9S0', [], None])
+@pytest.mark.parametrize('choice', ['UNKNOWN', 'P0S0', 'P9', [], None])
 def test_unverified_title_is_never_an_origin(monkeypatch, clef, choice):
     item = benchmark('Alpha')
     monkeypatch.setattr(suggestions, '_predict_title', AsyncMock(return_value='Alpha Paper'))
@@ -245,14 +245,17 @@ def test_retries_transient_llm_connection_error_once():
 
 def test_all_ten_openalex_candidates_are_compared_once(monkeypatch, clef):
     hits = [{'title': f'Candidate {i}', 'url': f'https://openalex.org/W{i+1}',
-             'openalexId': f'W{i+1}', 'content': 'We introduce SampleBench.'} for i in range(10)]
+             'openalexId': f'W{i+1}', 'content': '' if i == 9 else 'We introduce SampleBench.'} for i in range(10)]
     monkeypatch.setattr(suggestions, '_openalex_candidates', AsyncMock(return_value=hits))
     fallback = AsyncMock()
     monkeypatch.setattr(suggestions, '_search', fallback)
-    clef.return_value = {'G0': {'choice': 'P5S0'}}
+    clef.return_value = {'G0': {'choice': 'P5'}}
     item = benchmark('SampleBench')
     asyncio.run(suggestions._find_origins([item]))
     assert item.origin.openalexId == 'W6'
     clef.assert_awaited_once()
-    assert len(clef.await_args.args[0]['G0']['papers']) == 10
+    groups, questions = clef.await_args.args
+    assert len(groups['G0']['papers']) == 10
+    assert set(questions['G0']['criteria']) == {'UNKNOWN', *(f'P{i}' for i in range(10))}
+    assert groups['G0']['papers']['P5']['sentences'] == {'P5S0': 'We introduce SampleBench.'}
     fallback.assert_not_awaited()
