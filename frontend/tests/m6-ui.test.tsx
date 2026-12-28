@@ -26,6 +26,18 @@ beforeEach(() => {
   }
 })
 
+it('dismisses a direction and offers restoration instead of selection', async () => {
+  const bundle = store.bundle as { directions: Direction[] }
+  const { rerender } = render(<DirectionsPanel />)
+  await userEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
+  expect(store.setDirection).toHaveBeenCalledWith('direction', 'dismissed')
+  bundle.directions[0].selection = 'dismissed'
+  rerender(<DirectionsPanel />)
+  expect(screen.queryByRole('button', { name: 'Choose this' })).toBeNull()
+  await userEvent.click(screen.getByRole('button', { name: 'Restore' }))
+  expect(store.setDirection).toHaveBeenCalledWith('direction', 'proposed')
+})
+
 it('shows direction estimates only when requested, without inventing unknown scores', async () => {
   render(<DirectionsPanel />)
   expect(screen.getByText('feasibility: 4/5')).not.toBeVisible()

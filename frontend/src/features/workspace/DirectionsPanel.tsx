@@ -33,11 +33,11 @@ export function DirectionsPanel({ compact = false, onNavigate }: { compact?: boo
     detail.current?.scrollIntoView?.({ block: 'nearest' })
   }, [compact, picked])
 
-  const choose = async (direction: Direction) => {
+  const updateSelection = async (direction: Direction, selection: Direction['selection']) => {
     setSaving(direction.id)
     setFailedChoice(null)
     try {
-      await setDirection(direction.id, direction.selection === 'selected' ? 'proposed' : 'selected')
+      await setDirection(direction.id, selection)
     } catch {
       setFailedChoice(direction.id)
     } finally {
@@ -48,7 +48,7 @@ export function DirectionsPanel({ compact = false, onNavigate }: { compact?: boo
     <DirectionDetail direction={direction} gap={gaps.get(direction.gapId)}
       detailRef={compact && picked === direction.id ? detail : undefined} busy={saving !== null}
       saving={saving === direction.id} failed={failedChoice === direction.id}
-      onChoose={() => void choose(direction)} />
+      onChange={(selection) => void updateSelection(direction, selection)} />
   )
   return (
     <>
@@ -86,11 +86,12 @@ export function DirectionsPanel({ compact = false, onNavigate }: { compact?: boo
                        className={clsx('group flex min-h-11 w-full items-start gap-1.5 rounded-sm py-2.5 text-left leading-snug motion-safe:transition-colors focus-visible:outline-2 focus-visible:outline-brand',
                         open ? 'text-brand' : 'text-ink hover:text-brand')}>
                        <ChevronRight aria-hidden size={14} className={clsx('mt-0.5 shrink-0 motion-safe:transition-transform', open ? 'rotate-90' : 'text-ink-soft')} />
-                      <span className="min-w-0 font-medium [overflow-wrap:anywhere] group-hover:underline group-hover:underline-offset-2">{d.title}</span>
+                      <span className={clsx('min-w-0 font-medium [overflow-wrap:anywhere]', d.selection === 'dismissed' ? 'line-through' : 'group-hover:underline group-hover:underline-offset-2')}>{d.title}</span>
                     </button>
                     <div className="-mt-1 mb-2 ml-5 space-y-1 text-xs font-normal text-ink-soft [overflow-wrap:anywhere]">
                       {gap && <p className="text-sm font-medium text-brand">From gap: {gap.title}</p>}
                       {d.selection === 'selected' && !open && <p className="font-medium text-ok">Chosen</p>}
+                      {d.selection === 'dismissed' && <p>Dismissed</p>}
                       {d.unverifiedDraft ? <p>{GAP_STATUS[gap?.status ?? 'needs_verification'].label}</p>
                         : d.source === 'verification' && <p>From source check</p>}
                     </div>
@@ -122,11 +123,12 @@ export function DirectionsPanel({ compact = false, onNavigate }: { compact?: boo
   )
 }
 
-function DirectionDetail({ direction: d, gap, detailRef, busy, saving, failed, onChoose }: {
+function DirectionDetail({ direction: d, gap, detailRef, busy, saving, failed, onChange }: {
   direction: Direction; gap?: Gap; detailRef?: Ref<HTMLElement>; busy: boolean; saving: boolean
-  failed: boolean; onChoose: () => void
+  failed: boolean; onChange: (selection: Direction['selection']) => void
 }) {
   const chosen = d.selection === 'selected'
+  const dismissed = d.selection === 'dismissed'
   const hasFurtherDetails = d.rationale || d.contribution || d.resources?.length || d.uncertainties.length
   const sources = useGapSources(gap)
   const withSources = (text: string) => sources.citedText(text, d.citationAnchors ?? [])
@@ -137,7 +139,8 @@ function DirectionDetail({ direction: d, gap, detailRef, busy, saving, failed, o
       <div className="min-w-0 flex-1 basis-72">
         {!detailRef && <>
           {chosen && <p className="mb-2 text-xs font-medium text-ok">Your direction</p>}
-          <h3 className={H3}>{d.title}</h3>
+          {dismissed && <p className="mb-2 text-xs font-medium text-ink-soft">Dismissed</p>}
+          <h3 className={clsx(H3, dismissed && 'line-through')}>{d.title}</h3>
           {gap && <p className="mt-1 text-sm font-medium text-brand">From gap: {gap.title}</p>}
           {d.unverifiedDraft && <p className="mt-1 text-xs text-ink-soft">{GAP_STATUS[gap?.status ?? 'needs_verification'].label}</p>}
         </>}
@@ -147,11 +150,15 @@ function DirectionDetail({ direction: d, gap, detailRef, busy, saving, failed, o
         </div>}
       </div>
       <div>
-        <button type="button" onClick={onChoose} aria-pressed={chosen} disabled={busy}
+        {!dismissed && <button type="button" onClick={() => onChange(chosen ? 'proposed' : 'selected')} aria-pressed={chosen} disabled={busy}
           className={clsx('inline-flex min-h-11 items-center gap-1 rounded-full px-4 py-2 text-sm font-semibold disabled:opacity-50',
             chosen ? 'btn-aurora' : 'border border-line-strong bg-surface text-ink hover:border-brand hover:text-brand')}>
           {chosen && <Check aria-hidden size={14} strokeWidth={3} />}
           {saving ? 'Saving…' : chosen ? 'Chosen' : 'Choose this'}
+        </button>}
+        <button type="button" disabled={busy} onClick={() => onChange(dismissed ? 'proposed' : 'dismissed')}
+          className="min-h-11 rounded-full px-4 text-sm font-semibold text-ink-soft hover:text-brand disabled:opacity-50">
+          {dismissed ? 'Restore' : 'Dismiss'}
         </button>
         {saving && <StepProgress label="Direction selection progress" steps={['Saving your direction…']} running className="mt-2 text-sm" />}
         {failed && <p role="alert" className="mt-2 text-sm text-bad">Could not save your choice. Try again.</p>}

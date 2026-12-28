@@ -12,7 +12,7 @@ import { MAX_COMPARISON_PAPERS } from '@/lib/comparison'
 import { ApiError, apiBlob, apiEventStream, apiRequest } from './http'
 import { demo, demoEnabled } from './demo'
 import {
-  DIRECTION_OUT, GAP_STATUS, GAP_VERDICT, JOURNEY_STAGE_OUT, replyFromView, toChatMessage, toDirection, toGap, toHistory, toJourney, toProfile,
+  DIRECTION_OUT, DIRECTION_STATUS, GAP_STATUS, GAP_VERDICT, JOURNEY_STAGE_OUT, replyFromView, toChatMessage, toDirection, toGap, toHistory, toJourney, toProfile,
   toProfileMeta, toClarification, toGapType,
   type ClarificationMessageDto, type ClarificationView, type DirectionDto, type GapDto, type HistoryEventDto, type JourneyDto,
 } from './mappers'
@@ -329,6 +329,7 @@ export async function getProject(id: string): Promise<ProjectBundle | null> {
   }))
   const verified = new Map(reports.flatMap((r) => r ? [[r.gap.id, r] as const] : []))
   const verifiedDirectionIds = new Set(reports.flatMap((r) => r?.directions.map((d) => d.id) ?? []))
+  const savedSelections = new Map(directionDtos.map((d) => [d.id, DIRECTION_STATUS[d.selectionStatus]]))
   // A clarification session serves one request at a time (a second one gets 409 SESSION_BUSY), so ask in turn.
   const session = await apiRequest<ClarificationView>('GET', `/projects/${id}/clarification/session`).catch(() => null)
   const messages = await retryBusy(() => apiRequest<{ items: ClarificationMessageDto[] }>('GET', `/projects/${id}/clarification/messages`)).catch(() => null)
@@ -359,7 +360,9 @@ export async function getProject(id: string): Promise<ProjectBundle | null> {
         verificationBrief: base.verificationBrief, checks: base.checks, updatedAt: base.updatedAt }
     }),
     directions: [
-      ...reports.flatMap((r) => r?.directions ?? []),
+      ...reports.flatMap((r) => r?.directions ?? []).map((d) => ({
+        ...d, selection: savedSelections.get(d.id) ?? d.selection,
+      })),
       ...directionDtos.filter((d) => !verifiedDirectionIds.has(d.id)).map((d, i) => toDirection(d, i + 1)),
     ],
     history: (historyPage?.content ?? []).map(toHistory),
@@ -856,7 +859,6 @@ interface VerificationReportDto {
 }
 interface SelectDirectionResponse { selection: string }
 
-const DIRECTION_STATUS: Record<string, Direction['selection']> = { SELECTED: 'selected', PROPOSED: 'proposed', REJECTED: 'dismissed', ALTERNATIVE: 'proposed' }
 
 function toGapListItem(g: GapSummaryDto): Gap {
   return {

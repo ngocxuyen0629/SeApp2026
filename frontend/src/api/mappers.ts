@@ -106,7 +106,7 @@ export function toGap(d: GapDto, evidence: Evidence[]): Gap {
 
 // ---- directions -----------------------------------------------------------------------------
 
-const DIRECTION_STATUS: Record<string, Direction['selection']> = {
+export const DIRECTION_STATUS: Record<string, Direction['selection']> = {
   PROPOSED: 'proposed', SELECTED: 'selected', REJECTED: 'dismissed', ALTERNATIVE: 'proposed',
 }
 export const DIRECTION_OUT: Record<Direction['selection'], string> = { proposed: 'PROPOSED', selected: 'SELECTED', dismissed: 'REJECTED' }

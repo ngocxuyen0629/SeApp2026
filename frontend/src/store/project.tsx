@@ -271,7 +271,7 @@ export function ProjectProvider({ projectId, children }: { projectId: string; ch
 
   const setDirection = useCallback<ProjectApi['setDirection']>(async (id, selection) => {
     const direction = bundleRef.current?.directions.find((d) => d.id === id)
-    if (direction?.source === 'verification') await persistDirection(projectId, id, selection === 'selected')
+    if (direction?.source === 'verification' && selection !== 'dismissed') await persistDirection(projectId, id, selection === 'selected')
     else await selectDirection(projectId, id, selection)
     dispatch({ type: 'direction', id, selection })
     const latest = await refreshBundle()
