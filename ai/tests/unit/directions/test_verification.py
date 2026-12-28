@@ -1,6 +1,7 @@
 """Offline unit tests for the M6 gap verification pipeline (fake LLM + fake OpenAlex)."""
 
 import asyncio
+import re
 
 import httpx
 import pytest
@@ -237,11 +238,11 @@ def test_m6_checks_ar5iv_first_then_falls_back_to_pdf(monkeypatch, case):
     ]
     if case not in ("unavailable", "html_timeout"):
         responses += [
-            {"section": 1, "stance": "CONTRADICTING", "quote": quote}, decisive.copy(),
+            {"passage": 1, "stance": "CONTRADICTING", "quote": quote}, decisive.copy(),
             scope_match(quote if case == "matched" else "Unverified additional condition."),
         ]
     if case in ("unavailable", "html_timeout", "insufficient"):
-        responses += [{"page": 2, "stance": "CONTRADICTING", "quote": quote}, decisive.copy(), scope_match(quote)]
+        responses += [{"passage": 2, "stance": "CONTRADICTING", "quote": quote}, decisive.copy(), scope_match(quote)]
     responses.append({"directions": []})
     monkeypatch.setattr(svc, "fetch_ar5iv", html)
     monkeypatch.setattr(svc, "fetch_full_text", pdf)
@@ -634,7 +635,7 @@ def test_pdf_fallback_requires_a_verbatim_quote_on_the_reported_page(reported_pa
          "insufficient_evidence": reported_page != 2},
     ]
     if reported_page is not None:
-        responses.append({"page": reported_page, "stance": "CONTRADICTING", "quote": quote})
+        responses.append({"passage": reported_page, "stance": "CONTRADICTING", "quote": quote})
     if reported_page == 2:
         responses += [
             {"verdict": "CONTRADICTED", "reasoning_summary": "confirmed in methods"},
@@ -660,6 +661,53 @@ def test_pdf_fallback_requires_a_verbatim_quote_on_the_reported_page(reported_pa
         assert result.iterations == 2
         diagnostic = "PDF retrieval timed out" if reported_page is None else "targeted PDF check"
         assert any(diagnostic in item for item in result.known_limitations)
+
+
+@pytest.mark.parametrize("source_type", ["html", "pdf"])
+@pytest.mark.parametrize("wrong_passage", [False, True])
+def test_full_text_ranks_late_evidence_chunks_and_keeps_source_location(monkeypatch, source_type, wrong_passage):
+    source = svc.FoundPaper(provider="openalex", title="LLM screening of reviews")
+    quote = "We report semantic segmentation results on Cityscapes."
+    long_section = "Cityscapes background.\n\n" + ("Unrelated background material.\n\n" * 200) + quote
+    texts = [source.title] + ["Other background."] * 7 + [long_section]
+    url = "https://arxiv.org/pdf/2105.15203"
+    section_url = "https://ar5iv.labs.arxiv.org/html/2105.15203#results"
+
+    async def read(_factory, _tool, schema, prompt):
+        assert "passage" in schema["properties"]
+        passages = re.findall(r"^Passage (\d+) \(([^\n]+)\):\n(.*?)(?=^Passage \d+ \(|\n\n(?:Return|Find) |\Z)",
+                              prompt, re.M | re.S)
+        assert len(passages) == 6
+        assert all(len(text.rstrip("\n")) <= 5000 for _, _, text in passages)
+        passage, location, _ = next(row for row in passages if quote in row[2])
+        assert location == ("section 9: Results" if source_type == "html" else "PDF page 9")
+        if wrong_passage:
+            passage = next(number for number, label, text in passages if label == location and quote not in text)
+        return {"passage": int(passage), "stance": "CONTRADICTING", "quote": quote}
+
+    monkeypatch.setattr(svc, "_tool_call", read)
+    if source_type == "html":
+        sections = [HtmlSection("Background", None, text) for text in texts[:-1]]
+        sections.append(HtmlSection("Results", section_url, long_section))
+        result = asyncio.run(svc._check_html(
+            None, gap_req(), source, "semantic segmentation Cityscapes", HtmlDocument(sections, url),
+        ))
+    else:
+        async def fetch(*args, **kwargs):
+            return PdfText("\n".join(texts), texts)
+        monkeypatch.setattr(svc, "fetch_full_text", fetch)
+        result = asyncio.run(svc._check_pdf(
+            None, gap_req(), source, "semantic segmentation Cityscapes",
+        ))
+    if wrong_passage:
+        assert result is None
+        return
+    checked, passage = result
+    if source_type == "html":
+        assert (checked.location, checked.section_url, checked.url) == ("Results", section_url, url)
+    else:
+        assert checked.pdf_page == 9
+    assert checked.quote == quote and quote in passage
 
 
 def test_scope_gate_uses_full_abstract_without_combining_papers():

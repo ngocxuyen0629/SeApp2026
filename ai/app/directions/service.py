@@ -421,6 +421,8 @@ _EVIDENCE_HEADING = re.compile(
     r"\b(methods?|methodology|experimental setup|implementation|evaluation|experiments?|"
     r"results?|ablation|appendix|supplement|table)\b", re.I,
 )
+_MAX_PASSAGE_CHARS = 5000
+_PASSAGE_BOUNDARIES = (re.compile(r"\n\s*\n"), re.compile(r"(?<=[.!?])\s+"), re.compile(r"\s+"))
 
 
 def _rank_excerpts(req, focus, passages, headings=None):
@@ -435,6 +437,35 @@ def _rank_excerpts(req, focus, passages, headings=None):
     return sorted(passages, key=score, reverse=True)[:6]
 
 
+def _split_passages(text):
+    start = 0
+    while start < len(text):
+        end = min(start + _MAX_PASSAGE_CHARS, len(text))
+        if end < len(text):
+            window = text[start:end]
+            for boundary in _PASSAGE_BOUNDARIES:
+                cut = max((match.end() for match in boundary.finditer(window)), default=0)
+                if cut >= _MAX_PASSAGE_CHARS // 2:
+                    end = start + cut
+                    break
+        passage = text[start:end]
+        if passage.strip():
+            yield passage
+        start = end
+
+
+def _select_passages(req, focus, texts, headings=None):
+    chunks = [
+        (source, passage)
+        for source, text in enumerate(texts, 1)
+        for passage in _split_passages(text)
+    ]
+    passages = {i: text for i, (_, text) in enumerate(chunks)}
+    chunk_headings = {i: headings[source - 1] for i, (source, _) in enumerate(chunks)} if headings else None
+    ranked = _rank_excerpts(req, focus, passages, chunk_headings)
+    return {number: chunks[i] for number, i in enumerate(sorted(ranked), 1)}
+
+
 async def _resolve_html(req: VerifyGapRequest, paper: FoundPaper) -> HtmlDocument | None:
     if re.search(r"\b(?:\d{4}\.\d{4,5}|[a-z][a-z.-]*/\d{7})v\d+\b",
                  f"{req.gap.title}\n{req.gap.description}", re.I):
@@ -444,36 +475,38 @@ async def _resolve_html(req: VerifyGapRequest, paper: FoundPaper) -> HtmlDocumen
 
 async def _check_html(model_factory, req: VerifyGapRequest, paper: FoundPaper, focus: str,
                       document: HtmlDocument, *, progress=None) -> tuple[FoundPaper, str] | None:
-    passages = {i: section.text[:5000] for i, section in enumerate(document.sections, 1)}
-    headings = {i: section.location for i, section in enumerate(document.sections, 1)}
-    ranked = _rank_excerpts(req, focus, passages, headings)
-    excerpts = "\n\n".join(f"Section {i} ({document.sections[i - 1].location}):\n{passages[i]}"
-                          for i in sorted(ranked))
+    passages = _select_passages(req, focus, (section.text for section in document.sections),
+                                [section.location for section in document.sections])
+    if not passages:
+        return None
+    excerpts = "\n\n".join(f"Passage {i} (section {section}: {document.sections[section - 1].location}):\n{text}"
+                          for i, (section, text) in passages.items())
     schema = _schema({
-        "section": {"type": ["integer", "null"]},
+        "passage": {"type": ["integer", "null"]},
         "stance": {"type": "string", "enum": ["SUPPORTING", "CONTRADICTING", "CONTEXTUAL"]},
         "quote": {"type": ["string", "null"]},
-    }, ["section", "stance", "quote"])
+    }, ["passage", "stance", "quote"])
     if progress:
         progress("reading_html")
     result = await _tool_call(model_factory, "read_gap_html_evidence", schema, (
         f"Gap:\n{req.gap.title}\n{req.gap.description}\n\nUnresolved conditions:\n{focus or '(see gap)'}\n\n"
-        f"{excerpts}\n\nReturn a contiguous verbatim quote and the numbered section it came from. "
+        f"{excerpts}\n\nReturn a contiguous verbatim quote and its passage number. "
         "Check whether the same study actually performed the requested work and reported the scoped result. "
         "A proposal, mentioned related work or isolated method detail cannot establish a counterexample. "
         "Use CONTEXTUAL and a null quote if the passage does not establish the claim or its counterexample. "
         "Omission from these excerpts is not evidence that the paper omits a detail."
     ))
-    index, quote = result["section"], result["quote"]
-    if result["stance"] == "CONTEXTUAL" or index not in ranked or not quote or not _norm(quote):
+    index, quote = result["passage"], result["quote"]
+    if result["stance"] == "CONTEXTUAL" or index not in passages or not quote or not _norm(quote):
         return None
-    if _norm(quote) not in _norm(passages[index]):
+    section_number, text = passages[index]
+    if _norm(quote) not in _norm(text):
         return None
-    section = document.sections[index - 1]
+    section = document.sections[section_number - 1]
     checked = paper.model_copy(update={"quote": quote, "stance": result["stance"], "claim": quote,
                                        "confidence": 0, "location": section.location,
                                        "section_url": section.url, "url": document.pdf_url})
-    return checked, passages[index]
+    return checked, text
 
 
 async def _check_pdf(model_factory, req: VerifyGapRequest, paper: FoundPaper,
@@ -491,34 +524,34 @@ async def _check_pdf(model_factory, req: VerifyGapRequest, paper: FoundPaper,
     title = title_key(paper.title)
     if not document or not title or title not in title_key(" ".join(document.pages[:2])):
         return None
-    pages = {i: text[:5000] for i, text in enumerate(document.pages, 1) if text.strip()}
-    ranked = _rank_excerpts(req, focus, pages)
-    excerpts = "\n\n".join(f"PDF page {i}:\n{pages[i]}" for i in sorted(ranked))
-    if not excerpts:
+    passages = _select_passages(req, focus, document.pages)
+    if not passages:
         return None
+    excerpts = "\n\n".join(f"Passage {i} (PDF page {page}):\n{text}" for i, (page, text) in passages.items())
     if progress:
         progress("reading_pdf")
     schema = _schema({
-        "page": {"type": ["integer", "null"]},
+        "passage": {"type": ["integer", "null"]},
         "stance": {"type": "string", "enum": ["SUPPORTING", "CONTRADICTING", "CONTEXTUAL"]},
         "quote": {"type": ["string", "null"]},
-    }, ["page", "stance", "quote"])
+    }, ["passage", "stance", "quote"])
     prompt = (
         f"Gap:\n{req.gap.title}\n{req.gap.description}\n\nUnresolved conditions:\n{focus or '(see gap)'}\n\n"
         f"{excerpts}\n\nFind evidence that addresses the unresolved conditions and this exact gap. "
         "Look for the protocol in the methods and the corresponding completed outcome in results, tables or appendix. "
         "Only a matching completed study, not a proposal or a related result, can establish a counterexample. "
-        "Return a contiguous verbatim quote and the numbered page it came from. "
-        "Use CONTEXTUAL and a null quote if the page does not establish the scoped claim or its counterexample."
+        "Return a contiguous verbatim quote and its passage number. "
+        "Use CONTEXTUAL and a null quote if the passage does not establish the scoped claim or its counterexample."
     )
     result = await _tool_call(model_factory, "read_gap_pdf_evidence", schema, prompt)
-    number, quote = result["page"], result["quote"]
-    if number not in ranked or not quote or not _norm(quote) or _norm(quote) not in _norm(pages[number]):
+    index, quote = result["passage"], result["quote"]
+    if result["stance"] == "CONTEXTUAL" or index not in passages or not quote or not _norm(quote):
         return None
-    if result["stance"] == "CONTEXTUAL":
+    page, text = passages[index]
+    if _norm(quote) not in _norm(text):
         return None
-    return paper.model_copy(update={"quote": quote, "pdf_page": number, "stance": result["stance"],
-                                    "claim": quote, "confidence": 0}), pages[number]
+    return paper.model_copy(update={"quote": quote, "pdf_page": page, "stance": result["stance"],
+                                    "claim": quote, "confidence": 0}), text
 
 
 NO_SEARCH_REASON = "No papers were found for the verification queries, so the gap stays unverified."
@@ -1246,7 +1279,7 @@ async def verify_gap(
     deadline = clock() + timeout_seconds
     try:
         async with asyncio.timeout(timeout_seconds):
-            state = await invoke_workflow(engine.build_graph(compile_graph=False), "m6-verification-v8", req, {"req": req},
+            state = await invoke_workflow(engine.build_graph(compile_graph=False), "m6-verification-v9", req, {"req": req},
                                           checkpoint_types=(QueryItem, PaperMetadata, FoundPaper, DirectionItem, CitationAnchor),
                                           discard_on_error=lambda error: isinstance(error, VerificationError)
                                           and error.code == "M6_CITATION_REQUIRED")

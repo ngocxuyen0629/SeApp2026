@@ -59,6 +59,14 @@ async def _clef_answers(client: httpx.AsyncClient, state: dict, questions: dict)
     return answers
 
 
+def has_usable_abstract(paper: PaperMetadata) -> bool:
+    """Ignore empty fields and catalogue notices that contain only a PDF filename."""
+    abstract = (paper.abstract_text or "").strip()
+    return bool(abstract) and not re.fullmatch(
+        r"contains fulltext\s*:\s*[^\n]+?\.pdf(?:\s*\([^()]*\))*", abstract, re.IGNORECASE
+    )
+
+
 async def filter_papers_with_clef(
     req: VerifyGapRequest, papers: list[tuple[str, PaperMetadata]],
 ) -> dict[str, str] | None:
@@ -66,11 +74,19 @@ async def filter_papers_with_clef(
     if not (settings.cloudflare_account_id and settings.cloudflare_api_token):
         return None
     labels = {}
+    eligible = []
+    for key, paper in papers:
+        if has_usable_abstract(paper):
+            eligible.append((key, paper))
+        else:
+            labels[key] = UNCLEAR
+    if not eligible:
+        return labels
     gap = f"{req.gap.title}\n{req.gap.description}".strip()
     try:
         async with asyncio.timeout(12), httpx.AsyncClient() as client:
             # Bound requests and use the evaluated 16-paper batches.
-            for batch in batched(papers, RELEVANCE_BATCH_SIZE):
+            for batch in batched(eligible, RELEVANCE_BATCH_SIZE):
                 inputs = {
                     f"P{index}": {"title": paper.title, "abstract": paper.abstract_text or ""}
                     for index, (_, paper) in enumerate(batch, 1)

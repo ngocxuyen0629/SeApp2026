@@ -144,8 +144,15 @@ def test_relevance_filter_uses_one_choice_per_paper_and_rejects_partial_batches(
     real_client = httpx.AsyncClient
     monkeypatch.setattr(clef_classification.httpx, "AsyncClient",
                         lambda: real_client(transport=httpx.MockTransport(handle)))
-    candidates = [(str(i), paper(str(i))) for i in range(17)]
+    candidates = [(str(i), paper(str(i), "A study of four-bit classifiers.")) for i in range(17)]
+    candidates.extend([
+        ("missing", paper("missing")),
+        ("blank", paper("blank", "  ")),
+        ("notice", paper("notice", "Contains fulltext : 18571.pdf (Publisher's version) (Open Access)")),
+    ])
     labels = asyncio.run(clef_classification.filter_papers_with_clef(request(), candidates))
 
     assert calls == [16, 1]
-    assert labels == (None if invalid else {key: "DIRECT" for key, _ in candidates})
+    expected = {str(i): "DIRECT" for i in range(17)}
+    expected.update(missing="UNKNOWN", blank="UNKNOWN", notice="UNKNOWN")
+    assert labels == (None if invalid else expected)
