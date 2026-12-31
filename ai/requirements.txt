@@ -2,6 +2,7 @@
 fastapi==0.136.1
 uvicorn[standard]==0.34.0
 httpx[http2]==0.28.1
+mcp==1.30.0
 pydantic==2.14.1
 pydantic-settings>=2.7.0,<3
 python-dotenv==1.2.4
